@@ -8,7 +8,7 @@
  * when anything is wrong.
  */
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -17,6 +17,7 @@ import { EXAMPLE_EXCEPTIONS } from './exampleExceptions'
 import {
   compare,
   compileErrors,
+  declaredPublicTypes,
   findings,
   generateProject,
   libraryExamples,
@@ -82,8 +83,15 @@ function writeProject(projectDir: string, files: ReadonlyMap<string, string>) {
   for (const [name, text] of files) writeFileSync(join(projectDir, 'src', name), text)
 }
 
-const model = buildModel(readLibraries([join(dist, 'lib')]))
-const publicTypes = publicTypeNames(model)
+const libraries = readLibraries([join(dist, 'lib')])
+const model = buildModel(libraries)
+const typesOf = new Map(
+  libraries.map(({ name, dir }) => {
+    const declared = declaredPublicTypes(readFileSync(join(dir, 'package.yaml'), 'utf8'))
+    return [name, publicTypeNames(model, name, declared)] as const
+  }),
+)
+const publicTypes = (library: string) => typesOf.get(library)!
 const all = libraryExamples(model)
 const examples = values.only ? all.filter((example) => example.id === values.only) : all
 if (!examples.length) {
@@ -153,8 +161,12 @@ for (const { id, message } of wrong) {
   )
 }
 const count = (test: (result: (typeof results)[number]) => boolean) => results.filter(test).length
+for (const library of model.libraries) {
+  const checked = count((r) => r.example.library === library)
+  if (checked) console.info(`${library}: ${checked}`)
+}
 console.info(
-  `${results.length} examples: ${count((r) => r.outcome?.kind === 'match')} give what they state, ` +
+  `${results.length} examples:${count((r) => r.outcome?.kind === 'match')} give what they state, ` +
     `${count((r) => r.outcome?.kind === 'differs')} differ, ` +
     `${count((r) => r.outcome?.kind === 'failed')} fail, ` +
     `${count((r) => !r.outcome)} compiled only; ${EXAMPLE_EXCEPTIONS.length} exceptions, ` +

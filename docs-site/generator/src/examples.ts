@@ -1,16 +1,17 @@
 /**
- * @file The example check: every example of a public function of the checked libraries is compiled
- * on a built engine, and the self-contained ones are run and compared with what they state. This
+ * @file The example check: every example of a public function of every library that has a catalogue
+ * is compiled on a built engine, and the self-contained ones are run and compared with what they state. This
  * module is the pure part: it takes the examples apart, writes the Enso project that holds them and
  * reads that project's output; `checkExamples.ts` runs the engine.
  */
+import { parse } from 'yaml'
 import type { ExampleException, SideEffect } from './exampleExceptions'
 import { Ast, splitSections } from './gui'
 import { isFunctionPage, type Page, type SiteModel } from './model'
 import { fencedCode } from './style'
 
-/** The libraries whose public functions' examples are checked. */
-export const CHECKED_LIBRARIES: readonly string[] = ['Standard.Base', 'Standard.Table']
+/** The libraries whose types an example of any library can name: those of a new project. */
+const CORE_LIBRARIES: readonly string[] = ['Standard.Base', 'Standard.Table', 'Standard.Database']
 
 /**
  * A result line starting with this is illustrative: the example's value differs from run to run
@@ -167,14 +168,9 @@ function pageExamples(page: Page): Example[] {
   }))
 }
 
-/** Every example of a function of the checked libraries. */
-export function libraryExamples(
-  model: SiteModel,
-  libraries: readonly string[] = CHECKED_LIBRARIES,
-): Example[] {
-  return model.pages.flatMap((page) =>
-    isFunctionPage(page) && libraries.includes(page.library) ? pageExamples(page) : [],
-  )
+/** Every example of a public function, of every library that has a catalogue. */
+export function libraryExamples(model: SiteModel): Example[] {
+  return model.pages.flatMap((page) => (isFunctionPage(page) ? pageExamples(page) : []))
 }
 
 /**
@@ -183,11 +179,11 @@ export function libraryExamples(
  */
 const SIDE_EFFECTS: Record<SideEffect, RegExp> = {
   network:
-    /\bData\.(fetch|fetch_many|post|download)\b|\.fetch\b|\bHTTP\.(new|fetch)\b|(?<!Request)\.post\b|\.send\b|\bExamples\.(get_|geo_|xls|csv_2500)/,
+    /\bData\.(fetch|fetch_many|post|download)\b|\.fetch\b|\bHTTP\.(new|fetch)\b|(?<!Request)\.post\b|\.send\b|\bExamples\.(get_geo|get_response|geo_data|xls|csv_2500)|\bsigned_post\b/,
   files:
     /\.write\b|\bwrite_|\bData\.write\b|(?<!Request)\.delete\b|\bdelete_|\bmove_to\b|\bcopy_to\b|\bcreate_directory\b|\bwith_output_stream\b/,
   process: /\breadln\b|\bRuntime\.exit\b|\bsleep\b|\bProcess\.(run|new_builder)\b/,
-  database: /\bDatabase\.connect\b|\bEnso_(Secret|User|File)\b/,
+  database: /\b(Database|Generic_JDBC_Connection)\.connect\b|\bEnso_(Secret|User|File)\b/,
 }
 
 /** The side effects an example's code shows. */
@@ -206,8 +202,8 @@ export const END_MARKER = '@@docs-example-end'
 
 /**
  * The helpers of the generated `Main.enso`. A value is printed in the forms a stated result may take,
- * one per line: its `to_text` and its `to_display_text`; a `Text` in double quotes, as an example
- * would write it; a dataflow error as `Error: ` and its payload's `to_display_text`, and its
+ * one per line: its `to_text`, its `to_display_text` and its `pretty`; a `Text` in double quotes,
+ * as an example would write it; a dataflow error as `Error: ` and its payload's `to_display_text`, and its
  * payload's type; a table or a column as its names and rows.
  */
 const PRELUDE = `
@@ -224,7 +220,8 @@ docs_check_forms value =
             _ : Table -> docs_check_table value.column_names (value.rows.take 100 . map .to_vector)
             _ : Column -> docs_check_table [value.name] (value.to_vector.take 100 . map x-> [x])
             _ : Text -> ['"' + value + '"', value]
-            _ -> [value.to_text, value.to_display_text]
+            # pretty is how the value is written: ['a'], where to_text gives [a]
+            _ -> [value.to_text, value.to_display_text, value.pretty]
 
 docs_check_value value =
     IO.println "${VALUE_MARKER}"
@@ -246,36 +243,64 @@ export interface GeneratedProject {
 /** The names of the example's module. */
 const moduleName = (index: number) => `Docs_Example_${index}`
 
+/** The names the example's own `import` lines bind. */
+function importedNames(imports: readonly string[]): Set<string> {
+  return new Set(
+    imports.flatMap((line) => {
+      const names = /^from\s.*?\simport\s+(.*)$/.exec(line)?.[1]
+      if (names) return names.split(',').map((name) => name.trim())
+      const module = /^import\s+(\S+)(?:\s+as\s+(\w+))?/.exec(line)
+      return module ? [module[2] ?? module[1]!.slice(module[1]!.lastIndexOf('.') + 1)] : []
+    }),
+  )
+}
+
 /**
- * The imports pasting an example into the graph adds: of each public type its code names and does
- * not define.
+ * The imports pasting an example into the graph adds: of each public type its code names, does not
+ * define and does not import itself. `publicTypes` is the import line for each name.
  */
 function pastedImports(example: Example, publicTypes: ReadonlyMap<string, string>): string[] {
   const code = [...example.definitions, ...example.body]
     .map((line) => line.replace(/#.*$/, '').replace(/'[^']*'|"[^"]*"/g, ''))
     .join('\n')
   const defined = new Set([...code.matchAll(/^type (\w+)/gm)].map((match) => match[1]!))
+  const imported = importedNames(example.imports)
   const named = new Set([...code.matchAll(/(?<![.\w])([A-Z]\w*)/g)].map((match) => match[1]!))
   return [...named].flatMap((name) => {
-    const path = publicTypes.get(name)
-    return path && !defined.has(name) ? [`import ${path}`] : []
+    const line = publicTypes.get(name)
+    return line && !defined.has(name) && !imported.has(name) ? [line] : []
   })
 }
 
-/** The public types of `libraries` by their name, for those that only one module declares. */
+/** The `public-types` of a library's `package.yaml`: what its `Main.enso` exports by name. */
+export function declaredPublicTypes(packageYaml: string): string[] {
+  const config = parse(packageYaml) as { 'public-types'?: string[] }
+  return config['public-types'] ?? []
+}
+
+/**
+ * The import pasting adds for each type an example of `library` can name: those of a new project's
+ * libraries and of its own where only one module has the name, and the rest of what its
+ * `package.yaml` declares, which the IDE knows before the library is imported.
+ */
 export function publicTypeNames(
   model: SiteModel,
-  libraries: readonly string[] = CHECKED_LIBRARIES,
+  library: string,
+  declared: readonly string[] = [],
 ): Map<string, string> {
+  const libraries = [...CORE_LIBRARIES, library]
   const paths = new Map<string, string[]>()
   for (const [path, page] of model.types) {
     if (!libraries.includes(page.library)) continue
     const name = path.slice(path.lastIndexOf('.') + 1)
     paths.set(name, [...(paths.get(name) ?? []), path])
   }
-  return new Map(
-    [...paths].flatMap(([name, [path, ...others]]) => (others.length ? [] : [[name, path!]])),
-  )
+  return new Map([
+    ...declared.map((name) => [name, `from ${library} import ${name}`] as const),
+    ...[...paths].flatMap(([name, [path, ...others]]) =>
+      others.length ? [] : [[name, `import ${path}`] as const],
+    ),
+  ])
 }
 
 const indent = (line: string) => (line ? '    ' + line : '')
@@ -285,13 +310,18 @@ export function exampleModule(
   example: Example,
   publicTypes: ReadonlyMap<string, string> = new Map(),
 ): string {
+  // A new project imports these; only an example that needs one gets it here.
   const usesTable = example.library === 'Standard.Table' || /\b(Table|Column)\b/.test(example.code)
+  const usesDatabase =
+    example.library === 'Standard.Database' ||
+    /\bDB_(Table|Column)\b|\bDatabase\./.test(example.code)
   // Its value and then each claimed one, handed over one at a time: a list that holds an error is
   // that error.
   const values = [example.value ?? 'Nothing', ...example.claims.map((claim) => claim.name)]
   return [
     'from Standard.Base import all',
     ...(usesTable ? ['from Standard.Table import all'] : []),
+    ...(usesDatabase ? ['from Standard.Database import all'] : []),
     ...new Set([...pastedImports(example, publicTypes), ...example.imports]),
     '',
     ...example.definitions,
@@ -308,7 +338,7 @@ export function exampleModule(
 export function generateProject(
   examples: ReadonlyMap<number, Example>,
   run: readonly number[],
-  publicTypes: ReadonlyMap<string, string> = new Map(),
+  publicTypes: (library: string) => ReadonlyMap<string, string> = () => new Map(),
 ): GeneratedProject {
   const files = new Map<string, string>()
   const main = [
@@ -319,7 +349,7 @@ export function generateProject(
     'main =',
   ]
   for (const [i, example] of examples)
-    files.set(`${moduleName(i)}.enso`, exampleModule(example, publicTypes))
+    files.set(`${moduleName(i)}.enso`, exampleModule(example, publicTypes(example.library)))
   for (const i of run) main.push(`    docs_check_run ${i} ${moduleName(i)}.run_example`)
   if (!run.length) main.push('    Nothing')
   files.set('Main.enso', main.join('\n') + '\n')
@@ -385,7 +415,14 @@ function asNumber(text: string): string | undefined {
 /** Whether a value that prints as `forms` is the one stated as `expected`. */
 function gives(forms: readonly string[], expected: string): boolean {
   const number = asNumber(expected)
-  return forms.some((form) => form === expected || (number != null && asNumber(form) === number))
+  // 'a "quoted" text' states a text, which prints in double quotes.
+  const quoted = /^'(.*)'$/s.exec(expected)?.[1]
+  return forms.some(
+    (form) =>
+      form === expected ||
+      (number != null && asNumber(form) === number) ||
+      (quoted != null && form === `"${quoted}"`),
+  )
 }
 
 /** A table's cell, as a result table and a printed value can both be read. */
@@ -410,6 +447,9 @@ function holds(form: string | undefined): boolean {
 
 /** What came of an example that ran. */
 export function compare(example: Example, printed: Printed | undefined): Outcome {
+  const code = [...example.definitions, ...example.body]
+  if (!code.some((line) => line.trim() && !line.trim().startsWith('#')))
+    return { kind: 'failed', message: 'it has no code' }
   if (!printed) return { kind: 'failed', message: 'it did not run' }
   if (printed.panic != null) return { kind: 'failed', message: printed.panic }
   if (!printed.ended) return { kind: 'failed', message: 'it ended the whole run' }

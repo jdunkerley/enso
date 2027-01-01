@@ -38,7 +38,7 @@ type XML_Document
 
        ```
              file = enso_project.data / "doc.xml"
-             doc = XML_Document.from_file test_file
+             doc = XML_Document.from_file file
        ```
     from_file file:File=(Missing_Argument.throw "file") -> XML_Document ! XML_Error | File_Error =
         File_Error.handle_java_exceptions file <|
@@ -117,7 +117,7 @@ type XML_Document
        ### Get the root element of a document.
 
        ```
-             doc = XML_Document.from_file file
+             doc = XML_Document.parse '<foo><bar>hello</bar></foo>'
              root = doc.root_element
        ```
     root_element self -> XML_Element =
@@ -157,16 +157,17 @@ type XML_Document
        ### Get the first child of the document (the root element).
 
        ```
-             XML_Document.parse '<foo><baz>hello</baz></foo>' . get 0
-             # => XML_Document.parse "<foo><baz>hello</baz></foo>" . root_element
-
+             element = XML_Document.parse '<foo><baz>hello</baz></foo>' . get 0
+             element.outer_xml
+             # => '<foo><baz>hello</baz></foo>'
        ```
 
        ### Get the child of the document (the root element) by name.
 
        ```
              root = XML_Document.parse '<foo bar="one">hello</foo>' . get "foo"
-             # => XML_Document.parse "<foo><baz>hello</baz></foo>" . root_element
+             root.outer_xml
+             # => '<foo bar="one">hello</foo>'
        ```
     @key child_selector
     get self key:(Text | Integer)="." ~if_missing=Nothing -> XML_Element | Any = case key of
@@ -209,16 +210,17 @@ type XML_Document
        ### Get the first child of the document (the root element).
 
        ```
-             XML_Document.parse '<foo><baz>hello</baz></foo>' . at 0
-             # => XML_Document.parse "<foo><baz>hello</baz></foo>" . root_element
-
+             element = XML_Document.parse '<foo><baz>hello</baz></foo>' . at 0
+             element.outer_xml
+             # => '<foo><baz>hello</baz></foo>'
        ```
 
        ### Get the child of the document (the root element) by name.
 
        ```
-             root = XML_Document.parse '<foo bar="one">hello</foo>' . get "foo"
-             # => XML_Document.parse "<foo><baz>hello</baz></foo>" . root_element
+             root = XML_Document.parse '<foo bar="one">hello</foo>' . at "foo"
+             root.outer_xml
+             # => '<foo bar="one">hello</foo>'
        ```
     @key child_selector
     at self key:(Text | Integer)="." -> XML_Element ! No_Such_Key | Index_Out_Of_Bounds | XML_Error =
@@ -311,7 +313,9 @@ type XML_Document
        ## Examples
        ### XML_Document.parse '<foo><baz>hello</baz></foo>' . children
        ```
-             # => [XML_Element'<foo><baz>hello</baz></foo>']
+             elements = XML_Document.parse '<foo><baz>hello</baz></foo>' . children
+             elements.map .outer_xml
+             # => ['<foo><baz>hello</baz></foo>']
        ```
     children self -> Vector XML_Element = [self.root_element]
 
@@ -328,7 +332,7 @@ type XML_Document
        ### Get the number of children of an document.
 
        ```
-             XML_Document.parse '<foo> <bar>hello</bar> <bar>hello2</bar>< </foo>' . child_count
+             XML_Document.parse '<foo> <bar>hello</bar> <bar>hello2</bar> </foo>' . child_count
              # => 1
        ```
     child_count self -> Integer = 1
@@ -386,9 +390,10 @@ type XML_Document
        ### Get an element by xpath.
 
        ```
-             root = XML_Document.from_file test_file
-             root.get_xpath "/class/teacher[1]/firstname"
-             # => [XML_Document.parse "<firstname>Alice</firstname>" . root_element]
+             root = XML_Document.parse '<class><teacher><firstname>Alice</firstname></teacher></class>'
+             names = root.get_xpath "/class/teacher[1]/firstname"
+             names.map .outer_xml
+             # => ['<firstname>Alice</firstname>']
        ```
     get_xpath self key:Text=(Missing_Argument.throw "key") -> Vector (Text | XML_Element) ! XML_Error =
         _xml_errors <| Dom.xpath self.java_document key (e-> XML_Element.new e) False
@@ -405,7 +410,7 @@ type XML_Document
        ### Get the text of an element by xpath.
 
        ```
-             root = XML_Document.from_file test_file
+             root = XML_Document.parse '<class><teacher><firstname>Alice</firstname></teacher></class>'
              root.get_xpath_text "/class/teacher[1]/firstname"
              # => "Alice"
        ```
@@ -439,7 +444,10 @@ type XML_Document
        ## Examples
        ### XML_Document.parse '<foo> <baz>hello</baz> <bar>and</bar> <baz>goodbye</baz> </foo>' . root_element . get_descendants_by_tag_name "baz"
        ```
-             # => [XML_Document.parse "<baz>hello</baz>" . root_element, XML_Document.parse "<baz>goodbye</baz>" . root_element]
+             root = XML_Document.parse '<foo><baz>hello</baz><bar><baz>goodbye</baz></bar></foo>'
+             found = root.get_descendants_by_tag_name "baz"
+             found.map .text
+             # => ['hello', 'goodbye']
        ```
     get_descendants_by_tag_name self tag_name:Text=(Missing_Argument.throw "tag_name") -> Vector XML_Element ! XML_Error =
         root = if tag_name == self.root_element.name then [self.root_element] else []
@@ -500,8 +508,10 @@ type XML_Element
        ## Examples
        ### XML_Document.parse '<foo><baz>hello</baz></foo>' . root_element . get 0
        ```
-           # => XML_Document.parse "<baz>hello</baz>" . root_element
-
+           root = XML_Document.parse '<foo><baz>hello</baz></foo>' . root_element
+           child = root.get 0
+           child.outer_xml
+           # => '<baz>hello</baz>'
        ```
 
        ### Get a tag attribute.
@@ -534,8 +544,10 @@ type XML_Element
        ### Get a nested tag:
 
        ```
-             XML_Document.parse '<foo><baz>hello</baz></foo>' . root_element . at 0
-             # => XML_Document.parse "<baz>hello</baz>" . root_element
+             root = XML_Document.parse '<foo><baz>hello</baz></foo>' . root_element
+             child = root.at 0
+             child.outer_xml
+             # => '<baz>hello</baz>'
        ```
 
        ### Get a tag attribute.
@@ -563,7 +575,10 @@ type XML_Element
        ## Examples
        ### XML_Document.parse '<foo><baz>hello</baz></foo>' . root_element . children
        ```
-             # => [XML_Document.parse "<baz>hello</baz>"]
+             root = XML_Document.parse '<foo><baz>hello</baz></foo>' . root_element
+             elements = root.children
+             elements.map .outer_xml
+             # => ['<baz>hello</baz>']
        ```
     children self -> Vector (XML_Element | Text) ! XML_Error = self.children_cache
 
@@ -580,7 +595,7 @@ type XML_Element
        ### Get the number of children of an element.
 
        ```
-             XML_Document.parse '<foo> <bar>hello</bar> <bar>hello2</bar>< </foo>' . root_element . child_count
+             XML_Document.parse '<foo> <bar>hello</bar> <bar>hello2</bar> </foo>' . root_element . child_count
              # => 2
        ```
     child_count self -> Integer ! XML_Error = self.children_cache.length
@@ -631,7 +646,9 @@ type XML_Element
        ## Examples
        ### XML_Document.parse '<foo bar="one">hello</foo>' . root_element . attributes
        ```
-           # => Dictionary.from_vector [["bar", "one"]]
+           root = XML_Document.parse '<foo bar="one">hello</foo>' . root_element
+           pairs = root.attributes.to_vector
+           # => [['bar', 'one']]
        ```
     attributes self -> Dictionary Text Text ! XML_Error =
         Dom.attributes self.java_element
@@ -741,9 +758,10 @@ type XML_Element
        ### Get an element by xpath.
 
        ```
-             root = XML_Document.from_file test_file . root_element
-             root.get_xpath "/class/teacher[1]/firstname"
-             # => [XML_Document.parse "<firstname>Alice</firstname>" . root_element]
+             root = XML_Document.parse '<class><teacher><firstname>Alice</firstname></teacher></class>' . root_element
+             names = root.get_xpath "/class/teacher[1]/firstname"
+             names.map .outer_xml
+             # => ['<firstname>Alice</firstname>']
        ```
     get_xpath self key:Text=(Missing_Argument.throw "key") -> Vector (Text | XML_Element) ! XML_Error =
         _xml_errors <| Dom.xpath self.java_element key (e-> XML_Element.new e) False
@@ -760,7 +778,7 @@ type XML_Element
        ### Get the text of an element by xpath.
 
        ```
-             root = XML_Document.from_file test_file . root_element
+             root = XML_Document.parse '<class><teacher><firstname>Alice</firstname></teacher></class>' . root_element
              root.get_xpath_text "/class/teacher[1]/firstname"
              # => "Alice"
        ```
@@ -795,7 +813,10 @@ type XML_Element
        ## Examples
        ### XML_Document.parse '<foo> <baz>hello</baz> <bar>and</bar> <baz>goodbye</baz> </foo>' . root_element . get_descendants_by_tag_name "baz"
        ```
-             # => [XML_Document.parse "<baz>hello</baz>" . root_element, XML_Document.parse "<baz>goodbye</baz>" . root_element]
+             root = XML_Document.parse '<foo><baz>hello</baz><bar><baz>goodbye</baz></bar></foo>' . root_element
+             found = root.get_descendants_by_tag_name "baz"
+             found.map .text
+             # => ['hello', 'goodbye']
        ```
     get_descendants_by_tag_name self tag_name:Text=(Missing_Argument.throw "tag_name") -> Vector XML_Element ! XML_Error =
         _xml_errors <| Dom.elements_by_tag_name self.java_element tag_name (e-> XML_Element.new e)

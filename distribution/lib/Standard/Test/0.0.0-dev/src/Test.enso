@@ -79,7 +79,7 @@ type Test
               from Standard.Test import Test
 
               example_expect_panic_with =
-                  Test.expect_panic_with Examples.My_Error <|
+                  Test.expect_panic Examples.My_Error <|
                       IO.println 'hello'
                       Examples.throw_panic
 
