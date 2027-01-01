@@ -173,6 +173,10 @@ type ExecutionContextNotification = {
   expressionUpdates(updates: ExpressionUpdate[]): void
   executionFailed(message: string): void
   executionComplete(): void
+  /** A run began, and may write or not; said again when it comes to write. One end follows. */
+  executionStarted(writes?: boolean): void
+  /** The run has really ended, its updates sent. `wasStopped` also answers a Stop of nothing. */
+  executionEnded(wasStopped: boolean): void
   executionStatus(diagnostics: Diagnostic[]): void
   newVisualizationConfiguration(configs: Set<Uuid>): void
   visualizationsConfigured(configs: Set<Uuid>): void
@@ -298,6 +302,12 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
       this.callSampleRunEnded()
       if (this.hasStack) this.hasRun = true
       this.emit('executionComplete', [])
+    })
+    this.abort.handleObserve(this.lsRpc, 'executionContext/executionStarted', (event) => {
+      if (event.contextId == this.id) this.emit('executionStarted', [event.writes])
+    })
+    this.abort.handleObserve(this.lsRpc, 'executionContext/executionEnded', (event) => {
+      if (event.contextId == this.id) this.emit('executionEnded', [event.wasStopped])
     })
     this.abort.handleObserve(this.lsRpc, 'executionContext/executionStatus', (event) => {
       if (event.contextId == this.id) this.emit('executionStatus', [event.diagnostics])
@@ -525,7 +535,8 @@ export class ExecutionContext extends ObservableV2<ExecutionContextNotification>
     }
     // An entry sent again for a run that took the host from the cache carries what is held.
     const same = known.entry?.snapshot === entry.snapshot && known.entry.status === entry.status
-    const sampled = entry.status === 'sampled'
+    // A stopped run sends what the call had computed by then, as a sampled one does.
+    const sampled = entry.status === 'sampled' || entry.status === 'stopped'
     this._frameSamples.set(id, {
       ...known,
       state: entry.status,

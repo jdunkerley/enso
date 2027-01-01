@@ -5,6 +5,7 @@ import ChangedIndicator from '@/components/ChangedIndicator.vue'
 import ControlGroup from '@/components/ControlGroup.vue'
 import ExtendedMenu from '@/components/ExtendedMenu.vue'
 import NavBreadcrumbs from '@/components/NavBreadcrumbs.vue'
+import RunButton from '@/components/RunButton/RunButton.vue'
 import SelectionMenu from '@/components/SelectionMenu.vue'
 import ZoomControl from '@/components/ZoomControl.vue'
 import { useResizeObserver } from '@/composables/events'
@@ -53,7 +54,7 @@ const style = computed(() => ({
 
       <ControlGroup>
         <ActionButton class="redButton" action="graph.refreshExecution" />
-        <ActionButton class="redButton" action="graph.recomputeAll" />
+        <RunButton />
       </ControlGroup>
       <ControlGroup>
         <ActionButton action="graph.undo" />

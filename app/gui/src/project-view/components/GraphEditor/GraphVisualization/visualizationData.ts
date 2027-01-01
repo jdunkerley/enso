@@ -3,7 +3,9 @@ import type { NodeId } from '$/providers/openedProjects/graph/graphDatabase'
 import { TypeInfo } from '$/providers/openedProjects/project/computedValueRegistry'
 import type { NodeVisualizationConfiguration } from '$/providers/openedProjects/project/executionContext'
 import { visualizationConfigPreprocessorEqual } from '$/providers/openedProjects/project/executionContext'
+import { endedByStop } from '$/providers/openedProjects/project/stoppedEvaluation'
 import type { ToValue } from '$/utils/reactivity'
+import { stoppedPayload } from '@/components/GraphEditor/GraphNode/stoppedNode'
 import { unavailableInFrame } from '@/components/GraphEditor/GraphVisualization/frameExecute'
 import { previewExpression } from '@/components/GraphEditor/GraphVisualization/previewExpression'
 import LoadingErrorVisualization from '@/components/visualizations/LoadingErrorVisualization.vue'
@@ -36,7 +38,11 @@ import {
   type ShallowRef,
 } from 'vue'
 import { isIdentifier } from 'ydoc-shared/ast'
-import type { ExternalId, VisualizationIdentifier } from 'ydoc-shared/yjsModel'
+import {
+  visIdentifierEquals,
+  type ExternalId,
+  type VisualizationIdentifier,
+} from 'ydoc-shared/yjsModel'
 
 /** Used for testing. */
 export type RawDataSource = { type: 'raw'; data: any }
@@ -98,10 +104,20 @@ export function useVisualizationData({
     true,
   ) as ShallowRef<Result<{ library: { name: string } | null; name: string } | undefined>>
 
+  /** A Stop left the node without a value. */
+  const nodeStopped = computed(() => {
+    const source = toValue(dataSource)
+    if (source?.type !== 'node' || source.preview) return false
+    return stoppedPayload(graph.db, source.nodeId as NodeId) != null
+  })
+
   const defaultVisualizationForCurrentNodeSource = computed<VisualizationIdentifier | undefined>(
-    () => {
+    (previous) => {
       const raw = defaultVisualizationRaw.value
-      if (!raw?.ok || !raw.value || !raw.value.name) return
+      // A stopped line of a function frame asks for nothing, and a query that a Stop ended has no
+      // answer: both keep the visualization they had.
+      if (!raw?.ok || !raw.value || !raw.value.name)
+        return nodeStopped.value || (raw != null && endedByStop(raw)) ? previous : undefined
       return {
         name: raw.value.name,
         module:
@@ -251,12 +267,62 @@ export function useVisualizationData({
       : undefined
   })
 
+  const answer = computed(
+    () => nodeVisualizationData.value ?? expressionVisualizationData.value ?? undefined,
+  )
+  /** A Stop left the node, or the evaluation, with no answer: none is to be waited for. */
+  const stopped = computed(
+    () => nodeStopped.value || (answer.value != null && endedByStop(answer.value)),
+  )
+
+  /** In a function frame, which sampled call's data is shown. */
+  const sampledCall = computed(() => {
+    const source = toValue(dataSource)
+    return source?.type === 'node' ?
+        graph.db.frameSampleKey(source.nodeId as ExternalId)
+      : undefined
+  })
+  /** The last data there was: what drew it, and for which call. */
+  const lastData = shallowRef<{
+    visualization: VisualizationIdentifier
+    call: string | null | undefined
+    value: unknown
+  }>()
+  watch(
+    answer,
+    (data) => {
+      if (data?.ok)
+        lastData.value = {
+          visualization: currentVisualization.value,
+          call: sampledCall.value,
+          value: data.value,
+        }
+    },
+    { immediate: true },
+  )
+
+  /** What a stopped node still has to show: the data from before the Stop. */
+  const dataBeforeStop = computed(() => {
+    if (!stopped.value || unobservedReason.value != null) return undefined
+    // Not the answer held now: after a change of type it is another visualization's.
+    const last = lastData.value
+    return (
+        last != null &&
+          last.call === sampledCall.value &&
+          visIdentifierEquals(last.visualization, currentVisualization.value)
+      ) ?
+        { value: last.value }
+      : undefined
+  })
+
   const effectiveVisualizationData = computed(() => {
     const dataSourceValue = toValue(dataSource)
     const name = currentVisualization.value?.name
     if (unobservedReason.value != null) return { reason: unobservedReason.value }
     if (dataSourceValue?.type === 'raw') return dataSourceValue.data
     if (vueError.value) return { name, error: vueError.value }
+    if (stopped.value)
+      return dataBeforeStop.value ? dataBeforeStop.value.value : { reason: 'Stopped' }
     if (dataSourceValue?.type === 'node' && preprocessorLoading.value) return
     const visualizationData = nodeVisualizationData.value ?? expressionVisualizationData.value
     if (!visualizationData) return
@@ -297,8 +363,8 @@ export function useVisualizationData({
   // again then starts afresh. While the failure is on screen, it stays.
   watchEffect(() => {
     if (toValue(shown)) return
-    if (nodeVisualizationData.value?.ok === false && !refreshing.value)
-      switchToDefaultPreprocessor()
+    const data = nodeVisualizationData.value
+    if (data?.ok === false && !endedByStop(data) && !refreshing.value) switchToDefaultPreprocessor()
   })
 
   watch(
@@ -349,6 +415,11 @@ export function useVisualizationData({
 
   const effectiveVisualization = computed(() => {
     if (unobservedReason.value != null) return NotObservedVisualization
+    // A stopped node shows the data it had, or says that it was stopped.
+    if (stopped.value && !vueError.value) {
+      if (!dataBeforeStop.value) return NotObservedVisualization
+      return visualization.value ?? LoadingVisualization
+    }
     // Whatever the visualization is, it cannot read a failure: it would show as no data at all.
     if (
       vueError.value ||
@@ -373,8 +444,10 @@ export function useVisualizationData({
       effectiveVisualization.value !== LoadingErrorVisualization &&
       effectiveVisualization.value !== LoadingVisualization,
   )
+  /** Data asked for again and not there yet; a stopped node waits for none. */
+  const waitingForData = computed(() => refreshing.value && !stopped.value)
   const status = computed<VisualizationStatus>(() =>
-    refreshing.value ? 'loading'
+    waitingForData.value ? 'loading'
     : effectiveVisualization.value === LoadingErrorVisualization ? 'error'
     : effectiveVisualization.value === LoadingVisualization ? 'loading'
     : 'ready',
@@ -393,7 +466,11 @@ export function useVisualizationData({
     effectiveVisualizationData,
     status,
     isVisualizationShown,
-    refreshing,
+    refreshing: waitingForData,
+    /** See {@link VisualizationConfig.finishedRuns}. */
+    finishedRuns: computed(() => projectStore.runs?.finishedRuns ?? 0),
+    /** Whether the data shown is from before a Stop. */
+    fromBeforeStop: computed(() => !vueError.value && dataBeforeStop.value != null),
     preprocessorArguments: computed(() => visPreprocessor.value.positionalArgumentsExpressions),
     updatePreprocessor,
     allVisualizations,

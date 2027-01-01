@@ -1,4 +1,5 @@
 import { createNodeExecution } from '$/providers/openedProjects/project/nodeExecution'
+import { createRunModel } from '$/providers/openedProjects/project/runs'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { YjsChannel } from 'ydoc-channel'
 import {
@@ -48,6 +49,10 @@ function slowProject(delayMs: number) {
   const runs: unknown[] = []
   const ended = new Set<() => void>()
   const messages: string[] = []
+  const state = createRunModel(async () => true)
+  // The engine reports its runs: it has reported one.
+  state.engineStarted()
+  state.engineEnded({ wasStopped: false })
   const nodeExecution = createNodeExecution(
     {
       sendEdits: createModuleFlusher(indexDoc, () => [guiDoc]).sendEdits,
@@ -55,11 +60,13 @@ function slowProject(delayMs: number) {
         recompute: (...args) => void runs.push([code(engineDoc), ...args]),
         once: ((_event: string, f: () => void) => void ended.add(f)) as never,
       },
+      runs: state,
     },
     (reason) => messages.push(reason),
   )
   return {
     nodeExecution,
+    state,
     runs,
     messages,
     requests,
@@ -133,4 +140,42 @@ test('a run that does not write waits for nothing', async () => {
   await vi.advanceTimersByTimeAsync(0)
   expect(project.runs).toEqual([['', 'all', undefined]])
   expect(project.requests).toEqual([])
+})
+
+describe('what the Write All button is told', () => {
+  test('a run that writes is running from the press, and the stopped run then could write', async () => {
+    const project = slowProject(1_500)
+    project.edit('value = 1')
+    void project.nodeExecution.recomputeAll('Live')
+    expect(project.state.phase).toBe('running')
+    await vi.advanceTimersByTimeAsync(2_000)
+    project.state.engineStarted()
+    project.state.stop()
+    project.state.engineEnded({ wasStopped: true })
+    expect(project.state.stoppedRunWrote).toBe(true)
+  })
+
+  test('a Stop while it waits for the edits writes nothing', async () => {
+    const project = slowProject(1_500)
+    project.edit('value = 1')
+    void project.nodeExecution.recomputeAll('Live')
+    void project.nodeExecution.recomputeOnce(NODE, 'Live')
+    const isBusy = project.nodeExecution.isBeingRecomputed(NODE as never)
+    await vi.advanceTimersByTimeAsync(500)
+    project.state.stop()
+    project.state.engineEnded({ wasStopped: true })
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(project.runs).toEqual([])
+    expect(project.messages).toEqual([])
+    expect(isBusy.value).toBe(false)
+    expect(project.state.phase).toBe('idle')
+  })
+
+  test('a run that was not made is not running', async () => {
+    const project = slowProject(60_000)
+    project.edit('value = 2')
+    void project.nodeExecution.recomputeAll('Live')
+    await vi.advanceTimersByTimeAsync(FLUSH_TIMEOUT_MS)
+    expect(project.state.phase).toBe('idle')
+  })
 })

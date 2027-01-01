@@ -1,4 +1,5 @@
 /** @file The text of a failed language-server evaluation, as the `evaluate_expression` tool reports it. */
+import { EXECUTION_STOPPED_MESSAGE } from 'ydoc-shared/languageServerTypes'
 
 /** Turns whatever a language-server evaluation failed with into its message text. */
 export function formatLsError(err: unknown): string {
@@ -29,6 +30,8 @@ export function formatLsError(err: unknown): string {
  * `.catch_primitive`. Other messages pass through unchanged.
  */
 export function translateEngineError(message: string): string {
+  if (message.includes(EXECUTION_STOPPED_MESSAGE))
+    return 'The user pressed Stop, which ended this evaluation. Do not repeat it; ask the user first.'
   const match = /^Cannot encode class ([\w$.]+) to byte array\.?$/.exec(message)
   if (match == null) return message
   const className = match[1]!

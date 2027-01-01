@@ -168,6 +168,12 @@ test('data: the view data of a shown visualization', async () => {
   })
 })
 
+test('data: from before a Stop is said to be', async () => {
+  const { deps } = fake()
+  Object.assign(deps.lookup(NODE)!, { fromBeforeStop: () => true })
+  expect(parsed(await getVisualizationData(deps, { node_id: NODE })).from_before_stop).toBe(true)
+})
+
 test('data: text that is JSON is given parsed', async () => {
   const { deps } = fake({ data: '{"a":1}' })
   expect(parsed(await getVisualizationData(deps, { node_id: NODE })).data).toEqual({ a: 1 })

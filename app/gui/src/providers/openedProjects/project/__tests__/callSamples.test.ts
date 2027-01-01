@@ -301,6 +301,21 @@ test('a selected lambda is pending at once, and a callSamples message answers it
   expect(context.frameSamples.get(LAMBDA)).toMatchObject({ entry: answer, last: answer })
 })
 
+test('a stopped call sample answers the selection, with what it had computed', async () => {
+  const { context, notify } = setup()
+  context.setCallSample(LAMBDA, 1)
+  const answer = entry(LAMBDA, 1, 1, {
+    status: 'stopped',
+    values: [value(OTHER_LAMBDA)],
+    unavailable: [{ expressionId: THIRD_LAMBDA, reason: 'stopped' }],
+  })
+  notify('executionContext/callSamples', { contextId: context.id, revision: 1, samples: [answer] })
+  await vi.waitFor(() => expect(context.frameSamples.get(LAMBDA)?.state).toBe('stopped'))
+  const sample = context.frameSamples.get(LAMBDA)!
+  expect([...sample.infos.keys()]).toEqual([OTHER_LAMBDA])
+  expect(sample.unavailable.get(THIRD_LAMBDA)).toBe('stopped')
+})
+
 test('a callSamples message for another context is ignored', async () => {
   const { context, notify } = setup()
   context.setCallSample(LAMBDA, 1)

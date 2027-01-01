@@ -435,7 +435,7 @@ export class GraphDb {
    */
   *sampledBodyInfos(): IterableIterator<[ExternalId, ExpressionInfo]> {
     for (const sample of this.frameSamples.values()) {
-      if (sample.state !== 'sampled') continue
+      if (!hasCallValues(sample)) continue
       yield* sample.infos
     }
   }
@@ -509,7 +509,7 @@ export class GraphDb {
       return this.valuesRegistry.getExpressionInfo(externalId)
     const { sample } = body
     const known = externalId != null ? sample.infos.get(externalId) : undefined
-    if (sample.state === 'sampled') {
+    if (hasCallValues(sample)) {
       if (known != null) return known
       const reason = externalId != null ? sample.unavailable.get(externalId) : undefined
       if (reason != null) return this.unavailableInfo(reason, sample.call)
@@ -542,7 +542,7 @@ export class GraphDb {
     if (lambdaId == null) return undefined
     const sample = this.frameSampleOf(lambdaId)
     if (sample?.state === 'unsupported') return undefined
-    if (sample?.state !== 'sampled') return null
+    if (sample == null || !hasCallValues(sample)) return null
     // One decision per id, for the payload, the error text and the visualization alike: the sample
     // decides for the ids it lists, and the engine's own updates for the others (an expression
     // inside a nested lambda of the line, say). `undefined` is "not the sample's".
@@ -572,11 +572,17 @@ export class GraphDb {
     if (info == null) {
       info = {
         ...PENDING_INFO,
-        payload: {
-          type: 'Pending',
-          message:
-            reason === 'tailCall' ? 'Value not observed (tail call)' : `Not run in call ${call}`,
-        },
+        payload:
+          // A line the Stop left. What was written is known only of the whole component.
+          reason === 'stopped' ?
+            { type: 'Stopped', wasRunning: false, written: null, canWrite: false }
+          : {
+              type: 'Pending',
+              message:
+                reason === 'tailCall' ?
+                  'Value not observed (tail call)'
+                : `Not run in call ${call}`,
+            },
       }
       this.unavailableInfos.set(key, info)
     }
@@ -594,11 +600,7 @@ export class GraphDb {
       return this.valuesRegistry.getExpressionInfo(externalId)
     if (externalId == null) return undefined
     const listed = body.sample.infos.get(externalId)
-    if (
-      listed != null ||
-      body.sample.state !== 'sampled' ||
-      body.sample.unavailable.has(externalId)
-    )
+    if (listed != null || !hasCallValues(body.sample) || body.sample.unavailable.has(externalId))
       return listed
     return this.valuesRegistry.getExpressionInfo(externalId)
   }
@@ -1435,6 +1437,11 @@ const NOT_SAMPLED: FrameSample = Object.freeze({
   infos: new Map(),
   unavailable: new Map(),
 })
+
+/** Whether the sample has the call's values: all of them, or those computed before a Stop. */
+function hasCallValues(sample: FrameSample): boolean {
+  return sample.state === 'sampled' || sample.state === 'stopped'
+}
 
 /**
  * A view of `info` without its value: the type and method call read through to it (the registry

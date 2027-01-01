@@ -45,6 +45,7 @@ import {
   type Ref,
   type WatchSource,
 } from 'vue'
+import { EXECUTION_STOPPED_MESSAGE } from 'ydoc-shared/languageServerTypes'
 import { SourceRange } from 'ydoc-shared/util/data/text'
 
 vi.mock('$/providers/engineLogAppend', () => ({
@@ -427,6 +428,7 @@ function setUpResolverQuery(
   Ast.visitRecursive(statement.expression, (ast) => void codes.set(ast.externalId, ast.code()))
   const queries: (() => Opt<NodeVisualizationConfiguration>)[] = []
   const data = [shallowRef<Result<unknown> | null>(null), shallowRef<Result<unknown> | null>(null)]
+  const runs = reactive<{ phase: 'idle' | 'running' }>({ phase: 'idle' })
   const scope = effectScope()
   const info = scope.run(() =>
     useWidgetFunctionCallInfo(
@@ -456,6 +458,7 @@ function setUpResolverQuery(
         },
         moduleProjectPath: projectNames.parseProjectPathRaw('local.Project.Main'),
         assetId: 'project-id' as ProjectId,
+        runs,
       },
       projectNames,
       [],
@@ -478,7 +481,7 @@ function setUpResolverQuery(
     resend(name)
   }
   const answer = (value: unknown) => (data[0]!.value = Ok(value))
-  const fail = () => (data[0]!.value = Err('query failed'))
+  const fail = (error = 'query failed') => (data[0]!.value = Err(error))
   const answerSearch = (value: unknown) => (data[1]!.value = Ok(value))
   const param = (name: string) => info.widgetConfiguration.value.parameters.get(name)
   const note = (name: string) => info.widgetConfiguration.value.notes?.get(name)
@@ -486,6 +489,7 @@ function setUpResolverQuery(
   return {
     info,
     scope,
+    runs,
     nodeQuery,
     searchQuery,
     sentUuids,
@@ -627,6 +631,16 @@ describe('static answers', () => {
     expect(second.nodeQuery()).not.toBeNull()
   })
 
+  test('a query a Stop ended is no failed query: the others wait for the next answer', () => {
+    const cache = new StaticAnswerCache()
+    const first = setUpResolverQuery('val1.method val2', method, { staticAnswers: cache })
+    const second = setUpResolverQuery('val3.method val4', method, { staticAnswers: cache })
+    first.fail(EXECUTION_STOPPED_MESSAGE)
+    expect(second.nodeQuery()).toBeNull()
+    first.answer({ arguments: [['arg', { widget: boolInput }]] })
+    expect(second.param('arg')).toMatchObject({ kind: 'Boolean_Input' })
+  })
+
   test('a node leaving hands the query to a waiting one', () => {
     const cache = new StaticAnswerCache()
     const first = setUpResolverQuery('val1.method val2', method, { staticAnswers: cache })
@@ -678,6 +692,36 @@ describe('notes and the time-box', () => {
     q.answer({ arguments: [['on', { widget: textInput, resolver: onResolver }]] })
     expect(q.param('on')).toMatchObject({ kind: 'Text_Input' })
     expect(q.note('on')).toBeUndefined()
+  })
+
+  test('a first query that a Stop ended says so, and is loading again in the next run', () => {
+    const q = setUpResolverQuery('val1.join val2 val3 val4', join)
+    q.fail(EXECUTION_STOPPED_MESSAGE)
+    expect(q.note('on')).toEqual({ kind: 'stopped' })
+    vi.advanceTimersByTime(RESOLVER_TIME_BOX_MS)
+    expect(q.note('on')).toEqual({ kind: 'stopped' })
+    q.runs.phase = 'running'
+    expect(q.note('on')).toEqual({ kind: 'loading' })
+    // Stopped again: the engine's answer is the same one.
+    q.runs.phase = 'idle'
+    expect(q.note('on')).toEqual({ kind: 'stopped' })
+    q.answer({ arguments: [['on', { widget: textInput, resolver: onResolver }]] })
+    expect(q.note('on')).toBeUndefined()
+    expect(q.param('on')).toMatchObject({ kind: 'Text_Input' })
+  })
+
+  test('choices that had loaded stay when a Stop ends the next query', async () => {
+    const q = setUpResolverQuery('val1.join val2 val3 val4', join)
+    q.answer({ arguments: [['on', { widget: textInput, resolver: onResolver }]] })
+    q.recompute('right')
+    void q.nodeQuery()
+    await nextTick()
+    q.fail(EXECUTION_STOPPED_MESSAGE)
+    vi.advanceTimersByTime(RESOLVER_TIME_BOX_MS)
+    expect(q.param('on')).toMatchObject({ kind: 'Text_Input' })
+    expect(q.note('on')).toBeUndefined()
+    q.runs.phase = 'running'
+    expect(q.param('on')).toMatchObject({ kind: 'Text_Input' })
   })
 
   test('a re-query keeps the previous widget for 2 s, then shows the loading fallback', async () => {

@@ -331,7 +331,9 @@ render only its own slot content. The icon is already on the row, drawn by
   previous answer's widgets stay (`Pending` on a node's first query); after 2 s
   the resolvers' arguments (all queried arguments on a first query) show the
   fallback with the loading note, until the answer replaces it. The query is not
-  cancelled.
+  cancelled. **A query that a Stop ended** leaves what had loaded as it is; with
+  nothing loaded, the note is `stopped` (a stop mark; "Stopped. Run to load the
+  choices."), and `loading` again while a run is on, which evaluates it anew.
 - **Search as you type.** A searchable argument's input carries
   `WidgetSearchKey`, a callback `WidgetSelection` calls with the text typed in
   its dropdown (`''` when it opens or closes). `WidgetFunction/widgetSearch.ts`

@@ -26,7 +26,8 @@ export function useComponentColors(
       () => (nodeIdValue.value && nodeSelection?.isSelected(nodeIdValue.value)) ?? false,
     ),
     pending: computed(
-      () => executionState.value === 'Unknown' || executionState.value === 'Pending',
+      // A component that a Stop left without a value looks, as its edges do, like one not computed.
+      () => ['Unknown', 'Pending', 'Stopped'].includes(executionState.value),
     ),
   }
 }

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
- * The marker of a widget query note: an ⓘ ("choices unavailable") or a spinner ("loading"), with
- * the reason as its tooltip. As high as a value chip and centred on the row, like the kind
+ * The marker of a widget query note: an ⓘ ("choices unavailable"), a spinner ("loading") or a stop
+ * mark ("stopped"), with the reason as its tooltip. As high as a value chip and centred on the row, like the kind
  * picker's icon, so it sits in the argument beside the value.
  */
 import type { WidgetQueryNote } from '$/providers/openedProjects/widgetRegistry/configuration'
@@ -13,11 +13,16 @@ import { computed } from 'vue'
 
 const props = defineProps<{ note: WidgetQueryNote }>()
 const { getText } = useText()
-const title = computed(() =>
-  props.note.kind === 'unavailable' ?
-    getText('widgetQueryUnavailable', props.note.dependency)
-  : getText('widgetQueryLoading'),
-)
+const title = computed(() => {
+  switch (props.note.kind) {
+    case 'unavailable':
+      return getText('widgetQueryUnavailable', props.note.dependency)
+    case 'loading':
+      return getText('widgetQueryLoading')
+    case 'stopped':
+      return getText('widgetQueryStopped')
+  }
+})
 </script>
 
 <template>
@@ -32,7 +37,7 @@ const title = computed(() =>
         :data-testid="`widget-query-note-${note.kind}`"
       >
         <GrowingSpinner v-if="note.kind === 'loading'" :size="12" phase="loading-medium" />
-        <SvgIcon v-else name="info" class="icon" />
+        <SvgIcon v-else :name="note.kind === 'stopped' ? 'workflow_stop' : 'info'" class="icon" />
       </span>
     </template>
     <template #tooltip>{{ title }}</template>

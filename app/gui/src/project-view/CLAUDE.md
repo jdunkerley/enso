@@ -815,6 +815,33 @@ A visualization's toolbar items that do not fit its row go into a menu
 (`GraphEditor/GraphVisualization/ToolbarOverflowMenu.vue`), which draws each
 kind of `ToolbarItem` itself: a new kind needs its row there too.
 
+## Stopping a run
+
+`$/providers/openedProjects/project/runs.ts` is what runs, as the engine reports
+it (`executionStarted`, `executionEnded`); an engine that reports nothing leaves
+it idle, and the IDE offers no Stop. The top bar's button
+(`components/RunButton/`) is "Write All", "Stop" or "Stopping…": it changes only
+for a run longer than 0.4 s, so that it cannot flicker, and stays at one width.
+While anything runs, a node's "Write" menu entry is "Stop everything": the
+engine cannot stop one node. A node the Stop left has a `Stopped` payload (it
+keeps its last type and method call, as a `Pending` one does) and looks like one
+not computed, hatched (`GraphNode/stoppedNode.ts`): its message where the Stop
+hit, only a mark on the nodes that waited. Writing is spoken of, and "Write"
+offered, only for a node that `canWrite`, and "nothing was written" only of a
+run that could write (`executionStarted`'s `writes`, said again when a run comes
+to write); what an engine does not send is inferred. A line inside a function
+says nothing of writing: the engine knows that of the whole component only. A
+`stopped` call sample is read as a sampled one.
+
+A stopped node's visualization keeps the data it had, dimmed, with "From before
+the Stop" (`useVisualizationData` holds the last data per visualization and
+sampled call, since a stopped frame line asks for nothing); with none it reads
+"Stopped", never a spinner. An evaluation or widget query that a Stop ended
+(`endedByStop`, `openedProjects/project/stoppedEvaluation.ts`) is no failure:
+nothing may record it as one, so that it is asked again. A table's rows that it
+left unloaded are said to be just that (`STOPPED_ROWS_MESSAGE`), and asked for
+again on scrolling and when a run finishes (`config.finishedRuns`).
+
 ## Reactivity rules
 
 Follow Vue 3 conventions: prefer `ref` over `reactive` for primitives, and use

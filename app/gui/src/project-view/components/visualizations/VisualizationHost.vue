@@ -19,6 +19,7 @@ export interface VisualizationHostParams {
   overflow?: boolean
   toolbarOverflow?: boolean
   canExecuteExpression?: boolean
+  finishedRuns?: number
   executeExpression: (
     expressionFunction: (nodeIdentifier: string) => Ast.Owned<Ast.Expression>,
     timeoutMs?: number | null,
@@ -59,6 +60,9 @@ provideVisualizationConfig({
   },
   get canExecuteExpression() {
     return props.params.canExecuteExpression ?? true
+  },
+  get finishedRuns() {
+    return props.params.finishedRuns ?? 0
   },
   setPreprocessor: (
     visualizationModule: string,

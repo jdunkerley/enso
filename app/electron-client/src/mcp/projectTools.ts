@@ -115,6 +115,10 @@ export function projectTools(bridge: Pick<WindowBridge, 'call'>): ToolDefinition
         'message and, unless `previews` is false, a short preview of their current value). ' +
         'A value with warnings has `warnings`, how many; `warnings_truncated: true` means ' +
         'the limit of 100 warnings is reached, so there may be more. ' +
+        'A node the user stopped before it finished has `state: "stopped"` and a `message`, ' +
+        'or `waits_for`, the stopped node it takes input from; one that can write has `written` ' +
+        'too (`false` nothing, `true` something, `null` not known). Do not run it again unless ' +
+        'the user asks. ' +
         'There is no separate edge list: a node uses another by its name, so read the ' +
         'connections from each node `code` and from `source`. When previews run out of ' +
         'time or space, `previews_skipped` counts the nodes left without one: a long graph ' +
@@ -244,7 +248,8 @@ export function projectTools(bridge: Pick<WindowBridge, 'call'>): ToolDefinition
         'whose text did not arrive has `message: null`, and `messages_pending` counts them; ' +
         'call again. `diagnostics` (at most 50) are the compile errors and warnings of the module ' +
         'that lie in this function or have no position, each with `kind`, `message` and, when ' +
-        'known, the `line` of the module (`diagnostics_truncated` when there were more). `pending` is how many nodes are still computing: ' +
+        'known, the `line` of the module (`diagnostics_truncated` when there were more). `stopped` ' +
+        'counts the nodes the user stopped before they finished: they are no problem to fix. `pending` is how many nodes are still computing: ' +
         'when it is not 0, call again. Changes and runs nothing, and works in Live mode too.',
       inputSchema: {},
       run: forward('get_problems'),

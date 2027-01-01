@@ -1,5 +1,6 @@
 import type { NodeId } from '$/providers/openedProjects/graph'
 import type { ProjectStore } from '$/providers/openedProjects/project'
+import type { RunModel } from '$/providers/openedProjects/project/runs'
 import { createContextStore } from '@/providers'
 import { useToast } from '@/util/toast'
 import { computed, reactive, ref } from 'vue'
@@ -40,17 +41,20 @@ export function createNodeExecution(
   projectStore: {
     readonly sendEdits: ProjectStore['sendEdits']
     readonly executionContext: Pick<ProjectStore['executionContext'], 'recompute' | 'once'>
+    readonly runs: RunModel
   },
   notWritten: (reason: string) => void,
 ) {
   const recomputationInProgress = reactive(new Set<ExternalId>())
   const globalRecomputationInProgress = ref(false)
 
+  const { runs } = projectStore
+
   /** Recompute all expressions using provided environment. */
   async function recomputeAll(environment?: ExecutionEnvironment) {
     globalRecomputationInProgress.value = true
     const ended = () => (globalRecomputationInProgress.value = false)
-    if (!(await canRun(environment))) return ended()
+    if (!(await startRun(environment))) return ended()
     projectStore.executionContext.recompute('all', environment)
     whenExecutionFinished(ended)
   }
@@ -59,13 +63,25 @@ export function createNodeExecution(
   async function recomputeOnce(id: ExternalId, environment: ExecutionEnvironment) {
     recomputationInProgress.add(id)
     const ended = () => recomputationInProgress.delete(id)
-    if (!(await canRun(environment))) return ended()
+    if (!(await startRun(environment))) return ended()
     // We don’t need to pass `invalidatedIds` when providing per-expression configs.
     const invalidatedIds = undefined
     projectStore.executionContext.recompute(invalidatedIds, undefined, [
       { expressionId: id, executionEnvironment: environment },
     ])
     whenExecutionFinished(ended)
+  }
+
+  /**
+   * Tell the run model of a run that is asked for; `false` if it must not be made: the code the
+   * user sees has not arrived, or the user pressed Stop while it was on its way.
+   */
+  async function startRun(environment: ExecutionEnvironment | undefined): Promise<boolean> {
+    const stops = runs.stops
+    const asked = runs.preparing({ writes: environment === 'Live' })
+    const go = (await canRun(environment)) && runs.stops === stops
+    asked(go)
+    return go
   }
 
   /** Whether a run would be one of the code that the user sees: Note [Writing Waits For The Edits]. */
@@ -85,5 +101,5 @@ export function createNodeExecution(
     projectStore.executionContext.once('executionFailed', f)
   }
 
-  return { recomputeOnce, isBeingRecomputed, recomputeAll }
+  return { recomputeOnce, isBeingRecomputed, recomputeAll, runs }
 }

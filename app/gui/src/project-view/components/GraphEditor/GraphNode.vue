@@ -33,6 +33,8 @@ import {
 import { useNodeVisualization } from '@/components/GraphEditor/GraphNode/nodeVisualization'
 import GraphNodeComment from '@/components/GraphEditor/GraphNodeComment.vue'
 import GraphNodeMessage from '@/components/GraphEditor/GraphNodeMessage.vue'
+import { useStoppedNode } from '@/components/GraphEditor/GraphNode/stoppedNode'
+import GraphNodeStoppedMessage from '@/components/GraphEditor/GraphNodeStoppedMessage.vue'
 import GraphNodeSubmenu from '@/components/GraphEditor/GraphNodeSubmenu.vue'
 import GraphVisualization from '@/components/GraphEditor/GraphVisualization.vue'
 import { useFrameResize } from '@/components/GraphEditor/frameResize'
@@ -242,6 +244,19 @@ const nodeHovered = ref(false)
 watch(nodeHovered, (hovered) => graph.nodeHovered.set(nodeId.value, hovered))
 const { baseColor, selected, pending } = useComponentColors(graph.db, nodeSelection, nodeId)
 
+// A component that a Stop left without a value. Declared here for the watchers of its message.
+const stopped = useStoppedNode(graph.db, () => nodeExecution.runs.stoppedRunWrote, nodeId)
+const stoppedMessage = computed(() => {
+  const node = frameValuesHidden.value ? undefined : stopped.value
+  // In a function frame the host's message speaks for its lines.
+  const shown = node?.alwaysShown && !inFrame.value
+  return node && (shown || nodeHovered.value || selected.value) ? node : undefined
+})
+function startStopped() {
+  if (stopped.value?.action === 'Write') recomputeOnce()
+  else void nodeExecution.recomputeOnce(nodeId.value, 'Design')
+}
+
 const nodeMessage = useNodeMessage({
   graphDb: graph.db,
   expand: () => nodeHovered.value || selected.value,
@@ -269,7 +284,7 @@ watch(
   () =>
     frameValuesHidden.value ? undefined : (
       (inFrame.value || openFrameLayout.value != null) &&
-      (visibleMessage.value != null || hiddenMessage.value != null)
+      (visibleMessage.value != null || hiddenMessage.value != null || stopped.value != null)
     ),
   (hasMessage) => {
     if (hasMessage != null) graph.nodeHasMessage.set(nodeId.value, hasMessage)
@@ -289,7 +304,8 @@ useNodeMessageWidth({
   // While the values are hidden (a step is awaited) the width stays: the frame does not narrow.
   shown: () =>
     frameValuesHidden.value ? undefined : (
-      (inFrame.value || openFrameLayout.value != null) && visibleMessage.value != null
+      (inFrame.value || openFrameLayout.value != null) &&
+      (visibleMessage.value != null || stoppedMessage.value != null)
     ),
   report: (width) => {
     if (width != null) graph.nodeMessageWidths.set(nodeId.value, width)
@@ -622,6 +638,7 @@ const nodeClass = computed<Record<string, boolean>>(() => {
     frameNoValues: frameValuesHidden.value,
     inRows: inRows.value,
     menuClearsEdge: menuClearsEdge.value,
+    stopped: stopped.value != null && !frameValuesHidden.value,
   }
 })
 
@@ -730,8 +747,22 @@ const actionHandlers = registerHandlers(
     },
     'component.pickColor': toggledAction(colorPickerOpened),
     'component.recompute': {
-      enabled: computed(() => !isBeingRecomputed.value),
-      action: recomputeOnce,
+      // While anything runs, the entry stops everything: one component cannot be stopped alone.
+      icon: computed(() =>
+        nodeExecution.runs.phase === 'idle' ? 'workflow_play' : 'workflow_stop',
+      ),
+      description: computed(() =>
+        nodeExecution.runs.phase === 'idle' ? 'Write'
+        : nodeExecution.runs.phase === 'running' ? 'Stop everything'
+        : 'Stopping…',
+      ),
+      enabled: computed(() =>
+        nodeExecution.runs.phase === 'idle' ?
+          !isBeingRecomputed.value
+        : nodeExecution.runs.phase === 'running',
+      ),
+      action: () =>
+        nodeExecution.runs.phase === 'running' ? nodeExecution.runs.stop() : recomputeOnce(),
     },
     ...provideWidgetControlledActions(['component.widget.editMethodName']),
   }),
@@ -909,6 +940,9 @@ resizeHandles.onResizingChange((sides) => setHeightResizing(sides.bottom === tru
       </div>
     </ContextMenuTrigger>
     <RowInputArrows v-if="inRows" :nodeId="nodeId" />
+    <div v-if="stopped && !stoppedMessage" class="statuses stoppedMark">
+      <SvgIcon name="workflow_stop" role="img" aria-label="Stopped" />
+    </div>
     <div class="statuses">
       <SvgButton
         v-if="hiddenMessage && nodeMessage.warningCount.value"
@@ -922,6 +956,15 @@ resizeHandles.onResizingChange((sides) => setHeightResizing(sides.bottom === tru
       />
       <SvgIcon v-else-if="hiddenMessage" v-bind="hiddenMessage" />
     </div>
+    <GraphNodeStoppedMessage
+      v-if="stoppedMessage"
+      ref="messageNode"
+      :message="stoppedMessage.message"
+      :action="inFrame ? undefined : stoppedMessage.action"
+      class="afterNode shiftWhenMenuVisible"
+      :style="messageStyle"
+      @start="startStopped"
+    />
     <GraphNodeMessage
       v-if="visibleMessage"
       ref="messageNode"
@@ -1089,6 +1132,26 @@ resizeHandles.onResizingChange((sides) => setHeightResizing(sides.bottom === tru
 
 .GraphNode.selected .statuses {
   opacity: 0;
+}
+
+/* A component that a Stop left without a value: hatched, and in the colour of one not computed. */
+.stopped > .nodeBackground::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background-image: repeating-linear-gradient(
+    135deg,
+    rgb(255 255 255 / 0.26) 0 3px,
+    transparent 3px 9px
+  );
+}
+/* A selected component is light: its stripes are dark. */
+.stopped.selected > .nodeBackground::after {
+  background-image: repeating-linear-gradient(135deg, rgb(0 0 0 / 0.1) 0 3px, transparent 3px 9px);
+}
+.stoppedMark {
+  color: var(--color-stopped);
 }
 
 /* The number goes before the icon, so that the icon stays where a lone icon is. */

@@ -423,3 +423,19 @@ test('A count of warnings at the engine’s limit says there may be more', () =>
   expect(summary(true)).toMatchObject({ warnings: 100, warnings_truncated: true })
   expect(summary(false)).not.toHaveProperty('warnings_truncated')
 })
+
+test('A stopped node says so, and one that only waited says for what', () => {
+  const { deps, db, registry } = makeDeps()
+  const a = nodeNamed(db, 'a')
+  const b = nodeNamed(db, 'b')
+  setPayload(registry, a, { type: 'Stopped', wasRunning: true, written: null, canWrite: true })
+  setPayload(registry, b, { type: 'Stopped', wasRunning: false, written: false, canWrite: false })
+  const summary = (id: NodeId) => summarizeNode(deps, id, db.nodeIdToNode.get(id)!)
+  expect(summary(a)).toMatchObject({ state: 'stopped', written: null })
+  expect(summary(a).message).toContain('The user stopped the run')
+  expect(summary(b)).toMatchObject({ state: 'stopped' })
+  // Nothing is said of writing of a node that cannot write.
+  expect(summary(b)).not.toHaveProperty('written')
+  expect(summary(b)).toHaveProperty('waits_for', 'a')
+  expect(summary(b)).not.toHaveProperty('message')
+})

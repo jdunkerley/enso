@@ -2,6 +2,11 @@
 
 #### Enso IDE
 
+- [Write All turns into Stop while something runs, and shows Stopping… until the
+  run has really ended. Components that did not finish are hatched and marked
+  Stopped, with Run (or Write) to start them again; finished ones keep their
+  values. A component's Write menu entry becomes Stop everything
+  meanwhile.][NNNN]
 - [A component that something open moves aside keeps the place you gave it, and
   goes back there when that is closed, in whatever order things were opened,
   moved and closed. Undo and redo around function frames, visualizations and
@@ -805,6 +810,7 @@
   respectively). Strava's `stats` function keeps its own `statistics` tag, which
   now has a real bar-chart icon rather than falling back to the logo too.
 
+[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
 [1246]: https://github.com/jdunkerley/enso/pull/1246
 [1211]: https://github.com/jdunkerley/enso/pull/1211
 [1201]: https://github.com/jdunkerley/enso/pull/1201

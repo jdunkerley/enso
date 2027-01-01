@@ -2,6 +2,8 @@ import { reportWidgetSchemaMismatch, reportWidgetTiming } from '$/providers/engi
 import type { GraphDb } from '$/providers/openedProjects/graph/graphDatabase'
 import type { ProjectStore } from '$/providers/openedProjects/project'
 import type { NodeVisualizationConfiguration } from '$/providers/openedProjects/project/executionContext'
+import type { RunPhase } from '$/providers/openedProjects/project/runs'
+import { endedByStop } from '$/providers/openedProjects/project/stoppedEvaluation'
 import type { ProjectNameStore } from '$/providers/openedProjects/projectNames'
 import type { GroupInfo, SuggestionDb } from '$/providers/openedProjects/suggestionDatabase'
 import { entryIsAnnotatable } from '$/providers/openedProjects/suggestionDatabase/entry'
@@ -87,7 +89,11 @@ export function useWidgetFunctionCallInfo(
   input: ToValue<WidgetInput & { value: Ast.Expression }>,
   graphDb: ToValue<GraphDb>,
   // Cannot be ToValue - see TODO next to visualizationData
-  project: ToValue<Pick<ProjectStore, 'useVisualizationData' | 'moduleProjectPath' | 'assetId'>>,
+  project: ToValue<
+    Pick<ProjectStore, 'useVisualizationData' | 'moduleProjectPath' | 'assetId'> & {
+      runs?: { readonly phase: RunPhase }
+    }
+  >,
   projectNames: ToValue<ProjectNameStore>,
   groups: ToValue<DeepReadonly<GroupInfo[]>>,
   typeDefaults?: ToValue<
@@ -407,6 +413,8 @@ export function useWidgetFunctionCallInfo(
   const parsedAnswer = computed(() => {
     const data = visualizationData.value
     if (data == null) return undefined
+    // A query that a Stop ended has not failed: the engine answers it in a later run.
+    if (endedByStop(data)) return { kind: 'stopped' as const }
     if (!data.ok) return { kind: 'failed' as const, error: data.error }
     const startedAt = performance.now()
     const parsed = widgetQueryAnswerSchema.safeParse(data.value)
@@ -527,9 +535,19 @@ export function useWidgetFunctionCallInfo(
     searchText.value = text ? { argument, text } : undefined
   }
 
+  /**
+   * The note of the arguments that have no answer to show. After a Stop there is none to wait for
+   * until a run begins; before one, a query is loading once it is past the time-box.
+   */
+  const unanswered = computed((): WidgetQueryNote | undefined => {
+    if (parsedAnswer.value?.kind === 'stopped')
+      return { kind: toValue(project).runs?.phase === 'running' ? 'loading' : 'stopped' }
+    return awaitingPastTimeBox.value ? { kind: 'loading' } : undefined
+  })
+
   const widgetConfiguration = computed((): FunctionCall => {
     const answer = cachedAnswer.value ?? acceptedAnswer.value?.answer
-    const loading = awaitingPastTimeBox.value
+    const note = unanswered.value
     const inherited = inheritedConfig.value
     if (answer) {
       const call = functionCallFromAnswer(answer, inherited, toValue(schemaCache))
@@ -548,7 +566,8 @@ export function useWidgetFunctionCallInfo(
         ).parameters.get(searched.argument)
         if (widget != null) call.parameters.set(searched.argument, widget)
       }
-      if (loading && call.resolvers) {
+      // Choices that had loaded stay when a Stop ends the next query.
+      if (awaitingPastTimeBox.value && parsedAnswer.value?.kind !== 'stopped' && call.resolvers) {
         const notes = new Map(call.notes)
         for (const name of call.resolvers.keys()) {
           if (call.errors?.has(name) || inherited?.parameters.has(name)) continue
@@ -565,7 +584,7 @@ export function useWidgetFunctionCallInfo(
     const notes = new Map<string, WidgetQueryNote>()
     queryBase.value?.argumentNames.forEach((name) => {
       if (parameters.get(name) != null) return
-      if (loading) notes.set(name, { kind: 'loading' })
+      if (note) notes.set(name, note)
       else parameters.set(name, pending())
     })
     return {

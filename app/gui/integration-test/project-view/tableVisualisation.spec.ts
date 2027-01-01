@@ -4,7 +4,13 @@
 import type EditorPageActions from 'integration-test/actions/EditorPageActions'
 import { expect, test, type BrowserContext, type Locator, type Page } from 'integration-test/base'
 import type { MockLocalApi } from 'integration-test/mock/localApi'
+import {
+  answerVisualization,
+  failVisualization,
+  mockRunReport,
+} from 'integration-test/mock/lsHandler'
 import { matrixView } from 'integration-test/mock/tableView'
+import { EXECUTION_STOPPED_MESSAGE } from 'ydoc-shared/languageServerTypes'
 import * as actions from './actions'
 import { mockMethodCallInfo } from './expressionUpdates'
 import * as locate from './locate'
@@ -83,6 +89,49 @@ test('Paged table shows rows the engine sends late', async ({ editorPage, page, 
   })
   await expect(tableVisualization).toContainText('gamma', { timeout: 15000 })
   await expect(tableVisualization).not.toContainText('No Rows To Show')
+})
+
+test('Rows that a Stop left unloaded are no error, and the next run loads them', async ({
+  editorPage,
+  page,
+  localApi,
+}) => {
+  await initGraph(editorPage)
+  await localApi.updateVisualization(
+    'Standard.Visualization.Table.Visualization.prepare_visualization',
+    {
+      kind: 'grid',
+      row_count: 3,
+      columns: [{ name: 'Name' }],
+      index: { action: 'get_row {{#index}}' },
+      data: null,
+      version_hash: 'stopped-rows',
+      server: true,
+      options: { status_bar: true },
+    },
+  )
+  await graphNodeByBinding(page, 'aggregated').click()
+  await editorPage.press('Space')
+  const tableVisualization = locate.tableVisualization(page)
+  await expect(tableVisualization).toExist()
+  await expect.poll(() => localApi.pendingVisualizationRequests(GET_ROWS)).toBe(1)
+
+  mockRunReport('started')
+  failVisualization(GET_ROWS, EXECUTION_STOPPED_MESSAGE)
+  mockRunReport({ wasStopped: true })
+  const said = locate.anyVisualization(page).getByRole('status')
+  await expect(said).toHaveText('Stopped before these rows were loaded.')
+  await expect(tableVisualization).not.toContainText('could not be loaded')
+
+  answerVisualization(GET_ROWS, () => ({
+    row_count: 3,
+    index: [0, 1, 2],
+    data: [['alpha', 'beta', 'gamma']],
+  }))
+  mockRunReport('started')
+  mockRunReport({ wasStopped: false })
+  await expect(tableVisualization).toContainText('gamma')
+  await expect(said).toHaveCount(0)
 })
 
 const GET_DISTINCT = 'Standard.Visualization.Table.Visualization.get_distinct_values_for_column'

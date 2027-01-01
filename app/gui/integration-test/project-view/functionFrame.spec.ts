@@ -347,6 +347,43 @@ test.describe('Function frames', () => {
     expect(visualizationSlotsOf(nodeId).filter((key) => first.includes(key))).toEqual([])
   })
 
+  test('a Stop leaves a body visualization its data, said to be old, and the others say Stopped', async ({
+    editorPage,
+    page,
+  }) => {
+    setMockBodyVisualization((call) => ({ shown: `data-of-call-${call}` }))
+    await frameToggle(editorPage.locateNodes('result')).click()
+    const body = bodyNodes(page)
+    await expect(body).toHaveCount(2)
+    const first = { binding: 'result', expr: 'item * rate' }
+    const second = { binding: 'result', expr: 'gross.round' }
+    await mockFrameBodyValues(page, [{ expression: first, update: {} }])
+    await expect(frameStepper(frame(page))).toContainText('call 1 of 3')
+    await body.nth(0).hover()
+    await toggleVisualizationButton(body.nth(0)).click()
+    await expect(anyVisualization(body.nth(0))).toContainText('data-of-call-1', { timeout: 15000 })
+
+    // The next run is stopped before either line has finished.
+    await mockFrameBodyValues(
+      page,
+      [],
+      [
+        { expression: first, reason: 'stopped' },
+        { expression: second, reason: 'stopped' },
+      ],
+    )
+    setMockCallSampleStatus(await sampledLambda(), 'stopped')
+    const oldLine = anyVisualization(body.nth(0)).getByTestId('visualization-before-stop')
+    await expect(oldLine).toHaveText('From before the Stop')
+    await expect(anyVisualization(body.nth(0))).toContainText('data-of-call-1')
+
+    // A line that had nothing to show before says so, with no spinner.
+    await body.nth(1).hover()
+    await toggleVisualizationButton(body.nth(1)).click()
+    await expect(anyVisualization(body.nth(1)).getByTestId('not-observed')).toHaveText('Stopped')
+    await expect(locate.loadingVisualization(page)).toHaveCount(0)
+  })
+
   test('two calls deliver different data to a body visualization, and a late answer to the earlier call is not taken', async ({
     editorPage,
     page,
