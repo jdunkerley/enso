@@ -138,9 +138,10 @@ function useSortFilterNodesButton({
   }
 
   /**
-   * One chain of everything the grid has applied, a call for each: its filters, its sort, the
-   * columns it hides and their order, in that order, so that each can read the columns it names.
-   * (The graph makes a component of each call.)
+   * One chain of everything the grid has applied, a call for each: its filters, the removal of
+   * the columns it hides, its sort and the columns' order. The columns go first, so that there is
+   * less to sort; but when the sort reads one of them, the removal (all of it, as one call) comes
+   * after the sort. (The graph makes a component of each call.)
    */
   function createNewNodes() {
     const offered = toValue(actions)
@@ -172,27 +173,34 @@ function useSortFilterNodesButton({
     const filtered = steps.length > 0
 
     const sortAction = findAction(offered, 'sort')
-    const sorts = toValue(sortModel)
-    if (sortAction && sorts.length > 0) {
-      const columns = sorts
-        .filter((s) => s?.columnName)
-        .sort((a, b) => a.sortIndex - b.sortIndex)
-        .map(
-          (sort) => (module: Ast.MutableModule) =>
-            sortSpecPattern.instantiateCopied(
-              [
-                Ast.TextLiteral.new(sort.columnName),
-                Ast.parseExpression(sortDirection[sort.sortDirection as SortDirection])!,
-              ],
-              module,
-            ),
-        )
-      add(sortAction, { columns })
-    }
-
+    const sorts =
+      sortAction ?
+        toValue(sortModel)
+          .filter((s) => s?.columnName)
+          .sort((a, b) => a.sortIndex - b.sortIndex)
+      : []
     const removeAction = findAction(offered, 'remove_columns')
     const removed = removeAction ? toValue(hiddenColumns) : []
-    if (removeAction && removed.length) add(removeAction, { columns: removed })
+
+    const addSort = () => {
+      if (!sortAction || sorts.length === 0) return
+      const columns = sorts.map(
+        (sort) => (module: Ast.MutableModule) =>
+          sortSpecPattern.instantiateCopied(
+            [
+              Ast.TextLiteral.new(sort.columnName),
+              Ast.parseExpression(sortDirection[sort.sortDirection as SortDirection])!,
+            ],
+            module,
+          ),
+      )
+      add(sortAction, { columns })
+    }
+    const addRemoval = () => {
+      if (removeAction && removed.length) add(removeAction, { columns: removed })
+    }
+    const sortReadsRemoved = sorts.some((sort) => removed.includes(sort.columnName))
+    for (const step of sortReadsRemoved ? [addSort, addRemoval] : [addRemoval, addSort]) step()
 
     const reorderAction = findAction(offered, 'reorder_columns')
     // Without the columns removed before it: naming one that is gone is a warning.
