@@ -84,7 +84,7 @@ private add_window_specs suite_builder setup =
             nans = both [["ix", [1, 2, 3, 4]], ["f", [Number.nan, 1.0, Number.nan, 2.0]]]
             same nans (t-> t.running ..Sum "f" as="sum" . running ..Maximum "f" as="max")
 
-        group_builder.specify "refuses what a database cannot do" <|
+        if setup.is_database then group_builder.specify "refuses what a database cannot do" <|
             pair.first.running ..Product "v" . should_fail_with Unsupported_Database_Operation
             pair.first.at "v" . running ..Product . should_fail_with Unsupported_Database_Operation
 
