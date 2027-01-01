@@ -34,6 +34,8 @@ type Array_Proxy
        ### Create a Vector of 10 million elements without allocating any storage.
 
        ```
+             import Standard.Base.Data.Array_Proxy.Array_Proxy
+
              Vector.from_polyglot_array (Array_Proxy.new 10000000 (i -> i))
        ```
     new : Integer -> ((index : Integer) -> Any) -> Array

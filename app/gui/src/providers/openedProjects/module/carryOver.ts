@@ -1,7 +1,15 @@
 /** @file What a module carries over a replacement of its ydoc server session, and how it is put back. */
 import { ARGUMENT_ROWS_KEY } from '$/providers/openedProjects/graph/argumentRows'
 import { equalityDeep } from 'lib0/function'
-import { type Ast, type MutableAst, type NodeMetadataFields, printWithSpans } from 'ydoc-shared/ast'
+import {
+  type Ast,
+  type MutableAst,
+  type NodeMetadataFields,
+  printWithSpans,
+  setVisualizationSettings,
+  type VisualizationSettings,
+  visualizationSettingsOf,
+} from 'ydoc-shared/ast'
 import { isOnlyOfAnswers } from 'ydoc-shared/changesSeen'
 import { applyTextEdits, textChangeToEdits } from 'ydoc-shared/util/data/text'
 import type { ExternalId } from 'ydoc-shared/yjsModel'
@@ -26,6 +34,8 @@ export type CarriedNodeMetadata = Pick<
 > & {
   /** Whether a nested call is in rows: the call's `ArgumentRows` widget metadata. */
   callRows?: unknown
+  /** What was chosen in the node's visualizations. */
+  visualizationSettings?: VisualizationSettings
 }
 const CARRIED_METADATA_KEYS = [
   'position',
@@ -195,6 +205,11 @@ function carriedMetadata(ast: Ast): CarriedNodeMetadata | undefined {
     metadata.callRows = callRows
     any = true
   }
+  const visualizationSettings = visualizationSettingsOf(ast)
+  if (Object.keys(visualizationSettings).length > 0) {
+    metadata.visualizationSettings = visualizationSettings
+    any = true
+  }
   return any ? metadata : undefined
 }
 
@@ -291,8 +306,10 @@ export function planCarryOver<T>(
   }
   if (textMatches)
     for (const { node, metadata } of targets.filter((target) => !matched.has(target))) {
-      const { callRows, ...others } = metadata
-      if (callRows != null) changes.push({ node, metadata: others })
+      // As with a call's rows: what the saved text did not have was undone or removed since.
+      const { callRows, visualizationSettings, ...others } = metadata
+      if (callRows != null || visualizationSettings != null)
+        changes.push({ node, metadata: others })
     }
   return changes
 }
@@ -304,6 +321,8 @@ function normalized(metadata: CarriedNodeMetadata): CarriedNodeMetadata {
     if (metadata[key] != null) Object.assign(result, { [key]: metadata[key] })
   }
   if (metadata.callRows != null) result.callRows = metadata.callRows
+  if (metadata.visualizationSettings != null)
+    result.visualizationSettings = metadata.visualizationSettings
   return result
 }
 
@@ -336,6 +355,7 @@ export function applySavedAsts(
       const { callRows } = change.metadata
       if (callRows != null) change.node.setWidgetMetadata(ARGUMENT_ROWS_KEY, callRows)
       else change.node.mutableWidgetsMetadata().delete(ARGUMENT_ROWS_KEY)
+      setVisualizationSettings(change.node, change.metadata.visualizationSettings ?? {})
     }
   }
   return changes.filter((change) => change.metadata != null).length
