@@ -83,7 +83,7 @@ import project.Internal.Type_Refinements.DB_Table_Refinements
 import project.SQL.SQL_Type
 from project.DB_Table import DB_Table, make_literal_table, MAX_LITERAL_ELEMENT_COUNT
 from project.Errors import Integrity_Error, SQL_Error, Unsupported_Database_Operation
-from project.Internal.DB_Column_Implementation import make_unary_op
+from project.Internal.DB_Column_Implementation import make_binary_op, make_unary_op
 from project.Internal.Type_Refinements.DB_Table_Conversions import all
 
 type DB_Table_Implementation
@@ -892,18 +892,12 @@ type DB_Table_Implementation
         Error.throw (Unsupported_Database_Operation.Error "generate_rows")
 
     spatial_columns (this_table : Table & DB_Table) = if this_table.connection.dialect.is_feature_supported ..Spatial . not then [] else
-        this_table.columns.filter c-> case c.value_type of
-            Value_Type.Unsupported_Data_Type type_name _ ->
-                this_table.connection.dialect.spatial_types.contains type_name
-            _ -> False
+        this_table.columns.filter c-> is_spatial_column c this_table.connection.dialect
 
     as_spatial_column (this_table : Table & DB_Table) (column : Column) =
         dialect = this_table.connection.dialect
         if dialect.is_feature_supported ..Spatial . not then Panic.throw (Type_Error.Error Spatial_Column column "Spatial functions are not currently implemented for "+dialect.name+".")
-        is_spatial = case column.value_type of
-            Value_Type.Unsupported_Data_Type type_name _ -> dialect.spatial_types.contains type_name
-            _ -> False
-        if is_spatial then Spatial_Column.Value column this_table else
+        if is_spatial_column column dialect then Spatial_Column.Value column this_table else
             Panic.throw (Type_Error.Error Spatial_Column column "The column '"+column.name+"' is not a spatial column.")
 
     spatial_point (this_table : Table & DB_Table) (longitude : Column) (latitude : Column) (as : Text) =
@@ -983,25 +977,25 @@ type DB_Table_Implementation
             this_table.set new_column as=new_name
 
     spatial_perimeter (this_table : Table & DB_Table) (column : Column) (as : Text) =
-        Feature.Spatial.if_supported_else_throw this_table.connection.dialect "st_perimeter" <| expect_spatial_type column this_table.connection.dialect <|
+        Feature.Spatial.if_supported_else_throw this_table.connection.dialect "st_perimeter" <| expect_longitude_latitude column this_table.connection.dialect <|
             new_column = _resolve_sql_function this_table (SQL_Function.SQL "ST_Perimeter_Spheroid" [column])
             new_name = if as!="" then as else this_table.column_naming_helper.function_name "st_perimeter" [column]
             this_table.set new_column as=new_name
 
     spatial_area (this_table : Table & DB_Table) (column : Column) (as : Text) =
-        Feature.Spatial.if_supported_else_throw this_table.connection.dialect "st_area" <| expect_spatial_type column this_table.connection.dialect <|
+        Feature.Spatial.if_supported_else_throw this_table.connection.dialect "st_area" <| expect_longitude_latitude column this_table.connection.dialect <|
             new_column = _resolve_sql_function this_table (SQL_Function.SQL "ST_Area_Spheroid" [column])
             new_name = if as!="" then as else this_table.column_naming_helper.function_name "st_area" [column]
             this_table.set new_column as=new_name
 
     spatial_distance (this_table : Table & DB_Table) (from_column : Column) (to_column : Column) (as : Text) =
-        Feature.Spatial.if_supported_else_throw this_table.connection.dialect "st_distance" <| expect_spatial_type from_column this_table.connection.dialect <| expect_spatial_type to_column this_table.connection.dialect <|
-            new_column = _resolve_sql_function this_table (SQL_Function.SQL "ST_Distance_Spheroid" [from_column, to_column])
+        Feature.Spatial.if_supported_else_throw this_table.connection.dialect "st_distance" <| expect_longitude_latitude from_column this_table.connection.dialect <| expect_longitude_latitude to_column this_table.connection.dialect <|
             new_name = if as!="" then as else this_table.column_naming_helper.function_name "st_distance" [from_column, to_column]
+            new_column = make_binary_op from_column "ST_DISTANCE_SPHEROID" to_column new_name
             this_table.set new_column as=new_name
 
     spatial_length (this_table : Table & DB_Table) (from_column : Column) (to_column : Column) (as : Text) =
-        Feature.Spatial.if_supported_else_throw this_table.connection.dialect "st_length" <|
+        Feature.Spatial.if_supported_else_throw this_table.connection.dialect "st_length" <| expect_longitude_latitude from_column this_table.connection.dialect <| expect_longitude_latitude to_column this_table.connection.dialect <|
             line_column = _resolve_sql_function this_table (SQL_Function.SQL "ST_MakeLine" [from_column, to_column])
             new_column = _resolve_sql_function this_table (SQL_Function.SQL "ST_Length_Spheroid" [line_column])
             new_name = if as!="" then as else this_table.column_naming_helper.function_name "st_length" [from_column, to_column]
@@ -1180,12 +1174,36 @@ _full_join_by_union connection name result_columns left_setup right_setup on_exp
         Internal_Column.Value column.name column.sql_type_reference (SQL_IR_Expression.Column name column.name)
     DB_Table.new name connection new_columns new_ctx
 
+## ---
+   private: true
+   ---
+   The name of a spatial type may say the coordinate system of its values, as in
+   `GEOMETRY('EPSG:4326')`.
+private is_spatial_column column:Column dialect -> Boolean = case column.value_type of
+    Value_Type.Unsupported_Data_Type type_name _ -> dialect.spatial_types.contains (type_name.take (..Before "("))
+    _ -> False
+
 private expect_spatial_type column:Column dialect ~action =
-    is_valid = case column.value_type of
-        Value_Type.Unsupported_Data_Type type_name _ -> dialect.spatial_types.contains type_name
-        _ -> False
-    if is_valid then action else
+    if is_spatial_column column dialect then action else
         Error.throw (Illegal_Argument.Error "Column "+column.name+" is not of a spatial type.")
+
+## ---
+   private: true
+   ---
+   The coordinate systems in degrees of longitude and latitude on (nearly) the
+   ellipsoid that the functions for metres measure on: WGS 84, NAD83 and ETRS89.
+longitude_latitude_systems = ["EPSG:4326", "OGC:CRS84", "EPSG:4269", "OGC:CRS83", "EPSG:4258"]
+
+## ---
+   private: true
+   ---
+   The functions that give metres take every coordinate for a degree. They do
+   not look at the coordinate system, so the result would be wrong, not an error.
+private expect_longitude_latitude column:Column dialect ~action = expect_spatial_type column dialect <|
+    system = column.value_type.type_name.drop (..Before "(") . trim what="()'"
+    if system.is_empty || longitude_latitude_systems.contains system then action else
+        fix = 'ST_Transform("' + (column.name.replace '"' '""') + '", ' + "'EPSG:4326')"
+        Error.throw (Illegal_Argument.Error "Column "+column.name+" is in the coordinate system "+system+", and this needs longitude and latitude. Convert the column in a SQL query first: "+fix)
 
 private _resolve_sql_function this_table:(Table & DB_Table) function:SQL_Function =
     ## Resolve Arguments

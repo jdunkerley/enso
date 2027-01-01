@@ -45,7 +45,7 @@ type DB_Viz_Source
         base_layer = if (Nothing == (selected_columns.get "latitude") || Nothing == (selected_columns.get "longitude")) then [] else
             with_out_x = selected_columns.remove_columns ["X"]
             [with_out_x.rows.map .to_json . join "," '{"type": "Scatterplot_Layer", "layerName": "_points_", "data": [' "]}"]
-        layers = base_layer + spatial_columns.map col-> '{"type": "GeoJsonLayer", "layerName": ' + col.to_json + ',"data":[' + (materialised.get col . to_vector . join ",") + ']}'
+        layers = base_layer + spatial_columns.map col-> '{"type": "GeoJsonLayer", "layerName": ' + col.to_json + ',"data":[' + (materialised.get col . to_vector . filter ..Not_Nothing . join ",") + ']}'
         '{"layers":[' + layers.join "," + ']}'
 
 private _db_table_view_json t max_rows is_column =
