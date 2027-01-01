@@ -6817,6 +6817,91 @@ class RuntimeServerTest
     )
   }
 
+  it should "describe warnings whose to_display_text fails" in {
+    val contextId  = UUID.randomUUID()
+    val requestId  = UUID.randomUUID()
+    val moduleName = "Enso_Test.Test.Main"
+
+    val metadata = new Metadata
+    val idX1     = metadata.addItem(47, 29)
+    val idX2     = metadata.addItem(86, 47)
+
+    val code =
+      """from Standard.Base import all
+        |
+        |main =
+        |    x1 = attach 1 Silent_Warning.Value
+        |    x2 = attach (attach 2 Silent_Warning.Value) "second"
+        |    [x1, x2]
+        |
+        |type Silent_Warning
+        |    Value
+        |
+        |    to_display_text : Text
+        |    to_display_text self = Panic.throw "no text"
+        |
+        |attach value warning =
+        |    Warning.attach warning value""".stripMargin.linesIterator.mkString(
+        "\n"
+      )
+    val contents = metadata.appendToCode(code)
+    val mainFile = context.writeMain(contents)
+
+    // create context
+    context.send(Api.Request(requestId, Api.CreateContextRequest(contextId)))
+    context.receive shouldEqual Some(
+      Api.Response(requestId, Api.CreateContextResponse(contextId))
+    )
+
+    // open file
+    context.send(
+      Api.Request(requestId, Api.OpenFileRequest(mainFile, contents))
+    )
+    context.receive shouldEqual Some(
+      Api.Response(Some(requestId), Api.OpenFileResponse)
+    )
+
+    // push main
+    context.send(
+      Api.Request(
+        requestId,
+        Api.PushContextRequest(
+          contextId,
+          Api.StackItem.ExplicitCall(
+            Api.MethodPointer(moduleName, moduleName, "main"),
+            None,
+            Vector()
+          )
+        )
+      )
+    )
+    def update(id: UUID, count: Int, description: String) =
+      TestMessages.update(
+        contextId,
+        id,
+        ConstantsGen.INTEGER,
+        methodCall = Some(
+          Api.MethodCall(Api.MethodPointer(moduleName, moduleName, "attach"))
+        ),
+        payload = Api.ExpressionUpdate.Payload.Value(
+          Some(
+            Api.ExpressionUpdate.Payload.Value
+              .Warnings(count, Some(description), false)
+          )
+        )
+      )
+    context.receiveNIgnorePendingExpressionUpdates(
+      4
+    ) should contain theSameElementsAs Seq(
+      Api.Response(requestId, Api.PushContextResponse(contextId)),
+      // The only warning has no text: its type stands for it.
+      update(idX1, 1, "Silent_Warning"),
+      // The oldest has no text: the next one gives it.
+      update(idX2, 2, "second"),
+      context.executionComplete(contextId)
+    )
+  }
+
   it should "send updates for expressions annotated with warning" in {
     val contextId  = UUID.randomUUID()
     val requestId  = UUID.randomUUID()
