@@ -355,7 +355,9 @@ type DB_Table_Implementation
                             Error.throw (No_Such_Column.Error on.to_text)
                         sum_column = sum_columns.at 0
 
-                        sum_expression = Internal_Column.from sum_column . expression
+                        summed = Internal_Column.from sum_column
+                        # Cast as for a `Sum`, since the running sum can overflow too.
+                        sum_expression = this_table.connection.dialect.cast_op_type "SUM" [summed] summed.expression
 
                         new_expr = Group_Number_Helpers.make_group_number_equal_sum from step sum_expression group_count order_descriptors
 

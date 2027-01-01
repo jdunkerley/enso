@@ -627,6 +627,9 @@
   `Date_Period.Week` (`start_of`, `end_of`) and `Date_Column.first_of_week`,
   which started on Monday, and in the date pickers. Pass `Day_Of_Week.Monday`
   for the old results. Week numbers stay ISO 8601 weeks.][1201]
+- [SQL Server tables can be merged and cross joined, and values in them
+  replaced. Deleting rows and filters with `and` or `or` work, and sums of whole
+  numbers no longer overflow.][1272]
 - [`YXDB_Format.spatial_column_to_geojson` offers only spatial columns in its
   column dropdown, not the numbers and text beside them.][951]
 - [`Table.expand_column` and `Table.expand_to_rows` convert a column whose
@@ -748,6 +751,7 @@
 [1147]: https://github.com/jdunkerley/enso/pull/1147
 [1006]: https://github.com/jdunkerley/enso/pull/1006
 [1005]: https://github.com/jdunkerley/enso/pull/1005
+[1272]: https://github.com/jdunkerley/enso/pull/1272
 [997]: https://github.com/jdunkerley/enso/pull/997
 [977]: https://github.com/jdunkerley/enso/pull/977
 [976]: https://github.com/jdunkerley/enso/pull/976
