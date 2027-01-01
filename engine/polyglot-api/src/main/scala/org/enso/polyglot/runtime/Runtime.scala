@@ -184,12 +184,17 @@ object Runtime {
           * @param wasRunning whether it was being computed, and not only waiting
           * @param written for one that was being computed, whether something was
           * written: `false` if nothing was or all of it was undone, `None` if
-          * that is not known. `false` for one that was waiting.
+          * that is not known. `false` for one that was waiting, and for any in a
+          * run that may not write.
+          * @param canWrite whether the expression asked for the permission to
+          * write, granted or not, in the stopped run or when it was last
+          * computed. `false` also if it was never computed.
           */
         @named("expressionUpdatePayloadStopped")
         case class Stopped(
           wasRunning: Boolean,
-          written: Option[Boolean]
+          written: Option[Boolean],
+          canWrite: Boolean
         ) extends Payload
 
         /** Indicates that the expression was computed to an error.
@@ -1157,12 +1162,15 @@ object Runtime {
         extends ApiResponse
 
     /** Signals that a run of a context has begun. Each is followed by one
-      * [[ExecutionEnded]], and a context has one run at a time.
+      * [[ExecutionEnded]], and a context has one run at a time. A run that began
+      * without writes and then takes over a request with writes sends it again.
       *
       * @param contextId the context's id.
+      * @param writes whether the run may write: its environment is `live`, or
+      * that of an expression that it was asked to compute once.
       */
     @named("executionStarted")
-    final case class ExecutionStarted(contextId: ContextId)
+    final case class ExecutionStarted(contextId: ContextId, writes: Boolean)
         extends ApiNotification
 
     /** Signals that the run of a context has really ended: none of its code
@@ -1178,7 +1186,8 @@ object Runtime {
         extends ApiNotification
 
     /** What [[VisualizationEvaluationFailed]] says of an evaluation that a
-      * Stop has ended. The IDE knows it by this text
+      * Stop has ended or left waiting, of an attached visualization too: the
+      * next run evaluates that one again. The IDE knows it by this text
       * (`EXECUTION_STOPPED_MESSAGE` in `ydoc-shared`).
       */
     val ExecutionStoppedMessage = "The execution was stopped."

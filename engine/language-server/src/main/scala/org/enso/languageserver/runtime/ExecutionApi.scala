@@ -254,7 +254,7 @@ object ExecutionApi {
   case object ExecutionContextExecutionStarted
       extends Method("executionContext/executionStarted") {
 
-    case class Params(contextId: ContextId)
+    case class Params(contextId: ContextId, writes: Boolean)
 
     implicit val hasParams
       : HasParams.Aux[this.type, ExecutionContextExecutionStarted.Params] =
