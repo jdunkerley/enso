@@ -90,6 +90,13 @@ const nodeMetadata = z
           .optional()
           .catch(() => undefined),
         earlier: wholeVector.optional().catch(() => undefined),
+        // The height the user gave the node.
+        h: z
+          .number()
+          .int()
+          .positive()
+          .optional()
+          .catch(() => undefined),
       })
       .catch((ctx) => {
         printError(ctx)

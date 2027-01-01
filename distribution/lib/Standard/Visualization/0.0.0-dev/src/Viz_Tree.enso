@@ -2,6 +2,7 @@ from Standard.Base import all
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 
 import project.Viz_Json.Viz_Json
+from project.Helpers import safe_display_text
 
 ## ---
    private: true
@@ -141,7 +142,7 @@ page_size = 100
    `to_js_object` fails, its display text and the error.
 Viz_Tree.from (that:Any) =
     js = Panic.recover Any that.to_js_object . catch Any err->
-        JS_Object.from_pairs [["value", that.to_display_text], ["_to_js_object_error_", err.to_display_text]]
+        JS_Object.from_pairs [["value", safe_display_text that], ["_to_js_object_error_", safe_display_text err]]
     tree = case js of
         _ : JS_Object -> Viz_Tree.from js
         _ : Vector -> Viz_Tree.from js
@@ -149,7 +150,7 @@ Viz_Tree.from (that:Any) =
         _ : Number -> Viz_Tree.from js
         _ : Boolean -> Viz_Tree.from js
         Nothing -> Viz_Tree.Leaf "null"
-        _ -> Viz_Tree.Leaf that.to_display_text.to_json
+        _ -> Viz_Tree.Leaf (safe_display_text that).to_json
     tree.without_node_expressions
 
 ## ---
@@ -260,7 +261,7 @@ private element_tree item =
     if item.is_error then (Viz_Tree.from item.to_js_object).without_node_expressions else Viz_Tree.from item
 
 ## A dictionary key as a child's key.
-private shown_key key = if key.is_a Text || key.is_a Integer then key else key.to_display_text
+private shown_key key = if key.is_a Text || key.is_a Integer then key else safe_display_text key
 
 ## A dictionary key as the argument of `.at`.
 private key_argument key = if key.is_a Text || key.is_a Number then key.pretty else "(" + key.pretty + ")"
