@@ -5,6 +5,7 @@
  * Live mode, keeps the agent's edits in one undo step, and waits for the graph to settle.
  */
 import type { Node, NodeId } from '$/providers/openedProjects/graph/graphDatabase'
+import { isWrittenNothing } from '$/providers/openedProjects/graph/methodResult'
 import { Ast } from '@/util/ast'
 import { nodeMutableDocumentation } from '@/util/ast/node'
 import { hasSyntaxError } from '@/util/ast/syntax'
@@ -334,8 +335,9 @@ export async function editNode(
 }
 
 /**
- * Removes the nodes. Refused, before anything changes, when any id is unknown or names the
- * method's argument or output. Answers with the ids removed. Removing a node from a module that has
+ * Removes the nodes. Refused, before anything changes, when any id is unknown, names an argument of
+ * the method, or names an output that is already `Nothing`. Removing the output, or the node it
+ * names, leaves the method returning `Nothing`. Answers with the ids removed. Removing a node from a module that has
  * code enabling output seals the agents' undo history, as any edit there does (`editSession.ts`).
  */
 export async function removeNodes(
@@ -347,9 +349,17 @@ export async function removeNodes(
     const found = findNode(deps.db, nodeId)
     if (!found.ok) return found
     const { id, node } = found.value
-    if (node.type !== 'component') {
-      const role = node.type === 'input' ? 'an argument' : 'the output'
-      return toolError(`Node ${nodeId} is ${role} of the method and cannot be removed.`)
+    if (node.type === 'input') {
+      return toolError(
+        `Node ${nodeId} is an argument of the method and cannot be removed: that would change ` +
+          'how the method is called.',
+      )
+    }
+    if (node.type === 'output' && isWrittenNothing(node.innerExpr)) {
+      return toolError(
+        `Node ${nodeId} is the method's output and it is already Nothing, which is what removing ` +
+          'an output leaves.',
+      )
     }
     if (!ids.includes(id)) ids.push(id)
   }
@@ -464,10 +474,16 @@ function dependentsOf(deps: EditToolDeps, removed: readonly NodeId[]): NodeId[] 
   const users = new Set<NodeId>()
   for (const id of removed) {
     for (const user of deps.db.nodeDependents.lookup(id)) {
-      if (!removed.includes(user)) users.add(user)
+      // An output that only names the removed value goes with it: nothing would answer for it.
+      if (!removed.includes(user) && !namesOnly(deps.db.nodeIdToNode.get(user))) users.add(user)
     }
   }
   return [...users]
+}
+
+/** Whether the node is the method's output and only a name. */
+function namesOnly(node: Node | undefined): boolean {
+  return node?.type === 'output' && Ast.unwrapGroups(node.innerExpr) instanceof Ast.Ident
 }
 
 /** The node's summary, its texts capped as `get_graph` caps them. */

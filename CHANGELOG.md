@@ -46,6 +46,9 @@
   `prices.map`, shows a `+`. Pressing it writes a function that passes its first
   parameter through (`item-> item`) and opens it as a frame, ready for
   components to be added. One undo removes both.][1006]
+- [A function's output node can be deleted, after which the function returns
+  `Nothing`. Inside a function (not `main`), a component's menu has **Use as
+  output** to make its value the function's result.][1243]
 - [Components can be added inside an open function frame with the component
   browser, by the same gestures as on the graph: the `+` under a component,
   Enter, or an edge dragged from a component or a parameter to empty space in
@@ -949,7 +952,8 @@
   Table.input components.
 - [Text widgets have a fixed maximum size in collapsed mode][14775]
 - [Fixed uploading corrupted projects to the cloud storage][14805]
-- [Drive is now a separate panel instead of tab.][14807]
+- [Drive is now a separate panel instead of tab.][14807] [1243]:
+  https://github.com/jdunkerley/enso/pull/1243
 - [Fixed <kbd>Ctrl</kbd>-clicking enso:// links][14820]
 - [Opened project's Language Server process is restarted after a crash][14832].
 - [Geo Map Visualization may display GeoSpatial data][14859]
