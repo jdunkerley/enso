@@ -641,8 +641,10 @@
   `Date_Period.Week` (`start_of`, `end_of`) and `Date_Column.first_of_week`,
   which started on Monday, and in the date pickers. Pass `Day_Of_Week.Monday`
   for the old results. Week numbers stay ISO 8601 weeks.][1201]
-- [SQL Server tables support `distinct`, row numbers, `take`, `drop` and
-  `get_row`, and temporary tables there are temporary.][1288]
+- [In memory, `Table.aggregate` and `Table.cross_tab` give their groups, and
+  `cross_tab` its new columns, in the order in which they first appear in the
+  table. Before, they came in no useful order, so a workflow that takes a group
+  by its position gives another one. Databases still promise no order.][1290]
 - [SQL Server tables can be merged and cross joined, and values in them
   replaced. Deleting rows and filters with `and` or `or` work, and sums of whole
   numbers no longer overflow.][1272]
@@ -672,8 +674,6 @@
 - [The period and amount dropdowns of `Date` and `Date_Time` (`+`, `-`, `up_to`,
   `start_of` and so on) write `..Day`, `..Month`, `..Hour` rather than
   `Date_Period.Day`, like `Time_Of_Day`'s.][846]
-- [`take` and `drop` of the first rows work on a database table that is not
-  sorted; the database picks the rows.][1248]
 - [Date_Time's functions have typed arguments with working widgets, including
   period dropdowns for start_of, end_of, + and -.][832]
 - [`Time_Of_Day`'s functions have typed arguments with working widgets: `+` and
@@ -712,6 +712,8 @@
   libraries outside the repository is tracked in #502.][492]
 - [Connection, file format, return type and e-mail dropdowns list the installed
   libraries' choices, even those not imported yet][465]
+- [SQL Server tables support `distinct`, row numbers, `take`, `drop` and
+  `get_row`, and temporary tables there are temporary.][1288]
 - [Redshift connections no longer read the PostgreSQL `.pgpass` file][464]: pass
   credentials explicitly or use AWS credentials.
 - [PostgreSQL][481] and [SQLite][468] are now their own libraries,
@@ -740,6 +742,8 @@
 - [Database connections and tables can be saved as local datalinks][276]:
   `save_as_data_link` now accepts a local `File` as well as an `Enso_File`. The
   password is stored as a local secret reference, not in the `.datalink` file.
+- [`take` and `drop` of the first rows work on a database table that is not
+  sorted; the database picks the rows.][1248]
 - [Secrets work without Enso Cloud][262]: `Enso_Secret.create` and `get` keep
   secrets in an encrypted local file (`secret://name`), which can be used in
   HTTP headers, database credentials and datalinks. Without a `parent`,
@@ -770,6 +774,7 @@
 [1246]: https://github.com/jdunkerley/enso/pull/1246
 [1211]: https://github.com/jdunkerley/enso/pull/1211
 [1201]: https://github.com/jdunkerley/enso/pull/1201
+[1290]: https://github.com/jdunkerley/enso/pull/1290
 [1234]: https://github.com/jdunkerley/enso/pull/1234
 [1157]: https://github.com/jdunkerley/enso/pull/1157
 [1247]: https://github.com/jdunkerley/enso/pull/1247
@@ -789,12 +794,10 @@
 [1006]: https://github.com/jdunkerley/enso/pull/1006
 [1005]: https://github.com/jdunkerley/enso/pull/1005
 [1272]: https://github.com/jdunkerley/enso/pull/1272
-[1288]: https://github.com/jdunkerley/enso/pull/1288
 [997]: https://github.com/jdunkerley/enso/pull/997
 [977]: https://github.com/jdunkerley/enso/pull/977
 [1231]: https://github.com/jdunkerley/enso/pull/1231
 [976]: https://github.com/jdunkerley/enso/pull/976
-[1248]: https://github.com/jdunkerley/enso/pull/1248
 [967]: https://github.com/jdunkerley/enso/pull/967
 [1130]: https://github.com/jdunkerley/enso/pull/1130
 [960]: https://github.com/jdunkerley/enso/pull/960
@@ -815,6 +818,7 @@
 [878]: https://github.com/jdunkerley/enso/pull/878
 [895]: https://github.com/jdunkerley/enso/pull/895
 [891]: https://github.com/jdunkerley/enso/pull/891
+[1288]: https://github.com/jdunkerley/enso/pull/1288
 [846]: https://github.com/jdunkerley/enso/pull/846
 [822]: https://github.com/jdunkerley/enso/pull/822
 [840]: https://github.com/jdunkerley/enso/pull/840
@@ -877,6 +881,7 @@
 [465]: https://github.com/jdunkerley/enso/pull/465
 [116]: https://github.com/jdunkerley/enso/pull/116
 [276]: https://github.com/jdunkerley/enso/pull/276
+[1248]: https://github.com/jdunkerley/enso/pull/1248
 [262]: https://github.com/jdunkerley/enso/pull/262
 [255]: https://github.com/jdunkerley/enso/pull/255
 [256]: https://github.com/jdunkerley/enso/pull/256

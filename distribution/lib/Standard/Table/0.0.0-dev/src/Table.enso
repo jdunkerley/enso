@@ -1279,6 +1279,8 @@ type Table
        Groups the rows in the table.
        The columns argument specifies which additional aggregations to perform
        and to return.
+       For the in-memory table, the groups will be in the order they first
+       occurred in the input (this is not guaranteed for database operations).
 
        ## Arguments
         - `group_by`: A list of columns to group by. These will be included at
@@ -3540,6 +3542,9 @@ type Table
        Returns a new table using a chosen field as the column header and then
        aggregating the rows within each value as specified. Optionally, a set of
        fields can be used to group the rows.
+       For the in-memory table, the new columns and the groups will be in the
+       order they first occurred in the input (this is not guaranteed for
+       database operations).
 
        ## Arguments
         - `group_by`: Set of fields to group by. If not provided, a single row

@@ -3,7 +3,7 @@ package org.enso.table.data.index;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -25,6 +25,16 @@ import org.enso.table.util.ConstantList;
 import org.graalvm.polyglot.Context;
 
 public class MultiValueIndex<KeyType extends MultiValueKeyBase> {
+  /* Note [Groups In Order Of First Appearance]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The documentation of `Table.aggregate` and `Table.cross_tab` promises that the groups of an
+   * in-memory table are in the order in which they first appear in it. So the unordered index and
+   * `ObjectNumberer` are linked maps: a plain `HashMap` gives the keys in the order of their hashes.
+   *
+   * A join makes no such promise, as the rows of the larger table drive a hash join. The rows
+   * without a match are in this order too, those of one key together.
+   */
+
   private final ProblemAggregator problemAggregator;
   private final Column[] keyColumns;
   private final Map<KeyType, List<Long>> locs;
@@ -49,7 +59,8 @@ public class MultiValueIndex<KeyType extends MultiValueKeyBase> {
       long tableSize,
       List<TextFoldingStrategy> textFoldingStrategies,
       ProblemAggregator problemAggregator) {
-    HashMap<UnorderedMultiValueKey, List<Long>> locs = new HashMap<>();
+    // See Note [Groups In Order Of First Appearance]
+    LinkedHashMap<UnorderedMultiValueKey, List<Long>> locs = new LinkedHashMap<>();
     final var storage =
         Arrays.stream(keyColumns).map(Column::getStorage).toArray(ColumnStorage[]::new);
     LongFunction<UnorderedMultiValueKey> keyFactory =
