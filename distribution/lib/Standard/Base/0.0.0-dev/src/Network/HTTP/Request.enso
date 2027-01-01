@@ -210,8 +210,9 @@ type Request
        Sets the headers in the request.
 
        ## Arguments
-        - `new_headers`: A vector of headers to put in the request. If `self` has
-          any headers they will be replaced with new_headers.
+        - `new_headers`: A vector of headers to set in the request. Each one
+          replaces any header of `self` with its name, whatever the case of the
+          name; the other headers of `self` are kept.
 
        ## Examples
        ### Create a request and unset all the headers.
