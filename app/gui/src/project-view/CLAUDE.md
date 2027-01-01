@@ -170,13 +170,14 @@ For every edit of the layout:
   the node's edges and output port stay on the bare node. Only a pinned
   visualization reroutes edges.
 - **A drag holds one undo step** (`module.undoManager.holdStep`): a
-  visualization handle drag writes as it goes, so a pause before the release
-  must not split it. It must release the step on every way a drag can end:
-  finish, cancel, the handles unmounting, the editor going. A node drag holds
-  one only around the drop, its one edit, to keep it apart from the edits before
-  and after. Overlapping holds make one step that ends with the last release;
-  `stopCapturing()` from anything else (the deselect-all boundary) still ends
-  it.
+  visualization's handle and a node's height handle write as they drag, so a
+  pause before the release must not split it. It must release the step on every
+  way a drag can end: finish, cancel, the window losing focus (`ResizeHandles`
+  ends the drag then), the handles unmounting, the editor going. A node drag
+  holds one only around the drop, its one edit, to keep it apart from the edits
+  before and after. Overlapping holds make one step that ends with the last
+  release; `stopCapturing()` from anything else (the deselect-all boundary)
+  still ends it.
 
 **The old way, still in the code.** With `createGraphStore`'s option
 `savesHomes` off, which only tests use (`SAVED_PUSHES`), every push is saved
