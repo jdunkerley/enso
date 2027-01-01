@@ -630,6 +630,8 @@
 
 #### Enso Standard Library
 
+- [`REGEXP` works in your own SQL on a SQLite database][NNNN]:
+  `name REGEXP '^A'` finds a regular expression anywhere in the text.
 - [A function written in place for `by` of `sort`, or for `Vector.build` or a
   test group, gets parameters named for what they hold, such as `left` and
   `right`.][1246]

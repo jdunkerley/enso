@@ -49,7 +49,8 @@ public final class TextPredicates extends GenericComparators<String> {
     return createRegexPattern(regex);
   }
 
-  private static Pattern createRegexPattern(String regex) {
+  /** Compiles a regular expression as `REGEX_MATCH` does, also for the SQLite library. */
+  public static Pattern createRegexPattern(String regex) {
     String unicodeTransformed = UnicodeRegex.fix(regex);
     /*
      * There is <a href="https://bugs.java.com/bugdatabase/view_bug.do?bug_id=8032926">a bug with Java
