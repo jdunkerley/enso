@@ -14,6 +14,10 @@
   limit, and sorted only those.][1126] [The same goes for dictionaries, sets and
   JSON objects, and a large sorted table scrolls without being sorted again for
   each page.][1202]
+- ["Write All" and a component's "Write" now write what the graph shows, also
+  when pressed right after a change. Before, they could write the result from
+  before the change. If the last changes cannot reach the engine, nothing is
+  written, and a message says so.][NNNN]
 - [Settings are shorter to read: each setting's explanation is now behind an (i)
   beside its name, which opens on hover, keyboard focus or click. Warnings and
   costs stay in view, searching Settings also finds the words of an explanation
@@ -722,6 +726,7 @@
 
 [1211]: https://github.com/jdunkerley/enso/pull/1211
 [1201]: https://github.com/jdunkerley/enso/pull/1201
+[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
 [1157]: https://github.com/jdunkerley/enso/pull/1157
 [1212]: https://github.com/jdunkerley/enso/pull/1212
 [1012]: https://github.com/jdunkerley/enso/pull/1012
