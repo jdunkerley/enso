@@ -35,7 +35,7 @@ refine_table (table : Table & In_Memory_Table) =
 
 ## A table with geometries offers the spatial functions too. It costs nothing to
    look: no Enso column is made.
-private _refine_many_columns (table : In_Memory_Table) =
+private _refine_many_columns (table : Table & In_Memory_Table) =
     geometries = TableVizOperation.geometryColumns table.java_table.getColumns
     if geometries.length == 0 then (table : Table & In_Memory_Table) else (table : Table & In_Memory_Table & Spatial_Table)
 
