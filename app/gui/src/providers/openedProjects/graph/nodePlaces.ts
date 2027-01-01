@@ -108,7 +108,7 @@ interface Size {
   size: Point
   open: boolean
   /** Taller than a row with nothing open on it (see `PushNode.covers`). */
-  covers?: boolean
+  covers?: boolean | undefined
   /** Of these, its frame or its rows, without the visualization under them. */
   extent?: Point | undefined
 }
