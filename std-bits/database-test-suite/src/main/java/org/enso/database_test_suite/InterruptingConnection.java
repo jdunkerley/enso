@@ -26,7 +26,9 @@ public final class InterruptingConnection implements AutoCloseable {
 
   /**
    * @param wrapper the connection the library uses
-   * @param sqlStart the start of the statement to interrupt after, for example {@code "DELETE"}
+   * @param sqlStart the start of the statement to interrupt after, for example {@code "DELETE"}. An
+   *     upload to PostgreSQL inserts its rows with {@code COPY}, through the driver's own API, so
+   *     for {@code "INSERT"} taking that API interrupts too.
    */
   public static InterruptingConnection install(Connection wrapper, String sqlStart)
       throws ReflectiveOperationException {
@@ -48,6 +50,11 @@ public final class InterruptingConnection implements AutoCloseable {
                       }
                       return statementResult;
                     });
+              }
+              if (name.equals("unwrap")
+                  && sqlStart.equals("INSERT")
+                  && ((Class<?>) args[0]).getName().equals("org.postgresql.PGConnection")) {
+                GuestInterrupt.interrupt();
               }
               return result;
             });
