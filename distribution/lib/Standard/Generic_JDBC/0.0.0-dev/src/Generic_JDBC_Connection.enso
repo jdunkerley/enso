@@ -41,6 +41,8 @@ type Generic_JDBC_Connection
              connection = Generic_JDBC_Connection.connect "jdbc:h2:~/my_database"
        ```
 
+       Returns a Generic_JDBC_Connection
+
        ## Remarks
        ### Using JDBC Drivers
        `Generic_JDBC_Connection` is a wrapper around a JDBC Connection. This can
@@ -73,6 +75,9 @@ type Generic_JDBC_Connection
              connection = Generic_JDBC_Connection.connect "jdbc:h2:~/my_database"
              connection.close
        ```
+
+       Returns Nothing
+
     close self -> Nothing =
         self.jdbc_connection.close
 
@@ -113,6 +118,9 @@ type Generic_JDBC_Connection
              connection = Generic_JDBC_Connection.connect "jdbc:h2:~/my_database"
              connection.databases
        ```
+
+       Returns a Vector
+
     databases self -> Vector Text =
         self.jdbc_connection.with_metadata metadata->
             Vector.from_polyglot_array <| column_fetcher_factory.readTextColumn metadata.getCatalogs "TABLE_CAT"
@@ -135,6 +143,9 @@ type Generic_JDBC_Connection
              connection = Generic_JDBC_Connection.connect "jdbc:h2:~/my_database"
              connection.schemas
        ```
+
+       Returns a Vector
+
     schemas self -> Vector =
         self.jdbc_connection.with_metadata metadata->
             Vector.from_polyglot_array <| column_fetcher_factory.readTextColumn metadata.getSchemas "TABLE_SCHEM"
@@ -172,6 +183,9 @@ type Generic_JDBC_Connection
              connection = Generic_JDBC_Connection.connect "jdbc:h2:~/my_database"
              connection.execute "create table foo (a int)"
        ```
+
+       Returns an Integer
+
     execute self (sql : Text = (Missing_Argument.throw "sql")) -> Integer =
         Context.Output.with_enabled <|
             self.jdbc_connection.with_prepared_statement sql statement_setter stmt->
@@ -198,12 +212,17 @@ type Generic_JDBC_Connection
              table = connection.read (SQL_Query.Raw_SQL "select a, b, c from foo")
        ```
 
+       Returns a Table
+
        ### Read the contents of a table.
 
        ```
              connection = Generic_JDBC_Connection.connect "jdbc:h2:~/my_database"
              table = connection.read (SQL_Query.Table_Name "foo")
        ```
+
+       Returns a Table
+
     @sql_query (self -> Single_Choice values=[Option "<Raw SQL>" "..Raw_SQL", Option "<Table Name>" "..Table_Name"]+(self.tables.at "Name" . to_vector . map n-> Option n ("..Table_Name "+n.pretty)))
     read self (sql_query : SQL_Query = (Missing_Argument.throw "sql_query")) (limit : Rows_To_Read = ..First_With_Warning 1000) -> Table =
         resolved_sql = case sql_query of
@@ -244,6 +263,8 @@ type Generic_JDBC_Connection
              connection.tables
        ```
 
+       Returns a Table
+
        ## Remarks
 
        ### Patterns
@@ -281,7 +302,6 @@ type Generic_JDBC_Connection
 
        ```
            connection.quote_identifier 'abc-def'
-           # => '"abc-def"'
        ```
     quote_identifier self identifier:Text -> Text =
         if self.quote_char != "" then self.quote_char + (identifier.replace self.quote_char "\"+self.quote_char) + self.quote_char else
@@ -305,7 +325,6 @@ type Generic_JDBC_Connection
 
        ```
            connection.quote_literal 'abc-def'
-           # => '\'abc-def\''
        ```
     quote_literal self literal:Text -> Text =
         self.jdbc_connection.with_connection connection->
