@@ -182,35 +182,28 @@ type FilePosition = fileFormat.NodeMetadata['position']
 
 /** Parts that are absent have no key, so that a file without them keeps its bytes. */
 function positionToFile(position: Ast.DeepReadonly<Ast.NodePositionMetadata>): FilePosition {
-  const { x, y, inFrame, home, contacts, earlier } = position
+  const { x, y, h, inFrame, home, contacts, earlier } = position
   return {
     vector: [Math.round(x), Math.round(-y)],
     ...(inFrame ? { inFrame } : {}),
     ...(home ? { home } : {}),
     ...(contacts?.length ? { contacts: contacts.map(({ id, gap }) => ({ id, gap })) } : {}),
     ...(earlier ? { earlier: [Math.round(earlier.x), Math.round(-earlier.y)] } : {}),
+    ...(h ? { h: Math.round(h) } : {}),
   }
 }
 
 function positionFromFile(position: FilePosition): Ast.NodePositionMetadata {
-  const { vector, inFrame, home, contacts, earlier } = position
+  const { vector, inFrame, home, contacts, earlier, h } = position
   return Ast.normalizePosition({
     x: vector[0],
     y: -vector[1],
+    h,
     inFrame,
     home,
     contacts: contacts?.map(({ id, gap }) => ({ id: id as ExternalId, gap })),
     earlier: earlier && { x: earlier[0], y: -earlier[1] },
   })
-}
-
-/** Whether the file has the node where the document has it: the file holds whole pixels. */
-function isSamePlace(inDocument: Ast.NodePositionMetadata, inFile: Ast.NodePositionMetadata) {
-  return (
-    Math.round(inDocument.x) === inFile.x &&
-    Math.round(inDocument.y) === inFile.y &&
-    inDocument.inFrame === inFile.inFrame
-  )
 }
 
 /**
@@ -246,8 +239,6 @@ export function applyNodeMetadataFromFile(
 ) {
   const oldPos = metadata.get('position')
   const newPos = positionFromFile(meta.position)
-  // The file has no height: one that the document has is no difference, and stays with the place.
-  if (oldPos?.h && isSamePlace(oldPos, newPos)) newPos.h = oldPos.h
   if (!Ast.positionEquals(oldPos, newPos)) metadata.set('position', newPos)
   const oldVis = metadata.get('visualization')
   const newVis = meta.visualization && translateVisualizationFromFile(meta.visualization)

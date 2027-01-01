@@ -18,6 +18,11 @@ case class ExecutionContextState(
   visualizations: VisualizationHolder
 ) {
 
+  /** The number of the last interrupt of the context, 0 if there was none (Note
+    * [A Node Is Run Once In Its Own Environment] in ExpressionExecutionState).
+    */
+  var lastInterrupt: Long = 0
+
   /** The selected calls (function frames): a parameter of the context,
     * written only by `SetCallSamplesCmd`, kept until the context goes.
     */

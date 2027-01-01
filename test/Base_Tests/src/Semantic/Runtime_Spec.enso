@@ -68,8 +68,8 @@ add_specs suite_builder =
         group_builder.specify "Debug.eval long source" <|
             long = '#                    \n'*1000
                 + """
-                unused = 5
-                do_throw "Here!"
+                    unused = 5
+                    do_throw "Here!"
 
             do_throw msg =
                 Panic.throw msg

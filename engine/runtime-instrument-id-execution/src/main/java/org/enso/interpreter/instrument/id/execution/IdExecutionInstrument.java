@@ -25,7 +25,6 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -45,10 +44,10 @@ import org.enso.interpreter.runtime.error.DataflowError;
 import org.enso.interpreter.runtime.error.PanicSentinel;
 import org.enso.interpreter.runtime.instrument.Timer;
 import org.enso.interpreter.runtime.state.ExecutionEnvironment;
-import org.enso.interpreter.runtime.state.GetStateNode;
-import org.enso.interpreter.runtime.state.PutStateNode;
+import org.enso.interpreter.runtime.state.ExecutionEnvironmentScope;
 import org.enso.interpreter.runtime.tag.AvoidIdInstrumentationTag;
 import org.enso.interpreter.runtime.tag.IdentifiedTag;
+import org.enso.interpreter.runtime.tag.UnidentifiedTag;
 import org.enso.polyglot.debugger.IdExecutionService;
 import org.enso.polyglot.debugger.IdExecutionService.Counters;
 import org.enso.polyglot.debugger.IdExecutionService.SampledLambda;
@@ -81,7 +80,6 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
     private final CallTarget entryCallTarget;
     private final Callbacks callbacks;
     private final Timer timer;
-    private final EvalNode evalNode = EvalNode.build();
     // Note [A Sampling Session Keeps Both Bindings]: whether a session keeps this binding from one
     // run to the next; its nodes then observe only the thread of the run that uses it
     private final boolean kept;
@@ -112,19 +110,50 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
      * a cancelled run left there would keep the whole run in memory: an entry
      * leads to its node, and from there to the binding and its callbacks.
      */
-    private record Entered(Node node, long time) {}
+    private record Entered(Node node, long time, ExecutionEnvironmentScope environment) {}
+
+    /* Note [A Node's Execution Environment Ends With It]
+     * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     * An expression can have an execution environment of its own: a node that the
+     * user runs once in Live. The thread has that environment while it is in the
+     * expression, and what it had before afterwards, however the expression is
+     * left. It was put back where the value or the panic is reported, so an
+     * interrupt, which is neither, left the guest thread in Live: every run after
+     * that wrote, whatever the mode of the project (#1220).
+     *
+     * So what was there before is part of the entry of the expression on the
+     * stack above, and taking the entry off puts it back. An expression in
+     * another one, or a recursion, has its own. It happens before the value is
+     * reported, so the visualizations of the node are not evaluated in the
+     * environment of the node.
+     *
+     * What nobody tells this instrument of, such as the cancellation of a
+     * context, is for ExecutionService.submitExecution: no task leaves the guest
+     * thread in another environment than it found it in.
+     */
 
     private final Map<Thread, ArrayDeque<Entered>> entered = new ConcurrentHashMap<>();
 
+    /**
+     * Puts an expression on the stack of the entered ones.
+     *
+     * @param node the expression
+     * @param environmentOrNull the execution environment it is to be evaluated in, {@code null} for
+     *     the one there is
+     */
     @CompilerDirectives.TruffleBoundary
-    private void enter(Node node) {
-      entered
-          .computeIfAbsent(Thread.currentThread(), t -> new ArrayDeque<>())
-          .push(new Entered(node, timer.getTime()));
+    private void enter(Node node, ExecutionEnvironment environmentOrNull) {
+      var stack = entered.computeIfAbsent(Thread.currentThread(), t -> new ArrayDeque<>());
+      var environment =
+          environmentOrNull == null
+              ? null
+              : ExecutionEnvironmentScope.open(EnsoContext.get(node), environmentOrNull);
+      stack.push(new Entered(node, timer.getTime(), environment));
     }
 
     /**
-     * Takes an expression, and what is left above it, off the stack of the entered ones.
+     * Takes an expression, and what is left above it, off the stack of the entered ones, and puts
+     * back the execution environment there was before it.
      *
      * @param node the expression
      * @return its entry, or {@code null} if it was not entered
@@ -137,7 +166,13 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
       }
       for (var entry : stack) {
         if (entry.node() == node) {
-          while (stack.pop() != entry) {}
+          Entered left;
+          do {
+            left = stack.pop();
+            if (left.environment() != null) {
+              left.environment().close();
+            }
+          } while (left != entry);
           if (stack.isEmpty()) {
             entered.remove(Thread.currentThread());
           }
@@ -192,14 +227,19 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
       private final MaterializedFrame materializedFrame;
       private final EnsoRootNode ensoRootNode;
 
+      /** The event node this is the information of, which {@link #eval} evaluates under. */
+      private final IdExecutionEventNode eventNode;
+
       /**
        * Create a {@link NodeInfo} for the entered node.
        *
        * @param materializedFrame the execution frame
        * @param node the entered node
        */
-      public NodeInfo(MaterializedFrame materializedFrame, Node node) {
+      public NodeInfo(
+          IdExecutionEventNode eventNode, MaterializedFrame materializedFrame, Node node) {
         super();
+        this.eventNode = eventNode;
 
         this.nodeId = getNodeId(node);
         this.result = null;
@@ -218,12 +258,14 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
        * @param node the executed node
        */
       public NodeInfo(
+          IdExecutionEventNode eventNode,
           UUID nodeId,
           Object result,
           long elapsedTime,
           MaterializedFrame materializedFrame,
           Node node) {
         super();
+        this.eventNode = eventNode;
 
         this.nodeId = nodeId;
         this.result = result;
@@ -258,7 +300,7 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
             new CallerInfo(
                 materializedFrame, ensoRootNode.getLocalScope(), ensoRootNode.getModuleScope());
 
-        return evalNode.execute(callerInfo, Text.create(code));
+        return eventNode.evaluate(callerInfo, Text.create(code));
       }
 
       private static UUID getNodeId(Node node) {
@@ -285,6 +327,16 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
         this.context = context;
       }
 
+      /**
+       * Evaluates an expression in a frame, under a node that is part of the tree: a call made from
+       * the expression has its caller in it, as stack traces ask. The node is a new one each time,
+       * so that the expression and the frame are not kept.
+       */
+      @CompilerDirectives.TruffleBoundary
+      private Object evaluate(CallerInfo callerInfo, Text code) {
+        return insert(EvalNode.build()).execute(callerInfo, code);
+      }
+
       @Override
       public Object onUnwind(VirtualFrame frame, Object info) {
         return info;
@@ -296,14 +348,15 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
           return;
         }
 
-        Info info = new NodeInfo(frame.materialize(), context.getInstrumentedNode());
+        Info info = new NodeInfo(this, frame.materialize(), context.getInstrumentedNode());
         Object result = callbacks.findCachedResult(info);
 
         if (result != null) {
           throw context.createUnwind(result);
         }
-        setExecutionEnvironment(info);
-        enter(context.getInstrumentedNode());
+        enter(
+            context.getInstrumentedNode(),
+            (ExecutionEnvironment) callbacks.getExecutionEnvironment(info));
       }
 
       /**
@@ -330,6 +383,7 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
             && result instanceof FunctionCallInstrumentationNode.FunctionCall) {
           Info info =
               new NodeInfo(
+                  this,
                   functionCallInstrumentationNode.getId(),
                   result,
                   elapsedTime,
@@ -343,19 +397,17 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
             && !(result instanceof UnresolvedConstructor)) {
           Info info =
               new NodeInfo(
+                  this,
                   expressionNode.getId(),
                   result,
                   elapsedTime,
                   frame == null ? null : frame.materialize(),
                   node);
           callbacks.updateCachedResult(info);
-          resetExecutionEnvironment(info.getId());
 
           if (info.isPanic()) {
             throw context.createUnwind(result);
           }
-        } else if (node instanceof ExpressionNode expressionNode) {
-          resetExecutionEnvironment(expressionNode.getId());
         }
       }
 
@@ -495,35 +547,6 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
                     });
         return result == null;
       }
-
-      private void setExecutionEnvironment(IdExecutionService.Info info) {
-        ExecutionEnvironment nodeEnvironment =
-            (ExecutionEnvironment) callbacks.getExecutionEnvironment(info);
-        if (nodeEnvironment != null) {
-          callbacks.updateLocalExecutionEnvironment(
-              info.getId(),
-              Objects::isNull,
-              (savedEnvironment) -> {
-                var old =
-                    GetStateNode.getUncached()
-                        .forClass(
-                            ExecutionEnvironment.class, EnsoContext::getGlobalExecutionEnvironment);
-                PutStateNode.getUncached()
-                    .executePut(ExecutionEnvironment.class, nodeEnvironment, true);
-                return old;
-              });
-        }
-      }
-
-      private void resetExecutionEnvironment(UUID uuid) {
-        callbacks.updateLocalExecutionEnvironment(
-            uuid,
-            Objects::nonNull,
-            (orig) -> {
-              PutStateNode.getUncached().executePut(ExecutionEnvironment.class, orig, false);
-              return null;
-            });
-      }
     }
   }
 
@@ -556,8 +579,8 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
     var builder =
         SourceSectionFilter.newBuilder()
             .tagIs(StandardTags.ExpressionTag.class, StandardTags.CallTag.class)
-            .tagIs(IdentifiedTag.class)
-            .tagIsNot(AvoidIdInstrumentationTag.class)
+            // Not `tagIs(IdentifiedTag.class)`: see `UnidentifiedTag`.
+            .tagIsNot(UnidentifiedTag.class, AvoidIdInstrumentationTag.class)
             .sourceIs(module::isModuleSource);
 
     if (entryCallTarget instanceof RootCallTarget r
@@ -743,14 +766,6 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
     public Object getExecutionEnvironment(Info info) {
       return current.getExecutionEnvironment(info);
     }
-
-    @Override
-    public void updateLocalExecutionEnvironment(
-        UUID uuid,
-        java.util.function.Predicate<Object> shouldUpdate,
-        java.util.function.Function<Object, Object> onSuccess) {
-      current.updateLocalExecutionEnvironment(uuid, shouldUpdate, onSuccess);
-    }
   }
 
   /** The callbacks of a kept binding between runs: its nodes never call them. */
@@ -773,12 +788,6 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
         public Object getExecutionEnvironment(Info info) {
           return null;
         }
-
-        @Override
-        public void updateLocalExecutionEnvironment(
-            UUID uuid,
-            java.util.function.Predicate<Object> shouldUpdate,
-            java.util.function.Function<Object, Object> onSuccess) {}
       };
 
   /**
@@ -823,7 +832,9 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
                 StandardTags.ExpressionTag.class,
                 StandardTags.CallTag.class,
                 StandardTags.RootTag.class)
-            .tagIs(IdentifiedTag.class, StandardTags.RootTag.class)
+            // The factory leaves out an expression without an ID. No filter can: a root block has
+            // none either, and asking for the `IdentifiedTag` breaks Python (see
+            // `UnidentifiedTag`).
             .sourceIs(module::isModuleSource)
             .indexIn(ranges.toArray(SourceSectionFilter.IndexRange[]::new))
             .build();

@@ -1,9 +1,11 @@
 package org.enso.table.data.column.operation.unary;
 
+import java.time.DayOfWeek;
 import java.time.temporal.ChronoField;
 import java.time.temporal.IsoFields;
 import java.time.temporal.Temporal;
 import java.time.temporal.TemporalField;
+import java.time.temporal.WeekFields;
 import org.enso.table.data.column.builder.Builder;
 import org.enso.table.data.column.operation.StorageIterators;
 import org.enso.table.data.column.operation.UnaryOperation;
@@ -38,8 +40,11 @@ public class DatePartOperation implements UnaryOperation {
       new DatePartOperation(DAY_OF_YEAR, ChronoField.DAY_OF_YEAR, false);
 
   public static final String DAY_OF_WEEK = "day_of_week";
-  public static final UnaryOperation DAY_OF_WEEK_INSTANCE =
-      new DatePartOperation(DAY_OF_WEEK, ChronoField.DAY_OF_WEEK, false);
+
+  /** The day of the week, from 1 for {@code firstDay} to 7. */
+  public static UnaryOperation dayOfWeek(DayOfWeek firstDay) {
+    return new DatePartOperation(DAY_OF_WEEK, WeekFields.of(firstDay, 1).dayOfWeek(), false);
+  }
 
   public static final String HOUR = "hour";
   public static final UnaryOperation HOUR_INSTANCE =

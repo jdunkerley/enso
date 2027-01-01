@@ -6,6 +6,7 @@ import com.oracle.truffle.api.exception.AbstractTruffleException
 import com.oracle.truffle.api.source.SourceSection
 import org.enso.interpreter.instrument.{
   Endpoint,
+  ExpressionExecutionState,
   InstrumentFrame,
   MethodCallsCache,
   RuntimeCache,
@@ -22,6 +23,7 @@ import org.enso.interpreter.runtime.`type`.{Types, TypesGen}
 import org.enso.interpreter.runtime.data.atom.AtomConstructor
 import org.enso.interpreter.runtime.callable.function.Function
 import org.enso.interpreter.runtime.control.ThreadInterruptedException
+import org.enso.interpreter.runtime.data.Type
 import org.enso.interpreter.runtime.error.{DataflowError, PanicSentinel}
 import org.enso.interpreter.service.ExecutionService.{
   ExpressionCall,
@@ -69,6 +71,7 @@ object ProgramExecutionSupport {
     executionFrame: ExecutionFrame,
     callStack: List[LocalCallFrame],
     env: Option[ExecutionEnvironment],
+    expressionExecutionState: ExpressionExecutionState#Run,
     callSamples: CallSamplesOfRun
   )(implicit ctx: RuntimeContext): Unit = {
 
@@ -186,6 +189,12 @@ object ProgramExecutionSupport {
           .await()
       }
 
+    // Note [A Run Writes Nothing That Changed Since It Started] in
+    // CallSampleGuard: here, as no edit is compiled before the program starts
+    callSamples.guardCache.apply(
+      executionFrame.cache.asInstanceOf[RuntimeCache.Mutable]
+    )
+
     val pendingResult = executionFrame match {
       case ExecutionFrame(
             ExecutionItem.Method(module, cons, function),
@@ -193,7 +202,7 @@ object ProgramExecutionSupport {
             syncState
           ) =>
         val onExecutedVisualizationCallback =
-          executedVisualizationCallback(contextId, syncState, callSampleRun)
+          executedVisualizationCallback(contextId, callSampleRun)
 
         ctx.executionService.execute(
           module.toString,
@@ -205,7 +214,7 @@ object ProgramExecutionSupport {
           syncState,
           callStack.headOption.map(_.expressionId).orNull,
           env.orNull,
-          ctx.state.expressionExecutionState,
+          expressionExecutionState,
           ctx.progressTimingCollector,
           callablesCallback,
           onComputedValueCallback,
@@ -220,7 +229,7 @@ object ProgramExecutionSupport {
             syncState
           ) =>
         val onExecutedVisualizationCallback =
-          executedVisualizationCallback(contextId, syncState, callSampleRun)
+          executedVisualizationCallback(contextId, callSampleRun)
         val module =
           ctx.executionService.getContext
             .findModuleByExpressionId(expressionId)
@@ -236,7 +245,7 @@ object ProgramExecutionSupport {
           syncState,
           callStack.headOption.map(_.expressionId).orNull,
           env.orNull,
-          ctx.state.expressionExecutionState,
+          expressionExecutionState,
           ctx.progressTimingCollector,
           callablesCallback,
           onComputedValueCallback,
@@ -321,7 +330,14 @@ object ProgramExecutionSupport {
               item.cache,
               item.syncState
             )
-          executeProgram(contextId, executionFrame, tail, env, callSamples)
+          executeProgram(
+            contextId,
+            executionFrame,
+            tail,
+            env,
+            expressionExecutionState,
+            callSamples
+          )
         }
     }
   }
@@ -329,23 +345,61 @@ object ProgramExecutionSupport {
   /** The callback of a run's one-shot visualizations. */
   private def executedVisualizationCallback(
     contextId: Api.ContextId,
-    syncState: UpdatesSynchronizationState,
     callSampleRun: CallSampleRun
   )(implicit ctx: RuntimeContext): Consumer[ExecutedVisualization] = {
     executedVisualization =>
       uncounted(callSampleRun) {
-        sendVisualizationUpdate(
-          Either.cond(
-            executedVisualization.error() eq null,
-            executedVisualization.result(),
-            executedVisualization.error()
-          ),
-          contextId,
-          syncState,
-          executedVisualization.visualizationId(),
-          executedVisualization.expressionId(),
-          executedVisualization.expressionValue()
-        )
+        // Note [Every One-Shot Expression Is Answered] in VisualizationHolder:
+        // it has been taken from there
+        var answered                   = false
+        var failure: Option[Throwable] = None
+        try {
+          prepareVisualizationUpdate(
+            Either.cond(
+              executedVisualization.error() eq null,
+              executedVisualization.result(),
+              executedVisualization.error()
+            ),
+            contextId,
+            executedVisualization.visualizationId(),
+            executedVisualization.expressionId(),
+            executedVisualization.expressionValue()
+          ).map(ctx.endpoint.prepare)
+            .foreach { response =>
+              // not recorded as synchronised, as an attached visualization
+              // is: nothing of a one-shot is kept
+              ctx.endpoint.sendToClient(response)
+              answered = true
+            }
+        } catch {
+          case error: Throwable =>
+            failure = Some(error)
+            throw error
+        } finally {
+          // nothing else will answer it
+          if (!answered) {
+            val message = failure.filterNot(isInterruption) match {
+              case Some(error) =>
+                val reason = Option(error.getMessage)
+                  .getOrElse(error.getClass.getSimpleName)
+                s"The expression could not be evaluated: $reason"
+              case None => "The execution was interrupted."
+            }
+            ctx.endpoint.sendToClient(
+              Api.Response(
+                Api.VisualizationEvaluationFailed(
+                  Api.VisualizationContext(
+                    executedVisualization.visualizationId(),
+                    contextId,
+                    executedVisualization.expressionId()
+                  ),
+                  message,
+                  None
+                )
+              )
+            )
+          }
+        }
       }
   }
 
@@ -414,14 +468,25 @@ object ProgramExecutionSupport {
       }
 
     val (explicitCallOpt, localCalls) = unwind(stack, Nil, Nil)
+    val expressionExecutionState      = ctx.state.expressionExecutionState.startRun()
     // Note [A Run Owns One Snapshot] in CallSamplesOfRun
     val callSamples = new CallSamplesOfRun(
       contextId,
       ctx.contextManager.snapshotCallSamples(contextId, stack),
       env
     )
+    // Note [Every One-Shot Expression Is Answered] in VisualizationHolder
+    val oneshots = ctx.contextManager.getVisualizationHolder(contextId)
+    val waiting =
+      ctx.contextManager.waitingOneshotExpressions(contextId, stack)
+    def answerWaiting(message: String): Unit =
+      waiting
+        .filter(oneshots.claimOneshotExpression)
+        .foreach(oneshot => ctx.endpoint.sendToClient(oneshot.failed(message)))
     // whether the run failed by an interrupt or an abort
     var interrupted = false
+    // whether it was an interrupt, which unlike an abort asks for no run
+    var stopped = false
     def runOnce(): Either[Option[Api.ExecutionResult], Unit] = for {
       stackItem <-
         explicitCallOpt.toRight(
@@ -429,10 +494,18 @@ object ProgramExecutionSupport {
         )
       _ <-
         Try(
-          executeProgram(contextId, stackItem, localCalls, env, callSamples)
+          executeProgram(
+            contextId,
+            stackItem,
+            localCalls,
+            env,
+            expressionExecutionState,
+            callSamples
+          )
         ).toEither.left
           .map { error =>
             interrupted = isInterruption(error)
+            stopped     = interruptOf(error).isDefined
             onExecutionError(stackItem.item, error)
           }
     } yield ()
@@ -451,12 +524,23 @@ object ProgramExecutionSupport {
           }
         }
         runOnce()
-      } finally callSamples.release()
+      } catch {
+        case error: Throwable if interruptOf(error).isDefined =>
+          stopped = true
+          throw error
+      } finally {
+        callSamples.release()
+        if (stopped && !ctx.jobProcessor.isExecutionQueued(contextId))
+          answerWaiting("The execution was interrupted.")
+      }
     if (!interrupted) {
       // the shown function was not reached: an entered call that did not
       // run, or a failure in a lower frame (Note [A Run Answers The
       // Selections It Started With] in CallSamplesOfRun)
       callSamples.finishUnreached()
+      answerWaiting(
+        "The expression was not evaluated: the run did not reach its node."
+      )
     }
     logger.trace("Execution finished: {}", executionResult)
     executionResult.fold(identity, _ => None)
@@ -488,7 +572,8 @@ object ProgramExecutionSupport {
         None
       case _ =>
         val message = error.getClass.getSimpleName
-        logger.trace(
+        // unexpected, and the client is told no more than the class
+        logger.warn(
           "Execution of function {} failed ({}).",
           itemName,
           reason,
@@ -590,7 +675,6 @@ object ProgramExecutionSupport {
       )
 
       syncState.setExpressionSync(expressionId)
-      ctx.state.expressionExecutionState.setExpressionExecuted(expressionId)
       if (methodCall.isDefined) {
         syncState.setMethodPointerSync(expressionId)
       }
@@ -645,7 +729,6 @@ object ProgramExecutionSupport {
       }
 
       syncState.setExpressionSync(expressionId)
-      ctx.state.expressionExecutionState.setExpressionExecuted(expressionId)
       if (methodCall.isDefined) {
         syncState.setMethodPointerSync(expressionId)
       }
@@ -725,22 +808,12 @@ object ProgramExecutionSupport {
           ) {
             val warnsMap =
               WarningsLibrary.getUncached.getWarnings(value.getValue, false)
-            val warnings      = Warning.fromMapToArray(warnsMap)
-            val warningsCount = warnings.length
-            val warning =
-              if (warningsCount > 0) {
-                previewOrNone(
-                  WarningPreview.execute(warnings(0).getValue),
-                  expressionId
-                )
-              } else {
-                None
-              }
+            val warnings = Warning.fromMapToArray(warnsMap)
 
             Api.ExpressionUpdate.Payload.Value
               .Warnings(
-                warningsCount,
-                warning,
+                warnings.length,
+                describeWarnings(warnings, expressionId),
                 WarningsLibrary.getUncached.isLimitReached(value.getValue)
               )
           }
@@ -823,6 +896,37 @@ object ProgramExecutionSupport {
     preview: java.util.function.Supplier[String]
   ): Option[String] =
     previewOrNone(preview.get(), null)
+
+  /** How many of the oldest warnings are asked for their text. */
+  private val WarningPreviewAttempts = 3
+
+  /** What stands for a value's warnings: the text of the oldest one that has
+    * one, of the first few, and otherwise the type of the oldest (whose
+    * `to_display_text` is guest code, and may fail or give no text).
+    *
+    * @param warnings the warnings, the oldest first
+    * @param expressionId the expression, for the log
+    */
+  private def describeWarnings(
+    warnings: Array[Warning],
+    expressionId: UUID
+  )(implicit ctx: RuntimeContext): Option[String] =
+    warnings.iterator
+      .take(WarningPreviewAttempts)
+      .flatMap(warning =>
+        previewOrNone(
+          WarningPreview.execute(warning.getValue),
+          expressionId
+        )
+      )
+      .nextOption()
+      .orElse(warnings.headOption.flatMap(w => typeNameOf(w.getValue)))
+
+  private def typeNameOf(value: AnyRef): Option[String] =
+    TypeOfNode.getUncached.findTypeOrError(value) match {
+      case tpe: Type => Some(tpe.getName)
+      case _         => None
+    }
 
   private def sendVisualizationUpdates(
     contextId: Api.ContextId,

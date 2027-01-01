@@ -6,8 +6,6 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
-import java.util.function.Function;
-import java.util.function.Predicate;
 import org.enso.interpreter.instrument.ExpressionExecutionState;
 import org.enso.interpreter.instrument.MethodCallsCache;
 import org.enso.interpreter.instrument.OneshotExpression;
@@ -28,8 +26,12 @@ import org.enso.interpreter.service.ExecutionService.ExpressionValue;
 import org.enso.interpreter.service.ExecutionService.FunctionCallInfo;
 import org.enso.polyglot.debugger.ExecutedVisualization;
 import org.enso.polyglot.debugger.IdExecutionService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 final class ExecutionCallbacks implements IdExecutionService.Callbacks {
+
+  private static final Logger LOGGER = LoggerFactory.getLogger(ExecutionCallbacks.class);
 
   private final VisualizationHolder visualizationHolder;
   private final UUID nextExecutionItem;
@@ -37,7 +39,7 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
   private final MethodCallsCache methodCallsCache;
   private final UpdatesSynchronizationState syncState;
   private final Map<UUID, FunctionCallInfo> calls = new HashMap<>();
-  private final ExpressionExecutionState expressionExecutionState;
+  private final ExpressionExecutionState.Run expressionExecutionState;
   private final ProgressTimingCollector progressTimingCollector;
   private final Consumer<ExpressionValue> onCachedCallback;
   private final Consumer<ExpressionValue> onComputedCallback;
@@ -45,7 +47,6 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
   private final Consumer<ExecutedVisualization> onExecutedVisualizationCallback;
   private final Consumer<ExpressionValue> onProgressCallbackOrNull;
   private ExecutionProgressObserver progressObserver;
-  private final Map<UUID, Object> savedNodeExecutionEnvironment;
 
   /**
    * Creates callbacks instance.
@@ -68,7 +69,7 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
       RuntimeCache.Mutable cache,
       MethodCallsCache methodCallsCache,
       UpdatesSynchronizationState syncState,
-      ExpressionExecutionState expressionExecutionState,
+      ExpressionExecutionState.Run expressionExecutionState,
       ProgressTimingCollector progressTimingCollector,
       Consumer<ExpressionValue> onCachedCallback,
       Consumer<ExpressionValue> onComputedCallback,
@@ -87,7 +88,6 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
     this.functionCallCallback = functionCallCallback;
     this.onExecutedVisualizationCallback = onExecutedVisualizationCallback;
     this.onProgressCallbackOrNull = onProgressCallbackOrNull;
-    this.savedNodeExecutionEnvironment = new HashMap<>();
   }
 
   @Override
@@ -151,7 +151,6 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
     Object result = info.getResult();
     TypeInfo resultType = typeOf(result);
     UUID nodeId = info.getId();
-
     if (progressObserver instanceof ExecutionProgressObserver o && nodeId.equals(o.nodeId())) {
       refreshObserver(null);
     }
@@ -234,22 +233,7 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
   @Override
   @CompilerDirectives.TruffleBoundary
   public Object getExecutionEnvironment(IdExecutionService.Info info) {
-    return expressionExecutionState.getExecutionEnvironment(info.getId());
-  }
-
-  @Override
-  @CompilerDirectives.TruffleBoundary
-  public void updateLocalExecutionEnvironment(
-      UUID uuid, Predicate<Object> shouldUpdate, Function<Object, Object> onTestSuccess) {
-    var v = savedNodeExecutionEnvironment.get(uuid);
-    if (shouldUpdate.test(v)) {
-      var replacement = onTestSuccess.apply(v);
-      if (replacement == null) {
-        savedNodeExecutionEnvironment.remove(uuid);
-      } else {
-        savedNodeExecutionEnvironment.put(uuid, replacement);
-      }
-    }
+    return expressionExecutionState.takeExecutionEnvironment(info.getId());
   }
 
   @CompilerDirectives.TruffleBoundary
@@ -289,30 +273,48 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
   private Consumer<Runnable> uncounted = Runnable::run;
 
   private void executeOneshotExpressions(UUID nodeId, Object result, IdExecutionService.Info info) {
-    OneshotExpression oneshotExpression = getOneshotExpression(nodeId);
-
-    if (oneshotExpression != null) {
-      Object[] visualizationResult = {null};
-      Throwable[] visualizationError = {null};
-      // the evaluation itself is not the program's: its calls are not counted
-      uncounted.accept(
-          () -> {
-            try {
-              visualizationResult[0] = info.eval(oneshotExpression.expression());
-            } catch (Exception exception) {
-              visualizationError[0] = exception;
-            }
-          });
-
-      ExecutedVisualization executedVisualization =
-          new ExecutedVisualization(
-              visualizationResult[0],
-              visualizationError[0],
-              oneshotExpression.id(),
-              nodeId,
-              result);
-      callOnExecutedVisualizationCallback(executedVisualization);
+    // one at a time, so that what an interrupt stops short of is still waiting
+    OneshotExpression oneshotExpression;
+    while ((oneshotExpression = takeOneshotExpression(nodeId)) != null) {
+      executeOneshotExpression(oneshotExpression, nodeId, result, info);
     }
+  }
+
+  private void executeOneshotExpression(
+      OneshotExpression oneshotExpression,
+      UUID nodeId,
+      Object result,
+      IdExecutionService.Info info) {
+    Object[] visualizationResult = {null};
+    Throwable[] visualizationError = {null};
+    // the evaluation itself is not the program's: its calls are not counted
+    uncounted.accept(
+        () -> {
+          try {
+            visualizationResult[0] = info.eval(oneshotExpression.expression());
+          } catch (Throwable error) {
+            // a stack overflow too: the request has been taken and needs its answer
+            visualizationError[0] = error;
+          }
+        });
+
+    ExecutedVisualization executedVisualization =
+        new ExecutedVisualization(
+            visualizationResult[0], visualizationError[0], oneshotExpression.id(), nodeId, result);
+    callOnExecutedVisualizationCallback(executedVisualization);
+    // Truffle lets only an unwind and a ThreadDeath out of an event node and drops the rest, and a
+    // node whose cached value it was then runs again (Note on tail calls in IdExecutionInstrument)
+    if (visualizationError[0] instanceof ThreadDeath cancelled) {
+      throw cancelled;
+    }
+    if (visualizationError[0] instanceof Error error && !(error instanceof StackOverflowError)) {
+      logError(nodeId, error);
+    }
+  }
+
+  @CompilerDirectives.TruffleBoundary
+  private static void logError(UUID nodeId, Error error) {
+    LOGGER.error("A one-shot expression of node {} failed", nodeId, error);
   }
 
   @CompilerDirectives.TruffleBoundary
@@ -326,8 +328,8 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
   }
 
   @CompilerDirectives.TruffleBoundary
-  private OneshotExpression getOneshotExpression(UUID nodeId) {
-    return visualizationHolder.getOneshotExpression(nodeId);
+  private OneshotExpression takeOneshotExpression(UUID nodeId) {
+    return visualizationHolder.takeOneshotExpression(nodeId);
   }
 
   @CompilerDirectives.TruffleBoundary

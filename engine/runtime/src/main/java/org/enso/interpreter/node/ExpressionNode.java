@@ -21,6 +21,7 @@ import org.enso.interpreter.runtime.scope.DebugLocalScope;
 import org.enso.interpreter.runtime.tag.AvoidIdInstrumentationTag;
 import org.enso.interpreter.runtime.tag.IdentifiedTag;
 import org.enso.interpreter.runtime.tag.Patchable;
+import org.enso.interpreter.runtime.tag.UnidentifiedTag;
 
 /**
  * A base class for all Enso expressions.
@@ -140,6 +141,9 @@ public abstract class ExpressionNode extends BaseNode implements InstrumentableN
     }
     if (tag == StandardTags.ExpressionTag.class) {
       return getSourceSection() != null;
+    }
+    if (tag == UnidentifiedTag.class) {
+      return id == null;
     }
     return tag == IdentifiedTag.class && id != null;
   }

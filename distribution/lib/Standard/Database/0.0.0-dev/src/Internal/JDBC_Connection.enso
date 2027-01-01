@@ -24,6 +24,7 @@ polyglot java import java.sql.SQLTimeoutException
 polyglot java import org.enso.database.JDBCBatchInsert
 polyglot java import org.enso.database.dryrun.OperationSynchronizer
 polyglot java import org.enso.database.JDBCProxy
+polyglot java import org.enso.database.Transaction
 
 type JDBC_Connection
     ## ---
@@ -130,31 +131,22 @@ type JDBC_Connection
        ---
        Performs the given action within a transaction.
        Once the action is completed, the transaction is committed.
-       If a panic or dataflow error escapes from the action, the transaction is
-       rolled-back and closed.
-       If the rollback fails and panics, the panic related to the rollback will
-       take precedence over the original panic that caused that rollback.
+       If the action ends early, the transaction is rolled back, whatever ended
+       it: a dataflow error, a panic, or an interrupt from the engine, which
+       Enso code cannot catch.
+       If the rollback fails, the connection is closed, and the error of the
+       rollback takes precedence over what caused it.
     run_within_transaction : Any -> Any
     run_within_transaction self ~action =
         if In_Transaction.is_in_transaction then
             Panic.throw (Illegal_State.Error "`run_within_transaction` is executed within an existing transaction. Nested transactions are not supported.")
 
-        inner_action java_connection =
-            handle_panic caught_panic =
-                java_connection.rollback
-                Panic.throw caught_panic
-            result = Panic.catch Any handler=handle_panic <|
-                In_Transaction.mark_running_in_transaction action
-            case result.is_error of
-                True -> java_connection.rollback
-                False -> java_connection.commit
-            result
-
         self.with_connection java_connection->
-            default_autocommit = java_connection.getAutoCommit
-            if default_autocommit.not then inner_action java_connection else
-                Managed_Resource.bracket (java_connection.setAutoCommit False) (_ -> java_connection.setAutoCommit default_autocommit) _->
-                    inner_action java_connection
+            # The rollback is in Java: see Note [A Transaction Ends In Java] in `Transaction`.
+            Transaction.run java_connection transaction->
+                result = In_Transaction.mark_running_in_transaction action
+                if result.is_error.not then transaction.commit
+                result
 
     ## ---
        private: true

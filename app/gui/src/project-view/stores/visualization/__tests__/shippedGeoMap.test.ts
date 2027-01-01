@@ -31,7 +31,7 @@ const appRouter = vi.hoisted(() => ({
 vi.mock('$/router', () => ({ default: appRouter }))
 
 const { getText } = useText()
-const MapMock = vi.fn(function (this: Record<string, unknown>) {
+const MapMock = vi.fn(function (this: Record<string, unknown>, _options: object) {
   Object.assign(this, {
     on: vi.fn(),
     remove: vi.fn(),
@@ -82,12 +82,12 @@ describe('the map visualization', () => {
     await flushPromises()
     expect(MapMock).toHaveBeenCalledTimes(2)
     expect(MapMock.mock.calls[1]?.[0]).toMatchObject({ accessToken: 'pk.two' })
-    expect(MapMock.mock.instances[0].remove).toHaveBeenCalledTimes(1)
-    expect(MapMock.mock.instances[1].remove).not.toHaveBeenCalled()
+    expect(MapMock.mock.contexts[0]!.remove).toHaveBeenCalledTimes(1)
+    expect(MapMock.mock.contexts[1]!.remove).not.toHaveBeenCalled()
     mapboxSettingsStore.setState({ accessToken: null })
     await flushPromises()
     expect(wrapper.text()).toContain(getText('mapboxTokenMissing'))
-    expect(MapMock.mock.instances[1].remove).toHaveBeenCalledTimes(1)
+    expect(MapMock.mock.contexts[1]!.remove).toHaveBeenCalledTimes(1)
     expect(MapMock).toHaveBeenCalledTimes(2)
   })
 
@@ -111,7 +111,7 @@ describe('the map visualization', () => {
   test('logs map errors with the token redacted', async () => {
     mapboxSettingsStore.setState({ accessToken: 'pk.secret' })
     await mountWithProviders(GeoMapVisualization, { props: { data: DATA } })
-    const onError = (MapMock.mock.instances[0].on as ReturnType<typeof vi.fn>).mock.calls.find(
+    const onError = (MapMock.mock.contexts[0]!.on as ReturnType<typeof vi.fn>).mock.calls.find(
       ([name]) => name === 'error',
     )?.[1]
     const log = vi.spyOn(console, 'error').mockImplementation(() => {})
