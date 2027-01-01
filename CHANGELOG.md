@@ -4,7 +4,7 @@
 
 - [Examples in the help panel that need an import can be copied too. Pasting one
   into the graph adds the imports the project does not have yet, and one undo
-  takes back both.][NNNN]
+  takes back both.][1287]
 - [A component that something open moves aside keeps the place you gave it, and
   goes back there when that is closed, in whatever order things were opened,
   moved and closed. Undo and redo around function frames, visualizations and
@@ -755,6 +755,7 @@
 [977]: https://github.com/jdunkerley/enso/pull/977
 [976]: https://github.com/jdunkerley/enso/pull/976
 [967]: https://github.com/jdunkerley/enso/pull/967
+[1287]: https://github.com/jdunkerley/enso/pull/1287
 [1130]: https://github.com/jdunkerley/enso/pull/1130
 [960]: https://github.com/jdunkerley/enso/pull/960
 [953]: https://github.com/jdunkerley/enso/pull/953
