@@ -115,9 +115,10 @@ export function useVisualizationData({
     (previous) => {
       const raw = defaultVisualizationRaw.value
       // A stopped line of a function frame asks for nothing, and a query that a Stop ended has no
-      // answer: both keep the visualization they had.
-      if (!raw?.ok || !raw.value || !raw.value.name)
-        return nodeStopped.value || (raw != null && endedByStop(raw)) ? previous : undefined
+      // answer: both keep the visualization there was. (The node is not read here: that asks for the
+      // data of a preview a second time.)
+      if (raw == null || endedByStop(raw)) return previous
+      if (!raw.ok || !raw.value || !raw.value.name) return
       return {
         name: raw.value.name,
         module:
