@@ -48,6 +48,10 @@ render only its own slot content. The icon is already on the row, drawn by
 
 ## File layout
 
+- **A widget that takes clicks lets Ctrl/Cmd clicks through** (#1185): they open
+  the node's code. No `@click.stop` or `@pointerdown.stop`; ask `isNodeClick`
+  (`@/bindings`) first, and `preventDefault` a `pointerdown` that would take the
+  focus.
 - `Widget*.vue` — leaf widgets registered with `defineWidget`.
 - `Widget*/` — folder beside a widget for its helper modules (no enforced
   pattern beyond colocation).
@@ -491,7 +495,10 @@ A declared union (`Integer | Nothing`, `Text | File | Nothing`) is drawn by
   only when it has hidden parameters. The outline is an inset `box-shadow`,
   never a `border`, so a group is as high as a port at any depth and the node
   stays one line. Selecting a node does not show its hidden arguments, except
-  those the method's doc front matter marks `selected`.
+  those the method's doc front matter marks `selected`. A parameter that takes a
+  function has a second entry, "Create function for …", where the `+` of a shown
+  one would be offered (`WidgetFunctionCreate/createFunction.ts` writes both).
+  Neither is offered once the call holds a function (`functionWouldBeFrame`).
 - Operator chains (`util/operatorChain.ts`, `chainRole`): a run of operators
   with the same precedence (from the parser, `Ast.binaryOperatorInfo`) is one
   flat row; an operand that is a chain of a different precedence, or one in

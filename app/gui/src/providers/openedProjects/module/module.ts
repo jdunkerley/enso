@@ -268,6 +268,16 @@ export async function createModuleStore(
       canRedo: computed(() => undoManagerStatus.canRedo),
     })
 
+    const beforeEdits = new Set<(edit: MutableModule, origin?: Origin) => void>()
+    /**
+     * Call `f` with each edit made with `edit` that is going to be applied: it can add to it. Returns
+     * what ends that.
+     */
+    function beforeEditApplied(f: (edit: MutableModule, origin?: Origin) => void): () => void {
+      beforeEdits.add(f)
+      return () => void beforeEdits.delete(f)
+    }
+
     function stopCapturingUndo() {
       moduleModel.value?.undoManager.stopCapturing()
     }
@@ -318,8 +328,10 @@ export async function createModuleStore(
       }
 
       const applyEdit = (result: Result) => {
-        if (result.ok) mod.applyEdit(edit, options.origin)
-        else if (logLevel !== 'none')
+        if (result.ok) {
+          edit.transact(() => beforeEdits.forEach((f) => f(edit, options.origin)))
+          mod.applyEdit(edit, options.origin)
+        } else if (logLevel !== 'none')
           console[logLevel](result.error.message(options.logPreamble ?? 'Cannot commit AST edit.'))
         return result
       }
@@ -558,6 +570,7 @@ export async function createModuleStore(
         observe,
         edit,
         batchEdits,
+        beforeEditApplied,
         onBeforeEdit,
         hasMethod,
         getMethodAst,

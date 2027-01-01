@@ -1,12 +1,28 @@
 <script setup lang="ts">
+import { isNodeClick } from '@/bindings'
 import { useCssModule } from 'vue'
+
+const props = defineProps<{
+  /** The editor is part of a node: a click that is the node's passes through it. */
+  passNodeClicks?: boolean
+}>()
+
+function keepInEditor(event: MouseEvent) {
+  if (!(props.passNodeClicks && isNodeClick(event))) event.stopPropagation()
+}
 
 const highlightClasses = useCssModule()
 defineExpose({ highlightClasses })
 </script>
 
 <template>
-  <div class="CodeMirrorRoot" @contextmenu.stop @pointerdown.stop @pointerup.stop @click.stop>
+  <div
+    class="CodeMirrorRoot"
+    @contextmenu.stop
+    @pointerdown="keepInEditor"
+    @pointerup="keepInEditor"
+    @click="keepInEditor"
+  >
     <slot />
   </div>
 </template>

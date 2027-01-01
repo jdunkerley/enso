@@ -1,10 +1,18 @@
 <script setup lang="ts">
+import { isNodeClick } from '@/bindings'
+
 const props = defineProps<{ modelValue: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [modelValue: boolean] }>()
+
+function onClick(event: MouseEvent) {
+  if (isNodeClick(event)) return
+  event.stopPropagation()
+  emit('update:modelValue', !props.modelValue)
+}
 </script>
 
 <template>
-  <div class="Checkbox clickable" @click.stop="emit('update:modelValue', !props.modelValue)">
+  <div class="Checkbox clickable" @click="onClick">
     <div :class="{ hidden: !props.modelValue }"></div>
   </div>
 </template>

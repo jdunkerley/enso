@@ -24,7 +24,7 @@ import { Ast } from '@/util/ast'
 import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
 import { Err } from 'enso-common/src/utilities/data/result'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { nextTick, ref, shallowRef } from 'vue'
 import {
   applyNodeMetadataFromFile,
@@ -417,7 +417,7 @@ test('a body node is never placed left of the frame or into the row', async () =
 
 test('a frame that is opened and closed without an edit writes nothing but its open flag', async () => {
   const { store, nodeId, metadataOf, module } = await liveFrame()
-  const before = module.batchEdits.mock.calls.length
+  const batches = vi.spyOn(module, 'batchEdits')
   store.setNodeFrame(nodeId('host'), { open: false, call: 1 })
   await nextTick()
   store.setNodeFrame(nodeId('host'), { open: true, call: 1 })
@@ -429,7 +429,7 @@ test('a frame that is opened and closed without an edit writes nothing but its o
     expect(metadata.get('displaced')).toBeUndefined()
   }
   // Two edits: the closing and the opening.
-  expect(module.batchEdits.mock.calls.length - before).toBeLessThanOrEqual(2)
+  expect(batches.mock.calls.length).toBeLessThanOrEqual(2)
 })
 
 test('the height of a body node with no place is saved with the place it is laid out at', async () => {
@@ -468,7 +468,8 @@ test('the first height saved in a frame saves the other lines’ places too, in 
   mod.unobserve(handle)
   expect(metadataOf('grossExpr').get('position')).toMatchObject(grossPlace.xy())
   expect(metadataOf('roundExpr').get('position')).toMatchObject({ h: 90 })
-  expect(updates).toEqual([2])
+  // The two lines, and their host: this is its first edit, which saves it as at home.
+  expect(updates).toEqual([3])
 })
 
 /**
@@ -1304,7 +1305,11 @@ test('a resized line re-indented out of a frame keeps its height when the normal
   const node = store.db.nodeIdToNode.get(gross)!
   expect(node.position.equals(Vec2.Infinity)).toBe(false)
   // Only the place is not carried across blocks: the height stays.
-  expect(metadataOf('grossExpr').get('position')).toEqual({ ...node.position.xy(), h: 70 })
+  expect(metadataOf('grossExpr').get('position')).toEqual({
+    ...node.position.xy(),
+    h: 70,
+    home: true,
+  })
   expect(node.height).toBe(70)
 })
 
@@ -1779,9 +1784,9 @@ test('a place in a frame survives saving and opening again, and still means noth
   const gross = ctx.nodeId('grossExpr')
   ctx.store.setNodePositions([[gross, ctx.origin().add(new Vec2(250, 120))]])
   await nextTick()
-  // The file form of the host (a node of the method) is as it always was.
+  // The host, a node of the method, is at home.
   expect(JSON.stringify(nodeMetadataToFile(ctx.metadataOf('host'))?.position)).toBe(
-    '{"vector":[100,-50]}',
+    '{"vector":[100,-50],"home":true}',
   )
   expect(nodeMetadataToFile(ctx.metadataOf('grossExpr'))?.position).toEqual({
     vector: [250, -120],

@@ -17,28 +17,48 @@ polyglot java import org.enso.base.cache.RecentValues
 list_source (list : Vector) ~version -> View_Source =
     # Clearing copies most lists, also one without a warning.
     items = if Warning.get_all list . is_empty then list else Warning.clear list
-    View_Source.Value (_list_view items version) (_list_page items version)
+    index = View_Link.Value "at {{#index}}"
+    View_Source.Value (_list_view items version Nothing index) (_list_page items version Nothing)
+
+## The `Viz_Table` source of a Dictionary, a Hashset or a JS_Object: as that of
+   the list of its entries, with columns of its own and no row numbers.
+   - `entries`: `[key, value]` pairs, or the keys of a Hashset.
+   - `version`: the version of the value they are of.
+entries_source (entries : Vector) ~version (layout : List_Layout) -> View_Source =
+    View_Source.Value (_list_view entries version layout Nothing) (_list_page entries version layout)
+
+## A `key` column whose cells open the entry, and a `value` column.
+dictionary_layout -> List_Layout =
+    List_Layout.Entries [View_Column.Value "key" (View_Link.Value "at {{#key}}" "value"), View_Column.Value "value"]
+
+hashset_layout -> List_Layout = List_Layout.Values (View_Column.Value "key")
+
+js_object_layout -> List_Layout = List_Layout.Entries [View_Column.Value "key", View_Column.Value "value"]
 
 ## The view of a list. One of up to a page is sent whole; a longer one sends
    its first `max_rows` rows (a page at least), and the IDE asks for the others.
-private _list_view (list : Vector) ~version (max_rows : Integer) -> Text = Warning.clear <|
+   - `own_layout`: the layout when the kind of value has one, else it depends on
+     the items.
+private _list_view (list : Vector) ~version (own_layout : List_Layout | Nothing) (index : View_Link | Nothing) (max_rows : Integer) -> Text = Warning.clear <|
     length = list.length
     whole = length <= View_Json.server_page_rows
     shown = if whole then length else length.min (max_rows.max View_Json.server_page_rows)
     long_version = if whole then Nothing else version
-    layout = if whole then List_Layout.of list else _known_layout list long_version
-    View_Json.grid_json layout.columns_json (layout.cells_json list (0.up_to shown)) length (View_Link.Value "at {{#index}}") long_version server=whole.not
+    layout = if own_layout.is_nothing.not then own_layout else if whole then List_Layout.of list else _known_layout list long_version
+    View_Json.grid_json layout.columns_json (layout.cells_json list (0.up_to shown)) length index long_version server=whole.not
 
 ## The rows from `start` in the order of `columns`. The index is each item's
    place in the list, so that `at` finds it however the rows are sorted.
-private _list_page (list : Vector) ~version (start : Integer) columns directions -> Text = Warning.clear <|
+private _list_page (list : Vector) ~version (own_layout : List_Layout | Nothing) (start : Integer) columns directions filter_columns filter_conditions -> Text = Warning.clear <|
     page_version = version
-    length = list.length
-    layout = _known_layout list page_version
+    layout = if own_layout.is_nothing.not then own_layout else _known_layout list page_version
+    order = if columns.is_nothing then 0.up_to list.length else _known_order list page_version layout columns directions
+    shown = if filter_columns.is_nothing then order else
+        _known_filtered list page_version layout order [columns, directions] filter_columns filter_conditions
+    length = shown.length
     positions = start.up_to (length.min start+View_Json.server_page_rows)
-    rows = if columns.is_nothing then positions else
-        order = _known_order list page_version layout columns directions
-        order.slice positions.start positions.end
+    # In the order of the list the places are a range, each its own.
+    rows = if shown.is_a Vector then shown.slice positions.start positions.end else positions
     View_Json.rows_page_json length rows.to_vector.to_json (layout.cells_json list rows) page_version
 
 #  Note [A Long List Is Known By Its Version]
@@ -48,7 +68,10 @@ private _list_page (list : Vector) ~version (start : Integer) columns directions
 #  order is kept from one page to the next, and the layout too, as finding it
 #  can mean a look at every item. A list has no name to look them up by; its
 #  version (`ListVersion`) is made from its length and the identity of its
-#  object, which a node's value keeps until the node is computed again.
+#  object, which a node's value keeps until the node is computed again. A list
+#  or dictionary of Java or Python can be changed in place, by another node: its
+#  version is made from its items. An Enso vector that wraps such a list looks
+#  like any other, and keeps its version.
 #
 #  Only the last few orders and layouts are kept, never the list: it can be
 #  large, and is of no use once its node has another value. Two views of one
@@ -77,6 +100,23 @@ private _known_order (list : Vector) (version : Text) (layout : List_Layout) (co
             _sorted places key_of (if directions.at i == -1 then Sort_Direction.Descending else Sort_Direction.Ascending)
         RecentValues.LIST_ORDERS.put key order
         order
+
+## Those of the places `order` whose items pass the conditions on the
+   `filter_columns`. Kept as the order is: reading a million keys as text takes
+   seconds.
+   - `sorting`: what `order` is sorted by.
+private _known_filtered (list : Vector) (version : Text) (layout : List_Layout) order (sorting : Vector) (filter_columns : Vector Integer) filter_conditions -> Vector Integer =
+    conditions = filter_conditions.map c-> (c : Filter_Condition)
+    # As JSON, in which a text `1, 2` differs from two numbers.
+    key = version + " " + sorting.to_json + filter_columns.to_json + conditions.to_json
+    found = RecentValues.LIST_FILTERED.get key
+    if found.is_nothing.not then found else
+        filtered = (0.up_to filter_columns.length).fold order places-> i->
+            passes = conditions.at i . to_predicate
+            text_of = layout.filter_key list (filter_columns.at i)
+            places.filter (place-> passes (text_of place)) . to_vector
+        RecentValues.LIST_FILTERED.put key filtered
+        filtered
 
 ## The IDE's number for the column of the items' places.
 place_column = -1
@@ -128,8 +168,11 @@ max_records_read = 10000
 
 ## How the items of a list are shown.
 type List_Layout
-    ## One `Value` column.
-    Values
+    ## One column.
+    Values (column : View_Column = View_Column.Value "Value" number_format=False)
+
+    ## The `[key, value]` pairs of a value: a column for each, the key as text.
+    Entries (columns : Vector View_Column)
 
     ## A list of lists: a column per place, at most `max_columns`.
     Matrix (column_count : Integer)
@@ -156,13 +199,17 @@ type List_Layout
                     List_Layout.Records (_record_names list read 0 Hashset.empty []) read
 
     columns_json self -> Vector Text = case self of
-        List_Layout.Values -> [(View_Column.Value "Value" number_format=False).to_json_text]
+        List_Layout.Values column -> [column.to_json_text]
+        List_Layout.Entries columns -> columns.map .to_json_text
         List_Layout.Matrix n -> (0.up_to n).map c-> (View_Column.Value c.to_text).to_json_text
         List_Layout.Records names _ -> names.map n-> (View_Column.Value n number_format=False).to_json_text
 
     ## The cells of the items at the places `rows`: a JSON array per column.
     cells_json self (list : Vector) rows -> Vector Text = case self of
-        List_Layout.Values -> [_cells rows (i-> Viz_Cell.render_value (_item list i))]
+        List_Layout.Values _ -> [_cells rows (i-> Viz_Cell.render_value (_item list i))]
+        List_Layout.Entries _ ->
+            entries = rows.map (i-> list.at i) . to_vector
+            [_cells entries (e-> e.at 0 . to_text), _cells entries (e-> Viz_Cell.render_value (_item e 1))]
         List_Layout.Matrix n -> (0.up_to n).map c-> _cells rows (i-> _matrix_cell (_item list i) c)
         List_Layout.Records names read ->
             # Read once for all the columns.
@@ -173,12 +220,22 @@ type List_Layout
             (0.up_to names.length).map c->
                 _cells (0.up_to items.length) (r-> _record_cell (items.at r) (records.at r) c)
 
+    ## What a filter on column number `column` looks at. The IDE offers one only
+       for the keys that are links, which it shows as text.
+    filter_key self (list : Vector) (column : Integer) -> (Integer -> Any) = case self of
+        List_Layout.Entries _ -> if column == 0 then (i-> list.at i . at 0 . to_text) else self.key list column
+        _ -> self.key list column
+
     ## What the place of an item is sorted by in column number `column`:
        `Nothing` for a cell its item lacks.
     key self (list : Vector) (column : Integer) -> (Integer -> Any) = case self of
+        List_Layout.Entries _ ->
+            # Read once each: a JS_Object makes its values anew.
+            keys = (0.up_to list.length).map i-> _item (list.at i) column
+            i-> keys.at i
         # Asked for many times: an item is looked at for an error only when
         # there is one.
-        List_Layout.Values -> if (0.up_to list.length).any (i-> (list.at i).is_error) then (i-> _item list i) else (i-> list.at i)
+        List_Layout.Values _ -> if (0.up_to list.length).any (i-> (list.at i).is_error) then (i-> _item list i) else (i-> list.at i)
         List_Layout.Matrix _ -> i->
             row = _item list i
             if row.is_nothing || (column >= row.length) then Nothing else _item row column

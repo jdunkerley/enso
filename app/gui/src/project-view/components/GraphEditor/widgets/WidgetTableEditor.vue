@@ -120,6 +120,18 @@ function onRowDragEnd(event: RowDragEndEvent<RowData>) {
   }
 }
 
+// === Wheel ===
+
+// The wheel scrolls a table with something out of view, as over a table visualization, where
+// Ctrl+wheel does not zoom the graph either. Over a table that shows everything it moves the graph.
+function onWheel(event: WheelEvent) {
+  const viewport = (event.currentTarget as HTMLElement).querySelector('.ag-grid-viewport')
+  const scrolls =
+    viewport != null &&
+    (viewport.scrollHeight > viewport.clientHeight || viewport.scrollWidth > viewport.clientWidth)
+  if (event.ctrlKey || scrolls) event.stopPropagation()
+}
+
 // === Paste Handler ===
 
 function processDataFromClipboard({ data, api }: ProcessDataFromClipboardParams<RowData>) {
@@ -188,7 +200,7 @@ export const widgetDefinition = defineWidget(
 </script>
 
 <template>
-  <div v-if="tree.expanded" class="WidgetTableEditor widgetExpanded">
+  <div v-if="tree.expanded" class="WidgetTableEditor widgetExpanded" @wheel.passive="onWheel">
     <ResizableWidget
       :input="input"
       metadataKey="WidgetTableEditor"

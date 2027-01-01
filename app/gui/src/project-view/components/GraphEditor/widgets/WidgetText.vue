@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isNodeClick } from '@/bindings'
 import { useCurrentProject } from '$/components/WithCurrentProject.vue'
 import {
   defineWidget,
@@ -20,8 +21,15 @@ const props = defineProps(widgetProps(widgetDefinition))
 const { module } = useCurrentProject()
 const tree = injectWidgetTree()
 
-function focusAndSelect() {
+function onPointerDown(event: PointerEvent) {
+  event.preventDefault()
+  if (isNodeClick(event)) return
+  event.stopPropagation()
   baseEditor.value?.focusAndSelect()
+}
+
+function onClick(event: MouseEvent) {
+  if (!isNodeClick(event)) event.stopPropagation()
 }
 
 const textContents = computed(() =>
@@ -120,8 +128,8 @@ export const widgetDefinition = defineWidget(
     class="WidgetText widgetRounded widgetPill"
     :class="{ widgetSingleLine: !isMultiline }"
     :data-text-syntax="syntax"
-    @pointerdown.stop.prevent="focusAndSelect"
-    @click.stop
+    @pointerdown="onPointerDown"
+    @click="onClick"
   >
     <span class="textValue" :class="{ collapsed: !tree.expanded }">
       <NodeWidget v-if="openToken" :input="WidgetInput.FromAst(openToken)" class="delimiter open" />

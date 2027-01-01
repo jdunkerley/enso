@@ -254,8 +254,10 @@ type In_Memory_Date_Column_Implementation
 
     first_of_week (column : Column & In_Memory_Column) (first_day:Day_Of_Week) =
         Value_Type_Checks.is_date column
+        # `day_of_week` is 1 for Monday to 7 for Sunday, and `offset` 0 for Sunday to 6 for Saturday.
         offset = first_day.to_integer start_at_zero=True
-        column.date_add (column.const offset - column.day_of_week) Date_Period.Day
+        days_since_first = (column.day_of_week + (7 - offset)) % 7
+        column.date_add (column.const 0 - days_since_first) Date_Period.Day
 
 type In_Memory_Date_Time_Column_Implementation
     at_time_zone (column : Column & In_Memory_Column) (time_zone : Time_Zone|Text) =

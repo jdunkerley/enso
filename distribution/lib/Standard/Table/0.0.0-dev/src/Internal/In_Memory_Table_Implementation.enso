@@ -628,7 +628,9 @@ type In_Memory_Table_Implementation
         item_count = col_data.map dict-> this_table.row_count - (dict.get "# Nothing" 0)
 
         raw_table = Table.new [["Column", cols.map .name], ["Items Count", item_count], ["Value Type", cols.map .value_type], ["Metrics", col_data]]
-        expanded = raw_table.expand_column "Metrics" prefix=..None
+        ## A metric such as `Minimum` has the type of its column, so it stays
+           `Mixed` rather than becoming text.
+        expanded = Expand_Objects_Helpers.expand_column raw_table "Metrics" prefix=..None keep_mixed=True
         tagged = expanded.rename_columns [[regex "@(.*)", "#$1" + (if Nothing == expanded.get DataQualityMetrics.SAMPLED then "" else " (Sampled)")]] error_on_missing_columns=False on_problems=..Ignore
         tidied = tagged.remove_columns [regex "_.*"] error_on_missing_columns=False on_problems=..Ignore
         tidied.reorder_columns ["Column", "Items Count", "Value Type", "# Nothing", "# Distinct", "Minimum", "Maximum", "# Empty", "# Untrimmed"] error_on_missing_columns=False on_problems=..Ignore
