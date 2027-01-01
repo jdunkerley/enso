@@ -16,6 +16,7 @@ import project.Internal.DB_Wrapped_Error.DB_Wrapped_Error
 import project.Internal.IR.Internal_Column.Internal_Column
 import project.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
 import project.Internal.IR.SQL_IR_Source.SQL_IR_Source
+import project.Internal.IR.Traversal_Helpers
 import project.Internal.SQL_Type_Reference.SQL_Type_Reference
 from project.Errors import Aggregation_Requires_Order
 
@@ -152,37 +153,49 @@ aggregate table:DB_Table group_by:(Vector | Text | Integer | Regex) columns:Vect
         validated = Aggregate_Column_Helper.prepare_aggregate_columns (base_table:Table).column_naming_helper normalized_group_by columns base_table error_on_missing_columns=error_on_missing_columns
 
         key_columns = validated.key_columns
-        key_problems = key_columns.flat_map internal_column->
-            column = base_table.make_column internal_column
-            case column.value_type.is_floating_point of
-                True -> [Floating_Point_Equality.Error column.name]
-                False -> []
-        on_problems.attach_problems_before validated.problems+key_problems <|
-            resolved_aggregates = validated.valid_columns
-            dialect = base_table.connection.dialect
+        ## A constant of a key is sent once for the selected column and once for
+           the `GROUP BY`, as two parameters, which a database does not know to be
+           the same. So the key is computed in a subquery, and grouped by name.
+        if key_columns.any (c-> _has_constant c.expression) then @Tail_Call aggregate base_table.as_subquery group_by columns error_on_missing_columns on_problems else
+            key_problems = key_columns.flat_map internal_column->
+                column = base_table.make_column internal_column
+                case column.value_type.is_floating_point of
+                    True -> [Floating_Point_Equality.Error column.name]
+                    False -> []
+            on_problems.attach_problems_before validated.problems+key_problems <|
+                resolved_aggregates = validated.valid_columns
+                dialect = base_table.connection.dialect
 
-            problem_builder = Problem_Builder.new
-            # If the dialect defines `custom_build_aggregate` we will use it, falling back to the default implementation if not defined.
-            aggregate_builder = Panic.catch No_Such_Method (dialect.custom_build_aggregate) _->
-                default_build_aggregate make_aggregate_column dialect
-            result = aggregate_builder base_table key_columns resolved_aggregates problem_builder
-            new_ctx = result.first
-            built_aggregates = result.second
-            partitioned = built_aggregates.partition (_.is_a DB_Wrapped_Error)
+                problem_builder = Problem_Builder.new
+                # If the dialect defines `custom_build_aggregate` we will use it, falling back to the default implementation if not defined.
+                aggregate_builder = Panic.catch No_Such_Method (dialect.custom_build_aggregate) _->
+                    default_build_aggregate make_aggregate_column dialect
+                result = aggregate_builder base_table key_columns resolved_aggregates problem_builder
+                new_ctx = result.first
+                built_aggregates = result.second
+                partitioned = built_aggregates.partition (_.is_a DB_Wrapped_Error)
 
-            new_columns = partitioned.second
-            problem_builder.attach_problems_before on_problems <|
-                problems = partitioned.first.map .value
-                on_problems.attach_problems_before problems <|
-                    handle_no_output_columns =
-                        first_problem = if problems.is_empty then Nothing else problems.first
-                        Error.throw (No_Output_Columns.Error first_problem)
-                    if new_columns.is_empty then handle_no_output_columns else
-                        ## Subquery is needed to avoid unexpected interactions with future transformations of the Table.
-                           We could design optimizations that will be able to elide it.
-                        result = base_table.updated_context_and_columns new_ctx new_columns subquery=True
-                        if validated.old_style.not then result else
-                            Warning.attach (Deprecated.Warning "Standard.Table.Aggregate_Column.Aggregate_Column" "Group_By" "Deprecated: `Group_By` constructor has been deprecated, use the `group_by` argument instead.") result
+                new_columns = partitioned.second
+                problem_builder.attach_problems_before on_problems <|
+                    problems = partitioned.first.map .value
+                    on_problems.attach_problems_before problems <|
+                        handle_no_output_columns =
+                            first_problem = if problems.is_empty then Nothing else problems.first
+                            Error.throw (No_Output_Columns.Error first_problem)
+                        if new_columns.is_empty then handle_no_output_columns else
+                            ## Subquery is needed to avoid unexpected interactions with future transformations of the Table.
+                               We could design optimizations that will be able to elide it.
+                            result = base_table.updated_context_and_columns new_ctx new_columns subquery=True
+                            if validated.old_style.not then result else
+                                Warning.attach (Deprecated.Warning "Standard.Table.Aggregate_Column.Aggregate_Column" "Group_By" "Deprecated: `Group_By` constructor has been deprecated, use the `group_by` argument instead.") result
+
+private _has_constant expression -> Boolean =
+    constants = Traversal_Helpers.traverse_and_accumulate _constant_of expression
+    constants.not_empty
+
+private _constant_of node = case node of
+    SQL_IR_Expression.Constant _ -> [node]
+    _ -> Nothing
 
 ## ---
    private: true

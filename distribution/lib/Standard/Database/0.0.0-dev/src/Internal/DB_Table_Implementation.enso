@@ -106,6 +106,22 @@ type DB_Table_Implementation
 
     name (this_table : Table & DB_Table) = this_table.internal_name
 
+    reverse (this_table : Table & DB_Table) =
+        _ = this_table
+        Error.throw (Unsupported_Database_Operation.Error "`reverse`")
+
+    slice (this_table : Table & DB_Table) start end =
+        _ = [this_table, start, end]
+        Error.throw (Unsupported_Database_Operation.Error "`slice`")
+
+    to_csv (this_table : Table & DB_Table) =
+        _ = this_table
+        Error.throw (Unsupported_Database_Operation.Error "`to_csv`")
+
+    auto_value_types (this_table : Table & DB_Table) columns shrink_types error_on_missing_columns on_problems =
+        _ = [this_table, columns, shrink_types, error_on_missing_columns, on_problems]
+        Error.throw (Unsupported_Database_Operation.Error "`auto_value_types`")
+
     pretty_implementation (this_table : Table & DB_Table) =
         data = this_table.columns.map c->("[" + c.name.pretty + ", " + c.to_vector.pretty + "]") . join ", "
         "DB_Table.new [" + data + "]"
@@ -1080,7 +1096,7 @@ type DB_Table_Implementation
 ## ---
    private: true
    ---
-private _resolve_grouping_columns columns_helper:Table_Column_Helper group_by:Vector problem_builder:Problem_Builder -> Vector =
+private _resolve_grouping_columns columns_helper:Table_Column_Helper group_by problem_builder:Problem_Builder -> Vector =
     grouping_columns = columns_helper.select_columns_helper group_by Case_Sensitivity.Default True problem_builder
     grouping_columns.each column->
         if column.value_type.is_floating_point then
@@ -1222,6 +1238,10 @@ private expect_longitude_latitude column:Column dialect ~action = expect_spatial
         Error.throw (Illegal_Argument.Error "Column "+column.name+" is in the coordinate system "+system+", and this needs longitude and latitude. Convert the column in a SQL query first: "+fix)
 
 private _resolve_sql_function this_table:(Table & DB_Table) function:SQL_Function =
+    if this_table.connection.dialect.is_operation_supported "CUSTOM_SQL" . not then Error.throw (Unsupported_Database_Operation.Error "A column from the SQL function `"+function.function_name+"` is") else
+        _sql_function_column this_table function
+
+private _sql_function_column this_table:(Table & DB_Table) function:SQL_Function =
     ## Resolve Arguments
     in_table_column = this_table.columns.first
     expressions = function.arguments.map arg->
