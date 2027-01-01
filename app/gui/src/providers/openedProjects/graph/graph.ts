@@ -38,6 +38,7 @@ import {
   inScope,
   nodeIdFromOuterAst,
   sameBlock,
+  type Node,
   type NodeBlock,
   type NodeId,
 } from '$/providers/openedProjects/graph/graphDatabase'
@@ -134,7 +135,7 @@ const VIS_METADATA_DEFAULTS: VisualizationMetadata = {
  * `Just item`) that no later parameter binds again (in `x-> x->` that is the second `x`); `Nothing`
  * when no parameter can be named.
  */
-function passThroughResult(inputs: readonly FrameInput[]): string {
+function passThroughResult(inputs: readonly Pick<FrameInput, 'pattern' | 'source'>[]): string {
   for (const [i, input] of inputs.entries()) {
     const name = parameterName(input)
     if (name != null && !inputs.slice(i + 1).some((later) => bindsName(later.pattern, name)))
@@ -147,7 +148,7 @@ function passThroughResult(inputs: readonly FrameInput[]): string {
  * The name a parameter binds when its pattern is a plain name, suspended (`~item`) or not. A type
  * or constructor identifier (`Just`, `État`) is a constructor to match, which binds nothing.
  */
-function parameterName(input: FrameInput): string | undefined {
+function parameterName(input: Pick<FrameInput, 'source'>): string | undefined {
   const name = input.source instanceof Ast.Ident ? input.source.code() : undefined
   return name != null && !Ast.isTypeOrConsIdentifier(name) ? name : undefined
 }
@@ -492,6 +493,7 @@ export function createGraphStore(
   function deleteNodes(ids: Iterable<NodeId>) {
     return module.edit(async (edit) => {
       const deletedNodes = new Set<NodeId>()
+      let resultRemoved = false
       for (const id of ids) {
         const node = db.nodeIdToNode.get(id)
         if (!node) continue
@@ -501,9 +503,11 @@ export function createGraphStore(
           const nodeId = getPortPrimaryInstance(usage)?.nodeId
           // Skip ports on already deleted nodes.
           if (nodeId && deletedNodes.has(nodeId)) continue
-          // The line of a frame that returns the deleted value by its name goes with it: the
-          // function then returns nothing, as when a returned node is deleted.
-          if (deleteReturnedName(usage, edit)) continue
+          // The line that returns the deleted value by its name goes with it: the function then
+          // returns nothing, as when a returned node is deleted.
+          const returned = deleteReturnedName(usage, node, edit)
+          if (returned === 'method') resultRemoved = true
+          if (returned) continue
 
           // A use with no editing widget (inside a closed function frame's lambda, drawn as a
           // summary) is blanked directly, as a widget would.
@@ -519,24 +523,41 @@ export function createGraphStore(
         deletedNodes.add(id)
         cleanup(id)
       }
-      afterDeletingNodes(deletedNodes, edit)
+      afterDeletingNodes(deletedNodes, edit, resultRemoved)
       return Ok()
     })
   }
 
   /**
-   * If `usage` is the last line of an open frame's function, a bare name that returns one of the
-   * function's values (a line drawn as no node, see `FrameResult`), delete that line in `edit`.
+   * If `usage`, a use of the value of `deleted`, is a line that returns it by its name, delete
+   * that line in `edit`: the last line of an open frame's function (drawn as no node, see
+   * `FrameResult`), or of the method `deleted` is a line of (its output node). Left in place, the
+   * use would be blanked to `_`, and the function would return a function.
    */
-  function deleteReturnedName(usage: AstId, edit: MutableModule): boolean {
+  function deleteReturnedName(
+    usage: AstId,
+    deleted: Node,
+    edit: MutableModule,
+  ): 'frame' | 'method' | undefined {
     const host = db.getExpressionNodeId(usage)
     const result = host != null ? db.getOpenNodeFrame(host)?.result : undefined
-    if (result?.kind !== 'name') return false
-    const line = edit.tryGet(usage)?.parent()
-    if (line?.id !== result.line.id || !(line instanceof Ast.MutableExpressionStatement))
-      return false
+    if (result?.kind === 'name') {
+      const line = edit.tryGet(usage)?.parent()
+      if (line?.id === result.line.id && line instanceof Ast.MutableExpressionStatement) {
+        Ast.deleteFromParentBlock(line)
+        return 'frame'
+      }
+    }
+    if (deleted.frameHost != null) return
+    let name = edit.tryGet(usage)
+    while (name?.parent() instanceof Ast.MutableGroup) name = name.mutableParent()
+    const line = name?.parent()
+    if (!(line instanceof Ast.MutableExpressionStatement)) return
+    const body = line.parent()
+    if (!(body instanceof Ast.MutableBodyBlock) || body.id !== deleted.outerAst.parent()?.id) return
+    if ([...body.statements()].at(-1)?.id !== line.id) return
     Ast.deleteFromParentBlock(line)
-    return true
+    return 'method'
   }
 
   /**
@@ -545,7 +566,11 @@ export function createGraphStore(
    * starts from; a line that is no node, a local function's definition, is code too), and the nodes
    * the deleted ones were pushing return.
    */
-  function afterDeletingNodes(deleted: ReadonlySet<NodeId>, edit: MutableModule) {
+  function afterDeletingNodes(
+    deleted: ReadonlySet<NodeId>,
+    edit: MutableModule,
+    resultRemoved = false,
+  ) {
     // The frames lines were deleted from, with their lambdas as they were before the edit.
     const editedFrames = new Map<NodeId, FunctionFrame>()
     for (const id of deleted) {
@@ -567,7 +592,45 @@ export function createGraphStore(
       const lhs = innermost.lhs?.code()
       if (lhs != null) innermost.syncToCode(`${lhs}-> ${passThroughResult(frame.inputs)}`)
     }
+    settleMethodResult(deleted, resultRemoved, edit)
     editLayout({ removed: deleted, edit })
+  }
+
+  /**
+   * What a method returns after lines of it were deleted. Once its result is deleted (the name it
+   * returns, or its output node) it returns `Nothing`: a bare expression left last would become
+   * the result by itself, so it is given a name. A body with no code left is given `Nothing`;
+   * `main`, the program, may be left with none when it had no result to delete.
+   */
+  function settleMethodResult(
+    deleted: ReadonlySet<NodeId>,
+    resultRemoved: boolean,
+    edit: MutableModule,
+  ) {
+    const ofMethod = (id: NodeId) => db.nodeIdToNode.get(id)?.frameHost == null
+    if (!resultRemoved && ![...deleted].some(ofMethod)) return
+    const current = getExecutedMethodAst(edit)
+    if (!current.ok) return
+    const method = edit.getVersion(current.value)
+    const body = method.bodyAsBlock()
+    const last = [...body.statements()].at(-1)
+    if (last == null) {
+      if (!resultRemoved && method.name.code() === 'main') return
+      const nothing = Ast.Ident.new(edit, 'Nothing' as Identifier)
+      body.push(nothing)
+      module.addDetectedImports(edit, nothing)
+    } else if (resultRemoved && last instanceof Ast.MutableExpressionStatement) {
+      nameLine(last, edit)
+    }
+  }
+
+  /** Give the line `statement`, which has no name, a new one, where it stands. */
+  function nameLine(statement: Ast.MutableExpressionStatement, edit: MutableModule): Identifier {
+    const name = newNameFor(asNodeId(statement.expression.externalId))
+    const documentation = statement.mutableDocumentationText().toString() || undefined
+    const expression = statement.expression.take()
+    statement.replace(Ast.Assignment.new(name, expression, { edit, documentation }))
+    return name
   }
 
   /**

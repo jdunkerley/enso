@@ -7,6 +7,7 @@ import { partition } from '@/util/data/array'
 import { getComputedFont, getTextWidthByFont } from '@/util/measurement'
 import { defineKeybinds } from '@/util/visualizationBuiltins'
 import { computed, ref, watch, watchEffect, watchPostEffect } from 'vue'
+import { fittingLabels, tickCount } from './ScatterplotVisualization/axisTicks'
 import {
   brushFilterPattern,
   rowPattern,
@@ -146,6 +147,11 @@ const rowAction = computed(() => findAction(vizActions.value, 'open_row'))
 const LEGEND_LABEL_FONT_SIZE_PX = '10px'
 const POINT_LABEL_PADDING_X_PX = 7
 const POINT_LABEL_PADDING_Y_PX = 2
+// The font d3 gives an axis' tick labels.
+const TICK_FONT = '10px sans-serif'
+// How far from its axis d3 puts a tick label, and the room the y axis' title takes at the edge.
+const TICK_LABEL_OFFSET_PX = 9
+const Y_TITLE_ROOM_PX = 18
 const ANIMATION_DURATION_MS = 400
 const VISIBLE_POINTS = 'visible'
 const ACCENT_COLOR: Color = { red: 78, green: 165, blue: 253 }
@@ -286,7 +292,7 @@ const xScaleTime = computed(() => d3.scaleTime().domain(xDomain.value).range([0,
 const symbol: d3.Symbol<unknown, Point> = d3.symbol()
 
 const animationDuration = computed(() => (shouldAnimate.value ? ANIMATION_DURATION_MS : 0))
-const margin = computed(() => {
+const baseMargin = computed(() => {
   const xLabel = data.value.axis.x.label
   const yLabel = data.value.axis.y.label
   if (xLabel == null && yLabel === null) {
@@ -302,8 +308,20 @@ const margin = computed(() => {
 const width = computed(() => config.size.x)
 const height = computed(() => config.size.y)
 
+const boxHeight = computed(() =>
+  Math.max(0, height.value - baseMargin.value.top - baseMargin.value.bottom),
+)
+/** `baseMargin`, widened on the left for y labels too long for it. */
+const margin = computed(() => {
+  const format = yScale.value.tickFormat(yTicks.value)
+  const widest = yScale.value
+    .ticks(yTicks.value)
+    .reduce((w, tick) => Math.max(w, getTextWidthByFont(format(tick), TICK_FONT)), 0)
+  const needed = widest + TICK_LABEL_OFFSET_PX + (data.value.axis.y.label ? Y_TITLE_ROOM_PX : 2)
+  const left = Math.max(baseMargin.value.left, Math.min(Math.ceil(needed), width.value / 2))
+  return { ...baseMargin.value, left }
+})
 const boxWidth = computed(() => Math.max(0, width.value - margin.value.left - margin.value.right))
-const boxHeight = computed(() => Math.max(0, height.value - margin.value.top - margin.value.bottom))
 const xTicks = computed(() => {
   switch (data.value.x_value_type) {
     case 'Time':
@@ -600,15 +618,37 @@ watchEffect(() => {
 
 // === Update x axis ===
 
+/** The x axis: as many ticks as have room for their labels, which none overlaps or leaves the plot. */
+function xAxis<D extends Date | d3.NumberValue>(
+  scale: d3.AxisScale<D> & { ticks(count: number): D[] },
+  formatFor: (count: number) => (value: D) => string,
+) {
+  const positions = (count: number) => scale.ticks(count).map((tick) => scale(tick)!)
+  const widths = (count: number) => {
+    const ticks = scale.ticks(count)
+    const format = formatFor(count)
+    return (i: number) => getTextWidthByFont(format(ticks[i]!), TICK_FONT)
+  }
+  const count = tickCount(xTicks.value, positions, widths)
+  const format = formatFor(count)
+  const labelled = fittingLabels(positions(count), widths(count), [
+    -margin.value.left,
+    boxWidth.value + margin.value.right,
+  ])
+  return d3
+    .axisBottom<D>(scale)
+    .tickValues(scale.ticks(count))
+    .tickFormat((tick, i) => (labelled.has(i) ? format(tick) : ''))
+}
+
 watchPostEffect(() => {
-  const xCallVal =
-    data.value.isTimeSeries ?
-      d3
-        .axisBottom<Date>(xScaleTime.value)
-        .ticks(xTicks.value)
-        .tickFormat(d3.timeFormat(xTickFormat.value))
-    : d3.axisBottom(xScale.value).ticks(xTicks.value)
-  return d3XAxis.value.transition().duration(animationDuration.value).call(xCallVal)
+  const axis = d3XAxis.value.transition().duration(animationDuration.value)
+  if (data.value.isTimeSeries) {
+    axis.call(xAxis<Date>(xScaleTime.value, () => d3.timeFormat(xTickFormat.value)))
+  } else {
+    const scale = xScale.value
+    axis.call(xAxis<d3.NumberValue>(scale, (count) => scale.tickFormat(count)))
+  }
 })
 
 // === Update y axis ===

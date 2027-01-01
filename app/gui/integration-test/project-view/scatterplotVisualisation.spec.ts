@@ -612,3 +612,101 @@ test('A series chosen as x is no longer a series', async ({ editorPage, page, lo
   // The legend of the two series goes with them.
   await expect(page.locator('.ScatterplotVisualization svg > g > circle')).toHaveCount(0)
 })
+/** The tick labels that overlap a neighbour or leave the plot, and how many show on each axis. */
+function tickLabels(page: Page) {
+  return page.locator('.ScatterplotVisualization svg').evaluate((svg) => {
+    const plot = svg.getBoundingClientRect()
+    const wrong: string[] = []
+    const shown = ['.axis-x', '.axis-y'].map((axis) => {
+      const labels = [...svg.querySelectorAll(`${axis} .tick text`)]
+        .filter((text) => text.textContent)
+        .map((text) => ({ text: text.textContent!, box: text.getBoundingClientRect() }))
+      for (const [i, { text, box }] of labels.entries()) {
+        if (box.left < plot.left - 0.5 || box.right > plot.right + 0.5) wrong.push(`${text} cut`)
+        const next = labels[i + 1]
+        if (
+          next &&
+          box.left < next.box.right &&
+          next.box.left < box.right &&
+          box.top < next.box.bottom &&
+          next.box.top < box.bottom
+        )
+          wrong.push(`${text} over ${next.text}`)
+      }
+      return labels.length
+    })
+    return { wrong, x: shown[0]!, y: shown[1]! }
+  })
+}
+
+/** Twenty-four points along `x`, with large values for y. */
+const pointsAlong = (x: (i: number) => object | number) =>
+  Array.from({ length: 24 }, (_, i) => ({
+    x: x(i),
+    y: 1_000_000_000 + i * 150_000_000,
+    row_number: i,
+  }))
+
+const AXES = [
+  {
+    // Days of two months: d3 puts the last day of one beside the first of the next.
+    type: 'Date',
+    data: pointsAlong((i) => {
+      const day = new Date(Date.UTC(2026, 0, 1 + i * 1.4))
+      return {
+        type: 'Date',
+        constructor: 'new',
+        year: 2026,
+        month: day.getUTCMonth() + 1,
+        day: day.getUTCDate(),
+      }
+    }),
+  },
+  {
+    type: 'Date_Time',
+    data: pointsAlong((i) => ({
+      type: 'Date_Time',
+      constructor: 'new',
+      year: 2026,
+      month: 1,
+      day: 30 + (i % 2),
+      hour: i,
+      minute: 0,
+      second: 0,
+      nanosecond: 0,
+    })),
+  },
+  {
+    type: 'Time',
+    data: pointsAlong((i) => ({
+      type: 'Time_Of_Day',
+      constructor: 'new',
+      hour: i,
+      minute: 30,
+      second: 0,
+      nanosecond: 0,
+    })),
+  },
+  { type: 'Integer', data: pointsAlong((i) => 5_000_000_000 + i * 70_000_000) },
+]
+
+for (const { type, data } of AXES) {
+  test(`Tick labels of ${type} values have room`, async ({ editorPage, page, localApi }) => {
+    await showScatterplot(page, editorPage, localApi, {
+      ...SCATTER_DATA,
+      data,
+      x_value_type: type,
+    })
+    const expectRoom = async () => {
+      await expect.poll(async () => (await tickLabels(page)).wrong).toEqual([])
+      const shown = await tickLabels(page)
+      expect(shown.x).toBeGreaterThan(0)
+      expect(shown.y).toBeGreaterThan(0)
+    }
+    await expectRoom()
+    // The size of a node.
+    await locate.exitFullscreenButton(page).click()
+    await expect(locate.exitFullscreenButton(page)).toHaveCount(0)
+    await expectRoom()
+  })
+}
