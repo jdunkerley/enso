@@ -21,6 +21,7 @@
     - Removes_Trailing_Whitespace_Casting_From_Char_To_Varchar
     - Reports_Aggregation_Problems
     - Row_Min_Max_Ignores_Nothing
+    - Server_Checks_Integer_Range
     - Supports_8bit_Integer
     - Supports_Case_Insensitive_Ordering
     - Supports_Case_Sensitive_Columns
