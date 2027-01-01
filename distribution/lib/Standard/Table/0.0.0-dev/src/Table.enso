@@ -2472,11 +2472,19 @@ type Table
           no limit.
 
        ## Examples
-       ### Keep the first 10 rows of the table.
+       ### Keep the first two rows of a table.
 
        ```
-           table.limit 10
+           table = Table.new [["x", [1, 2, 3]]]
+           table.limit 2
        ```
+
+       Returns a Table
+
+             | x |
+             |---|
+             | 1 |
+             | 2 |
     limit self max_rows:Integer=1000 -> Table & Any =
         self.implementation.limit self.underlying max_rows
 
