@@ -53,6 +53,10 @@ add_postgis_specs suite_builder details pending =
             empty.columns.map (c-> c.value_type) . should_equal [Value_Type.Geometry 27700, Value_Type.Geometry, Value_Type.Geometry]
             connection.query (..Raw_SQL "SELECT ST_SetSRID(ST_MakePoint(1, 2), 27700) AS g;") . at "g" . value_type . should_equal (Value_Type.Geometry 27700)
 
+        group_builder.specify "is found beside columns of types that we do not have" <|
+            table = connection.query (..Raw_SQL "SELECT gen_random_uuid() AS u, ST_SetSRID(ST_MakePoint(1, 2), 4326) AS g")
+            (table : Spatial_Table).spatial_columns . map .name . should_equal ["g"]
+
         group_builder.specify "goes into the database and comes back the same" <|
             shapes = ["POINT Z (1 2 3)", "POINT EMPTY", "MULTIPOINT ((1 2), (3 4))", "GEOMETRYCOLLECTION (POINT (1 2), LINESTRING EMPTY)"]
             query = shapes.map (w-> "SELECT ST_GeomFromText('"+w+"', 4326) AS g") . join " UNION ALL "

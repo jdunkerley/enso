@@ -347,7 +347,7 @@ type Postgres_Dialect
     spatial_types : Hashset Text
     spatial_types self =
         _ = self
-        Hashset.new
+        Hashset.empty
 
     ## ---
        private: true

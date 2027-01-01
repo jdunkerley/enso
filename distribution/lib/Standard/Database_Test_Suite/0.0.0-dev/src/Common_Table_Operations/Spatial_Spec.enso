@@ -8,7 +8,6 @@ from Standard.Table.Errors import Swapped_Coordinates
 
 from Standard.Database import all
 import Standard.Database.Dialects.Feature.Feature
-from Standard.Database.Errors import SQL_Error
 
 import Standard.Visualization.Geo_Map
 

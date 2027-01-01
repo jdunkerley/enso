@@ -4,7 +4,6 @@ import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 from Standard.Table import all
 from Standard.Table.Errors import Coordinate_System_Mismatch, Invalid_Value_Type
 import Standard.Table.Spatial_Table.Spatial_Table
-import Standard.Table.Spatial_Table.Spatial_Join_Condition
 
 from Standard.Database import all
 from Standard.Database.Errors import SQL_Error
