@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest'
+import type { WidgetConfiguration } from '../configuration'
 import {
   composeUnion,
   kindLabel,
@@ -38,13 +39,27 @@ const numeric = { kind: 'Numeric_Input' } as const
 const regex = { kind: 'Regex_Input' } as const
 const secret = { kind: 'Secret_Browse' } as const
 /* eslint-disable camelcase */
-const file = { kind: 'File_Browse', existing_only: true, file_types: [] } as const
-const save = { kind: 'File_Browse', existing_only: false, file_types: [] } as const
+const file = {
+  kind: 'File_Browse',
+  existing_only: true,
+  file_types: [],
+} satisfies WidgetConfiguration
+const save = {
+  kind: 'File_Browse',
+  existing_only: false,
+  file_types: [],
+} satisfies WidgetConfiguration
 /* eslint-enable camelcase */
 const choice = (v: string) => ({ value: v, label: v, parameters: [] })
-const locales = { kind: 'Single_Choice', values: [choice('..Default')] } as const
-const cases = { kind: 'Single_Choice', values: [choice('..Upper'), choice('..Lower')] } as const
-const rows = { kind: 'Single_Choice', values: [choice('..All_Rows')] } as const
+const locales = {
+  kind: 'Single_Choice',
+  values: [choice('..Default')],
+} satisfies WidgetConfiguration
+const cases = {
+  kind: 'Single_Choice',
+  values: [choice('..Upper'), choice('..Lower')],
+} satisfies WidgetConfiguration
+const rows = { kind: 'Single_Choice', values: [choice('..All_Rows')] } satisfies WidgetConfiguration
 const m = (typeName: string, config: MemberWidget['config']): MemberWidget => ({ typeName, config })
 const nothing = m(NOTHING_TYPE, undefined)
 
@@ -283,9 +298,9 @@ test('unionMembers splits only at the top level', () => {
 
 const VECTOR_TEXT = `Standard.Base.Data.Vector.Vector ${TEXT}`
 const VECTOR_INTEGER = `Standard.Base.Data.Vector.Vector ${INTEGER}`
-const listOf = (item: object) =>
+const listOf = (item: WidgetConfiguration) =>
   // eslint-disable-next-line camelcase
-  ({ kind: 'Vector_Editor', item_editor: item, item_default: "''" }) as const
+  ({ kind: 'Vector_Editor', item_editor: item, item_default: "''" }) satisfies WidgetConfiguration
 const list = (typeName: string, config: MemberWidget['config']): MemberWidget => ({
   typeName,
   config,

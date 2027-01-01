@@ -5,6 +5,7 @@ import org.enso.common.{LanguageInfo, RuntimeOptions}
 import org.enso.interpreter.test.Metadata
 import org.enso.polyglot.RuntimeServerInfo
 import org.enso.polyglot.runtime.Runtime.{Api, ApiRequest}
+import org.enso.text.editing.model
 import org.graalvm.polyglot.Context
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
@@ -134,6 +135,20 @@ class RuntimeNodeEnvironmentTest
     val contents: String = metadata.appendToCode(code)
 
     def id(expression: String): UUID = ids(expression)
+
+    /** The edit of a text in `main`, which is on a line of its own. */
+    def edit(from: String, to: String): model.TextEdit = {
+      val lines  = code.linesIterator.toSeq
+      val line   = lines.indexWhere(_.contains(from))
+      val column = lines(line).indexOf(from)
+      model.TextEdit(
+        model.Range(
+          model.Position(line, column),
+          model.Position(line, column + from.length)
+        ),
+        to
+      )
+    }
   }
 
   private object Program {
@@ -163,8 +178,8 @@ class RuntimeNodeEnvironmentTest
       .takeWhile(_.isDefined)
       .flatten
 
-  /** Receives until an execution has ended, and then until nothing comes for a
-    * second, and says what was printed since the last time.
+  /** Receives until an execution has ended, and then until nothing comes for two
+    * seconds, and says what was printed since the last time.
     */
   private def printed(): Seq[String] = {
     def hasEnded(response: Api.Response): Boolean =
@@ -173,7 +188,7 @@ class RuntimeNodeEnvironmentTest
         case _                                                 => false
       }
     received.exists(hasEnded) shouldBe true
-    while (context.receiveWithTimeout(1).isDefined) {}
+    while (context.receiveWithTimeout(2).isDefined) {}
     val lines = context.out.toString(StandardCharsets.UTF_8).linesIterator.toSeq
     context.out.reset()
     lines
@@ -233,15 +248,10 @@ class RuntimeNodeEnvironmentTest
       )
     )
 
-  /** The next run is in the environment of the project, design.
-    *
-    * @param stillAsked what the nodes print that did not get to their end: each
-    *                   is still to run once in Live, and does so in the next run
+  /** The environment of the project applies to every later run, also once it
+    * is another one.
     */
-  private def theNextRunIsInDesign(
-    contextId: UUID,
-    stillAsked: String*
-  ): Unit = {
+  private def theProjectDecides(contextId: UUID): Unit = {
     request(
       Api.RecomputeContextRequest(
         contextId,
@@ -251,22 +261,10 @@ class RuntimeNodeEnvironmentTest
       )
     )
     withClue("the next run: ") {
-      val (asked, others) =
-        printed().partition(line => stillAsked.exists(line.startsWith))
-      asked.isEmpty shouldBe stillAsked.isEmpty
-      (asked ++ others) should not be empty
-      for (line <- others) line should endWith(":design")
+      val lines = printed()
+      lines should not be empty
+      all(lines) should endWith(":design")
     }
-  }
-
-  /** The environment of the project applies to every later run, also once it
-    * is another one.
-    */
-  private def theProjectDecides(
-    contextId: UUID,
-    stillAsked: String*
-  ): Unit = {
-    theNextRunIsInDesign(contextId, stillAsked: _*)
     for (
       environment <-
         Seq(Api.ExecutionEnvironment.Live(), Api.ExecutionEnvironment.Design())
@@ -335,8 +333,7 @@ class RuntimeNodeEnvironmentTest
       val contextId = start(program, parallelism)
       runInLive(contextId, program.id(node))
       printed() shouldEqual Seq("node:live")
-      // nobody was told that the node ended, so it is still to run once
-      theNextRunIsInDesign(contextId, "node")
+      theProjectDecides(contextId)
     }
 
     it should s"put the environment back after a node that is interrupted ($jobs)" in {
@@ -349,7 +346,7 @@ class RuntimeNodeEnvironmentTest
       runInLive(contextId, program.id("hold 'node'"))
       awaitPrinted("node:live")
       interrupt(contextId)
-      theProjectDecides(contextId, "node")
+      theProjectDecides(contextId)
     }
 
     it should s"put the environment back after a node of an entered function that is interrupted ($jobs)" in {
@@ -375,8 +372,92 @@ class RuntimeNodeEnvironmentTest
       )
       awaitPrinted("after:live")
       interrupt(contextId)
-      theProjectDecides(contextId, "after", "inside")
+      theProjectDecides(contextId)
     }
+  }
+
+  /** Asks for a node to run once while the program is kept by another one. */
+  private def whileAnotherNodeRuns(
+    body: (Program, UUID) => Unit
+  ): Unit = {
+    val program = new Program(
+      Seq(
+        "busy = hold 'busy'",
+        "node = say 'node'",
+        "other = say 'other'",
+        "other"
+      )
+    )
+    val contextId = start(program, parallelism = 1)
+    System.getProperties.put(holdProperty, "")
+    request(
+      Api.RecomputeContextRequest(
+        contextId,
+        Some(
+          Api.InvalidatedExpressions
+            .Expressions(Vector(program.id("hold 'busy'")), "test")
+        ),
+        None,
+        Seq()
+      )
+    )
+    awaitPrinted("busy:design")
+    runInLive(contextId, program.id("say 'node'"))
+    Thread.sleep(500)
+    body(program, contextId)
+  }
+
+  private def edit(edit: model.TextEdit): Unit =
+    context.send(
+      Api.Request(
+        Api.EditFileNotification(
+          context.pkg.mainFile,
+          Seq(edit),
+          execute = true,
+          idMap   = None
+        )
+      )
+    )
+
+  private def release(): Unit = {
+    val _ = System.getProperties.remove(holdProperty)
+  }
+
+  it should "forget a node that waits to run once when the program is interrupted" in
+  whileAnotherNodeRuns { (_, contextId) =>
+    request(Api.InterruptContextRequest(contextId))
+    release()
+    printed() should not contain "node:live"
+    theProjectDecides(contextId)
+  }
+
+  // the user still waits for it to write
+  it should "run a node once although an edit aborts the run it waits for" in
+  whileAnotherNodeRuns { (program, contextId) =>
+    edit(program.edit("'other'", "'OTHER'"))
+    Thread.sleep(500)
+    release()
+    val lines = printed()
+    lines.filter(_.startsWith("node:")) shouldEqual Seq("node:live")
+    lines should contain("OTHER:design")
+    theProjectDecides(contextId)
+  }
+
+  it should "run a node once although an edit aborts the run while it is in the node" in {
+    val program = new Program(
+      Seq("node = hold 'node'", "other = say 'other'", "other")
+    )
+    val contextId = start(program, parallelism = 1)
+    System.getProperties.put(holdProperty, "")
+    runInLive(contextId, program.id("hold 'node'"))
+    awaitPrinted("node:live")
+    edit(program.edit("'other'", "'OTHER'"))
+    Thread.sleep(500)
+    release()
+    val lines = printed()
+    lines.filter(_.startsWith("node:")) shouldEqual Seq("node:live")
+    lines should contain("OTHER:design")
+    theProjectDecides(contextId)
   }
 
   // an expression in a node that runs on
@@ -431,6 +512,6 @@ class RuntimeNodeEnvironmentTest
     runInLive(contextId, program.id(node))
     awaitPrinted("1:live")
     interrupt(contextId)
-    theProjectDecides(contextId, "1", "2", "3")
+    theProjectDecides(contextId)
   }
 }

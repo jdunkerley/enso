@@ -2,6 +2,8 @@
 /* eslint-disable camelcase */
 import { mountWithProviders } from '$/utils/testing/mountWithProviders'
 import { flushPromises } from '@vue/test-utils'
+// The view loads d3 in its setup (`await import('d3')`): loaded here, the test does not pay for it.
+import 'd3'
 import { expect, test, vi } from 'vitest'
 import { defineComponent, h, Suspense } from 'vue'
 import ScatterplotVisualization from '../ScatterplotVisualization.vue'
@@ -35,19 +37,18 @@ const DATA = {
 }
 
 test("each legend entry has the colour of its series' points", async () => {
-  // The view loads d3 in its setup (`await import('d3')`), so it renders inside a Suspense.
+  // The view's setup is async (it imports d3), so it renders inside a Suspense.
   const Host = defineComponent(
     () => () => h(Suspense, null, () => h(ScatterplotVisualization, { data: DATA })),
   )
   const { wrapper } = await mountWithProviders(Host)
-  // The first `import('d3')` of a run can take seconds to transform, longer than `waitFor`'s
-  // default second.
+  // On a busy machine the first render can take more than `waitFor`'s default second.
   await vi.waitFor(
     async () => {
       await flushPromises()
       expect(wrapper.findAll('circle.scatterPoint').length).toBeGreaterThan(0)
     },
-    { timeout: 10_000 },
+    { timeout: 4_000 },
   )
   const fill = (el: Element) => (el as SVGElement).style.fill
   const points = wrapper.findAll('circle.scatterPoint').map((c) => fill(c.element))

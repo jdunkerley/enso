@@ -1760,6 +1760,117 @@ public class EnsoParserTest {
     assertEquals(2, ir.bindings().size());
   }
 
+  private record Missing(String line, String message, String at) {}
+
+  @Test
+  public void aMissingPartIsASyntaxErrorAtItsPlace() {
+    var lines =
+        List.of(
+            new Missing("x = 0x", "Missing digits of a number", "0x"),
+            new Missing(
+                "x = case  of\n        _ -> 1",
+                "Missing expression after `case`",
+                "case  of\n        _ -> 1"),
+            new Missing("x = if  then 1", "Missing condition", "if  then 1"),
+            new Missing("x = if y then", "Missing then branch", "if y then"),
+            new Missing("x = if y then  else 1", "Missing then branch", "if y then  else 1"),
+            new Missing("x = =,", "Unrecognized token", "=,"),
+            new Missing("x = () -> 1", "Parentheses can't be empty", "()"),
+            new Missing("x = case y of\n        -Foo -> 1", "Unexpected expression", "-Foo"),
+            new Missing("x = case y of\n        () -> 1", "Parentheses can't be empty", "()"),
+            new Missing(".x = 1", "Unexpected expression", ".x"),
+            new Missing("x = 1 : ()", "Parentheses can't be empty", "()"),
+            new Missing("x = 1 : A |", "Unexpected expression", "A |"));
+    for (var missing : lines) {
+      var code = "before = 1\nmain =\n    " + missing.line() + "\n    2\nafter = 3\n";
+      var ir = compile(code);
+      assertEquals(code, 3, ir.bindings().size());
+      var errors = new ArrayList<Syntax>();
+      IR.preorder(
+          ir,
+          node -> {
+            if (node instanceof Syntax error) {
+              errors.add(error);
+            }
+          });
+      assertEquals(code, 1, errors.size());
+      var error = errors.get(0);
+      assertEquals(code, missing.message(), error.reason().explanation());
+      var location = error.identifiedLocation();
+      assertEquals(missing.at(), code.substring(location.start(), location.end()));
+    }
+  }
+
+  @Test
+  public void aLineWithoutAnOperatorInAnOperatorBlockIsAnError() {
+    // these lines, and all below them in the block, used to be dropped without a word
+    for (var block :
+        List.of(
+            "x = 1\n        + 2\n        LINE",
+            "x = 1\n        + 2\n\n        # why\n        LINE\n        + 3",
+            "x = foo\n        . bar\n        LINE\n        . baz",
+            "foo\n        . bar\n        LINE",
+            "foo\n        |> bar\n        LINE")) {
+      for (var line : List.of("foo", "+3", "y = 1", "foo 1 2")) {
+        var code = "main =\n    " + block.replace("LINE", line) + "\n    2\nafter = 3\n";
+        var ir = compile(code);
+        assertEquals(code, 2, ir.bindings().size());
+        var errors = syntaxErrorsIn(ir);
+        assertEquals(code, 1, errors.size());
+        var location = errors.get(0).identifiedLocation();
+        assertEquals(code, line, code.substring(location.start(), location.end()));
+        assertThat(
+            errors.get(0).reason().explanation(), containsString("must begin with an operator"));
+      }
+    }
+  }
+
+  @Test
+  public void anArgumentBlockAfterAnOperatorBlockKeepsItsLines() {
+    // `bar` used to be dropped, as the parser took the block for an operator block, too
+    var code =
+        """
+        main =
+            x = 1
+                + 2
+            foo
+                bar
+                baz
+            x
+        """;
+    var ir = compile(code);
+    expectNoErrorsInIr(ir);
+    for (var name : List.of("bar", "baz")) {
+      assertThat(ir.showCode(), containsString(name));
+    }
+  }
+
+  private static List<Syntax> syntaxErrorsIn(Module ir) {
+    var errors = new ArrayList<Syntax>();
+    IR.preorder(
+        ir,
+        node -> {
+          if (node instanceof Syntax error) {
+            errors.add(error);
+          }
+        });
+    return errors;
+  }
+
+  @Test
+  public void blankLineInAnOperatorBlock() {
+    var ir =
+        compile(
+            """
+            main =
+                x = 1
+
+                    + 2
+                x
+            """);
+    expectNoErrorsInIr(ir);
+  }
+
   private static void parseTest(String code) {
     parseTest(code, true, true, true);
   }

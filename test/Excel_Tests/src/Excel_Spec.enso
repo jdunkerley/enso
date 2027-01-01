@@ -27,12 +27,24 @@ import Standard.Database_Test_Suite.Util
 from Standard.Database_Test_Suite.Common_Table_Operations.Util import within_table
 
 polyglot java import org.enso.base_test_helpers.FileSystemHelper
+polyglot java import org.enso.base_test_helpers.GuestInterrupt
 polyglot java import org.enso.table_test_helpers.RandomHelpers
 
 ## Makes `file` writable or read-only.
 set_writable file writable =
     path = file.absolute.path
     FileSystemHelper.setWritable path writable
+
+## A value that stops the write of its table half-way: the writer asks for its text.
+type Stops_The_Write
+    By_Interrupt
+    By_Panic
+
+    to_text self = case self of
+        Stops_The_Write.By_Interrupt ->
+            GuestInterrupt.interrupt
+            "interrupted"
+        Stops_The_Write.By_Panic -> Panic.throw (Illegal_Argument.Error "no text")
 
 private with_temp_dir test_name:Text callback =
     base_dir = enso_project.data / "transient" / test_name
@@ -594,6 +606,24 @@ spec_write suite_builder suffix test_sheet_name =
             opened_backup.close
 
             bak.delete_if_exists . should_succeed
+
+        group_builder.specify "should leave everything as it was when a write does not get to its end" <|
+            with_temp_dir "unfinished-"+suffix dir->
+                out = dir / ("out."+suffix)
+                stop how behavior =
+                    GuestInterrupt.endsInterrupted _->
+                        Panic.catch Any (Table.new [["X", [1, how]]] . write out on_existing_file=behavior) _->Nothing
+                stop Stops_The_Write.By_Interrupt ..Backup . should_be_true
+                stop Stops_The_Write.By_Panic ..Backup . should_be_false
+                dir.list . should_equal []
+
+                old = Table.new [["X", [1]]]
+                old.write out on_problems=..Report_Error . should_succeed
+                [Existing_File_Behavior.Backup, Existing_File_Behavior.Overwrite].each behavior->
+                    stop Stops_The_Write.By_Interrupt behavior . should_be_true
+                    stop Stops_The_Write.By_Panic behavior . should_be_false
+                    dir.list . map .name . should_equal [out.name]
+                    out.read (..Sheet 1) . should_equal old
 
         group_builder.specify 'should be able to write to an existing empty file' <|
             out = data.create_out
