@@ -1,6 +1,7 @@
 import type { ProjectNameStore } from '$/providers/openedProjects/projectNames'
 import { SuggestionDb } from '$/providers/openedProjects/suggestionDatabase'
 import {
+  entryDisplayPath,
   SuggestionKind,
   type SuggestionEntry,
 } from '$/providers/openedProjects/suggestionDatabase/entry'
@@ -133,6 +134,8 @@ export type RequiredImport = QualifiedImport | UnqualifiedImport
 export interface QualifiedImport {
   kind: 'Qualified'
   module: ProjectPath
+  /** The module is needed for the extension methods it defines: no code names it. */
+  forExtensions?: true
 }
 
 /** from Module.Path import SomeIdentifier */
@@ -240,10 +243,12 @@ export function requiredImports(
       }
     case SuggestionKind.Method: {
       const isStatic = entry.selfType == null
+      if (isCalledByName(db, entry)) return unqualifiedImport(entry.reexportedIn ?? entry.definedIn)
       const selfType = selfTypeEntry(db, entry)
       const isExtension = selfType && !selfType.definedIn.equals(entry.definedIn)
       const definedIn = definedInEntry(db, entry)
-      const extensionImports = isExtension && definedIn ? requiredImports(db, definedIn) : []
+      const extensionImports =
+        isExtension && definedIn ? requiredImports(db, definedIn).map(forExtensions) : []
       const selfTypeImports = isStatic && selfType ? requiredImports(db, selfType) : []
       if (isStatic) {
         return [...extensionImports, ...selfTypeImports]
@@ -256,6 +261,40 @@ export function requiredImports(
     default:
       return []
   }
+}
+
+function forExtensions(required: RequiredImport): RequiredImport {
+  return required.kind === 'Qualified' ? { ...required, forExtensions: true } : required
+}
+
+/** The type that a module defines under its own name (`Pair.Pair`, Enso's usual layout), if any. */
+function typeNamedAsModule(db: SuggestionDb, module: ProjectPath): SuggestionEntry | undefined {
+  const name = module.path && qnLastSegment(module.path)
+  const entry = name && db.getEntryByProjectPath(module.append(name))
+  return entry && entry.kind === SuggestionKind.Type ? entry : undefined
+}
+
+/**
+ * Whether the entry is a function of a module that defines a type of its own name, such as `pair` of
+ * `Standard.Base.Data.Pair`. `Pair` is the type wherever the library is imported, and the function is no
+ * part of it (`Pair.pair` is an error), nor can the module be imported beside the type: one name for two
+ * things does not compile. So the function is imported, and called, by its own name.
+ */
+function isCalledByName(db: SuggestionDb, entry: SuggestionEntry): boolean {
+  return (
+    entry.kind === SuggestionKind.Method &&
+    entry.selfType == null &&
+    entry.memberOf.equals(entry.definedIn) &&
+    typeNamedAsModule(db, entry.definedIn) != null
+  )
+}
+
+/** The code that names a static method or a constructor where its {@link requiredImports} are present. */
+export function staticEntryCode(
+  db: SuggestionDb,
+  entry: SuggestionEntry & Parameters<typeof entryDisplayPath>[0],
+): string {
+  return isCalledByName(db, entry) ? entry.name : entryDisplayPath(entry)
 }
 
 /** TODO: Add docs */
@@ -343,17 +382,35 @@ export function requiredImportEquals(left: RequiredImport, right: RequiredImport
   }
 }
 
-/** Check if `existing` import statement covers `required`. */
+/** The name that code uses for what the import brings in. */
+function boundName(required: RequiredImport): string | undefined {
+  if (required.kind === 'Unqualified') return required.import
+  const path = required.module.path ?? required.module.project
+  return path && qnLastSegment(path)
+}
+
+/**
+ * Check if `existing` import statement covers `required`.
+ *
+ * A module and the type it defines under its own name are two things: `from Standard.Image import all`
+ * brings in the type `Matrix`, never the module `Standard.Image.Matrix`. (A module that a library exports
+ * has an `Unqualified` required import.)
+ */
 export function covers(existing: AbstractImport, required: RequiredImport): boolean {
-  if (required.kind === 'Qualified') {
-    if (existing.imported.kind === 'Module' && existing.from.equals(required.module)) return true
-    const parentAndName = required.module.splitAtName()
-    if (!parentAndName) return false
-    const [parent, name] = parentAndName
-    return coversUnqualified(existing, parent, name)
-  } else {
+  if (required.kind === 'Unqualified')
     return coversUnqualified(existing, required.from, required.import)
-  }
+  const { imported } = existing
+  if (imported.kind === 'Module' && existing.from.equals(required.module))
+    return (
+      required.forExtensions === true ||
+      imported.alias == null ||
+      imported.alias === boundName(required)
+    )
+  if (!required.forExtensions) return false
+  // A library exports its extension methods one by one, which the database does not say. That it exports
+  // those of its modules is the usual case.
+  const parentAndName = required.module.splitAtName()
+  return parentAndName != null && coversUnqualified(existing, ...parentAndName)
 }
 
 function coversUnqualified(
@@ -511,43 +568,82 @@ export interface DetectedConflict {
   pattern: QualifiedName | Identifier
   /* … with this fully qualified name. */
   fullyQualified: ProjectPath
+  /**
+   * Set when a type is to be imported and the name is taken by the module that defines it: that
+   * module. The type is a member of it ({@link nameThroughModule}).
+   */
+  module?: ProjectPath
 }
 
 export type ConflictInfo = DetectedConflict | undefined
 
-/** Detect possible name clash when adding `importsForEntry` with `existingImports` present. */
+/**
+ * Detect possible name clash when adding `importsForEntry` with `existingImports` present. Two imports
+ * that give one name to two things do not compile, also when these are a type and the module that defines
+ * it.
+ */
 export function detectImportConflicts(
   suggestionDb: SuggestionDb,
   existingImports: AbstractImport[],
   importToCheck: RequiredImport,
 ): ConflictInfo {
-  const entryPath = entryPathFromRequiredImport(importToCheck)
-  const entryId = suggestionDb.findByProjectPath(entryPath)
-  if (entryId == null) return
-  const name =
-    entryPath.path ? qnLastSegment(entryPath.path)
-    : entryPath.project ? qnLastSegment(entryPath.project)
-    : undefined
+  const name = boundName(importToCheck)
   if (!name) return
-  const conflictingIds = suggestionDb.conflictingNames.lookup(name)
-  const entry = suggestionDb.get(entryId)
-
-  for (const id of conflictingIds) {
-    if (id === entryId) continue
-    const e = suggestionDb.get(id)
-    // The module that defines the entry, named like it (`Rows_To_Read.Rows_To_Read`, Enso's usual
-    // layout), is no conflict. Its qualified import counts as covered by an `import all` of its
-    // parent, which brings in only what the parent exports.
-    if (e?.kind === SuggestionKind.Module && entry && e.definedIn.equals(entry.definedIn)) continue
-    const required = e ? requiredImports(suggestionDb, e) : []
-    for (const req of required) {
-      if (existingImports.some((existing) => covers(existing, req))) {
-        return {
-          detected: true,
-          pattern: name,
-          fullyQualified: entryPath,
-        }
-      }
+  const entries = [...suggestionDb.conflictingNames.lookup(name as Identifier)].flatMap((id) => {
+    const entry = suggestionDb.get(id)
+    // Of a method of a type, the import is the type's, which has another name.
+    const required =
+      entry && requiredImports(suggestionDb, entry).find((req) => boundName(req) === name)
+    return required ? [{ entry, required }] : []
+  })
+  const imports = entries.filter(({ required }) => requiredImportEquals(required, importToCheck))
+  // What is imported is not known.
+  if (imports.length === 0) return
+  for (const { entry, required } of entries) {
+    if (requiredImportEquals(required, importToCheck)) continue
+    if (!existingImports.some((existing) => covers(existing, required))) continue
+    const definesIt =
+      entry.kind === SuggestionKind.Module &&
+      imports.some(
+        ({ entry: type }) =>
+          type.kind === SuggestionKind.Type && type.definedIn.equals(entry.definedIn),
+      )
+    return {
+      detected: true,
+      pattern: name as Identifier,
+      fullyQualified: entryPathFromRequiredImport(importToCheck),
+      ...(definesIt ? { module: entry.definedIn } : {}),
     }
   }
+}
+
+/**
+ * Where `name` means a module and not the type of that name which it defines, write the type as its
+ * member: `Matrix.zeros` becomes `Matrix.Matrix.zeros`. What the module itself has (`Matrix.Matrix`) stays.
+ */
+export function nameThroughModule(
+  db: SuggestionDb,
+  code: Ast.MutableAst,
+  name: Identifier,
+  module: ProjectPath,
+) {
+  const qualify = (ident: Ast.MutableAst) =>
+    ident.updateValue((owned) =>
+      Ast.PropertyAccess.new(ident.module, owned as Ast.Owned<Ast.MutableExpression>, name),
+    )
+  Ast.visitRecursive(code, (ast) => {
+    if (ast instanceof Ast.MutablePropertyAccess) {
+      const { lhs } = ast
+      if (!(lhs instanceof Ast.MutableIdent)) return lhs ? [lhs] : false
+      const member = ast.rhs.code() as Identifier
+      if (lhs.code() === name && !db.getEntryByProjectPath(module.append(member))) qualify(lhs)
+      return false
+    }
+    if (ast instanceof Ast.AutoscopedIdentifier) return false
+    if (ast instanceof Ast.MutableIdent && ast.code() === name) {
+      qualify(ast)
+      return false
+    }
+    return true
+  })
 }
