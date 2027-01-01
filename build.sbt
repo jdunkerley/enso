@@ -5565,7 +5565,7 @@ lazy val `std-geo` = project
       "org.graalvm.polyglot"        % "polyglot"           % graalMavenPackagesVersion % "provided",
       "com.fasterxml.jackson.core"  % "jackson-databind"   % jacksonVersion            % "provided",
       "org.locationtech.jts"        % "jts-core"           % "1.20.0",
-      "io.github.geographiclib"     % "GeographicLib-Java" % "2.2"
+      "net.sf.geographiclib"        % "GeographicLib-Java" % "2.2"
     ),
     Compile / packageBin := {
       val result            = (Compile / packageBin).value
