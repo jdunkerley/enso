@@ -37,6 +37,10 @@ A table in SQL Server does not support `text_cleanse`, or a column's `get`,
 beside `is_feature_supported` in `src/Internal/SQLServer_Dialect.enso`. Text,
 rounding, regex and `is_in` operations are only partly translated.
 
+A temporary table gets a name starting with `#`, so use the returned table's
+`name`, not the one asked for. A text column of a primary key is limited to 450
+characters (by default the first column is the key).
+
 ## Layout
 
 - `src/SQLServer_Connection.enso` — connection type.

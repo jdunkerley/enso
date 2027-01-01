@@ -20,6 +20,7 @@ import Standard.Database.Internal.Base_Generator
 import Standard.Database.Internal.Common.Database_Distinct_Helper
 import Standard.Database.Internal.Common.Database_Join_Helper
 import Standard.Database.Internal.Internals_Access
+import Standard.Database.Internal.IR.Create_Column_Descriptor.Create_Column_Descriptor
 import Standard.Database.Internal.IR.Internal_Column.Internal_Column
 import Standard.Database.Internal.IR.Nulls_Order.Nulls_Order
 import Standard.Database.Internal.IR.Order_Descriptor.Order_Descriptor
@@ -85,7 +86,7 @@ type SQLServer_Dialect
        according to the specific dialect.
     generate_sql : SQL_IR_Statement -> SQL_Statement
     generate_sql self query =
-        Base_Generator.generate_query self query . build
+        Base_Generator.generate_query self (_bound_key_columns query) . build
 
     ## ---
        private: true
@@ -431,7 +432,7 @@ type SQLServer_Dialect
             case base_type of
                 Value_Type.Decimal precision scale ->
                     used_scale = scale.if_nothing 12
-                    used_precision = Math.min 38 precision.if_nothing 38
+                    used_precision = Math.min 38 (precision.if_nothing 38)
                     new_type = Value_Type.Decimal used_precision used_scale
                     if used_scale==scale && used_precision==precision then new_type else
                         Warning.attach (Inexact_Type_Coercion.Warning base_type new_type unavailable=False) new_type
@@ -630,6 +631,18 @@ private _make_row_extreme function_name =
             first = generator (arguments.take (..First 254))
             @Tail_Call generator ([first] + arguments.drop (..First 254))
     generator
+
+## A key's index takes at most 900 bytes here, so an `NVARCHAR(MAX)` column
+   cannot be in a primary key: it gets the 450 characters a key can hold.
+private _bound_key_columns statement = case statement of
+    SQL_IR_Statement.Create_Table name columns primary_key temporary ->
+        if Nothing == primary_key then statement else
+            bounded = columns.map column->
+                if column.sql_type == "NVARCHAR(MAX)" && primary_key.contains column.name then
+                    Create_Column_Descriptor.Value column.name "NVARCHAR(450)" column.constraints
+                else column
+            SQL_IR_Statement.Create_Table name bounded primary_key temporary
+    _ -> statement
 
 private _make_iif arguments:Vector -> SQL_Builder =
     case arguments.length of

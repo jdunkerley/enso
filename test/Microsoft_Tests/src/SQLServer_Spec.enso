@@ -165,6 +165,11 @@ add_specs suite_builder =
                     sorted.take (..By_Index [2, 0]) . at "v" . to_vector . should_equal [30, 10]
                     sorted.get_row 2 . to_vector . should_equal [3, "a", 30]
 
+                group_builder.specify "should upload a Decimal column of unknown precision" <|
+                    source = Table.new [["d", [Decimal.new "1.5"]]]
+                    uploaded = source.select_into_database_table connection (Name_Generator.random_name "decimals") primary_key=Nothing temporary=True
+                    uploaded.at "d" . to_vector . should_equal [Decimal.new "1.5"]
+
                 group_builder.specify "should number rows whose group key is missing" <|
                     sorted = (rows Nothing).sort "o"
                     sorted.add_row_number group_by=["k"] . at "Row" . to_vector . should_equal [0, 1, 0, 1]
@@ -271,7 +276,13 @@ add_sqlserver_specs suite_builder create_connection_fn =
     extra_pending = Vector.build builder->
         builder.append (Pending.Value "Filling Missing Values" padded spec="should correctly unify text columns of various fixed lengths")
         builder.append (Pending.Value " Interactions Between various operations" padded spec="types should be correctly preserved after aggregation after iif")
-    backend = Backend.Value "SQLServer" create_connection_fn known_failures=[Known_Issue.No_Literal_Tables] extra_pending=extra_pending parts=[Suite_Part.Common, Suite_Part.Table_Operations]
+        listed = "SQL Server lists a temporary table under a longer name, and only in `tempdb`"
+        builder.append (Pending.Value "(Upload_Spec) Creating an empty table" listed spec="should include the temporary table in the tables directory")
+        builder.append (Pending.Value "(Upload_Spec) Uploading an in-memory Table" listed spec="should include the temporary table in the tables directory")
+        builder.append (Pending.Value "(Upload_Spec) Output Execution Context for Database operations" listed spec="will not show dry-run tables in the list by default")
+        bounded = "A text column of a primary key is limited to 450 characters, so adding unbounded text to it warns"
+        builder.append (Pending.Value "(Upload_Spec) Creating an empty table" bounded spec="should re-use the same temporary table name across dry runs but re-create it each time")
+    backend = Backend.Value "SQLServer" create_connection_fn known_failures=[Known_Issue.No_Literal_Tables] extra_pending=extra_pending parts=[Suite_Part.Common, Suite_Part.Table_Operations, Suite_Part.Upload, Suite_Part.Transactions]
     Database_Test_Suite.add_specs suite_builder backend
 
 main filter=Nothing =
