@@ -1131,6 +1131,16 @@ type_spec suite_builder name alter = suite_builder.group name group_builder->
         mat2.transpose . should_fail_with Illegal_Argument
 
 add_specs suite_builder =
+    suite_builder.group "Index_Sub_Range as text" group_builder->
+        group_builder.specify "should show what it selects" <|
+            Index_Sub_Range.First 2 . to_display_text . should_equal "First 2"
+            Index_Sub_Range.Last 2 . to_display_text . should_equal "Last 2"
+            Index_Sub_Range.Sample 3 . to_display_text . should_equal "Sample 3"
+            Index_Sub_Range.Every 2 . to_display_text . should_equal "Every 2"
+            Index_Sub_Range.Every 2 1 . to_display_text . should_equal "Every 2 from 1"
+            Index_Sub_Range.By_Index [1, 2] . to_display_text . should_equal "By_Index [1, 2]"
+            Index_Sub_Range.While (x-> x > 1) . to_display_text . should_start_with "While "
+
     suite_builder.group "Builder.new" group_builder->
         group_builder.specify "Should be able to build a vector" <|
             builder = Builder.new
