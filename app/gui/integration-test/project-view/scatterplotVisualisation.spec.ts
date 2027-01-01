@@ -572,7 +572,9 @@ test('The chosen x column is kept while the data has it', async ({
   await expect(locate.scatterplotVisualization(page)).toBeHidden()
   await locate.toggleVisualizationButton(page).click()
   await expect(locate.scatterplotVisualization(page)).toExist()
-  await expect(xPicker(page)).toContainText('other')
+  // In the node there is no room for the picker in the toolbar's row.
+  await page.getByRole('button', { name: 'More visualization tools' }).click()
+  await expect(page.getByRole('menuitem', { name: 'X Axis: other' })).toBeVisible()
 })
 
 /** Scenario: row numbers are not a column, so no filter can be made of a selection of them. */
