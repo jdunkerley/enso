@@ -194,7 +194,7 @@ for (const { name } of libraries) {
   if (checked) console.info(`${name}: ${checked} (${hidden} private)`)
 }
 console.info(
-  `${results.length} examples:${count((r) => r.outcome?.kind === 'match')} give what they state, ` +
+  `${results.length} examples: ${count((r) => r.outcome?.kind === 'match')} give what they state, ` +
     `${count((r) => r.outcome?.kind === 'differs')} differ, ` +
     `${count((r) => r.outcome?.kind === 'failed')} fail, ` +
     `${count((r) => !r.outcome)} compiled only; ${EXAMPLE_EXCEPTIONS.length} exceptions, ` +
