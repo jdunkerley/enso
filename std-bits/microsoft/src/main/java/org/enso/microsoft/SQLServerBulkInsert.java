@@ -1,6 +1,10 @@
 package org.enso.microsoft;
 
 import java.sql.Connection;
+import java.sql.SQLException;
+import java.util.Arrays;
+import java.util.Set;
+import java.util.stream.Collectors;
 import org.enso.database.BulkInsert;
 import org.enso.database.JDBCBatchInsert;
 import org.enso.database.JDBCValueSetter;
@@ -37,12 +41,18 @@ public final class SQLServerBulkInsert implements BulkInsert {
       boolean supportsSeparateNaN,
       boolean supportsInfinity,
       int numRows) {
+    JDBCValueSetter setter;
+    try {
+      setter = new SQLServerJDBCValueSetter(placesOfSeconds(connection, tableName, columnNames));
+    } catch (SQLException e) {
+      return JDBCBatchInsert.wrapException(e, insertTemplate);
+    }
     return batches.batchInsert(
         connection,
         insertTemplate,
         tableName,
         columnNames,
-        jdbcValueSetter,
+        setter,
         storages,
         BATCH_ROWS,
         dateTimeWithTimezone,
@@ -51,5 +61,32 @@ public final class SQLServerBulkInsert implements BulkInsert {
         supportsSeparateNaN,
         supportsInfinity,
         numRows);
+  }
+
+  private static final Set<String> TIMES =
+      Set.of("time", "datetime", "datetime2", "datetimeoffset", "smalldatetime");
+
+  /** For each column, the places of a second it keeps; -1 for one that is no time. */
+  private static int[] placesOfSeconds(
+      Connection connection, String tableName, String[] columnNames) throws SQLException {
+    var columns =
+        Arrays.stream(columnNames)
+            .map(SQLServerBulkInsert::quote)
+            .collect(Collectors.joining(", "));
+    try (var statement = connection.createStatement();
+        var empty =
+            statement.executeQuery("SELECT TOP 0 " + columns + " FROM " + quote(tableName))) {
+      var metadata = empty.getMetaData();
+      var places = new int[columnNames.length];
+      for (int i = 0; i < places.length; i++) {
+        boolean isTime = TIMES.contains(metadata.getColumnTypeName(i + 1));
+        places[i] = isTime ? metadata.getScale(i + 1) : -1;
+      }
+      return places;
+    }
+  }
+
+  private static String quote(String identifier) {
+    return '"' + identifier.replace("\"", "\"\"") + '"';
   }
 }

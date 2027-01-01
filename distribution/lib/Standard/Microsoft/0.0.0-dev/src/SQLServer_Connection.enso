@@ -186,7 +186,8 @@ type SQLServer_Connection
         parsed_schema = if schema == "*" then Nothing else (if schema == "" then self.schema else schema)
         listed = used_connection.connection.tables (if name_like == "" then Nothing else name_like) parsed_database parsed_schema types all_fields
         here = (parsed_database.if_nothing self.database . equals_ignore_case self.database) && (parsed_schema.if_nothing self.schema . equals_ignore_case self.schema)
-        wanted = types.is_nothing || (Vector.unify_vector_or_element types . contains "TEMPORARY TABLE")
+        # The driver calls a temporary table a table.
+        wanted = types.is_nothing || (Vector.unify_vector_or_element types . any ["TABLE", "TEMPORARY TABLE"].contains)
         if here && wanted then listed.if_not_error <| _with_temporary_tables self.connection name_like listed else listed
 
     ## ---
@@ -384,7 +385,7 @@ type SQLServer_Connection
         Context.Output.check_enabled disabled_message="As writing is disabled, cannot create a new index. Press the Write button ▶ to perform the operation."
         table_name = _resolve_table self table
         table_name.if_not_error <|
-            quote = self.dialect.wrap_identifier
+            quote name = '"' + name.replace '"' '""' + '"'
             index = quote (if as == "" then table_name + "_INDEX" else as) + ' ON ' + quote table_name
             dropped = if replace_if_present && key_columns.not_empty then self.execute_update ("DROP INDEX IF EXISTS " + index) else Nothing
             dropped.if_not_error <|
@@ -599,7 +600,7 @@ private _with_temporary_tables connection name_like listed =
             "Database" -> "tempdb"
             "Schema" -> "dbo"
             "Name" -> name
-            "Type" -> "TEMPORARY TABLE"
+            "Type" -> "TABLE"
             _ -> Nothing
         temporary = Table.new (listed.column_names.map column-> [column, names.map (value column)])
         permanent.union temporary

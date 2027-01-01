@@ -5,7 +5,7 @@ import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 import Standard.Base.Runtime.Context
 
 from Standard.Table import Table, Value_Type, Aggregate_Column, Bits, expr
-from Standard.Table.Errors import Inexact_Type_Coercion, No_Such_Column
+from Standard.Table.Errors import Column_Type_Mismatch, Inexact_Type_Coercion, No_Such_Column
 
 import Standard.Database.Dialects.Feature.Feature
 from Standard.Database import all
@@ -238,7 +238,9 @@ add_specs suite_builder =
                     values = [Date_Time.new 2021 3 4 12 30 zone=(Time_Zone.new hours=5), Date_Time.new 2024 7 1, Date_Time.new 2021 3 4 zone=Time_Zone.utc]
                     source = Table.new [["ts", values], ["tod", [Time_Of_Day.new 12 30, Time_Of_Day.new, Nothing]]]
                     uploaded = source.select_into_database_table connection (random "bulk-minutes") temporary=True primary_key=Nothing
-                    uploaded.read . at "ts" . to_vector . should_equal values
+                    # The column keeps an offset, not the name of a time zone.
+                    instants vector = vector.map (.at_zone Time_Zone.utc)
+                    instants (uploaded.read . at "ts" . to_vector) . should_equal (instants values)
                     uploaded.read . at "tod" . to_vector . should_equal [Time_Of_Day.new 12 30, Time_Of_Day.new, Nothing]
                     ## A column of the older type, which has no time zone.
                     name = random "bulk-datetime"
@@ -246,6 +248,17 @@ add_specs suite_builder =
                     local = [Date_Time.new 2024 7 1 12 0 0, Date_Time.new 2024 7 1 12 30 15]
                     connection.bulk_load (Table.new [["ts", local], ["small", local]]) name if_exists=..Append_To_Table . should_succeed
                     connection.query (..Table_Name name) . row_count . should_equal 2
+
+                group_builder.specify "should round times to what a column keeps, as an insert does" <|
+                    name = random "bulk-precision"
+                    connection.execute 'CREATE TABLE "'+name+'" ("t0" TIME(0), "t3" TIME(3), "t7" TIME, "d0" DATETIME2(0), "d7" DATETIME2, "o3" DATETIMEOFFSET(3))'
+                    time = Time_Of_Day.new 12 30 44 millisecond=567 nanosecond=89
+                    moment = Date_Time.new 2024 2 29 12 30 44 millisecond=567 nanosecond=89 zone=Time_Zone.utc
+                    source = Table.new [["t0", [time]], ["t3", [time]], ["t7", [time]], ["d0", [moment]], ["d7", [moment]], ["o3", [moment]]]
+                    connection.bulk_load source name if_exists=..Append_To_Table . should_succeed
+                    sql = 'SELECT CONCAT_WS(\'|\', "t0", "t3", "t7", "d0", "d7", "o3") AS v FROM "'+name+'"'
+                    stored = connection.read (..Raw_SQL sql) . at "v" . at 0
+                    stored . should_equal "12:30:45|12:30:44.567|12:30:44.5670001|2024-02-29 12:30:45|2024-02-29 12:30:44.5670001|2024-02-29 12:30:44.567 +00:00"
 
                 group_builder.specify "should write NULL, not the default, and apply the checks of a table" <|
                     name = random "bulk-defaults"
@@ -300,16 +313,20 @@ add_specs suite_builder =
                     connection.tables name . at "Type" . to_vector . should_equal ["TEMPORARY TABLE"]
                     connection.tables types=["VIEW"] . at "Name" . to_vector . should_not_contain name
 
-                group_builder.specify "should write whole numbers into smaller integer columns while they fit" <|
+                group_builder.specify "should write whole numbers into INT columns while they fit" <|
                     name = random "bulk-int"
-                    connection.execute 'CREATE TABLE "'+name+'" ("k" INT, "v" SMALLINT)'
+                    connection.execute 'CREATE TABLE "'+name+'" ("k" INT, "v" INT)'
                     t = connection.query (..Table_Name name)
                     t.update_rows (Table.new [["k", [1]], ["v", [2]]]) update_action=..Insert . should_succeed
                     t.update_rows (Table.new [["k", [1]], ["v", [3]]]) key_columns=["k"] update_action=..Update . should_succeed
                     t.read . at "v" . to_vector . should_equal [3]
                     connection.bulk_load (Table.new [["k", [2]], ["v", [4]]]) name if_exists=..Append_To_Table . should_succeed
-                    t.update_rows (Table.new [["k", [3]], ["v", [100000]]]) update_action=..Insert . should_fail_with SQL_Error
+                    t.update_rows (Table.new [["k", [3]], ["v", [5000000000]]]) update_action=..Insert . should_fail_with SQL_Error
                     connection.bulk_load (Table.new [["k", [5000000000]], ["v", [1]]]) name if_exists=..Append_To_Table . should_fail_with SQL_Error
+                    ## A `SMALLINT` is refused before anything is written.
+                    small = random "bulk-smallint"
+                    connection.execute 'CREATE TABLE "'+small+'" ("v" SMALLINT)'
+                    connection.query (..Table_Name small) . update_rows (Table.new [["v", [1]]]) update_action=..Insert . should_fail_with Column_Type_Mismatch
                     t.row_count . should_equal 2
 
                 group_builder.specify "should create and replace an index" <|
@@ -361,7 +378,7 @@ add_specs suite_builder =
                     source = Table.new [["k", ["a" * 451]]]
                     result = source.select_into_database_table connection (Name_Generator.random_name "long-key") primary_key=["k"] temporary=True
                     result.should_fail_with SQL_Error
-                    result.catch.to_display_text . should_contain "column 'k'"
+                    result.catch.to_display_text . should_contain "target column k"
 
             suite_builder.group "[SQLServer] Column operations" group_builder->
                 connection = Database.connect connection_details

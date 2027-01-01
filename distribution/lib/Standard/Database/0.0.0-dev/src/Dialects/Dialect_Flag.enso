@@ -261,5 +261,5 @@ type Dialect_Flag
        private: true
        ---
        Specifies if the backend fails a write of a whole number that its column
-       cannot hold, so that a wider type of number may be written to it.
+       cannot hold, so that 64-bit numbers may be written to an `INT` column.
     Server_Checks_Integer_Range
