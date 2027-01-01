@@ -258,23 +258,55 @@ add_take_drop_specs suite_builder setup =
             r1.should_fail_with Missing_Argument
             r1.catch.to_display_text . should_contain "Provide a value for the argument `predicate`."
 
-        group_builder.specify "unordered table" <|
+        group_builder.specify "unordered table: the first rows, whichever the database picks" <|
             unordered_table =
                 col1 = ["alpha", [1,2,3,4,5,6,7,8]]
                 col2 = ["beta", ["A","B","C","D","E","F","G","H"]]
                 table_builder [col1, col2]
-            case setup.is_database of
-                True ->
-                    err1 = unordered_table.take
-                    err1 . should_fail_with Illegal_Argument
-                    err1.catch.message . should_contain "The table has no existing ordering"
-                    err1.catch.message . should_contain "`take` requires"
+            all_alpha = [1,2,3,4,5,6,7,8]
+            ## Which rows come back is not fixed, so only their number and
+               that they are rows of the table are checked.
+            check taken count =
+                values = taken.at "alpha" . to_vector
+                values.length . should_equal count
+                values.distinct.length . should_equal count
+                values.each v-> all_alpha.should_contain v
 
-                    err2 = unordered_table.drop
-                    err2 . should_fail_with Illegal_Argument
-                    err2.catch.message . should_contain "The table has no existing ordering"
-                    err2.catch.message . should_contain "`drop` requires"
-                False -> unordered_table.take . at "alpha" . to_vector . should_equal [1]
+            check unordered_table.take 1
+            check (unordered_table.take 3) 3
+            check (unordered_table.take (..First 3)) 3
+            check (unordered_table.take (..First 100)) 8
+            check (unordered_table.take (..First 0)) 0
+            check (unordered_table.take (..First -1)) 0
+            check (unordered_table.drop) 7
+            check (unordered_table.drop 3) 5
+            check (unordered_table.drop (..First 3)) 5
+            check (unordered_table.drop (..First 0)) 8
+            check (unordered_table.drop (..First 100)) 0
+            unordered_table.drop 3 . column_names . should_equal ["alpha", "beta"]
+
+        group_builder.specify "unordered table: rows by their position" <|
+            unordered_table =
+                table_builder [["alpha", [1,2,3,4,5,6,7,8]]]
+            positional = [Index_Sub_Range.Last 2, 2.up_to 4, Index_Sub_Range.By_Index 1, Index_Sub_Range.Every 2]
+            positional.each range->
+                [["take", unordered_table.take range], ["drop", unordered_table.drop range]].each pair->
+                    case setup.is_database of
+                        True ->
+                            pair.at 1 . should_fail_with Illegal_Argument
+                            pair.at 1 . catch . message . should_contain "The table has no existing ordering"
+                        False -> pair.at 1 . row_count . should_be_a Integer
+
+        group_builder.specify "later operations see only the rows taken" <|
+            unordered_table =
+                table_builder [["alpha", [1,2,3,4,5,6,7,8]]]
+            taken = unordered_table.take 3
+            taken.filter "alpha" (..Greater than=0) . row_count . should_equal 3
+            taken.take 5 . row_count . should_equal 3
+            taken.sort "alpha" . take 5 . row_count . should_equal 3
+
+            data.table.take 3 . filter "alpha" (..Greater than=1) . at "alpha" . to_vector . should_equal [2, 3]
+            data.table.sort [..Name "alpha" ..Descending] . take 3 . at "alpha" . to_vector . should_equal [8, 7, 6]
 
         group_builder.specify "Should work correctly after aggregation" <|
             t0 = table_builder [["X", ["a", "b", "a", "c"]], ["Y", [1, 2, 4, 8]]]
@@ -472,6 +504,7 @@ add_take_drop_specs suite_builder setup =
                 col1 = ["alpha", [1,2,3,4,5,6,7,8]]
                 col2 = ["beta", ["A","B","C","D","E","F","G","H"]]
                 table_builder [col1, col2]
+            unordered_table.at "alpha" . take . to_vector . length . should_equal 1
             case setup.is_database of
-                True -> unordered_table.at "alpha" . take . should_fail_with Illegal_Argument
-                False -> unordered_table.at "alpha" . take . to_vector . should_equal [1]
+                True -> unordered_table.at "alpha" . take (..Last 2) . should_fail_with Illegal_Argument
+                False -> unordered_table.at "alpha" . take (..Last 2) . to_vector . should_equal [7, 8]

@@ -603,6 +603,8 @@
 
 #### Enso Standard Library
 
+- [`take` and `drop` of the first rows work on a database table that is not
+  sorted; the database picks the rows.][1194]
 - [Dividing `Decimal` values no longer fails when the result has no exact
   decimal form, as `1 / 3` has none: it is rounded to 34 significant digits, as
   in `Decimal` columns.][1211]
@@ -715,6 +717,7 @@
   respectively). Strava's `stats` function keeps its own `statistics` tag, which
   now has a real bar-chart icon rather than falling back to the logo too.
 
+[1194]: https://github.com/jdunkerley/enso/pull/1194
 [1211]: https://github.com/jdunkerley/enso/pull/1211
 [1201]: https://github.com/jdunkerley/enso/pull/1201
 [1157]: https://github.com/jdunkerley/enso/pull/1157
