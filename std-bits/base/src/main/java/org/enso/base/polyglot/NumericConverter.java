@@ -159,6 +159,63 @@ public class NumericConverter {
     };
   }
 
+  /**
+   * The one object that stands for all numbers Enso calls equal, for use in a hash map: {@code 2},
+   * {@code 2.0} and the decimals {@code 2} and {@code 2.0} become one {@code Long}, and {@code 2.5}
+   * and the decimals {@code 2.5} and {@code 2.50} one {@code Double}. Returns null if the value is
+   * not a number.
+   *
+   * <p>Integers that fit are {@code Long}. Of the others, those that a {@code double} has are
+   * {@code Double}, and the rest {@code BigDecimal} without trailing zeros.
+   *
+   * <p>As in Enso, a float equals the decimal it is written as: the float {@code 0.1} is the
+   * decimal {@code 0.1}, though its exact value is slightly more. Whole numbers beyond 64 bits are
+   * compared by their exact value. (There Enso's equality is no equivalence: it has {@code 1E30}
+   * the decimal equal to both the float and the integer, and these two different.)
+   */
+  public static Object canonical(Object o) {
+    return switch (o) {
+      case Long x -> x;
+      case Integer x -> x.longValue();
+      case Short x -> x.longValue();
+      case Byte x -> x.longValue();
+      case Double x -> canonicalDouble(x);
+      case Float x -> canonicalDouble(x.doubleValue());
+      case BigInteger x -> canonicalBig(new BigDecimal(x));
+      case BigDecimal x -> canonicalBig(x);
+      case null, default -> null;
+    };
+  }
+
+  private static Object canonicalDouble(double x) {
+    // The upper bound is 2^63, which is no `long`.
+    boolean isLong = x % 1.0 == 0.0 && x >= Long.MIN_VALUE && x < -(double) Long.MIN_VALUE;
+    if (isLong) {
+      return (long) x;
+    }
+    return x;
+  }
+
+  private static Object canonicalBig(BigDecimal x) {
+    var stripped = x.stripTrailingZeros();
+    boolean isWhole = stripped.scale() <= 0;
+    // At most 19 digits: otherwise 1E1000000 would be written out.
+    if (isWhole && stripped.precision() - stripped.scale() <= 19) {
+      var integer = stripped.toBigIntegerExact();
+      if (integer.bitLength() < Long.SIZE) {
+        return integer.longValue();
+      }
+    }
+    double asDouble = stripped.doubleValue();
+    if (Double.isFinite(asDouble)) {
+      var back = isWhole ? new BigDecimal(asDouble) : BigDecimal.valueOf(asDouble);
+      if (back.compareTo(stripped) == 0) {
+        return asDouble;
+      }
+    }
+    return stripped;
+  }
+
   public static boolean isBigInteger(Value v) {
     return v.fitsInBigInteger() && !v.fitsInLong();
   }

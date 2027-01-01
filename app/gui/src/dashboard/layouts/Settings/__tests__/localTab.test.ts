@@ -8,6 +8,7 @@ import { localPathsStore, useLocalPaths } from '$/providers/localDirectories'
 import type * as QueryParamsModule from '$/providers/queryParams'
 import { useText } from '$/providers/text'
 import LocalStorage from '$/utils/LocalStorage'
+import { fill } from '$/utils/testing/fill'
 import { mountWithProviders } from '$/utils/testing/mountWithProviders'
 import userEvent from '@testing-library/user-event'
 import { flushPromises } from '@vue/test-utils'
@@ -157,7 +158,7 @@ describe('the Local settings tab', () => {
     expect(document.body.textContent).toContain(getText('mapsSettingsSection'))
     expect(input('mapboxTokenSettingsInput').type).toBe('password')
     const user = userEvent.setup()
-    await user.type(input('mapboxTokenSettingsInput'), ' pk.typed ')
+    await fill(user, input('mapboxTokenSettingsInput'), ' pk.typed ')
     await user.click(button(getText('save')))
     await flushPromises()
     expect(mapboxSettingsStore.getState().accessToken).toBe('pk.typed')
@@ -253,13 +254,13 @@ describe('the Local settings tab', () => {
     const user = userEvent.setup()
 
     await user.clear(input('localRootPathSettingsInput'))
-    await user.type(input('localRootPathSettingsInput'), '/typed/root')
+    await fill(user, input('localRootPathSettingsInput'), '/typed/root')
     await user.click(button(getText('save')))
     await flushPromises()
     expect(shownPaths()).toBe(`/typed/root|${DEFAULT_DOWNLOADS}`)
 
     await user.clear(input('downloadDirectorySettingsInput'))
-    await user.type(input('downloadDirectorySettingsInput'), '/typed/downloads')
+    await fill(user, input('downloadDirectorySettingsInput'), '/typed/downloads')
     await user.click(button(getText('save')))
     await flushPromises()
     expect(shownPaths()).toBe('/typed/root|/typed/downloads')

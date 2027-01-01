@@ -4,7 +4,7 @@ from Standard.Table import all
 from Standard.Table.Errors import Inexact_Type_Coercion
 
 from Standard.Database import all
-from Standard.Database.Errors import Table_Already_Exists
+from Standard.Database.Errors import SQL_Error, Table_Already_Exists
 
 from Standard.DuckDB import all
 
@@ -115,6 +115,20 @@ add_specs suite_builder =
             read_table = db_table.read
             Test.with_clue "Append_To_Table (1st)" <| compare_table (read_table.take table.row_count) table
             Test.with_clue "Append_To_Table (2nd)" <| compare_table (read_table.drop table.row_count) table_2
+
+        group_builder.specify "write_file takes a raw SQL query or a table name" <|
+            file = File.create_temporary_file "duckdb-write-query" ".csv"
+            written_values query =
+                connect.write_file query file on_existing_file=..Overwrite . should_succeed
+                file.read . at "x" . to_vector . sort
+
+            written_values (SQL_Query.Raw_SQL "SELECT 1 AS x UNION ALL SELECT 2") . should_equal [1, 2]
+            connect.bulk_load (Table.new [["x", [3, 4]]]) "by_name" . should_succeed
+            written_values "by_name" . should_equal [3, 4]
+            connect.write_file (SQL_Query.Raw_SQL "SELECT * FROM no_such_table") file on_existing_file=..Overwrite . should_fail_with SQL_Error
+            ## The file is left as it was.
+            file.read . at "x" . to_vector . sort . should_equal [3, 4]
+            file.delete
 
 main filter=Nothing =
     suite = Test.build suite_builder->
