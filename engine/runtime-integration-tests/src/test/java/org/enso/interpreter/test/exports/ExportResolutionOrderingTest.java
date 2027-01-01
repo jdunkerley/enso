@@ -20,6 +20,7 @@ import org.junit.Ignore;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
+import scala.collection.immutable.Map$;
 import scala.jdk.javaapi.CollectionConverters;
 
 /**
@@ -102,6 +103,40 @@ public class ExportResolutionOrderingTest {
           anyOf(
               contains(bRuntimeMod, aRuntimeMod, syntheticRuntimeMod, mainRuntimeMod),
               contains(aRuntimeMod, bRuntimeMod, syntheticRuntimeMod, mainRuntimeMod)));
+    }
+  }
+
+  /**
+   * {@code C} is not among the modules to resolve, as one from its library's bindings cache. It
+   * keeps the symbols it has, though {@code F}, where they come from, is not resolved yet. The
+   * order of the two depends on hash codes.
+   */
+  @Test
+  public void aModuleThatIsNotResolvedKeepsItsSymbols() throws Exception {
+    var f = new SourceModule(QualifiedName.fromString("F"), "type Leaf\n");
+    var c = new SourceModule(QualifiedName.fromString("C"), "from project.F export Leaf\n");
+    var b = new SourceModule(QualifiedName.fromString("B"), "from project.C export Leaf\n");
+    var main = new SourceModule(QualifiedName.fromString("Main"), "import project.B\n");
+    var projDir = tempFolder.newFolder().toPath();
+    ProjectUtils.createProject("Proj", Set.of(f, c, b, main), projDir);
+
+    try (var ctx = createContext(projDir)) {
+      compile(ctx);
+      var fMod = getLoadedModule(ctx, "local.Proj.F");
+      var bMod = getLoadedModule(ctx, "local.Proj.B");
+      for (var modules : List.of(List.of(bMod), List.of(bMod, fMod), List.of(fMod, bMod))) {
+        // as if F had just been parsed
+        fMod.asCompilerModule().getBindingsMap().exportedSymbols(Map$.MODULE$.empty());
+        var compilerModules = modules.stream().map(m -> m.asCompilerModule()).toList();
+        new ExportsResolution(ctx.ensoContext().getCompiler().context())
+            .run(CollectionConverters.asScala(compilerModules).toList());
+        for (var name : List.of("local.Proj.C", "local.Proj.B")) {
+          assertThat(
+              name + " of " + modules,
+              ModuleUtils.getExportedSymbolsFromModule(ctx, name).keySet(),
+              contains("Leaf"));
+        }
+      }
     }
   }
 
