@@ -112,8 +112,9 @@ add_specs suite_builder setup =
             a.month . to_vector . should_equal [12, 2, 1, Nothing, 5]
             a.day . to_vector . should_equal [31, 29, 1, Nothing, 26]
             a.day_of_year . to_vector . should_equal [366, 60, 1, Nothing, 147]
-            a.day_of_week . to_vector . should_equal [4, 4, 1, Nothing, 7]
-            [a.year, a.month, a.day, a.day_of_year, a.day_of_week].each c->
+            a.day_of_week . to_vector . should_equal [5, 5, 2, Nothing, 1]
+            a.day_of_week Day_Of_Week.Monday . to_vector . should_equal [4, 4, 1, Nothing, 7]
+            [a.year, a.month, a.day, a.day_of_year, a.day_of_week, a.day_of_week Day_Of_Week.Monday].each c->
                 Test.with_clue "The column "+c.name+" value type ("+c.value_type.to_display_text+") should be an integer: " <|
                     setup.expect_integer_type c
                 setup.expect_integer_type c
@@ -129,14 +130,27 @@ add_specs suite_builder setup =
             a.month . to_vector . should_equal [12, 2, 1, Nothing, 5]
             a.day . to_vector . should_equal [31, 29, 1, Nothing, 26]
             a.day_of_year . to_vector . should_equal [366, 60, 1, Nothing, 147]
-            a.day_of_week . to_vector . should_equal [4, 4, 1, Nothing, 7]
-            [a.year, a.month, a.day, a.day_of_year, a.day_of_week].each c->
+            a.day_of_week . to_vector . should_equal [5, 5, 2, Nothing, 1]
+            a.day_of_week Day_Of_Week.Monday . to_vector . should_equal [4, 4, 1, Nothing, 7]
+            [a.year, a.month, a.day, a.day_of_year, a.day_of_week, a.day_of_week Day_Of_Week.Monday].each c->
                 Test.with_clue "The column "+c.name+" value type ("+c.value_type.to_display_text+") should be an integer: " <|
                     setup.expect_integer_type c
 
             ((a.year) == (t.at "X")).to_vector . should_equal [True, False, False, Nothing, False]
             ((a.month) == (t.at "X")).to_vector . should_equal [False, False, True, Nothing, False]
             ((a.day) == (t.at "X")).to_vector . should_equal [False, True, True, Nothing, False]
+
+        group_builder.specify "day_of_week agrees with Day_Of_Week.to_integer on every day, for every first day" <|
+            # Sunday 2022-09-11 to Saturday 2022-09-17.
+            dates = 0.up_to 7 . map i-> Date.new 2022 9 11+i
+            t = table_builder [["A", dates]] . sort "A"
+            a = t.at "A"
+            a.day_of_week.name . should_equal "day_of_week([A])"
+            a.day_of_week . to_vector . should_equal [1, 2, 3, 4, 5, 6, 7]
+            t.evaluate_expression "day_of_week([A])" . to_vector . should_equal [1, 2, 3, 4, 5, 6, 7]
+            t.evaluate_expression "day_of_week([A], ..Monday)" . to_vector . should_equal [7, 1, 2, 3, 4, 5, 6]
+            dates.map .day_of_week . each first_day->
+                a.day_of_week first_day . to_vector . should_equal (dates.map d-> d.day_of_week.to_integer first_day)
 
         group_builder.specify "should allow to evaluate expressions with year/month/day" <|
             t = table_builder [["A", [Date.new 2020 12 31, Date.new 2024 2 29, Date.new 1990 1 1, Nothing]], ["X", [0, 2, 1, 100]], ["B", [Date_Time.new 2020 10 31 23 59 59, Date_Time.new 2024 4 29 2 30 44, Date_Time.new 1990 10 1 0 0 0, Nothing]]]
