@@ -6,6 +6,7 @@ import project.Data.Vector.Vector
 import project.Error.Error
 import project.Errors.Illegal_Argument.Illegal_Argument
 import project.Panic.Panic
+from project.Data.Text.Extensions import all
 from project.Nothing import all
 
 polyglot java import org.enso.base.statistics.FitError

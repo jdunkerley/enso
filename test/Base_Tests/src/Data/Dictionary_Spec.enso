@@ -280,6 +280,11 @@ add_specs suite_builder =
             m.at 1.2 . should_equal 3
             Problems.expect_only_warning Floating_Point_Equality m
 
+    suite_builder.group "Dictionary errors as text" group_builder->
+        group_builder.specify "should show a missing key that is not a Text" <|
+            message = Dictionary.empty.at 5 . catch No_Such_Key (.to_display_text)
+            message . should_equal "The object does not contain the key 5."
+
     suite_builder.group "Polyglot keys and values" group_builder->
         group_builder.specify "should support polyglot keys" pending=pending_js_missing <|
             dict = Dictionary.singleton (js_str "A") 42
