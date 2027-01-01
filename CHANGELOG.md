@@ -636,6 +636,12 @@
 - [SQL Server tables can be merged and cross joined, and values in them
   replaced. Deleting rows and filters with `and` or `or` work, and sums of whole
   numbers no longer overflow.][1272]
+- [Date columns have more functions: `quarter`, `week_of_year` and
+  `year_of_week` (ISO weeks), conversions to and from Unix time and Excel's date
+  numbers, `time_of_day` of a `Date_Time` column, and `work_days_until` and
+  `add_work_days` with holidays. All work in memory and in table expressions,
+  where `weekday([Date])` works too, and all but the work day functions work on
+  database columns.][1235]
 - [`YXDB_Format.spatial_column_to_geojson` offers only spatial columns in its
   column dropdown, not the numbers and text beside them.][951]
 - [`Table.expand_column` and `Table.expand_to_rows` convert a column whose
@@ -753,6 +759,7 @@
 [1126]: https://github.com/jdunkerley/enso/pull/1126
 [1225]: https://github.com/jdunkerley/enso/pull/1225
 [1202]: https://github.com/jdunkerley/enso/pull/1202
+[1235]: https://github.com/jdunkerley/enso/pull/1235
 [1258]: https://github.com/jdunkerley/enso/pull/1258
 [1064]: https://github.com/jdunkerley/enso/pull/1064
 [1147]: https://github.com/jdunkerley/enso/pull/1147

@@ -5,18 +5,19 @@ from Standard.Base.Metadata.Choice import Option
 from Standard.Base.Metadata.Widget import Single_Choice
 
 import project.Column.Column
+import project.Date_Part.Date_Part
 import project.Internal.Value_Type_Checks
 import project.Value_Type.Value_Type
 
 ## ---
    private: true
    ---
-align_period_with_value_type value_type (period : Date_Period | Time_Period) = case value_type of
+align_period_with_value_type value_type (period : Date_Period | Time_Period | Date_Part) = case value_type of
     Value_Type.Date ->
-        if period.is_a Date_Period then period else
+        if period.is_a Date_Period || period.is_a Date_Part then period else
             Error.throw (Illegal_Argument.Error "`Time_Period` is not allowed for Date columns. Use `Date_Period`.")
     Value_Type.Time ->
-        if period.is_a Time_Period then period else
+        if period.is_a Date_Part then Error.throw (Illegal_Argument.Error "`Date_Part` is not allowed for Time columns. Use `Time_Period`.") else if period.is_a Time_Period then period else
             Error.throw (Illegal_Argument.Error "`Date_Period` is not allowed for Time columns. Use `Time_Period`.")
     Value_Type.Date_Time _ ->
         ## Both kinds are allowed for `Date_Time` columns, return them as-is.
@@ -43,21 +44,36 @@ make_date_part_function column period make_unary_op naming_helper =
             Time_Period.Millisecond -> make_unary_op column "millisecond"
             Time_Period.Microsecond -> make_unary_op column "microsecond"
             Time_Period.Nanosecond -> make_unary_op column "nanosecond"
+            Date_Part.Year_Of_Week -> column.year_of_week
+            Date_Part.Day_Of_Week first_day -> column.day_of_week first_day
+            Date_Part.Day_Of_Year -> column.day_of_year
         result.rename new_name
 
 ## ---
    private: true
    ---
 make_period_selector_for_column : Column -> Widget
-make_period_selector_for_column column =
+make_period_selector_for_column column = make_selector_for_column column []
+
+## ---
+   private: true
+   ---
+   The periods, and the parts of a date that are none.
+make_part_selector_for_column : Column -> Widget
+make_part_selector_for_column column =
+    make_selector_for_column column <|
+        ["Year_Of_Week", "Day_Of_Week", "Day_Of_Year"].map name->
+            Option (name.replace "_" " ") ".."+name
+
+private make_selector_for_column column date_parts =
     column_type = column.inferred_precise_value_type
     date_periods = ["Year", "Quarter", "Month", "Week", "Day"].map name->
         Option name "Date_Period."+name
     time_periods = ["Hour", "Minute", "Second", "Millisecond", "Microsecond", "Nanosecond"].map name->
         Option name "Time_Period."+name
     values = case column_type of
-        Value_Type.Date -> date_periods
-        Value_Type.Date_Time _ -> date_periods + time_periods
+        Value_Type.Date -> date_periods + date_parts
+        Value_Type.Date_Time _ -> date_periods + time_periods + date_parts
         Value_Type.Time -> time_periods
         # Some fallback is needed for the type mismatch case. Throwing an error will not work as expected as just the widget code will fail. (TODO right?)
         _ -> [Option ("Expected a date/time column but got "+column_type.to_display_text+".") "Date_Period.Day"]

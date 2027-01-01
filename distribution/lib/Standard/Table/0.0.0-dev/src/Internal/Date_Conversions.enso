@@ -1,0 +1,141 @@
+private
+
+from Standard.Base import all
+
+import project.Column.Column
+import project.In_Memory_Column.In_Memory_Column
+import project.Internal.Column_Naming_Helper.Column_Naming_Helper
+import project.Internal.Value_Type_Checks
+import project.Value_Type.Value_Type
+from project.Internal.In_Memory_Column_Implementation import _apply_binary_map
+
+## ---
+   private: true
+   ---
+   The conversions between dates and numbers, written with the operations that
+   columns in memory and in databases have both, so that they agree.
+unix_epoch = Date_Time.new 1970 zone=Time_Zone.utc
+
+to_unix_epoch_seconds (column : Column & Any) -> Column & Any =
+    Value_Type_Checks.is_date_time column
+    _seconds_of column . rename (_name "to_unix_epoch_seconds" column)
+
+to_unix_epoch_milliseconds (column : Column & Any) -> Column & Any =
+    Value_Type_Checks.is_date_time column
+    (_seconds_of column * 1000 + column.date_part Time_Period.Millisecond) . rename (_name "to_unix_epoch_milliseconds" column)
+
+from_unix_epoch_seconds (column : Column & Any) -> Column & Any =
+    Value_Type_Checks.is_integer column
+    _from_seconds column . rename (_name "from_unix_epoch_seconds" column)
+
+from_unix_epoch_milliseconds (column : Column & Any) -> Column & Any =
+    Value_Type_Checks.is_integer column
+    millis = column % 1000
+    seconds = _to_integer ((column - millis) / 1000)
+    _from_seconds seconds . date_add millis Time_Period.Millisecond . rename (_name "from_unix_epoch_milliseconds" column)
+
+time_of_day (column : Column & Any) -> Column & Any =
+    Value_Type_Checks.is_date_time column
+    column.cast Value_Type.Time . rename (_name "time_of_day" column)
+
+to_excel_date (column : Column & Any) -> Column & Any =
+    Value_Type_Checks.has_date column
+    value_type = column.inferred_precise_value_type
+    result = if value_type == Value_Type.Null then column.cast Value_Type.Integer else _excel_number column value_type.is_date_time
+    result.rename (_name "to_excel_date" column)
+
+private _excel_number (column : Column & Any) has_time:Boolean =
+    date = if has_time then column.truncate else _as_operand column
+    days = column.const excel_epoch . date_diff date Date_Period.Day
+    # Excel has a 29 February 1900, number 60, and no dates before 1900.
+    number = (date < (Date.new 1900 3 1)).iif (days - 1) days
+    whole = (date < (Date.new 1900 1 1)).iif Nothing number
+    if has_time then whole + _millis_of_day column / millis_per_day else whole
+
+from_excel_date (column : Column & Any) -> Column & Any =
+    Value_Type_Checks.is_numeric column
+    is_date = column.value_type.is_integer
+    number = if is_date then _as_operand column else _whole_part column
+    days = (number < 60).iif (number + 1) number
+    valid_days = (number < 1).iif Nothing ((number == 60).iif Nothing days)
+    date = column.const excel_epoch . date_add valid_days Date_Period.Day
+    result = if is_date then date else
+        millis = _whole_part (column % 1 * millis_per_day + 0.5)
+        _at_millis_of_day date millis
+    result.rename (_name "from_excel_date" column)
+
+## ---
+   private: true
+   ---
+   The day before number 1, 1 January 1900, would be 31 December 1899. It is a day
+   earlier because of Excel's 29 February 1900.
+private excel_epoch = Date.new 1899 12 30
+
+private millis_per_day = 86400000
+
+## ---
+   private: true
+   ---
+   Gives whole numbers the type of integers, which databases may not.
+private _to_integer (column : Column & Any) =
+    if column.value_type.is_integer then column else column.cast Value_Type.Integer
+
+## ---
+   private: true
+   ---
+   The number without its fraction. Not every database has `floor` for decimals.
+private _whole_part (column : Column & Any) = _to_integer (column - column % 1)
+
+## ---
+   private: true
+   ---
+   The `self` of a method of `Column` is known as a `Column` only. This gives a
+   column that is known as one of its database, too, which the argument of an
+   operation must be.
+private _as_operand (column : Column & Any) = column.rename column.name
+
+## ---
+   private: true
+   ---
+   The date-time that is so many milliseconds into each date by the clock, also on
+   a day on which the clocks change. (A time that they skip is as much later.)
+private _at_millis_of_day (date : Column & Any) (millis : Column & Any) = case date of
+    _ : In_Memory_Column ->
+        at_millis day millis_of_day =
+            # Rounded up to the next midnight.
+            if millis_of_day == millis_per_day then (day + Date_Period.Day).to_date_time else
+                day.to_date_time (Time_Of_Day.new + Duration.new milliseconds=millis_of_day)
+        _apply_binary_map date at_millis millis date.name expected_result_type=Value_Type.Date_Time
+    _ ->
+        midnight = date.cast Value_Type.Date_Time
+        time = midnight.date_add millis Time_Period.Millisecond
+        ## A database adds elapsed time, which is another time of day after a change of the clocks. The
+           difference is some hours at most, earlier or later: anything else is across a midnight.
+           (`time` is in the SQL once for each use, so it is used as little as can be.)
+        half_day = millis_per_day.div 2
+        difference = (millis - _millis_of_day time + 3 * half_day) % millis_per_day - half_day
+        time.date_add difference Time_Period.Millisecond . max midnight
+
+private _name function:Text (column : Column & Any) = Column_Naming_Helper.in_memory.function_name function [column]
+
+private _millis_of_day (column : Column & Any) =
+    ((column.hour * 60 + column.minute) * 60 + column.second) * 1000 + column.date_part Time_Period.Millisecond
+
+## ---
+   private: true
+   ---
+   The seconds since 1970, rounded down. A difference may be cut towards zero, which
+   is up before 1970.
+private _seconds_of (that : Column & Any) =
+    column = _as_operand that
+    seconds = column.const unix_epoch . date_diff column Time_Period.Second
+    (_from_seconds seconds > column).iif (seconds - 1) seconds
+
+## ---
+   private: true
+   ---
+   In two steps, as some databases add no more than 2^31 seconds at once.
+private _from_seconds (seconds : Column & Any) =
+    rest = seconds % 3600
+    hours = _to_integer ((seconds - rest) / 3600)
+    seconds.const unix_epoch . date_add hours Time_Period.Hour . date_add rest Time_Period.Second

@@ -1,6 +1,7 @@
 private
 
 from Standard.Base import all
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 import Standard.Base.Errors.Illegal_State.Illegal_State
 
 import project.Column.Column
@@ -255,6 +256,27 @@ type In_Memory_Date_Column_Implementation
     first_of_week (column : Column & In_Memory_Column) (first_day:Day_Of_Week) =
         Value_Type_Checks.is_date column
         column.date_add (column.const 1 - column.day_of_week first_day) Date_Period.Day
+
+    work_days_until (column : Column & In_Memory_Column) (end : Column | Date) holidays include_end_date:Boolean =
+        Value_Type_Checks.is_date column
+        Value_Type_Checks.is_date end
+        new_name = naming_helper.function_name "work_days_until" [column, end]
+        dates = _holiday_dates holidays
+        _apply_binary_map column (date-> until-> date.work_days_until until dates include_end_date) end new_name expected_result_type=Value_Type.Integer
+
+    add_work_days (column : Column & In_Memory_Column) (days : Column | Integer) holidays =
+        Value_Type_Checks.is_date column
+        Value_Type_Checks.is_integer days
+        new_name = naming_helper.function_name "add_work_days" [column, days]
+        dates = _holiday_dates holidays
+        _apply_binary_map column (date-> count-> date.add_work_days count dates) days new_name expected_result_type=Value_Type.Date
+
+private _holiday_dates holidays = case holidays of
+    column : In_Memory_Column ->
+        Value_Type_Checks.is_date column
+        (column:Column).to_vector.filter (..Not_Nothing) . distinct
+    _ : Column -> Error.throw (Illegal_Argument.Error "The holidays are a column of a database. Use `.read` to get it into memory first.")
+    _ -> holidays
 
 type In_Memory_Date_Time_Column_Implementation
     at_time_zone (column : Column & In_Memory_Column) (time_zone : Time_Zone|Text) =
