@@ -4,8 +4,10 @@ import Standard.Base.Errors.Common.Type_Error
 from Standard.Table import Table, Value_Type, Bits
 
 from Standard.Database import all
+import Standard.Database.Internal.IR.SQL_IR_Statement.SQL_IR_Statement
 
 from Standard.AWS import Redshift_Details, AWS_Credential
+import Standard.AWS.Database.Redshift.Internal.Redshift_Dialect
 
 from Standard.Test import all
 import Standard.Test.Test_Environment
@@ -127,8 +129,17 @@ add_credentials_specs suite_builder =
             Test.expect_panic Type_Error <|
                 Redshift_Details.Redshift "redshift.example.com" credentials=Nothing
 
+add_bulk_load_statement_specs suite_builder =
+    suite_builder.group "[Redshift] The statements of bulk_load, without a server" group_builder->
+        ## `TRUNCATE` commits at once in Redshift, so a load that then failed
+           would leave the table empty.
+        group_builder.specify "empties a table with DELETE, which a rollback undoes" <|
+            statement = Redshift_Dialect.redshift.generate_sql (SQL_IR_Statement.Truncate_Table "t")
+            statement.prepare . should_equal ['DELETE FROM "t"', []]
+
 add_specs suite_builder =
     add_credentials_specs suite_builder
+    add_bulk_load_statement_specs suite_builder
 
     db_host_port = Environment.get "ENSO_REDSHIFT_URI"
     connection_details = if db_host_port.is_nothing then connect_via_json_config else
