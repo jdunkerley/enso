@@ -685,6 +685,15 @@ private _prepare_conversion (this_column : Column & DB_Column) value_type:Value_
     target_sql_type.if_not_error <|
         Conversion_Helpers.convert this_column.connection this_column.context (Internal_Column.from this_column) target_sql_type
 
+## A cast that the library makes, of values that it knows can all be converted.
+private _plain_cast (this_column : Column & DB_Column) value_type:Value_Type -> Column =
+    connection = this_column.connection
+    sql_type = connection.type_mapping.value_type_to_sql value_type Problem_Behavior.Report_Error
+    infer_from_database new_expression =
+        SQL_Type_Reference.new connection this_column.context new_expression
+    new_column = connection.dialect.make_cast (Internal_Column.from this_column) connection.type_mapping sql_type infer_from_database
+    DB_Column.new new_column.name connection new_column.sql_type_reference new_column.expression this_column.context
+
 ## ---
    private: true
    ---
@@ -789,7 +798,8 @@ round_integer this_column decimal_places rounding_mode =
     halfway = scale / 2
     remainder = this_column % scale
     (remainder:DB_Column).let "remainer" remainder->
-        scaled_down = (this_column / scale).truncate . cast Value_Type.Integer
+        # It is smaller than the integer it is made of, so it always is one: there is nothing to check.
+        scaled_down = _plain_cast (this_column / scale).truncate Value_Type.Integer
         (scaled_down:DB_Column).let "scaled_down" scaled_down->
             result_unnudged = (scaled_down:Column) * scale
             (result_unnudged:DB_Column).let "result_unnudged" result_unnudged->

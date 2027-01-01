@@ -65,18 +65,12 @@ convert connection (context : SQL_IR_Source) (column : Internal_Column) (target_
     source_value_type = mapping.sql_type_to_value_type column.sql_type_reference.get
     target_value_type = mapping.sql_type_to_value_type target_type
     is_safe = dialect.flagged Dialect_Flag.Supports_Safe_Conversions
-    is_too_long = is_safe && _can_be_too_long source_value_type target_value_type
-    if is_too_long then _shorten column target_value_type (plain_cast column (mapping.value_type_to_sql Value_Type.Char Problem_Behavior.Ignore)) (plain_cast _ target_type) else
-        if is_safe.not || _can_fail source_value_type target_value_type . not then Conversion.Value (plain_cast column target_type) Nothing (_-> _-> Nothing) else
-            metadata = Safe_Cast_Metadata.Value source_value_type target_value_type
-            type_name = SQL_IR_Expression.Literal (mapping.sql_type_to_text target_type)
-            converted = SQL_IR_Expression.Operation "SAFE_CAST" [column.expression, type_name] metadata
-            was_bad = SQL_IR_Expression.Operation "AND" [_not (_is_null column.expression), _is_null converted]
-            make_problem count examples =
-                if source_value_type.is_text then Invalid_Format.Error column.name target_value_type count examples else
-                    problem = if source_value_type.is_floating_point || source_value_type == Value_Type.Mixed then Conversion_Failure.Error else Conversion_Failure.Out_Of_Range
-                    problem target_value_type column.name count examples
-            Conversion.Value (Internal_Column.Value column.name (SQL_Type_Reference.from_constant target_type) converted) (_only_where was_bad column.expression) make_problem
+    if is_safe && _can_be_too_long source_value_type target_value_type then
+        text_type = mapping.value_type_to_sql Value_Type.Char Problem_Behavior.Ignore
+        _shorten column target_value_type (plain_cast column text_type) (plain_cast _ target_type)
+    else
+        if is_safe && _can_fail source_value_type target_value_type then _safe_cast column source_value_type target_value_type target_type mapping else
+            Conversion.Value (plain_cast column target_type) Nothing (_-> _-> Nothing)
 
 ## ---
    private: true
@@ -97,7 +91,12 @@ find_problems connection (context : SQL_IR_Source) (conversions : Vector Convers
         statistics = ["COUNT", "MIN", "MAX"]
         expressions = setup.new_columns.first.flat_map column-> statistics.map statistic->
             [column.name + "_" + statistic, SQL_IR_Expression.Operation statistic [column.expression]]
-        query = SQL_IR_Statement.Select expressions (SQL_IR_Source.for_subquery setup.subquery)
+        ## A database may convert the value again for each statistic. So they look only at the rows
+           where there is a bad value, which are few.
+        is_bad = setup.new_columns.first.map (column-> _not (_is_null column.expression)) . reduce a-> b->
+            SQL_IR_Expression.Operation "OR" [a, b]
+        source = SQL_IR_Source.for_subquery setup.subquery . add_where_filters [is_bad]
+        query = SQL_IR_Statement.Select expressions source
         result = connection.base_connection.read_statement (connection.dialect.generate_sql query) . catch SQL_Error sql_error->
             Error.throw (connection.type_mapping.error_mapper.transform_custom_errors sql_error)
         result.if_not_error <|
@@ -142,9 +141,20 @@ private _date_pattern =
     leap_year = "[0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00"
     "[0-9]{4}-(" + days_31 + "|" + days_30 + "|" + days_28 + ")|(" + leap_year + ")-02-29"
 
+private _safe_cast column:Internal_Column source:Value_Type target:Value_Type target_type:SQL_Type mapping -> Conversion =
+    type_name = SQL_IR_Expression.Literal (mapping.sql_type_to_text target_type)
+    converted = SQL_IR_Expression.Operation "SAFE_CAST" [column.expression, type_name] (Safe_Cast_Metadata.Value source target)
+    was_bad = SQL_IR_Expression.Operation "AND" [_not (_is_null column.expression), _is_null converted]
+    make_problem count examples =
+        if source.is_text then Invalid_Format.Error column.name target count examples else
+            # As in memory, where a float is never called out of range.
+            if source.is_floating_point then Conversion_Failure.Error target column.name count examples else
+                Conversion_Failure.Out_Of_Range target column.name count examples
+    new_column = Internal_Column.Value column.name (SQL_Type_Reference.from_constant target_type) converted
+    Conversion.Value new_column (_only_where was_bad column.expression) make_problem
+
 private _can_fail source:Value_Type target:Value_Type -> Boolean =
-    # SQLite has columns with texts among the numbers.
-    if source.is_text || source == Value_Type.Mixed then target.is_numeric || target.is_boolean || target.is_date_or_time else
+    if source.is_text then target.is_numeric || target.is_boolean || target.is_date_or_time else
         if source.is_numeric.not then False else
             case target of
                 Value_Type.Decimal precision _ -> precision.is_nothing.not

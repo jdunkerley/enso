@@ -912,6 +912,6 @@ private safe_cast arguments:Vector metadata:Safe_Cast_Metadata -> SQL_Builder =
         _ -> "enso_to_float"
     value = arguments.first
     converted = SQL_Builder.code function_name+"(" ++ value ++ ")"
-    # `cast` reads no text, and these functions no binary data.
+    # SQLite may keep a text among the numbers, which `cast` does not read, or binary data.
     if metadata.source.is_text then converted else
         SQL_Builder.code "CASE WHEN typeof(" ++ value ++ ") IN ('integer', 'real') THEN " ++ converted ++ " END"
