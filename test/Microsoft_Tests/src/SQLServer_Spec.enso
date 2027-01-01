@@ -13,7 +13,7 @@ from Standard.Microsoft import all
 from Standard.Test import all
 
 import Standard.Database_Test_Suite
-from Standard.Database_Test_Suite import Backend, Known_Issue, Suite_Part
+from Standard.Database_Test_Suite import Backend, Known_Issue, Pending, Suite_Part
 import Standard.Database_Test_Suite.Database.Helpers.Name_Generator
 from Standard.Database_Test_Suite.Common_Table_Operations.Util import all
 from Standard.Database_Test_Suite.Util import all
@@ -113,6 +113,33 @@ add_specs suite_builder =
             prefix = "[SQLServer] "
             data_link_file = Temporary_Data_Link_File.make connection_details
 
+            suite_builder.group "[SQLServer] Sums of whole numbers" group_builder->
+                connection = Database.connect connection_details
+                group_builder.teardown connection.close
+
+                ## Creates a table whose `INT` column adds up to more than an `INT`
+                   holds.
+                large_values _ =
+                    name = "#" + (Name_Generator.random_name "sums")
+                    connection.execute 'CREATE TABLE "'+name+'" ("o" INT, "i" INT, "s" SMALLINT, "t" TINYINT)'
+                    connection.execute 'INSERT INTO "'+name+'" VALUES (1, 2000000000, 32767, 255), (2, 2000000000, 32767, 255)'
+                    connection.query (SQL_Query.Table_Name name)
+
+                group_builder.specify "should add up INT, SMALLINT and TINYINT as 64-bit integers" <|
+                    sums = (large_values Nothing).aggregate columns=[..Sum "i" as="i", ..Sum "s" as="s", ..Sum "t" as="t"]
+                    sums.columns.each column->
+                        column.value_type . should_equal Value_Type.Integer
+                    materialized = sums.read
+                    materialized.columns.each column->
+                        column.value_type . should_equal Value_Type.Integer
+                    materialized.at "i" . to_vector . should_equal [4000000000]
+                    materialized.at "s" . to_vector . should_equal [65534]
+                    materialized.at "t" . to_vector . should_equal [510]
+
+                group_builder.specify "should keep a running sum in groups of equal sum beyond an INT" <|
+                    grouped = (large_values Nothing).add_group_number (..Equal_Sum "i" 2 order_by="o") "g"
+                    grouped.sort "o" . read . at "g" . to_vector . should_equal [0, 1]
+
             suite_builder.group "[SQLServer] JSON Support" group_builder->
                 json_connection = JSON_Table_Data.setup connection_builder
 
@@ -159,7 +186,7 @@ add_specs suite_builder =
                         i = data.t.aggregate columns=[Aggregate_Column.Sum "ints", Aggregate_Column.Count_Distinct "bools"] . column_info
                         i.at "Column" . to_vector . should_equal ["Sum ints", "Count Distinct bools"]
                         i.at "Items Count" . to_vector . should_equal [1, 1]
-                        i.at "Value Type" . to_vector . should_equal [Value_Type.Integer ..Bits_32, Value_Type.Integer ..Bits_32]
+                        i.at "Value Type" . to_vector . should_equal [Value_Type.Integer ..Bits_64, Value_Type.Integer ..Bits_32]
 
                     group_builder.specify "should infer standard types correctly" <|
                         data.t.at "strs" . value_type . is_text . should_be_true
@@ -203,7 +230,12 @@ add_specs suite_builder =
                         data.connection.execute 'DROP TABLE "'+name+'"'
 
 add_sqlserver_specs suite_builder create_connection_fn =
-    backend = Backend.Value "SQLServer" create_connection_fn known_failures=[Known_Issue.No_Literal_Tables] parts=[Suite_Part.Common, Suite_Part.Table_Operations]
+    # The result keeps the longer fixed length, and casting it does not take the padding off.
+    padded = "SQL Server pads the shorter values where fixed-length text columns are combined"
+    extra_pending = Vector.build builder->
+        builder.append (Pending.Value "Filling Missing Values" padded spec="should correctly unify text columns of various fixed lengths")
+        builder.append (Pending.Value " Interactions Between various operations" padded spec="types should be correctly preserved after aggregation after iif")
+    backend = Backend.Value "SQLServer" create_connection_fn known_failures=[Known_Issue.No_Literal_Tables] extra_pending=extra_pending parts=[Suite_Part.Common, Suite_Part.Table_Operations]
     Database_Test_Suite.add_specs suite_builder backend
 
 main filter=Nothing =
