@@ -51,7 +51,7 @@ add_specs suite_builder =
         Locale.india_english.to_text . should_equal "en-IN"
         Locale.indonesia.to_text . should_equal "id-ID"
         Locale.italy.to_text . should_equal "it-IT"
-        Locale.japan.to_text . should_equal "jp-JP"
+        Locale.japan.to_text . should_equal "ja-JP"
         Locale.mexico.to_text . should_equal "es-MX"
         Locale.nigeria.to_text . should_equal "en-NG"
         Locale.pakistan_urdu.to_text . should_equal "ur-PK"

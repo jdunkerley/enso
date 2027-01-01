@@ -313,7 +313,7 @@ type Locale
              example_locale = Locale.japan
        ```
     japan : Locale
-    japan = Locale.from_language_tag "jp-JP"
+    japan = Locale.from_language_tag "ja-JP"
 
     ## ---
        icon: text
