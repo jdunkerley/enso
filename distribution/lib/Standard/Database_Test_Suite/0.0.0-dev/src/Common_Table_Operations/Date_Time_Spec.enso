@@ -4,6 +4,7 @@ import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 
 from Standard.Table import Table, Value_Type
 from Standard.Table.Errors import Inexact_Type_Coercion, Invalid_Value_Type
+import Standard.Table.Expression.Expression_Error
 
 from Standard.Database.Errors import Unsupported_Database_Operation, Unsupported_Database_Type
 import Standard.Database.Column_Description.Column_Description
@@ -199,6 +200,16 @@ add_specs suite_builder setup =
             [a.date_part Date_Period.Quarter, a.date_part Date_Period.Week].each c->
                 Test.with_clue "The column "+c.name+" value type ("+c.value_type.to_display_text+") should be an integer: " <|
                     setup.expect_integer_type c
+
+        group_builder.specify "should allow to get the time of day of a Date_Time" <|
+            # Also on a day on which the clocks change in many zones, and in another zone.
+            times = [Date_Time.new 2020 12 31 23 59 59 millisecond=567, Date_Time.new 2024 2 29, Date_Time.new 2024 3 31 12, Nothing]
+            t = table_builder [["A", times], ["D", [Date.new 2020, Date.new 2021, Date.new 2022, Nothing]], ["X", [0, 1, 2, 3]]] . sort "X"
+            r = t.evaluate_expression "time_of_day([A])"
+            r.name . should_equal "time_of_day([A])"
+            r.value_type . should_equal Value_Type.Time
+            r.to_vector . should_equal [Time_Of_Day.new 23 59 59 millisecond=567, Time_Of_Day.new, Time_Of_Day.new 12, Nothing]
+            t.evaluate_expression "time_of_day([D])" . should_fail_with Expression_Error
 
         group_builder.specify "should allow to get various date_part of Date_Time" <|
             a = data.datetimes.at "A"

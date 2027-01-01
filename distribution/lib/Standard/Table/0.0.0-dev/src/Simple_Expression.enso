@@ -12,6 +12,7 @@ import project.In_Memory_Table.In_Memory_Table
 import project.Internal.Table_Ref.Table_Ref
 import project.Internal.Value_Type_Checks
 import project.Internal.Widget_Helpers
+import project.Refined_Types.Date_Time_Column.Date_Time_Column
 import project.Refined_Types.Numeric_Column.Numeric_Column
 import project.Value_Type.Value_Type
 from project.Internal.Filter_Condition_Helpers import make_filter_column
@@ -327,6 +328,9 @@ type Date_Operation
     ## Removes the Time portion of a Date_Time column.
     Truncate
 
+    ## Returns the time of day of a Date_Time column.
+    Time_Of_Day
+
     ## Returns the year of a Date or a Date_Time column.
     Year
 
@@ -358,6 +362,7 @@ type Date_Operation
             builder.append (Option "part" "..Part")
             builder.append (Option "diff" "..Diff" [["end", with_date]])
             builder.append (Option "truncate" "..Truncate")
+            builder.append (Option "time of day" "..Time_Of_Day")
             builder.append (Option "year" "..Year")
             builder.append (Option "month" "..Month")
             builder.append (Option "day" "..Day")
@@ -377,6 +382,9 @@ type Date_Operation
             Date_Operation.Part period -> column.date_part period
             Date_Operation.Diff end period -> column.date_diff (table.resolve end) period
             Date_Operation.Truncate -> column.truncate
+            Date_Operation.Time_Of_Day ->
+                Value_Type_Checks.is_date_time column
+                (column:Date_Time_Column).time_of_day
             Date_Operation.Year -> column.year
             Date_Operation.Month -> column.month
             Date_Operation.Day -> column.day

@@ -9,6 +9,7 @@
     - Month
     - Part period:(Standard.Base.Data.Time.Date_Period.Date_Period|Standard.Base.Data.Time.Time_Period.Time_Period)=
     - Second
+    - Time_Of_Day
     - Truncate
     - Year
     - create_widget table:Standard.Table.Internal.Table_Ref.Table_Ref -> Standard.Base.Any.Any
