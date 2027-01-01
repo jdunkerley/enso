@@ -203,6 +203,32 @@ public final class Resolution extends ResolutionErrorGen {
   }
 
   /**
+   * {@code T.name} where the type {@code T} is named like its module, and {@code name} is held by
+   * that module and is no part of the type.
+   *
+   * @param written the type as the source wrote it
+   * @param advice what to do to reach {@code name}, or {@code None} where it is the type itself
+   */
+  public record OnlyInModule(String written, Option<String> advice) implements Reason {
+    @Override
+    public String explain(Name originalName) {
+      var name = originalName.name();
+      var type = "`" + written + "`";
+      if (advice.isEmpty()) {
+        return type
+            + " is already the type here: write "
+            + type
+            + ", not `"
+            + written
+            + "."
+            + name
+            + "`";
+      }
+      return type + " is the type here, and `" + name + "` is not part of it. " + advice.get();
+    }
+  }
+
+  /**
    * An error when a project-private entity (module, type, method) is used from a different project.
    *
    * @param callerProject Name of the project of caller.
