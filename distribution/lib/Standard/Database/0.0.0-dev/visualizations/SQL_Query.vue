@@ -19,7 +19,7 @@ export const defaultPreprocessor = [
 type Data = SQLData | Error
 
 interface SQLData {
-  error: undefined
+  error?: undefined
   dialect: string | undefined
   code: string
   interpolations: SQLInterpolation[] | undefined
@@ -32,9 +32,9 @@ interface SQLInterpolation {
 
 interface Error {
   error: string
-  dialect: undefined
-  code: undefined
-  interpolations: undefined
+  dialect?: undefined
+  code?: undefined
+  interpolations?: undefined
 }
 </script>
 

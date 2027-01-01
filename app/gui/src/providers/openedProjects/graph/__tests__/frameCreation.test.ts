@@ -131,7 +131,7 @@ async function frameOf<T extends Record<string, string>>(
       ctx.module as never,
       ctx.store,
       new Rect(Vec2.Zero, new Vec2(1000, 800)),
-      undefined,
+      null,
       (nodes) => created.push(...nodes),
       (reason) => refused.push(reason),
     ),

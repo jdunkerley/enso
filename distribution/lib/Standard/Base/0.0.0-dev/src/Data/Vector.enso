@@ -209,8 +209,8 @@ type Vector a
        ## Errors
         - If the provided function throws a dataflow error, the `Vector` is not
           built, and the error is propagted instead.
-    build : (Builder -> Any) -> Integer -> Boolean -> Vector
-    build (function : Builder -> Any) (initial_capacity : Integer = 10) (propagate_warnings : Boolean = True) -> Vector =
+    build : ((builder : Builder) -> Any) -> Integer -> Boolean -> Vector
+    build (function : ((builder : Builder) -> Any)) (initial_capacity : Integer = 10) (propagate_warnings : Boolean = True) -> Vector =
         # Delegate to .build_multiple
         results_multiple = Vector.build_multiple 1 (builders-> function (builders.at 0)) initial_capacity propagate_warnings
         res = results_multiple.if_not_error (results_multiple.at 0)
@@ -263,8 +263,8 @@ type Vector a
        ## Errors
         - If the provided function throws a dataflow error, the `Vector`s are not
           built, and the error is propagted instead.
-    build_multiple : Integer -> (Builder -> Any) -> Integer -> Boolean -> Vector Vector
-    build_multiple (count : Integer) (function : Builder -> Any) (initial_capacity : Integer = 10) (propagate_warnings : Boolean = True) -> Vector Vector =
+    build_multiple : Integer -> ((builders : Vector) -> Any) -> Integer -> Boolean -> Vector Vector
+    build_multiple (count : Integer) (function : ((builders : Vector) -> Any)) (initial_capacity : Integer = 10) (propagate_warnings : Boolean = True) -> Vector Vector =
         if count < 0 then Error.throw (Illegal_Argument.Error "count must be non-negative: "+count.to_text) else
             builders = Range.new 0 count . map (_-> Builder.new initial_capacity propagate_warnings)
             Panic.handle_wrapped_dataflow_error <|
@@ -1410,7 +1410,7 @@ type Vector a
        It takes equal advantage of ascending and descending runs in the array,
        making it much simpler to merge two or more sorted arrays: simply
        concatenate them and sort.
-    sort : Sort_Direction -> ((item : Any) -> Any)|Nothing -> (Any -> Any -> (Ordering|Nothing))|Nothing -> Problem_Behavior -> Vector Any ! Incomparable_Values
+    sort : Sort_Direction -> ((item : Any) -> Any)|Nothing -> ((left : Any) -> (right : Any) -> (Ordering|Nothing))|Nothing -> Problem_Behavior -> Vector Any ! Incomparable_Values
     sort self (order : Sort_Direction = ..Ascending) on=Nothing by=Nothing on_problems:Problem_Behavior=..Ignore =
         Array_Like_Helpers.sort self order on by on_problems
 
