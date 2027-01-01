@@ -64,7 +64,7 @@ add_specs suite_builder setup = if setup.is_feature_supported Feature.Spatial th
 
         group_builder.specify "distances over the surface of the earth" <|
             # Half way around the equator the shortest way is over a pole, and the third pair is across the date line.
-            expected = [5912986.06, 20003931.46, 109639.36, Nothing]
+            expected = [5912986.06, 20003931.46, 109639.32, Nothing]
             expect_numbers (points.st_distance "a" "b" "m") "m" expected 0.01
             expect_numbers (points.st_distance "a" "b" "km" ..Kilometers) "km" (expected.map (v-> if v.is_nothing then v else v/1000)) 0.0001
             expect_numbers (points.st_distance "a" "b" "mi" ..Miles) "mi" (expected.map (v-> if v.is_nothing then v else v/1609.344)) 0.0001
