@@ -11,6 +11,7 @@ import project.Meta
 import project.Runtime
 import project.Runtime.Stack_Trace_Element
 from project.Data.Boolean import Boolean, False
+from project.Data.Text.Extensions import all
 from project.Error import all
 from project.Nothing import all
 

@@ -4,12 +4,12 @@ import type { GraphDb, NodeBlock } from '$/providers/openedProjects/graph/graphD
 import {
   requiredImportEquals,
   requiredImports,
+  staticEntryCode,
   type RequiredImport,
 } from '$/providers/openedProjects/module/imports'
 import type { SuggestionDb } from '$/providers/openedProjects/suggestionDatabase'
 import {
   entryDisplayOwner,
-  entryDisplayPath,
   entryHasOwner,
   entryIsStatic,
   type SuggestionEntry,
@@ -312,9 +312,11 @@ export function useComponentBrowserInput(
         requiredImport: undefined,
       }
     } else if (entryIsStatic(entry)) {
+      const code = staticEntryCode(toValue(suggestionDb), entry)
       return {
-        newText: entryDisplayPath(entry) + ' ',
-        requiredImport: entry.memberOf.normalized(),
+        newText: code + ' ',
+        // A function called by its own name needs its own import, not its owner's.
+        requiredImport: code === entry.name ? undefined : entry.memberOf.normalized(),
       }
     } else {
       // Perhaps we will add cases for Type/Con imports, but they are not displayed as suggestion ATM.

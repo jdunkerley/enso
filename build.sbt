@@ -2966,9 +2966,20 @@ lazy val `runtime-integration-tests` =
           )
         )
         val runtimeModName = (`runtime` / javaModuleName).value
+        val instrumentModName =
+          (`runtime-instrument-common` / javaModuleName).value
         val exports = Map(
-          (`runtime-instrument-common` / javaModuleName).value + "/org.enso.interpreter.instrument.job" -> Seq(
-            (`runtime` / javaModuleName).value
+          // to ALL-UNNAMED for the delayed commands of the tests (Note [Delays
+          // That A Test Asks For] in HandlerFactoryMock)
+          instrumentModName + "/org.enso.interpreter.instrument.job" -> Seq(
+            (`runtime` / javaModuleName).value,
+            "ALL-UNNAMED"
+          ),
+          instrumentModName + "/org.enso.interpreter.instrument.command" -> Seq(
+            "ALL-UNNAMED"
+          ),
+          instrumentModName + "/org.enso.interpreter.instrument.execution" -> Seq(
+            "ALL-UNNAMED"
           ),
           (`runtime` / javaModuleName).value + "/org.enso.compiler.test" -> Seq(
             "ALL-UNNAMED"
@@ -2987,6 +2998,7 @@ lazy val `runtime-integration-tests` =
     .dependsOn(`logging-service-logback` % "test->test")
     .dependsOn(`logging-utils` % Test)
     .dependsOn(`runtime`)
+    .dependsOn(`runtime-instrument-common` % "test->test")
     .dependsOn(`runtime-test-instruments`)
     .dependsOn(`runtime-utils` % "test->compile")
     .dependsOn(`test-utils`)

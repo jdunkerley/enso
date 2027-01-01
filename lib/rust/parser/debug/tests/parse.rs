@@ -1634,6 +1634,21 @@ fn malformed_import() {
         @r#""all" not allowed in export statement: (BodyBlock #((ExpressionStatement () (Invalid))))"#);
 }
 
+/// A module has no other name after `from`. The tree of this once had the `as` after the `export`.
+#[test]
+fn as_after_from() {
+    test_module!("from Foo as Bar export Baz",
+        @r#""as" not allowed after "from"; write "export X.Z", or "export X.Z as Y" to give Z another name: (BodyBlock #((Export ((Ident from) (App (Ident Foo) (Invalid))) ((Ident export) (Ident Baz)) ())))"#);
+    test_module!("from Foo as Bar import Baz",
+        @r#""as" not allowed after "from"; write "from X import Z", or "import X.Z as Y" to give Z another name: (BodyBlock #((Import () ((Ident from) (App (Ident Foo) (Invalid))) ((Ident import) (Ident Baz)) () () ())))"#);
+    test_module!("from Foo as Bar import all",
+        @r#""as" not allowed after "from"; write "from X import Z", or "import X.Z as Y" to give Z another name: (BodyBlock #((Import () ((Ident from) (App (Ident Foo) (Invalid))) ((Ident import) ()) all () ())))"#);
+    test_module!("from as Bar export Baz",
+        @r#""as" not allowed after "from"; write "export X.Z", or "export X.Z as Y" to give Z another name: (BodyBlock #((Export ((Ident from) (Invalid)) ((Ident export) (Ident Baz)) ())))"#);
+    test_module!("from as export",
+        @r#"Expected name following "export" keyword: (BodyBlock #((ExpressionStatement () (Invalid))))"#);
+}
+
 #[test]
 fn invalid_token() {
     test_block!("`", @"Unexpected token: (BodyBlock #((ExpressionStatement () (Invalid))))");
@@ -1774,6 +1789,20 @@ fn nonsense_inputs() {
         @"Invalid use of syntactic operator in expression: (BodyBlock #((ExpressionStatement () (Group (Invalid)))))");
     test_module!("x @Builtin_Method \"a\"",
         @"Unexpected expression annotation: (BodyBlock #((ExpressionStatement () (Invalid))))");
+}
+
+#[test]
+fn argument_block_after_an_operator_block() {
+    test_module!("x = a\n    + 1\ny = foo\n    bar",
+        @r#"(BodyBlock #((Function () #() () () (Ident x) #() () (OperatorBlockApplication (Call (Ident a)) #(((Ok "+") (Number () "1" ()))) #())) (Function () #() () () (Ident y) #() () (ArgumentBlockApplication (Ident foo) #((Call (Ident bar)))))))"#);
+    test_module!("main =\n    x = a\n        + 1\n    foo\n        bar\n    x",
+        @r#"(BodyBlock #((Function () #() () () (Ident main) #() () (BodyBlock #((Assignment () (Ident x) (OperatorBlockApplication (Call (Ident a)) #(((Ok "+") (Number () "1" ()))) #())) (ExpressionStatement () (ArgumentBlockApplication (Ident foo) #((Call (Ident bar))))) (ExpressionStatement () (Call (Ident x))))))))"#);
+}
+
+#[test]
+fn line_without_an_operator_in_an_operator_block() {
+    test_block!("a\n    + 1\n    foo\n    + 2",
+        @r#"(BodyBlock #((ExpressionStatement () (OperatorBlockApplication (Call (Ident a)) #(((Ok "+") (Number () "1" ()))) #((Call (Ident foo)) (OprApp () (Ok "+") (Number () "2" ())))))))"#);
 }
 
 // ==========================================

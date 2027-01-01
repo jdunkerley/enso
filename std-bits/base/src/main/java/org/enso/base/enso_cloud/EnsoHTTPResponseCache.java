@@ -130,6 +130,11 @@ public class EnsoHTTPResponseCache {
     return maxAge;
   }
 
+  /** Removes every cached response, and its file. */
+  public void clear() {
+    lruCache.clear();
+  }
+
   /** Public for testing. */
   public LRUCache getLRUCache() {
     return lruCache;

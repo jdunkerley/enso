@@ -129,6 +129,11 @@ notable files, not these universal entries.
 
 Patterns that come up in more than one library:
 
+- **A list with an error in it is that error** (`[1, x]` when `x` is one): as it
+  is in a library's own code, in a `Map_Error` with the index of the item in a
+  user's. To hold an error in a list on purpose, a library or a test can make it
+  over an `Array_Proxy`, which is private: not in a user's code. See Note [Whose
+  List Has The Error] in the engine's `SequenceLiteralNode`.
 - **Credentials.** Connectors that take credentials accept
   `Enso_Secret.get "name"` (Enso Cloud secret) — prefer that over literal
   keys/passwords.
@@ -193,9 +198,10 @@ A library outside the core set (Base, Table, Database, Visualization, Test)
 lists in `package.yaml`'s `public-types:` the capitalised names its `Main.enso`
 exports. The IDE uses the list to add an import for a library the engine has not
 loaded; `tools/ci/check-workflows.mjs` (`checkPublicTypes`) fails when it
-differs from `Main.enso`. So that the check can read them, such a `Main.enso`
-exports each name explicitly, one export per line: no `export all`, and no list
-split over several lines.
+differs from `Main.enso`, or when an exported type's doc comment says
+`private: true` (it would have no help). So that the check can read them, such a
+`Main.enso` exports each name explicitly, one export per line: no `export all`,
+and no list split over several lines.
 
 ## Versions
 

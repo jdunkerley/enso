@@ -154,17 +154,24 @@ to_json_node value =
             if f.is_nan || f.is_infinite then NullNode.getInstance else DoubleNode.valueOf f
         t : Text    ->
             TextNode.valueOf t
-        v : Vector  ->
-            n = ArrayNode.new JsonNodeFactory.instance
-            v.each e-> n.add (to_json_node e)
-            n
-        a : Array  ->
-            n = ArrayNode.new JsonNodeFactory.instance
-            a.each e-> n.add (to_json_node e)
-            n
+        v : Vector  -> to_array_node v
+        a : Array  -> to_array_node a
         j : JS_Object -> j.object_node
         other ->
             to_json_node other.to_js_object
+
+## ---
+   private: true
+   ---
+   Convert a Vector or an Array to an ArrayNode, or give the first error in it.
+   A vector literal holds no errors, but a vector made in another way may, such as
+   one over an `Array_Proxy`.
+to_array_node : Vector | Array -> Any
+to_array_node items =
+    node = ArrayNode.new JsonNodeFactory.instance
+    Panic.handle_wrapped_dataflow_error <|
+        items.each e-> node.add (Panic.rethrow_wrapped_if_error (to_json_node e))
+        node
 
 ## ---
    private: true

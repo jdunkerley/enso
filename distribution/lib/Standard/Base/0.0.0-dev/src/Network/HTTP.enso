@@ -206,7 +206,7 @@ type HTTP
        Returns Nothing
 
     clear_response_cache : Nothing
-    clear_response_cache -> Nothing = EnsoSecretHelper.getCache.clear
+    clear_response_cache -> Nothing = EnsoSecretHelper.getOrCreateCache.clear
 
     ## ---
        private: true

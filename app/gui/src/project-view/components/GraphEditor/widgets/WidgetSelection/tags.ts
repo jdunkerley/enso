@@ -3,12 +3,12 @@ import {
   printRequiredImport,
   requiredImports,
   requiredImportsForTypeName,
+  staticEntryCode,
   type RequiredImport,
 } from '$/providers/openedProjects/module/imports'
 import type { ProjectNameStore } from '$/providers/openedProjects/projectNames'
 import { SuggestionDb } from '$/providers/openedProjects/suggestionDatabase'
 import {
-  entryDisplayPath,
   entryIsStatic,
   SuggestionKind,
   type SuggestionEntry,
@@ -111,7 +111,7 @@ export class ExpressionTag {
     label?: Opt<string>,
   ): ExpressionTag {
     const expression =
-      entryIsStatic(entry) ? entryDisplayPath(entry)
+      entryIsStatic(entry) ? staticEntryCode(suggestionDb, entry)
       : entry.kind === SuggestionKind.Method ? `_.${entry.name}`
       : entry.name
     return new ExpressionTag(
@@ -160,7 +160,10 @@ export class ExpressionTag {
   resolveExpression(edit: Ast.MutableModule, module: ModuleStore) {
     if (this.requiredImports) {
       // TODO: substituting conflicting names does not work (enso-org/enso#9356).
-      module.addMissingImports(edit, this.requiredImports)
+      // In a block, so that a bare name can be replaced too.
+      const block = Ast.parseBlock(this.expression)
+      module.addMissingImports(edit, this.requiredImports, block)
+      return block.code()
     } else {
       // A value that is not a suggestion entry, like `Database.connect`'s
       // `(Postgres.Server 'localhost' 5432)`: find what its names need.

@@ -151,11 +151,8 @@ type Fixed_Width_Format
         _ = metadata
         Fixed_Width_Reader.read_stream self stream on_problems=..Report_Warning
 
-## ---
-   private: true
-   ---
-   Specifies a fixed-width column. A column can be specified as a start offset
-   and a witdh, or by just a width, starting just after the previous column.
+## Specifies a column of a fixed-width file: by its start and width, or by its
+   width alone, starting just after the previous column.
 type Fixed_Width_Column_Description
     ## Specify a fixed-width column using a start and width, and an optional
        column name.
@@ -187,17 +184,22 @@ type Fixed_Width_Layout_Entry
        ---
     Value (start:Integer) (width:Integer) (name:Text)
 
-## ---
-   private: true
-   ---
-   Specifies a set of fixed-width columns.
+## The columns of a fixed-width file. Made from column descriptions, or from a
+   `Vector`, `Column` or `Table` of widths.
 type Fixed_Width_Layout
     ## ---
        private: true
        ---
     private Value (internal_entries : Vector Fixed_Width_Layout_Entry)
 
-    ## Create a new `Fixed_Width_Layout` from a vector of column descriptions.
+    ## ---
+       icon: convert
+       ---
+       Create a new `Fixed_Width_Layout` from a vector of column descriptions.
+
+       ## Arguments
+        - `descs`: The columns, from left to right. None may start before the
+          one before it ends.
     from_descriptions (descs : Vector Fixed_Width_Column_Description) -> Fixed_Width_Layout =
         if descs.is_empty then
             Error.throw (Illegal_Argument.Error "A fixed-width layout must have at least one column.")

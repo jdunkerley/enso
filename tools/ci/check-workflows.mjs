@@ -88,6 +88,33 @@ export function exportedTypes(mainSource) {
 }
 
 /**
+ * The types a `Main.enso` exports whose own doc comment says `private: true`: a reader can name them
+ * and finds no help for them. `readModule` gives the source of a module by its path under `src/`.
+ */
+export function privateExportedTypes(mainSource, readModule) {
+  const exports = []
+  for (const line of mainSource.split(/\r?\n/)) {
+    const single = /^export\s+project\.([\w.]+)\.(\w+)(?:\s+as\s+\w+)?\s*$/.exec(line)
+    if (single) exports.push([single[1], single[2]])
+    const list = /^from\s+project\.([\w.]+)\s+export\s+([\w, ]+?)\s*$/.exec(line)
+    if (list) for (const name of list[2].split(',')) exports.push([list[1], name.trim()])
+  }
+  return exports
+    .filter(([module, name]) => {
+      const lines = readModule(module.split('.'))?.split(/\r?\n/) ?? []
+      const at = lines.findIndex((line) => new RegExp(`^type ${name}( |$)`).test(line))
+      // its doc comment: the lines above, up to the `##` that starts it
+      for (let i = at - 1, isPrivate = false; at >= 0 && i >= 0; i--) {
+        isPrivate ||= lines[i].trim() === 'private: true'
+        if (lines[i].startsWith('##')) return isPrivate
+        if (lines[i].trim() !== '' && !/^[\s@]/.test(lines[i])) break
+      }
+      return false
+    })
+    .map(([, name]) => name)
+}
+
+/**
  * The top-level exports of a `Main.enso` that `exportedTypes` cannot read, as `<line>: <reason>`:
  * `export all` (the names it exports are not in the source), a list split over several lines
  * (only the first would be read), and any other form. Without this they would be skipped, and a
@@ -204,6 +231,10 @@ function loadStdlib(root) {
       : {
           declared: parse(readFileSync(path.join(dir, 'package.yaml'), 'utf8'))?.['public-types'],
           exported: exportedTypes(mainSource),
+          documentedPrivate: privateExportedTypes(mainSource, (module) => {
+            const file = `${path.join(dir, 'src', ...module)}.enso`
+            return existsSync(file) ? readFileSync(file, 'utf8') : null
+          }),
           unreadable: unreadableExports(mainSource),
           source: path.posix.join('distribution/lib/Standard', name, version, 'package.yaml'),
           mainSource: path.posix.join('distribution/lib/Standard', name, version, 'src/Main.enso'),
@@ -1233,8 +1264,13 @@ export function checkPublicTypes({ stdlib }) {
   const problems = []
   for (const [name, entry] of Object.entries(stdlib.publicTypes ?? {})) {
     if (entry == null || CORE_LIBRARIES.includes(name)) continue
-    const { declared, exported, unreadable, source, mainSource } = entry
+    const { declared, exported, documentedPrivate, unreadable, source, mainSource } = entry
     for (const problem of unreadable ?? []) problems.push(`${mainSource}:${problem}`)
+    for (const type of documentedPrivate ?? []) {
+      problems.push(
+        `${mainSource}: exports \`${type}\`, whose doc comment says \`private: true\`, so it has no help`,
+      )
+    }
     if (!Array.isArray(declared)) {
       problems.push(
         `${source}: no \`public-types:\` list (its Main.enso exports [${exported.join(', ')}])`,

@@ -26,7 +26,10 @@ import ComponentWidgetTree, {
   ICON_WIDTH,
 } from '@/components/GraphEditor/ComponentWidgetTree.vue'
 import { useNodeMessageWidth } from '@/components/GraphEditor/GraphNode/messageWidth'
-import { useNodeMessage } from '@/components/GraphEditor/GraphNode/nodeMessage'
+import {
+  useNodeMessage,
+  WARNINGS_VISUALIZATION,
+} from '@/components/GraphEditor/GraphNode/nodeMessage'
 import { useNodeVisualization } from '@/components/GraphEditor/GraphNode/nodeVisualization'
 import GraphNodeComment from '@/components/GraphEditor/GraphNodeComment.vue'
 import GraphNodeMessage from '@/components/GraphEditor/GraphNodeMessage.vue'
@@ -39,6 +42,7 @@ import type { NodeCreationOptions } from '@/components/GraphEditor/nodeCreation'
 import { useResizeHandles } from '@/components/resizeHandles'
 import ResizeHandles from '@/components/ResizeHandles.vue'
 import RowInputArrows from '@/components/GraphEditor/RowInputArrows.vue'
+import SvgButton from '@/components/SvgButton.vue'
 import SvgIcon from '@/components/SvgIcon.vue'
 import { useComponentColors } from '@/composables/componentColors'
 import { useClickableDraggable } from '@/composables/dragging'
@@ -57,11 +61,12 @@ import { Ast } from '@/util/ast'
 import { prefixes } from '@/util/ast/node'
 import { onWindowBlur } from '@/util/autoBlur'
 import type { Opt } from '@/util/data/opt'
+import { methodPointerEquals } from '@/util/methodPointer'
 import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
 import { Ok } from 'enso-common/src/utilities/data/result'
 import { computed, onBeforeUnmount, onUnmounted, ref, toRef, watch, watchEffect } from 'vue'
-import type { VisualizationIdentifier } from 'ydoc-shared/yjsModel'
+import { visIdentifierEquals, type VisualizationIdentifier } from 'ydoc-shared/yjsModel'
 
 const contentNodeStyle = {
   padding: NODE_CONTENT_PADDING_PX,
@@ -153,7 +158,7 @@ const nodeDomSize = computed(() =>
   widgetsDomSize.value.add(new Vec2(NODE_CONTENT_PADDING * 2, NODE_CONTENT_PADDING * 2)),
 )
 // The graph store computes this node's rectangle from its metadata and this size: see
-// `displacement.ts`.
+// `nodeBox.ts`.
 watch(
   nodeDomSize,
   (size) => {
@@ -248,6 +253,12 @@ const visibleMessage = computed(() =>
 const hiddenMessage = computed(() =>
   frameValuesHidden.value ? undefined : nodeMessage.hiddenMessage.value,
 )
+/** One edit, so that one undo gives back the visualization the user had. */
+function showWarnings() {
+  const vis = props.node.vis
+  if (vis?.visible && visIdentifierEquals(vis.identifier, WARNINGS_VISUALIZATION)) return
+  graph.setNodeVisualization(nodeId.value, { identifier: WARNINGS_VISUALIZATION, visible: true })
+}
 // Under an open function frame, the message hangs under the frame's box (its visualization
 // included), as under a closed node's visualization. Its room is kept whether it is shown in full or as an icon (the icon expands when the node is
 // hovered), so the graph store lays out around it and hovering moves nothing.
@@ -662,11 +673,35 @@ const isExpanded = computed({
   set: (value) => graph.setNodeDisplayMode(nodeId.value, value ? 'expanded' : 'collapsed'),
 })
 
+/** Whether the graph shown is that of a function other than the project's `main`. */
+const inFunction = computed(() => {
+  const method = graph.currentMethod.pointer
+  return method.ok && !methodPointerEquals(method.value, projectStore.entryPoint)
+})
+
 const actionHandlers = registerHandlers(
   selectBeforeAction({
     'component.enterNode': {
       available: computed(() => !inFrame.value && graph.nodeCanBeEntered(nodeId.value)),
       action: () => emit('enterNode'),
+    },
+    'component.useAsOutput': {
+      // Not on `main`, which no one calls. A line of a function frame is returned by dropping its
+      // value on the frame's `return`.
+      available: computed(
+        () =>
+          inFunction.value &&
+          props.node.type === 'component' &&
+          !inFrame.value &&
+          (props.node.pattern == null || props.node.pattern instanceof Ast.Ident),
+      ),
+      enabled: computed(() => {
+        const name = props.node.pattern?.code()
+        return name == null || name !== graph.methodResultName
+      }),
+      action: () => {
+        graph.useAsOutput(nodeId.value)
+      },
     },
     'component.startEditing': {
       action: () => emit('update:edited', props.node.rootExpr.code().length),
@@ -706,6 +741,7 @@ const nodeMenuActions: DisplayableActionName[] = [
   'component.toggleDocPanel',
   'component.toggleVisualization',
   'component.createNewNode',
+  'component.useAsOutput',
   'component.editingComment',
   'component.toggleExpanded',
   'component.toggleArgumentRows',
@@ -874,7 +910,17 @@ resizeHandles.onResizingChange((sides) => setHeightResizing(sides.bottom === tru
     </ContextMenuTrigger>
     <RowInputArrows v-if="inRows" :nodeId="nodeId" />
     <div class="statuses">
-      <SvgIcon v-if="hiddenMessage" v-bind="hiddenMessage" />
+      <SvgButton
+        v-if="hiddenMessage && nodeMessage.warningCount.value"
+        class="warningCount"
+        :name="hiddenMessage.name"
+        :style="hiddenMessage.style"
+        :label="nodeMessage.warningCount.value.text"
+        :title="nodeMessage.warningCount.value.title"
+        @activate="showWarnings"
+        @keydown.space.stop
+      />
+      <SvgIcon v-else-if="hiddenMessage" v-bind="hiddenMessage" />
     </div>
     <GraphNodeMessage
       v-if="visibleMessage"
@@ -882,6 +928,7 @@ resizeHandles.onResizingChange((sides) => setHeightResizing(sides.bottom === tru
       v-bind="visibleMessage"
       class="afterNode shiftWhenMenuVisible"
       :style="messageStyle"
+      @showWarnings="showWarnings"
     />
     <div class="nodeBackground" :style="backgroundStyles" v-on="backgroundProgressEvents"></div>
   </div>
@@ -1042,6 +1089,21 @@ resizeHandles.onResizingChange((sides) => setHeightResizing(sides.bottom === tru
 
 .GraphNode.selected .statuses {
   opacity: 0;
+}
+
+/* The number goes before the icon, so that the icon stays where a lone icon is. */
+.statuses .warningCount {
+  --button-padding: 0 0 0 4px;
+  flex-direction: row-reverse;
+  height: 20px;
+  margin: 0;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  pointer-events: auto;
+
+  > :deep(div) {
+    color: color-mix(in oklab, var(--color-warning), black 45%);
+  }
 }
 
 .overrideRecordButton {

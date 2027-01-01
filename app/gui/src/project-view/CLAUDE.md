@@ -179,14 +179,22 @@ For every edit of the layout:
   release; `stopCapturing()` from anything else (the deselect-all boundary)
   still ends it.
 
-**The old way, still in the code.** With `createGraphStore`'s option
-`savesHomes` off, which only tests use (`SAVED_PUSHES`), every push is saved
-with the place it came from (`displaced`): `nodeDisplacement.ts`,
-`displacement.ts`, `frameRelayout.ts` and `rowsRelayout.ts`
-(`docs/superpowers/specs/2026-11-13-node-displacement-design.md`). It goes with
-step 10 of `docs/superpowers/plans/2026-12-30-pushed-nodes-are-derived.md`. What
-differs between the two ways is in `LayoutRules` in `graph.ts`, where the option
-is read once: `derivedPushes` is the app's, `savedPushes` the old one.
+**Files of before homes** have the pushes in the positions, and where they came
+from in `displaced`. It is only read now: `solveSavedPicture` finds the homes
+with it, and the edit that saves them removes it. The tests read such methods
+from `oldMethods.ts` and `oldGraphs.ts`, which the old layout
+(`docs/superpowers/specs/2026-11-13-node-displacement-design.md`) saved before
+it was removed.
+
+## A method’s result
+
+The output node is the method’s last line when that is not an assignment. Once
+it is deleted, or the component it names, the method returns `Nothing`
+(`settleMethodResult` in `graph.ts`): never leave a bare expression last, and
+never `_`. `graph.useAsOutput` writes a component’s name as the last line; the
+menu offers it only in a function other than the project’s `main`. Frames keep
+their own rule (`deleteNodes`, below). The design is
+`docs/superpowers/specs/2026-12-31-delete-input-output-nodes-design.md`.
 
 ## Function frames
 
@@ -222,22 +230,22 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   `inFrame: true` (also in the file); every reader ignores a position whose
   marker does not match the node's block (`bodyPositionFromMetadata`,
   `scenePositionFromMetadata`), so write a body place only through `framePlace`
-  and a scene position only through `scenePosition` in `graph.ts`; `position` in
-  memory is absolute (`frames.ts` lays it out from `Node.framePosition`, and
-  `setBodyNodePlaces` converts back and puts the node there at once).
-  `layoutFrame` takes the places as input and stacks the lines without one below
-  them; the first place saved in a frame saves its other lines' places too, so
-  nothing jumps. The file keeps a node's metadata only with its position
-  (`nodeMetadataToFile`), so any other metadata set on a line with no place
-  (height, colour, display mode: `graph.setNodeMetadata`) saves the places
-  first, in the same update; a visualization is kept by the file's `(0, 0)`
-  placeholder. A frame no one edited saves nothing and is stacked in code order.
-  A saved `(0, 0)` is no place (the file's placeholder for a node with a
-  visualization and no position, `nodeMetadataToFile`): the GUI never saves an
-  `x` below `BODY_MIN_X`. Anything that iterates `nodeIdToNode` for layout must
-  still skip body nodes (`node.frameHost != null`): displacement, tidy up, the
-  appearance cache, collapsing (a body node counts as its host) and the MCP
-  tools do. `getIdentDefiningNode` finds the nodes of the graph only;
+  and a scene position only through a layout edit (`writeHomes`) in `graph.ts`;
+  `position` in memory is absolute (`frames.ts` lays it out from
+  `Node.framePosition`, and `setBodyNodePlaces` converts back and puts the node
+  there at once). `layoutFrame` takes the places as input and stacks the lines
+  without one below them; the first place saved in a frame saves its other
+  lines' places too, so nothing jumps. The file keeps a node's metadata only
+  with its position (`nodeMetadataToFile`), so any other metadata set on a line
+  with no place (height, colour, display mode: `graph.setNodeMetadata`) saves
+  the places first, in the same update; a visualization is kept by the file's
+  `(0, 0)` placeholder. A frame no one edited saves nothing and is stacked in
+  code order. A saved `(0, 0)` is no place (the file's placeholder for a node
+  with a visualization and no position, `nodeMetadataToFile`): the GUI never
+  saves an `x` below `BODY_MIN_X`. Anything that iterates `nodeIdToNode` for
+  layout must still skip body nodes (`node.frameHost != null`): the pushes, tidy
+  up, the appearance cache, collapsing (a body node counts as its host) and the
+  MCP tools do. `getIdentDefiningNode` finds the nodes of the graph only;
   `GraphDb.resolveIdentifier(ident, block)` says what a name means where the
   lines of a block read it (a line of the frame, then its parameters, then the
   graph's nodes), and the component browser looks names and types up with it.
@@ -687,8 +695,8 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   (laid out with none), wherever the host is (`frameSize` is the same, but
   `undefined` for a host with no place yet), and `nodeBox` adds the
   visualization's height and takes the wider of the two, which is exactly the
-  drawn box (the frame widens to the visualization), so the displacement sees
-  the visualization of a host with an open frame appear, change or go like any
+  drawn box (the frame widens to the visualization), so the layout sees the
+  visualization of a host with an open frame appear, change or go like any
   other. `GraphNode` reports the whole box as the node's rectangle
   (`graph.nodeRects`, so `visibleArea`): selection, dragging, snapping, fit to
   view, placement, the MCP areas and tidy up use it.
@@ -790,6 +798,10 @@ element** (see `customElement` matcher in `app/gui/vite.config.ts`). That means
 they run in the Shadow DOM and must not rely on global Tailwind classes bleeding
 in. Tags start with `enso-`. The JSON visualization is a lazy tree whose pages
 Enso sends on demand (`components/visualizations/JSONVisualization/CLAUDE.md`).
+
+A visualization's toolbar items that do not fit its row go into a menu
+(`GraphEditor/GraphVisualization/ToolbarOverflowMenu.vue`), which draws each
+kind of `ToolbarItem` itself: a new kind needs its row there too.
 
 ## Reactivity rules
 

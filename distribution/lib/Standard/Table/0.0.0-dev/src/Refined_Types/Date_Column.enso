@@ -35,3 +35,68 @@ type Date_Column
        - `first_day`: The first day of the week. Defaults to Sunday.
     first_of_week self (first_day:Day_Of_Week=Day_Of_Week.Sunday) -> Column & Date_Column =
         self.operations_implementation.first_of_week self.column first_day
+
+    ## ---
+       aliases: [networkdays, business days, working days]
+       group: DateTime
+       icon: time
+       ---
+       For each date in the column, counts the working days, Monday to Friday, from
+       that date up to `end`, as `Date.work_days_until` does.
+       Only for columns in memory.
+
+       ## Arguments
+       - `end`: The date to count up to, or a column of them.
+       - `holidays`: Dates to skip as well: a vector, or a column whose dates all
+         count for every row.
+       - `include_end_date`: Whether to count the end date too, as Excel's
+         `NETWORKDAYS` does.
+
+       ## Examples
+       ### The working days of a week with a holiday
+
+       ```
+             starts = Column.from_vector "Start" [Date.new 2023 4 3]
+             starts.work_days_until (Date.new 2023 4 10) holidays=[Date.new 2023 4 7]
+       ```
+
+       Returns a Column
+
+                | work_days_until([Start], Date.new 2023 4 10) |
+                |----------------------------------------------|
+                | 4                                            |
+
+    work_days_until self (end : Column | Date) (holidays : Vector Date | Column = []) (include_end_date : Boolean = False) -> Column & Any =
+        self.operations_implementation.work_days_until self.column end holidays include_end_date
+
+    ## ---
+       aliases: [workday, business days, working days]
+       group: DateTime
+       icon: time
+       ---
+       Shifts each date in the column by a number of working days, Monday to Friday,
+       as `Date.add_work_days` does.
+       Only for columns in memory.
+
+       ## Arguments
+       - `days`: The number of working days to shift by, or a column of them. A
+         negative number shifts back.
+       - `holidays`: Dates to skip as well: a vector, or a column whose dates all
+         count for every row.
+
+       ## Examples
+       ### The next working day but one, over a holiday and a weekend
+
+       ```
+             starts = Column.from_vector "Start" [Date.new 2023 4 6]
+             starts.add_work_days 2 holidays=[Date.new 2023 4 7]
+       ```
+
+       Returns a Column
+
+                | add_work_days([Start], 2) |
+                |---------------------------|
+                | 2023-04-11                |
+
+    add_work_days self (days : Column | Integer = 1) (holidays : Vector Date | Column = []) -> Column & Any =
+        self.operations_implementation.add_work_days self.column days holidays

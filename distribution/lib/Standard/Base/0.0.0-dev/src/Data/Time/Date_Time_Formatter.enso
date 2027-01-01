@@ -284,7 +284,7 @@ type Date_Time_Formatter
             amended_formatter = case locale of
                 Nothing -> java_formatter
                 _ : Locale -> java_formatter.withLocale locale.java_locale
-            Date_Time_Formatter.Value (EnsoDateTimeFormatter.new amended_formatter Nothing FormatterKind.RAW_JAVA)
+            Date_Time_Formatter.Value (EnsoDateTimeFormatter.create amended_formatter Nothing FormatterKind.RAW_JAVA)
         _ : Text -> Illegal_Argument.handle_java_exception <|
             used_locale = if locale == Locale.default then Locale.us else locale
             java_locale = (used_locale.if_nothing Locale.us).java_locale

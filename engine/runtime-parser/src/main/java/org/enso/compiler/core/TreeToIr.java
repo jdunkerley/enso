@@ -77,6 +77,12 @@ final class TreeToIr {
   static final TreeToIr MODULE = new TreeToIr();
   static final String SKIP_MACRO_IDENTIFIER = "SKIP";
   static final String FREEZE_MACRO_IDENTIFIER = "FREEZE";
+  private static final Syntax.Reason NO_OPERATOR =
+      new Syntax.UnsupportedSyntax(
+          "Each line of an operator block must begin with an operator followed by a space");
+  private static final Syntax.Reason NO_FUNCTION_FOR_DOTS =
+      new Syntax.UnsupportedSyntax(
+          "`...` must follow a function, as in `f ...`, to leave its default arguments unapplied");
   private static final String MISSING_CONDITION = "Missing condition";
   private static final String MISSING_THEN_BRANCH = "Missing then branch";
 
@@ -447,14 +453,7 @@ final class TreeToIr {
         yield translateTypeBodyExpression(statement.getExpression(), appendTo);
       }
 
-      case Tree.AnnotatedBuiltin anno -> {
-        var ir =
-            new Name.BuiltinAnnotation(
-                "@" + anno.getAnnotation().codeRepr(), getIdentifiedLocation(anno), meta());
-        var annotation = translateBuiltinAnnotation(ir, anno.getExpression(), nil());
-        yield join(annotation, appendTo);
-      }
-
+      // also `@Name`, as no builtin annotation has a meaning inside a type
       default -> {
         var ir = translateSyntaxError(inputAst, UnexpectedDeclarationInType.INSTANCE);
         yield join(ir, appendTo);
@@ -755,6 +754,9 @@ final class TreeToIr {
           tree = app.getFunc();
         }
         case Tree.OperatorBlockApplication app -> {
+          if (excessOf(app) instanceof Syntax error) {
+            return error;
+          }
           var at = args.size();
           var self = translateExpression(app.getLhs(), false);
           for (var l : app.getExpressions()) {
@@ -847,6 +849,21 @@ final class TreeToIr {
         }
       }
     }
+  }
+
+  /**
+   * The parser ends an operator block at the first line that does not begin with an operator, and
+   * keeps that line and all below it apart. They belong to nothing, so they are an error.
+   *
+   * @return the error at the first such line, or {@code null}
+   */
+  private Syntax excessOf(Tree.OperatorBlockApplication app) {
+    for (var line : app.getExcess()) {
+      if (line.getExpression() != null) {
+        return translateSyntaxError(line.getExpression(), NO_OPERATOR);
+      }
+    }
+    return null;
   }
 
   private Name translateOldStyleLambdaArgumentName(
@@ -1030,6 +1047,9 @@ final class TreeToIr {
         };
       }
       case Tree.OperatorBlockApplication app -> {
+        if (excessOf(app) instanceof Syntax error) {
+          yield error;
+        }
         Expression expr = null;
         var lhs = unnamedCallArgument(app.getLhs());
         for (var l : app.getExpressions()) {
@@ -1318,6 +1338,8 @@ final class TreeToIr {
             .build();
       }
       case Tree.Invalid __ -> translateSyntaxError(tree, Syntax.UnexpectedExpression.INSTANCE);
+      // `f ...` is an application, which has taken its `...` before this
+      case Tree.SuspendedDefaultArguments __ -> translateSyntaxError(tree, NO_FUNCTION_FOR_DOTS);
       default -> translateSyntaxError(tree, new Syntax.UnsupportedSyntax("translateExpression"));
     };
   }
@@ -1584,6 +1606,8 @@ final class TreeToIr {
     };
   }
 
+  private static final Syntax.Reason NOT_A_TYPE = new Syntax.UnsupportedSyntax("Expected type");
+
   Expression translateType(Tree tree) {
     return switch (tree) {
       case null -> null;
@@ -1689,7 +1713,9 @@ final class TreeToIr {
       case Tree.Wildcard wild ->
           Name.Blank.builder().location(getIdentifiedLocation(wild.getToken())).build();
       case Tree.TypeAnnotated anno -> translateTypeAnnotatedToOperator(anno);
-      default -> translateSyntaxError(tree, new Syntax.UnsupportedSyntax("translateType"));
+      // the parser says what is wrong, such as "Expected type" where there is none
+      case Tree.Invalid invalid -> translateSyntaxError(invalid, UnexpectedExpression.INSTANCE);
+      default -> translateSyntaxError(tree, NOT_A_TYPE);
     };
   }
 
@@ -2102,6 +2128,9 @@ final class TreeToIr {
     } else if (t == null && whole != null) {
       // `.x`: the name before the dot is missing
       throw translateEntity(whole, UnexpectedExpression.INSTANCE);
+    } else if (t instanceof Tree.App app && app.getArg() instanceof Tree.Invalid invalid) {
+      // `from X as Y export Z`: the error is at `as Y`
+      throw translateEntity(invalid, UnexpectedExpression.INSTANCE);
     } else {
       throw translateEntity(t, "qualifiedNameSegment");
     }

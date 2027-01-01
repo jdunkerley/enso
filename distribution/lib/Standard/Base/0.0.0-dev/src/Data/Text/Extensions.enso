@@ -776,6 +776,10 @@ Text.tokenize self pattern:Text|Regex=(Missing_Argument.throw "pattern") case_se
 
    ## Remarks
 
+   ### Matches of No Text
+   A `Regex` such as `x*` also replaces where it matches nothing, as Java's
+   `replaceAll` does, except that it never splits a surrogate pair.
+
    ### Matching Grapheme Clusters
    In case-insensitive mode, a single character can match multiple characters,
    for example `ß` will match `ss` and `SS`, and the ligature `ﬃ` will match

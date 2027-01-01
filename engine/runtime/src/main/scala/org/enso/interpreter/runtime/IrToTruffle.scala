@@ -1106,6 +1106,12 @@ private[runtime] class IrToTruffle(
   // === Expression Processor =================================================
   // ==========================================================================
 
+  /** Whether the module is one of the standard library. */
+  private lazy val isStandardLibrary: Boolean = {
+    val pkg = scopeBuilder.getModule.getPackage
+    pkg != null && pkg.namespace == "Standard"
+  }
+
   /** This class is responsible for performing codegen of [[IR]] constructs that
     * are Enso program expressions.
     *
@@ -2192,6 +2198,10 @@ private[runtime] class IrToTruffle(
           getBuiltins
             .error()
             .makeCompileError(err.message(fileLocationFromSection))
+        case err: errors.Redefined.Constructor =>
+          getBuiltins
+            .error()
+            .makeCompileError(err.message(fileLocationFromSection))
         case err: errors.Redefined.SelfArg =>
           getBuiltins
             .error()
@@ -2469,7 +2479,8 @@ private[runtime] class IrToTruffle(
           val itemNodes =
             seq.items.map(run(_, subjectToInstrumentation)).toArray
           setLocation(
-            SequenceLiteralNode.build(itemNodes),
+            // See Note [Whose List Has The Error] in `SequenceLiteralNode`.
+            SequenceLiteralNode.build(itemNodes, !isStandardLibrary),
             seq.identifiedLocation
           )
         case _: Application.Typeset =>

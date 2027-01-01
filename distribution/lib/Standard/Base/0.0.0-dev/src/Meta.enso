@@ -67,6 +67,12 @@ type Type
        icon: metadata
        ---
        Returns the fully qualified name of the type.
+
+       ## Remarks
+       The name is the path of the module that defines the type, then the type's
+       own name. A type named like its module therefore repeats it:
+       `Standard.Table.Column.Column` is the type and `Standard.Table.Column` is
+       the module.
     qualified_name self -> Text =
         c = self.value
         @Tail_Call Meta_Helpers.get_qualified_type_name_builtin c

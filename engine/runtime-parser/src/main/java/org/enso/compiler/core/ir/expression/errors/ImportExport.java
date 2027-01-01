@@ -144,6 +144,27 @@ public final class ImportExport extends ErrorImportExportGen {
     }
   }
 
+  /**
+   * Used for the path of a symbol through a module that only re-exports it.
+   *
+   * @param symbolName the symbol
+   * @param moduleName the module that re-exports it
+   * @param definedAs the qualified name of what it is
+   */
+  public record ExportOfReexport(String symbolName, String moduleName, String definedAs)
+      implements Reason {
+    @Override
+    public String message(Function<IdentifiedLocation, String> source) {
+      return "Cannot export `"
+          + symbolName
+          + "` from `"
+          + moduleName
+          + "`, which only re-exports it. Export it from where it is defined: `"
+          + definedAs
+          + "`.";
+    }
+  }
+
   public record IllegalImportFromMethod(String moduleName, String methodName) implements Reason {
     @Override
     public String message(Function<IdentifiedLocation, String> source) {
@@ -202,6 +223,26 @@ public final class ImportExport extends ErrorImportExportGen {
     @Override
     public String message(Function<IdentifiedLocation, String> source) {
       return "Cannot export private module '" + moduleName + "'";
+    }
+  }
+
+  /**
+   * Used when a module exports one name as two things that cannot share it.
+   *
+   * @param name the exported name
+   * @param first what it means: the first one
+   * @param second what the erroneous export wants it to mean
+   */
+  public record ConflictingExport(String name, String first, String second) implements Reason {
+    @Override
+    public String message(Function<IdentifiedLocation, String> source) {
+      return "The name `"
+          + name
+          + "` is exported as two things: "
+          + first
+          + " and "
+          + second
+          + ". Export only one of them, or give one another name with `export ... as ...`.";
     }
   }
 
