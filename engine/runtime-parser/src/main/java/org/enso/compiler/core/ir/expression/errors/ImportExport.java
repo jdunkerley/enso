@@ -226,6 +226,26 @@ public final class ImportExport extends ErrorImportExportGen {
     }
   }
 
+  /**
+   * Used when a module exports one name as two things that cannot share it.
+   *
+   * @param name the exported name
+   * @param first what it means: the first one
+   * @param second what the erroneous export wants it to mean
+   */
+  public record ConflictingExport(String name, String first, String second) implements Reason {
+    @Override
+    public String message(Function<IdentifiedLocation, String> source) {
+      return "The name `"
+          + name
+          + "` is exported as two things: "
+          + first
+          + " and "
+          + second
+          + ". Export only one of them, or give one another name with `export ... as ...`.";
+    }
+  }
+
   public record ImportPrivateModule(String moduleName) implements Reason {
     @Override
     public String message(Function<IdentifiedLocation, String> source) {
