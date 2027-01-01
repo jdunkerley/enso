@@ -77,6 +77,9 @@ final class TreeToIr {
   static final TreeToIr MODULE = new TreeToIr();
   static final String SKIP_MACRO_IDENTIFIER = "SKIP";
   static final String FREEZE_MACRO_IDENTIFIER = "FREEZE";
+  private static final Syntax.Reason NO_OPERATOR =
+      new Syntax.UnsupportedSyntax(
+          "Each line of an operator block must begin with an operator followed by a space");
   private static final String MISSING_CONDITION = "Missing condition";
   private static final String MISSING_THEN_BRANCH = "Missing then branch";
 
@@ -755,6 +758,9 @@ final class TreeToIr {
           tree = app.getFunc();
         }
         case Tree.OperatorBlockApplication app -> {
+          if (excessOf(app) instanceof Syntax error) {
+            return error;
+          }
           var at = args.size();
           var self = translateExpression(app.getLhs(), false);
           for (var l : app.getExpressions()) {
@@ -847,6 +853,21 @@ final class TreeToIr {
         }
       }
     }
+  }
+
+  /**
+   * The parser ends an operator block at the first line that does not begin with an operator, and
+   * keeps that line and all below it apart. They belong to nothing, so they are an error.
+   *
+   * @return the error at the first such line, or {@code null}
+   */
+  private Syntax excessOf(Tree.OperatorBlockApplication app) {
+    for (var line : app.getExcess()) {
+      if (line.getExpression() != null) {
+        return translateSyntaxError(line.getExpression(), NO_OPERATOR);
+      }
+    }
+    return null;
   }
 
   private Name translateOldStyleLambdaArgumentName(
@@ -1030,6 +1051,9 @@ final class TreeToIr {
         };
       }
       case Tree.OperatorBlockApplication app -> {
+        if (excessOf(app) instanceof Syntax error) {
+          yield error;
+        }
         Expression expr = null;
         var lhs = unnamedCallArgument(app.getLhs());
         for (var l : app.getExpressions()) {
@@ -1494,7 +1518,7 @@ final class TreeToIr {
   private void attachTranslatedWarnings(IR ir, Tree tree) {
     for (var warning : tree.getWarnings()) {
       var message = Parser.getWarningMessage(warning);
-      var irWarning = new Warning.Syntax(ir, message);
+      var irWarning = new Warning.Syntax(ir.identifiedLocation(), message);
       ir.getDiagnostics().add(irWarning);
     }
   }

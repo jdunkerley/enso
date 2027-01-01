@@ -7,7 +7,6 @@ import org.enso.interpreter.instrument.command.{
   SynchronousCommand
 }
 import org.enso.text.Sha3_224VersionCalculator
-import org.slf4j.{Logger, LoggerFactory}
 
 import java.util.concurrent.{
   BlockingQueue,
@@ -28,9 +27,6 @@ class CommandExecutionEngine(interpreterContext: InterpreterContext)
   private val isSequential =
     interpreterContext.executionService.getContext
       .isInterpreterSequentialCommandExection()
-
-  private lazy val logger: Logger =
-    LoggerFactory.getLogger(classOf[CommandExecutionEngine])
 
   private val locking = new ReentrantLocking()
 
@@ -114,8 +110,6 @@ class CommandExecutionEngine(interpreterContext: InterpreterContext)
           CompletableFuture.supplyAsync(
             () => {
               val orderedCommand = blockingQueue.take()
-              // a test holds this thread here
-              logger.trace("Handling {}", orderedCommand)
               orderedCommand.execute(runtimeContext, sequentialExecutionContext)
             },
             sequentialExecutionContext

@@ -9,9 +9,15 @@ import static org.junit.Assert.assertTrue;
 import java.lang.ref.Reference;
 import java.lang.ref.WeakReference;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.enso.common.CachePreferences;
+import org.enso.interpreter.service.CallSampleGuard;
+import org.enso.interpreter.service.ExecutionService;
 import org.junit.Test;
 
 public class RuntimeCacheTest {
@@ -199,5 +205,69 @@ public class RuntimeCacheTest {
     var preferences = CachePreferences.empty();
     preferences.set(key, value);
     return preferences;
+  }
+
+  /** Note [A Run Writes Nothing That Changed Since It Started] in CallSampleGuard. */
+  @Test
+  public void aRunWritesNothingThatWasInvalidatedSinceItStarted() {
+    var cache = new RuntimeCacheImpl();
+    var key = UUID.randomUUID();
+    var other = UUID.randomUUID();
+    cache.setPreferences(
+        new CachePreferences(
+            Map.of(
+                key, CachePreferences.Kind.BINDING_EXPRESSION,
+                other, CachePreferences.Kind.BINDING_EXPRESSION)));
+    var guard = new CallSampleGuard();
+    var old = guard.guard(cache, 1);
+    old.offer(key, "old");
+    assertEquals("old", cache.get(key));
+
+    cache.remove(key);
+    old.offer(key, "old");
+    old.offer(other, "kept");
+    assertNull("The value of before the invalidation came back", cache.get(key));
+    assertEquals("kept", cache.get(other));
+
+    var next = guard.guard(cache, 2);
+    next.offer(key, "new");
+    old.offer(key, "old");
+    assertEquals("new", cache.get(key));
+
+    cache.clear();
+    next.offer(other, "old");
+    assertNull("All were invalidated", cache.get(other));
+  }
+
+  /** An aborted program may add keys while the job of an edit goes through them (#996). */
+  @Test
+  public void keysCanBeAddedWhileTheyAreIterated() {
+    var cache = new RuntimeCacheImpl();
+    var keys = List.of(UUID.randomUUID(), UUID.randomUUID());
+    var added = UUID.randomUUID();
+    var preferences = new HashMap<UUID, CachePreferences.Kind>();
+    keys.forEach(key -> preferences.put(key, CachePreferences.Kind.BINDING_EXPRESSION));
+    preferences.put(added, CachePreferences.Kind.BINDING_EXPRESSION);
+    cache.setPreferences(new CachePreferences(preferences));
+    var call = new ExecutionService.FunctionCallInfo(null, new int[0], null);
+    for (var key : keys) {
+      cache.offer(key, key);
+      cache.putCall(key, call);
+    }
+
+    var seen = new HashSet<UUID>();
+    for (var key : cache.getKeys()) {
+      cache.offer(added, added);
+      seen.add(key);
+    }
+    assertEquals(Set.copyOf(keys), seen);
+    assertEquals(added, cache.get(added));
+
+    seen.clear();
+    for (var key : cache.getCalls()) {
+      cache.putCall(added, call);
+      seen.add(key);
+    }
+    assertEquals(Set.copyOf(keys), seen);
   }
 }

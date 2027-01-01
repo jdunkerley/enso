@@ -1,12 +1,11 @@
 package org.enso.table.data.column.operation;
 
-import java.math.BigDecimal;
-import java.math.BigInteger;
 import java.util.BitSet;
 import java.util.HashSet;
 import java.util.List;
-import java.util.function.BiPredicate;
+import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import org.enso.base.polyglot.NumericConverter;
 import org.enso.table.data.column.builder.Builder;
 import org.enso.table.data.column.operation.unary.NotOperation;
@@ -93,24 +92,30 @@ public final class IsInOperation {
               applySpecialized(
                   it.asTypedStorage(leftStorage),
                   list,
-                  NumericConverter::tryConvertingToLong,
+                  NumericConverter::canonical,
+                  _ -> false,
                   problemAggregator);
           case FloatType ft ->
               applySpecialized(
                   ft.asTypedStorage(leftStorage),
                   list,
-                  NumericConverter::tryConvertingToDouble,
+                  NumericConverter::canonical,
+                  _ -> true,
                   problemAggregator);
           case BigIntegerType bit ->
               applySpecialized(
-                  bit.asTypedStorage(leftStorage), list, bit::valueAsType, problemAggregator);
+                  bit.asTypedStorage(leftStorage),
+                  list,
+                  NumericConverter::canonical,
+                  _ -> false,
+                  problemAggregator);
           case BigDecimalType bdt ->
               applySpecialized(
                   bdt.asTypedStorage(leftStorage),
                   list,
-                  o -> tryConvertingToBigDecimal(o, problemAggregator),
-                  problemAggregator,
-                  IsInOperation::containsBigDecimal);
+                  NumericConverter::canonical,
+                  NumericConverter::isFloatLike,
+                  problemAggregator);
           default ->
               throw new IllegalArgumentException(
                   "Unsupported StorageType for `is_in`: " + leftStorageType);
@@ -119,81 +124,61 @@ public final class IsInOperation {
     return new Column(new_name, result);
   }
 
-  private static BigDecimal tryConvertingToBigDecimal(
-      Object o, MapOperationProblemAggregator problemAggregator) {
-    return switch (o) {
-      case BigDecimal x -> x;
-      case BigInteger x -> new BigDecimal(x);
-      case Double x -> {
-        problemAggregator.reportFloatingPointEquality(-1);
-        yield BigDecimal.valueOf(x);
-      }
-      case Float x -> {
-        problemAggregator.reportFloatingPointEquality(-1);
-        yield BigDecimal.valueOf(x);
-      }
-      case Long x -> BigDecimal.valueOf(x);
-      case Integer x -> BigDecimal.valueOf(x);
-      case Short x -> BigDecimal.valueOf(x);
-      case Byte x -> BigDecimal.valueOf(x);
-      case null, default -> null;
-    };
-  }
-
-  private static boolean containsBigDecimal(HashSet<BigDecimal> set, BigDecimal bigDecimal) {
-    return set.contains(bigDecimal) || set.stream().anyMatch(b -> b.compareTo(bigDecimal) == 0);
-  }
-
   /**
    * An optimized representation of the vector of values to match.
    *
    * <p>It indicates whether the vector contained a null value and contains a hashmap of the vector
    * elements for faster contains checks.
    */
-  private record CompactRepresentation<T>(HashSet<T> uniqueValues, boolean hadNull) {
-    public static <T> CompactRepresentation<T> create(
+  private record CompactRepresentation(Set<Object> uniqueValues, boolean hadNull) {
+    public static CompactRepresentation create(
         List<?> arg,
-        Function<Object, T> converter,
+        Function<Object, Object> converter,
+        Predicate<Object> comparesFloats,
         MapOperationProblemAggregator problemAggregator) {
       boolean hadNull = false;
       boolean hadFloat = false;
-      var uniqueValues = new HashSet<T>();
+      var uniqueValues = new HashSet<>();
       for (Object o : arg) {
         if (o == null) {
           hadNull = true;
         } else {
-          T typedValue = converter.apply(o);
+          Object converted = converter.apply(o);
 
-          if (typedValue != null) {
-            if (!hadFloat && (typedValue instanceof Double || typedValue instanceof Float)) {
+          if (converted != null) {
+            if (!hadFloat && comparesFloats.test(o)) {
               hadFloat = true;
               problemAggregator.reportFloatingPointEquality(-1);
             }
 
-            uniqueValues.add(typedValue);
+            uniqueValues.add(converted);
           }
         }
       }
-      return new CompactRepresentation<>(uniqueValues, hadNull);
+      return new CompactRepresentation(uniqueValues, hadNull);
     }
   }
 
   private static <T> ColumnStorage<?> applySpecialized(
       ColumnStorage<T> storage,
       List<?> arg,
-      Function<Object, T> converter,
+      Function<Object, Object> converter,
       MapOperationProblemAggregator problemAggregator) {
-    return applySpecialized(storage, arg, converter, problemAggregator, HashSet::contains);
+    return applySpecialized(storage, arg, converter, _ -> false, problemAggregator);
   }
 
+  /**
+   * @param converter gives what stands for a value in the set, or null if it cannot be equal to any
+   *     value of the column. It is applied to the values of the column as well.
+   * @param comparesFloats whether looking for a value means to compare floating-point numbers
+   */
   private static <T> ColumnStorage<?> applySpecialized(
       ColumnStorage<T> storage,
       List<?> arg,
-      Function<Object, T> converter,
-      MapOperationProblemAggregator problemAggregator,
-      BiPredicate<HashSet<T>, T> contains) {
-    // Convert the List to a Set<T>
-    var result = CompactRepresentation.create(arg, converter, problemAggregator);
+      Function<Object, Object> converter,
+      Predicate<Object> comparesFloats,
+      MapOperationProblemAggregator problemAggregator) {
+    var result = CompactRepresentation.create(arg, converter, comparesFloats, problemAggregator);
 
     // If the set is empty, return a constant storage
     if (result.uniqueValues.isEmpty()) {
@@ -212,7 +197,7 @@ public final class IsInOperation {
             problemAggregator.reportFloatingPointEquality(index);
           }
 
-          if (contains.test(result.uniqueValues, value)) {
+          if (result.uniqueValues.contains(converter.apply(value))) {
             builder.appendBoolean(true);
           } else if (hadNullFinal) {
             builder.appendNulls(1);

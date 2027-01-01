@@ -152,7 +152,11 @@ case object GenerateMethodBodies extends IRPass {
             lam
           case lam: Function.Lambda =>
             fun.addDiagnostic(
-              new Warning.WrongSelfParameterPos(funName, fun, parameterPosition)
+              new Warning.WrongSelfParameterPos(
+                fun.identifiedLocation,
+                funName.name,
+                parameterPosition
+              )
             )
             lam
           case _: Function.Binding =>
@@ -206,7 +210,11 @@ case object GenerateMethodBodies extends IRPass {
       if (arg.name.name == THIS_ARGUMENT) {
         if (i + argsIdx != 0) {
           lam.addDiagnostic(
-            new Warning.WrongSelfParameterPos(funName, lam, argsIdx + i)
+            new Warning.WrongSelfParameterPos(
+              lam.identifiedLocation,
+              funName.name,
+              argsIdx + i
+            )
           )
         }
         (genSyntheticSelf() :: acc, true)

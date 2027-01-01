@@ -206,7 +206,9 @@ impl<'s> ApplicableBlockBuilder<'s> {
     }
 
     fn build(&mut self) -> ApplicableBlock<'s> {
-        match self.state {
+        // The builder is used again: the next block must not begin as an operator block because this
+        // one was one.
+        match mem::take(&mut self.state) {
             State::Operator => {
                 let mut operator_lines =
                     Vec::with_capacity(self.empty_lines.len() + self.operator_lines.len());
