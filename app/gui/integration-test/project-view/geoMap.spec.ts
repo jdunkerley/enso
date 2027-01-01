@@ -97,7 +97,8 @@ test.use({
       })
       setMockNodeStates([
         {
-          binding: 'final',
+          // The topmost node: the map under it is wholly in the window.
+          binding: 'five',
           visualization: {
             identifier: {
               module: { kind: 'Library', name: 'Standard.Visualization' },
@@ -139,8 +140,15 @@ async function colors(page: Page, map: Locator) {
 const mapOf = (page: Page) => locate.anyVisualization(page).locator('.GeoMapVisualization')
 
 /** Open the project, once the routes are in place: the map asks for its background at once. */
-async function openMap(drivePage: DrivePageActions) {
-  await drivePage.driveTable.openProject('Mock Project').expectProjectEditorOpened('Mock Project')
+async function openMap(drivePage: DrivePageActions, page: Page) {
+  // As the `editorPage` fixture does: the documentation panel would cover the map.
+  await drivePage.driveTable
+    .openProject('Mock Project')
+    .expectProjectEditorOpened('Mock Project')
+    .expectDocsPanel()
+    .toggleDocsAssetPanel()
+  // The colours are counted on the screen.
+  await expect(mapOf(page)).toBeInViewport({ ratio: 1 })
 }
 
 test('shows the data over the background, with its attribution', async ({ drivePage, page }) => {
@@ -153,7 +161,7 @@ test('shows the data over the background, with its attribution', async ({ driveP
         route.fulfill({ json: STYLE, headers })
       : route.fulfill({ body: GREEN_TILE, contentType: 'image/png', headers })
   })
-  await openMap(drivePage)
+  await openMap(drivePage, page)
   const map = mapOf(page)
   await expect.poll(async () => (await colors(page, map)).green).toBeGreaterThan(5000)
   await expect.poll(async () => (await colors(page, map)).red).toBeGreaterThan(100)
@@ -170,7 +178,7 @@ test('shows the data on a plain background when the tiles cannot be had', async 
   page,
 }) => {
   // (`registerMocks` already refuses every request to the server.)
-  await openMap(drivePage)
+  await openMap(drivePage, page)
   const map = mapOf(page)
   await expect(locate.anyVisualization(page).getByText('Background map unavailable')).toBeVisible()
   await expect.poll(async () => (await colors(page, map)).red).toBeGreaterThan(100)
@@ -186,7 +194,7 @@ test('goes back to the plain background when the style comes and no tile does', 
       route.fulfill({ json: STYLE, headers: { 'access-control-allow-origin': '*' } })
     : route.abort(),
   )
-  await openMap(drivePage)
+  await openMap(drivePage, page)
   const map = mapOf(page)
   await expect(locate.anyVisualization(page).getByText('Background map unavailable')).toBeVisible()
   await expect.poll(async () => (await colors(page, map)).red).toBeGreaterThan(100)
