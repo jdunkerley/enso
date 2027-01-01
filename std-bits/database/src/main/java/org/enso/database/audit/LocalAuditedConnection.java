@@ -67,6 +67,16 @@ public class LocalAuditedConnection extends AuditedConnection {
     }
   }
 
+  /**
+   * Records a statement that runs on the driver's own objects, past the wrappers, as the wrapper of
+   * {@code connection} records its statements; nothing if it is not audited.
+   */
+  public static void auditStatement(Connection connection, String operationType, String sql) {
+    if (connection instanceof AuditedConnection audited) {
+      audited.auditQuery(operationType, sql);
+    }
+  }
+
   private static final String operationType = "transaction";
 
   @Override

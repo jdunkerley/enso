@@ -10,7 +10,11 @@ import { nodeDocumentationText } from '@/util/ast/node'
 import { Vec2 } from '@/util/data/vec2'
 import { useToast } from '@/util/toast'
 import * as iter from 'enso-common/src/utilities/data/iter'
-import { normalizePosition, type NodePositionMetadata } from 'ydoc-shared/ast'
+import {
+  normalizePosition,
+  visualizationSettingsOf,
+  type NodePositionMetadata,
+} from 'ydoc-shared/ast'
 
 // MIME type in *vendor tree*; see https://www.rfc-editor.org/rfc/rfc6838#section-3.2
 // The `web ` prefix is required by Chromium:
@@ -84,6 +88,25 @@ export function useGraphEditorClipboard(
     const originPos = new Vec2(firstNodePos.x, firstNodePos.y)
     const { target, anchor } = pasteTarget()
     createNodes(
+<<<<<<< origin/develop
+      clipboardData.map(
+        ({ expression, binding, documentation, metadata, visualizationSettings }) => {
+          const pos = metadata?.position
+          const relativePos = pos ? new Vec2(pos.x, pos.y).sub(originPos) : new Vec2(0, 0)
+          return {
+            placement:
+              anchor != null ?
+                { type: 'fixed', position: anchor.add(relativePos) }
+              : { type: 'mouseRelative', posOffset: relativePos },
+            expression,
+            binding,
+            metadata,
+            documentation,
+            visualizationSettings,
+          }
+        },
+      ),
+=======
       clipboardData.map(({ expression, binding, documentation, metadata, imports }) => {
         const pos = metadata?.position
         const relativePos = pos ? new Vec2(pos.x, pos.y).sub(originPos) : new Vec2(0, 0)
@@ -99,6 +122,7 @@ export function useGraphEditorClipboard(
           imports,
         }
       }),
+>>>>>>> 26c63d4b002e7ff96c6743f208fb5c514d0fc157
       undefined,
       target,
     )
@@ -192,8 +216,8 @@ export function copiedNodeMetadata<
   const copy = { ...metadata }
   delete copy.displaced
   if (copy.position) {
-    const { x, y, h } = copy.position
-    copy.position = normalizePosition({ x, y, h })
+    const { x, y, h, w } = copy.position
+    copy.position = normalizePosition({ x, y, h, w })
   }
   return copy
 }
@@ -205,6 +229,7 @@ function nodeStructuredData(node: Node): CopiedNode | undefined {
         expression: node.innerExpr.code(),
         documentation: nodeDocumentationText(node) || undefined,
         metadata: copiedNodeMetadata(withDrawnPosition(node, node.rootExpr.serializeMetadata())),
+        visualizationSettings: visualizationSettingsOf(node.rootExpr),
         ...(node.pattern ? { binding: node.pattern.code() } : {}),
       }
 }
@@ -223,7 +248,8 @@ function withDrawnPosition<T extends { position?: NodePositionMetadata | undefin
   if (node.frameHost == null && !metadata.position) return metadata
   if (!node.position.isFinite()) return metadata
   // A scene position: not marked as a place in a frame.
-  const position = normalizePosition({ ...node.position.xy(), h: metadata.position?.h })
+  const { h, w } = metadata.position ?? {}
+  const position = normalizePosition({ ...node.position.xy(), h, w })
   return { ...metadata, position }
 }
 

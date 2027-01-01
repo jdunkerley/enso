@@ -275,7 +275,11 @@ test(
         else if (action === 'show') await ctx.show('n', ctx.node('n')!.vis?.visible !== true)
         else if (action === 'rows') await ctx.rows(!store.isInRows(nodeId('b')))
         else if (action === 'height')
-          await ctx.step(() => store.setNodeHeight(nodeId(pick(HOMES_NODES)), int(40, 90)))
+          await ctx.step(() => {
+            const id = nodeId(pick(HOMES_NODES))
+            if (int(0, 1) === 0) store.setNodeHeight(id, int(40, 90))
+            else store.setNodeWidth(id, pick([undefined, 300, 700]))
+          })
         else if (action === 'type')
           await ctx.step(() =>
             ctx.module.edit((edit) => {

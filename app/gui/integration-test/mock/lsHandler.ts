@@ -191,6 +191,8 @@ export interface MockNodeState {
   position?: { x: number; y: number; inFrame?: true; home?: true }
   argumentRows?: boolean
   height?: number
+  /** The width given by the user. */
+  width?: number
   openCalls?: string[]
   sizes?: Pick<Ast.CachedAppearance, 'bareSize' | 'openSize'>
 }
@@ -209,10 +211,15 @@ function applyMockNodeStates(mod: Ast.MutableModule) {
     const state = ast instanceof Ast.Assignment ? byBinding.get(ast.pattern.code()) : undefined
     if (state && ast instanceof Ast.Assignment) lines.push([ast.expression.id, state])
   })
-  for (const [id, { position, argumentRows, height, openCalls, sizes }] of lines) {
+  for (const [id, { position, argumentRows, height, width, openCalls, sizes }] of lines) {
     const expression = mod.get(id)
     const metadata = expression.mutableNodeMetadata()
-    if (position) metadata.set('position', { ...position, ...(height ? { h: height } : {}) })
+    if (position)
+      metadata.set('position', {
+        ...position,
+        ...(height ? { h: height } : {}),
+        ...(width ? { w: width } : {}),
+      })
     if (argumentRows) metadata.set('argumentRows', true)
     if (sizes) metadata.set('cachedAppearance', sizes)
     Ast.visitRecursive(expression, (ast) => {

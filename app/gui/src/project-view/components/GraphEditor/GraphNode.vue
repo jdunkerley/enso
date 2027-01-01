@@ -46,7 +46,7 @@ import SvgButton from '@/components/SvgButton.vue'
 import SvgIcon from '@/components/SvgIcon.vue'
 import { useComponentColors } from '@/composables/componentColors'
 import { useClickableDraggable } from '@/composables/dragging'
-import { useResizeObserver } from '@/composables/events'
+import { unrefElement, useResizeObserver } from '@/composables/events'
 import { useProgressBackground } from '@/composables/progressBar'
 import { ARGUMENT_ROW_ATTRIBUTE } from '@/providers/argumentRow'
 import type { ActionHandler, DisplayableActionName } from '@/providers/action'
@@ -55,6 +55,7 @@ import { useGlobalEventRegistry } from '@/providers/globalEventRegistry'
 import { injectGraphNavigator } from '@/providers/graphNavigator'
 import { injectNodeColors } from '@/providers/graphNodeColors'
 import { useGraphSelection } from '@/providers/graphSelection'
+import { provideLineRoom } from '@/providers/lineRoom'
 import { providePopoverRoot } from '@/providers/popoverRoot'
 import { provideWidgetControlledActions } from '@/providers/widgetActions'
 import { Ast } from '@/util/ast'
@@ -90,6 +91,7 @@ const emit = defineEmits<{
   'update:edited': [cursorPosition: number]
   'update:rect': [rect: Rect]
   'update:height': [height: number | undefined]
+  'update:width': [width: number | undefined]
   'update:visualizationId': [id: Opt<VisualizationIdentifier>]
   'update:visualizationEnabled': [enabled: boolean]
   resizeVisualization: [change: VisualizationResize]
@@ -154,22 +156,34 @@ watch(widgetsDomSizeClientPx, (size) => (widgetsDomSize.value = size.scale(1 / s
 // directly, because measuring the node would cause a cycle:
 // - This value is used as in input to determine the size of the visualization.
 // - The size of the visualization affects the size of the node.
-const nodeDomSize = computed(() =>
+const nodeContentSize = computed(() =>
   widgetsDomSize.value.add(new Vec2(NODE_CONTENT_PADDING * 2, NODE_CONTENT_PADDING * 2)),
 )
+/** As the height, the width the user gave is that of a node on one line. */
+const givenWidth = computed(() =>
+  openFrameLayout.value || graph.drawsInRows(nodeId.value) ? undefined : props.node.width,
+)
+const nodeDomSize = computed(() => {
+  const { x, y } = nodeContentSize.value
+  return new Vec2(Math.max(x, givenWidth.value ?? 0), y)
+})
+/** What the resize observer measures, now. */
+function measureWidgets(): Vec2 | undefined {
+  const element = unrefElement(widgetTreeNode)
+  if (!element) return undefined
+  const { width, height } = element.getBoundingClientRect()
+  return new Vec2(width, height).scale(1 / scale.value)
+}
 // The graph store computes this node's rectangle from its metadata and this size: see
 // `nodeBox.ts`.
-watch(
-  nodeDomSize,
-  (size) => {
-    if (widgetsDomSize.value.isZero()) return
-    // Read off what was measured: the node's state may be ahead of it.
-    const drawnInRows = rootNode.value?.querySelector(`[${ARGUMENT_ROW_ATTRIBUTE}]`) != null
-    graph.nodeMeasuredInRows.set(nodeId.value, drawnInRows)
-    graph.nodeBareSizes.set(nodeId.value, size)
-  },
-  { immediate: true },
-)
+function reportSize() {
+  if (widgetsDomSize.value.isZero()) return
+  // Read off what was measured: the node's state may be ahead of it.
+  const drawnInRows = rootNode.value?.querySelector(`[${ARGUMENT_ROW_ATTRIBUTE}]`) != null
+  graph.nodeMeasuredInRows.set(nodeId.value, drawnInRows)
+  graph.nodeBareSizes.set(nodeId.value, nodeDomSize.value)
+}
+watch(nodeDomSize, reportSize, { immediate: true })
 
 providePopoverRoot(rootNode)
 
@@ -304,6 +318,21 @@ watch(detailedView, (extended) => graph.nodeDetailedView.set(nodeId.value, exten
   immediate: true,
 })
 
+const lineRoom = provideLineRoom({
+  width: () => givenWidth.value,
+  measure: () => measureWidgets()?.add(new Vec2(NODE_CONTENT_PADDING * 2, 0)).x,
+  measured: () => widgetsDomSize.value,
+  isSelected: () => detailedView.value,
+  onFitted: (widths) => {
+    // At once, and not when the resize observer says so: the graph is laid out for it in this frame.
+    const size = measureWidgets()
+    if (size && !size.equalsApproximately(widgetsDomSize.value, 0.01)) widgetsDomSize.value = size
+    reportSize()
+    if (widths) graph.nodeFittedWidths.set(nodeId.value, widths)
+    else graph.nodeFittedWidths.delete(nodeId.value)
+  },
+})
+
 const expanded = toRef(() => props.node.isExpanded)
 const inRows = computed(() => graph.drawsInRows(nodeId.value))
 /**
@@ -378,17 +407,17 @@ const outputHovered = computed(() => graph.nodeOutputHovered.get(nodeId.value))
 // A resize drag is one undo step, the nodes it pushes included.
 function useResizeUndoStep() {
   let release: (() => void) | undefined
-  function setResizing(resizing: boolean) {
+  function setHolding(resizing: boolean) {
     release?.()
     release = resizing ? module.value.undoManager.holdStep() : undefined
   }
   // The handles report the end of a drag also when the window loses focus. If they go without doing
   // so, the step must not stay open: every later edit would join it.
-  onUnmounted(() => setResizing(false))
-  return setResizing
+  onUnmounted(() => setHolding(false))
+  return setHolding
 }
 const setVisualizationResizing = useResizeUndoStep()
-const setHeightResizing = useResizeUndoStep()
+const setResizing = useResizeUndoStep()
 const {
   visualizationWidth,
   isVisualizationEnabled,
@@ -579,11 +608,13 @@ function useRecomputation() {
 // The height is that of a node on one line: in rows the node fits its content.
 const nodeHeightOverride = computed(() => (inRows.value ? undefined : props.node.height))
 const nodeHeightOverridden = computed(() => nodeHeightOverride.value != null)
+/** An open visualization may be wider than the node was made, and the node is then as wide as that. */
+const drawnMinWidth = computed(() => Math.max(visualizationWidth.value, givenWidth.value ?? 0))
 const nodeStyle = computed(() => {
   return {
     transform: transform.value,
     // Open, the visualization is attached under the frame at its width: the node is the frame's width.
-    minWidth: openFrameLayout.value ? undefined : `${visualizationWidth.value ?? 200}px`,
+    minWidth: openFrameLayout.value ? undefined : `${drawnMinWidth.value}px`,
     // With its frame open the node spans the frame: its left, top and right edges are the frame's.
     // Its natural width is measured from its widgets, which keep theirs (see `nodeDomSize`).
     width: openFrameLayout.value ? `${openFrameLayout.value.rect.width}px` : undefined,
@@ -809,12 +840,25 @@ const nodeName = computed(() => props.node.pattern?.code())
 
 // === Node resizing ===
 
+const isOnOneLine = computed(() => !openFrameLayout.value && !inRows.value)
+/** A node can be made wider where that shows more: where a list on its line does not show every item. */
+const canResizeWidth = computed(
+  () => isOnOneLine.value && (givenWidth.value != null || lineRoom.canShowMore.value),
+)
 const resizeHandles = useResizeHandles({
-  size: nodeDomSize,
+  // From where its edge is drawn.
+  size: () => new Vec2(Math.max(nodeDomSize.value.x, drawnMinWidth.value), nodeDomSize.value.y),
   scale,
 })
 resizeHandles.onResizeHeight((value) => emit('update:height', value))
-resizeHandles.onResizingChange((sides) => setHeightResizing(sides.bottom === true))
+resizeHandles.onResizeWidth((value) => {
+  // No wider than its line is by itself: that is a node with no width of its own.
+  const line = graph.nodeFittedWidths.get(nodeId.value)?.line ?? nodeDomSize.value.x
+  emit('update:width', value > line ? value : undefined)
+})
+resizeHandles.onResizingChange((sides) =>
+  setResizing(sides.bottom === true || sides.right === true),
+)
 </script>
 
 <template>
@@ -895,8 +939,9 @@ resizeHandles.onResizingChange((sides) => setHeightResizing(sides.bottom === tru
           :argumentRows="graph.isInRows(nodeId)"
         />
         <ResizeHandles
-          v-if="isExpanded && !openFrameLayout && !inRows"
-          bottom
+          v-if="isOnOneLine && (isExpanded || canResizeWidth)"
+          :bottom="isExpanded"
+          :right="canResizeWidth"
           v-on="resizeHandles.events"
         />
         <div

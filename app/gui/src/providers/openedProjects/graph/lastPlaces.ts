@@ -15,6 +15,10 @@ import type { DeepReadonly, NodePositionMetadata } from 'ydoc-shared/ast'
 /** A `position` as the metadata holds it. */
 export type SavedPosition = DeepReadonly<NodePositionMetadata>
 
+/** The size that the user gave a node, which is saved in its position. */
+export type GivenSize = Pick<SavedPosition, 'h' | 'w'>
+export const givenSize = (saved: GivenSize | undefined) => ({ h: saved?.h, w: saved?.w })
+
 interface LastPlace {
   position: SavedPosition
   /** The node was first placed by this position, after it was in the graph without one. */

@@ -43,6 +43,9 @@
 - type Table_Not_Found
     - Error name:Standard.Base.Data.Text.Text
     - to_display_text self -> Standard.Base.Any.Any
+- type Time_Precision_Lost
+    - Warning columns:(Standard.Base.Data.Vector.Vector Standard.Base.Data.Text.Text)
+    - to_display_text self -> Standard.Base.Any.Any
 - type Unmatched_Rows
     - Error count:Standard.Base.Data.Numbers.Integer
     - to_display_text self -> Standard.Base.Any.Any
