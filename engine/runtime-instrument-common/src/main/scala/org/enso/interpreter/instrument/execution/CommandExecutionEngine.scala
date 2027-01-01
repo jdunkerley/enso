@@ -4,6 +4,7 @@ import org.enso.interpreter.instrument.InterpreterContext
 import org.enso.interpreter.instrument.command.{
   AsynchronousCommand,
   Command,
+  EditFileCmd,
   SynchronousCommand
 }
 import org.enso.text.Sha3_224VersionCalculator
@@ -90,15 +91,35 @@ class CommandExecutionEngine(interpreterContext: InterpreterContext)
    * that waits, and no thread does, so the next edit is handled as ever. Without
    * an edit under way it starts at once.
    *
-   * Other commands need not wait. Their runs have no effects, and an edit that
-   * comes after them aborts those runs and asks for one of the new code in every
-   * context, with the frames, the selections and the visualizations of then. At
-   * worst there is one run more. A pop is handled as an edit is.
+   * Other commands need not wait for that. Their runs have no effects, and an
+   * edit that comes after them aborts those runs and asks for one of the new
+   * code in every context, with the frames, the selections and the
+   * visualizations of then. At worst there is one run more. A pop is handled as
+   * an edit is.
+   */
+
+  /* Note [An Attach Follows The Edits Before It]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The IDE attaches a visualization to what it has just added. The attach could
+   * start before that edit, found no edit pending, and asked for a run. If the
+   * run that was going ended before the edit aborted what waited for it, the
+   * program ran once more, in its old code: the visualization got the old
+   * value first, or a failure (#1049).
+   *
+   * So an attach or a modification waits until the last edit that has arrived is
+   * pending, as a run with effects does. It waits for edits only
+   * (`countsOnEdits`): an edit does not wait for a compilation, but opening a
+   * file can, and the client expects its answer within seconds.
+   * Only an edit that was sent right behind an open waits with it.
    */
 
   /** The last synchronous command that has arrived. */
   @volatile private var lastSynchronous: CompletableFuture[Completion] =
     CompletableFuture.completedFuture(Completion.Done)
+
+  /** The last edit that has arrived. */
+  @volatile private var lastEdit: CompletableFuture[Completion] =
+    lastSynchronous
 
   /** @inheritdoc */
   def invoke(cmd: Command): Future[Completion] = {
@@ -115,17 +136,24 @@ class CommandExecutionEngine(interpreterContext: InterpreterContext)
             sequentialExecutionContext
           )
         }
-        lastSynchronous = javaFuture
+        lastSynchronous                           = javaFuture
+        if (c.isInstanceOf[EditFileCmd]) lastEdit = javaFuture
         javaFuture.asScala
-      case c: AsynchronousCommand
-          if c.followsEdits && !lastSynchronous.isDone =>
-        import scala.jdk.FutureConverters._
-        // however that one ends
-        lastSynchronous.asScala.transformWith(_ =>
-          c.execute(runtimeContext, commandExecutionContext)
-        )
       case c: AsynchronousCommand =>
-        c.execute(runtimeContext, commandExecutionContext)
+        val earlier =
+          if (c.followsEdits) Some(lastSynchronous)
+          else if (c.countsOnEdits) Some(lastEdit)
+          else None
+        earlier.filterNot(_.isDone) match {
+          case Some(unfinished) =>
+            import scala.jdk.FutureConverters._
+            // however that one ends
+            unfinished.asScala.transformWith(_ =>
+              c.execute(runtimeContext, commandExecutionContext)
+            )
+          case None =>
+            c.execute(runtimeContext, commandExecutionContext)
+        }
     }
   }
 
