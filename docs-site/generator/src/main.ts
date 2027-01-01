@@ -7,10 +7,11 @@
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { FIXTURES_LIB, readLibraries } from './catalogue'
+import { EXAMPLE_EXCEPTIONS } from './exampleExceptions'
 import { buildModel, isFunctionPage } from './model'
 import { writeSite } from './output'
 import { formatReport } from './report'
-import { styleViolations } from './style'
+import { resultViolations, styleViolations } from './style'
 
 /**
  * The fewest function pages a run with `--lib` may write, unless `--min-function-pages` says
@@ -58,11 +59,12 @@ if (functionPages < floor) {
   process.exit(1)
 }
 
-const violations = styleViolations(model)
+const excused = new Set(EXAMPLE_EXCEPTIONS.map((entry) => entry.example))
+const violations = [...styleViolations(model), ...resultViolations(model, excused)]
 if (violations.length) {
   const gated = values['style-gate'] ?? STYLE_GATE
   const print = gated ? console.error : console.warn
   for (const v of violations) print(`${v.page}: ${v.rule}`)
-  print(`${violations.length} documentation style violations (STYLE_CHECKED_MODULES).`)
+  print(`${violations.length} documentation style violations.`)
   if (gated) process.exit(1)
 }

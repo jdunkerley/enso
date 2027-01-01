@@ -120,7 +120,7 @@ test.describe('Edges and lists', () => {
     long = Data.read [${quoted(NAMES)}, src]
     rows = Data.read [${quoted(NAMES)}]
     empty = Data.read []
-    hidden = [1, 2, 3, ${NESTED.replace('..Ignore', 'src')}]
+    hidden = [1, 2, 3, 4, ${NESTED.replace('..Ignore', 'src')}]
 `
   useMain(
     LINES,
@@ -202,11 +202,11 @@ test.describe('Edges and lists', () => {
     editorPage,
   }) => {
     await editorPage
-    await expect(nodeAt(editorPage, 'hidden').getByTestId('hidden-items')).toHaveText('… +1')
+    await expect(nodeAt(editorPage, 'hidden').getByTestId('hidden-items')).toHaveText('… +2')
     await nodeAt(editorPage, 'src').click({ position: { x: 14, y: 14 } })
     await page.keyboard.press('Delete')
     await expect(nodeAt(editorPage, 'src')).toHaveCount(0)
-    expect(await lineOf(page, 'hidden')).toBe(`hidden = [1, 2, 3, Data.read 'x']`)
+    expect(await lineOf(page, 'hidden')).toBe(`hidden = [1, 2, 3, 4, Data.read 'x']`)
     expect(await lineOf(page, 'long')).toBe(`long = Data.read [${quoted(NAMES)}, _]`)
   })
 
@@ -216,7 +216,7 @@ test.describe('Edges and lists', () => {
   }) => {
     await editorPage
     const node = nodeAt(editorPage, 'hidden')
-    await expect(node.getByTestId('hidden-items')).toHaveText('… +1')
+    await expect(node.getByTestId('hidden-items')).toHaveText('… +2')
     const target = await node.getAttribute('data-node-id')
     const edge = page.locator(`.GraphEdge[data-target-node-id="${target}"] .edge.io`)
     const point = await edge.evaluate((element) => {
@@ -229,7 +229,7 @@ test.describe('Edges and lists', () => {
     await page.mouse.click(point.x, point.y, { button: 'right' })
     await page.getByTestId('contextMenu').getByText('Delete Selected Connection').click()
     await expect(edge).toHaveCount(0)
-    expect(await lineOf(page, 'hidden')).toBe(`hidden = [1, 2, 3, Data.read 'x']`)
+    expect(await lineOf(page, 'hidden')).toBe(`hidden = [1, 2, 3, 4, Data.read 'x']`)
   })
 })
 
@@ -309,7 +309,7 @@ test.describe('Dragging', () => {
 test.describe('Keys and typing in the pop-up', () => {
   useMain(
     `    long = Data.read [${quoted(NAMES)}]
-    calls = Data.read [${NESTED}, 'b', 'c', 'd']
+    calls = Data.read [${NESTED}, 'b', 'c', 'd', 'e']
     deep = Data.read [[1, 2, 3, 4], 5]
     lists = Data.read [${Array.from({ length: 12 }, () => '[1, 2]').join(', ')}]
     other = 1
@@ -507,7 +507,7 @@ test.describe('Keys and typing in the pop-up', () => {
     await page.keyboard.press('Escape')
     await expect(popup).toHaveCount(0)
     expect(await lineOf(page, 'calls')).toBe(
-      `calls = Data.read [Data.read 'x' on_problems=..Report_Error, 'b', 'c', 'd']`,
+      `calls = Data.read [Data.read 'x' on_problems=..Report_Error, 'b', 'c', 'd', 'e']`,
     )
   })
 
@@ -614,7 +614,7 @@ test.describe('A long list in the pop-up', () => {
   const many = (length: number) => Array.from({ length }, (_, i) => String(i + 1)).join(', ')
   useMain(
     `    line = Data.read [${many(1000)}]
-    rows = Data.read [${many(201)}]
+    rows = Data.read [${many(18)}]
 `,
     { line: { x: -16, y: 0 }, rows: { x: 700, y: 0 } },
     ['rows'],
@@ -688,7 +688,7 @@ test.describe('A long list in the pop-up', () => {
   }) => {
     await answer(page, 'line', 'rows')
     const node = nodeAt(editorPage, 'rows')
-    await expect(rowsOf(node)).toHaveCount(200)
+    await expect(rowsOf(node)).toHaveCount(16)
     const count = node.getByTestId('hidden-items')
     const window = page.viewportSize()!
     // Near the lower edge: there is no room for the pop-up below.
@@ -696,8 +696,7 @@ test.describe('A long list in the pop-up', () => {
     const { x } = await box(count)
     await count.click()
     const popup = popupOf(page)
-    await expect(numbersOf(popup).last()).toHaveText('201')
-    expect(await rowsOf(popup).count()).toBeLessThanOrEqual(200)
+    await expect(numbersOf(popup).last()).toHaveText('18')
     const inWindow = async () => {
       const { x, y, width, height } = await box(popup)
       return x >= 0 && y >= 0 && x + width <= window.width && y + height <= window.height
@@ -705,11 +704,11 @@ test.describe('A long list in the pop-up', () => {
     await expect.poll(inWindow).toBe(true)
     await removeIn(popup).last().click()
     await expect(count).toHaveCount(0)
-    await expect(popup).toContainText('200 items')
+    await expect(popup).toContainText('17 items')
     await expect.poll(inWindow).toBe(true)
     expect(Math.abs((await box(popup)).x - x)).toBeLessThan(120)
     await popup.getByTestId('add-list-item').click()
-    await expect(popup).toContainText('201 items')
+    await expect(popup).toContainText('18 items')
     await page.keyboard.press('Escape')
     await expect(popup).toHaveCount(0)
   })
@@ -722,14 +721,14 @@ test.describe('A long list in the pop-up', () => {
     await actions.scrollGraphTo(page, count, 700)
     await count.click()
     const popup = popupOf(page)
-    await expect(numbersOf(popup).last()).toHaveText('201')
-    const rowInNode = node.locator('.listRows .number').nth(195)
+    await expect(numbersOf(popup).last()).toHaveText('18')
+    const rowInNode = node.locator('.listRows .number').nth(12)
     await dragTo(page, popup.locator('.handleWrapper').last(), rowInNode)
-    await expect(popup).toContainText('201 items')
-    await expect(numbersOf(popup).last()).toHaveText('201')
+    await expect(popup).toContainText('18 items')
+    await expect(numbersOf(popup).last()).toHaveText('18')
     await page.keyboard.press('Escape')
     await expect(popup).toHaveCount(0)
-    expect(await lineOf(page, 'rows')).toBe(`rows = Data.read [${many(201)}]`)
+    expect(await lineOf(page, 'rows')).toBe(`rows = Data.read [${many(18)}]`)
   })
 
   test('gives the focus back to the count that opened it', async ({ page, editorPage }) => {

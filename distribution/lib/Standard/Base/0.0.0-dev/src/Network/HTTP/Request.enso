@@ -32,6 +32,11 @@ type Request
 
              example_new = Request.new HTTP_Method.Post (URI.parse "http://example.com")
        ```
+
+       Returns a Request
+
+             (Request.Value Post http://example.com [] Empty)
+
     new : HTTP_Method -> URI -> Vector Header -> Request_Body -> Request
     new (method:HTTP_Method) (url:URI) (headers:(Vector Header)=[]) (body:Request_Body=..Empty) =
         Request.Value method url headers body
@@ -50,6 +55,11 @@ type Request
 
              example_options = Request.options (URI.parse "http://example.com")
        ```
+
+       Returns a Request
+
+             (Request.Value Options http://example.com [] Empty)
+
     options : (Text | URI) -> Vector -> Request
     options url (headers = []) = Request.new HTTP_Method.Options url headers
 
@@ -71,6 +81,11 @@ type Request
 
              example_get = Request.get (URI.parse "http://example.com")
        ```
+
+       Returns a Request
+
+             (Request.Value Get http://example.com [] Empty)
+
     get : (Text | URI) -> Vector -> Request
     get url (headers = []) = Request.new HTTP_Method.Get url headers
 
@@ -92,6 +107,11 @@ type Request
 
              example_head = Request.head (URI.parse "http://example.com")
        ```
+
+       Returns a Request
+
+             (Request.Value Head http://example.com [] Empty)
+
     head : (Text | URI) -> Vector -> Request
     head url (headers = []) = Request.new HTTP_Method.Head url headers
 
@@ -116,6 +136,11 @@ type Request
 
              example_post = Request.post (URI.parse "http://example.com") Request_Body.Empty
        ```
+
+       Returns a Request
+
+             (Request.Value Post http://example.com [] Empty)
+
     post : (Text | URI) -> Request_Body -> Vector -> Request
     post url body (headers = []) = Request.new HTTP_Method.Post url headers body
 
@@ -139,6 +164,11 @@ type Request
 
              example_put = Request.put (URI.parse "http://example.com") Request_Body.Empty
        ```
+
+       Returns a Request
+
+             (Request.Value Put http://example.com [] Empty)
+
     put : (Text | URI) -> Request_Body -> Vector -> Request
     put url body (headers = []) = Request.new HTTP_Method.Put url headers body
 
@@ -160,6 +190,11 @@ type Request
 
              example_delete = Request.delete (URI.parse "http://example.com")
        ```
+
+       Returns a Request
+
+             (Request.Value Delete http://example.com [] Empty)
+
     delete : (Text | URI) -> Vector -> Request
     delete url (headers = []) = Request.new HTTP_Method.Delete url headers
 
@@ -189,9 +224,15 @@ type Request
 
        ```
              import Standard.Base.Network.HTTP.Request.Request
+             import Standard.Base.Network.URI.URI
 
-             example_with_header = Request.delete.with_header "Foo" "bar"
+             example_with_header = Request.delete (URI.parse "http://example.com") . with_header "Foo" "bar"
        ```
+
+       Returns a Request
+
+             (Request.Value Delete http://example.com [(Header.Value "Foo" "bar")] Empty)
+
     with_header : Text -> Text -> Request
     with_header self key val =
        new_header = Header.new key val
@@ -218,12 +259,16 @@ type Request
        ### Set two headers of a request.
 
        ```
-             import Standard.Base.Network.HTTP.Header.Header
              import Standard.Base.Network.HTTP.Request.Request
 
              request = Request.get "http://example.com"
              example_with_headers = request.with_headers [Header.new "Accept" "text/csv", Header.new "X-Id" "7"]
        ```
+
+       Returns a Request
+
+             (Request.Value Get http://example.com [(Header.Value "Accept" "text/csv"), (Header.Value "X-Id" "7")] Empty)
+
     with_headers : Vector Header -> Request
     with_headers self new_headers =
         update_header req new_header = req.with_header new_header.name new_header.value
@@ -248,6 +293,11 @@ type Request
             example_with_body =
                 Request.post (URI.parse "http://example.com") Request_Body.Empty |> _.with_body Request_Body.Empty
        ```
+
+       Returns a Request
+
+             (Request.Value Post http://example.com [] Empty)
+
     with_body : Request_Body -> Request
     with_body self new_body = Request.Value self.method self.uri self.headers new_body
 
@@ -270,6 +320,11 @@ type Request
             example_with_json =
                 Request.post (URI.parse "http://example.com") Request_Body.Empty |> _.with_json '{ "a": "b" }'
        ```
+
+       Returns a Request
+
+             (Request.Value Post http://example.com [(Header.Value "Content-Type" "application/json")] (Json '{ "a": "b" }'))
+
     with_json : Text -> Request
     with_json self json_body =
         new_body = Request_Body.Json json_body
@@ -294,6 +349,11 @@ type Request
              example_delete =
                 Request.delete (URI.parse "http://example.com") . with_form []
        ```
+
+       Returns a Request
+
+             (Request.Value Delete http://example.com [(Header.Value "Content-Type" "application/x-www-form-urlencoded")] (Form_Data {} False))
+
     with_form : (Vector | Dictionary) -> Request
     with_form self parts =
         form_data = case parts of

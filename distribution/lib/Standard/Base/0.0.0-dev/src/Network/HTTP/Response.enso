@@ -83,6 +83,8 @@ type Response
              example_headers = Examples.get_response.headers
        ```
 
+       Returns a Vector
+
        ### Creating a mapping from the headers, throwing an error if there are duplicates.
          Note: This example will make a network request.
 
@@ -91,6 +93,9 @@ type Response
 
              example_headers = Dictionary.from_vector error_on_duplicates=True (Examples.get_response.headers.map h-> [h.name, h.value])
        ```
+
+       Returns a Dictionary
+
     headers : Vector Header
     headers self =
         # This is a mapping that maps a header name to a list of values (since headers may be duplicated).
@@ -133,6 +138,9 @@ type Response
 
              example_body = Examples.get_response.body
        ```
+
+       Returns a Response_Body
+
     body : Response_Body
     body self = self.body_object.if_nothing <|
         metadata = resolve_file_metadata_for_response self
@@ -152,6 +160,9 @@ type Response
 
              example_code = Examples.get_response.code
        ```
+
+       Returns a HTTP_Status_Code
+
     code : HTTP_Status_Code
     code self = HTTP_Status_Code.Value self.internal_http_response.status_code
 
@@ -206,6 +217,9 @@ type Response
 
              example_to_text = Data.fetch Examples.geo_data_url . decode_as_json
        ```
+
+       Returns a JS_Object
+
     decode_as_json : Encoding | Infer -> JS_Object | Boolean | Number | Nothing | Text | Vector
     decode_as_json self (encoding : Encoding | Infer = Infer) =
         self.body.decode_as_json encoding
@@ -233,6 +247,9 @@ type Response
              example_write =
                 Data.fetch Examples.geo_data_url . write Examples.scratch_file
        ```
+
+       Writes the response to the example scratch file.
+
     @file (Widget.Text_Input)
     write : Writable_File -> Existing_File_Behavior -> File
     write self file:Writable_File on_existing_file:Existing_File_Behavior=..Backup =

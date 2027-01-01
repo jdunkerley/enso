@@ -53,6 +53,11 @@ type Number
        ```
              10 + 15
        ```
+
+       Returns an Integer
+
+             25
+
     + : Number -> Number
     + self that:Number -> Number = integer_plus self that
 
@@ -72,6 +77,11 @@ type Number
        ```
              2 - 5
        ```
+
+       Returns an Integer
+
+             -3
+
     - : Number -> Number
     - self that = integer_minus self that
 
@@ -94,6 +104,11 @@ type Number
        ```
              3 * 5
        ```
+
+       Returns an Integer
+
+             15
+
     * : Number -> Number
     * self that = integer_times self that
 
@@ -116,6 +131,11 @@ type Number
        ```
              10 / 4
        ```
+
+       Returns a Float
+
+             2.5
+
     / : Number -> Number
     / self that = integer_divide self that
 
@@ -135,6 +155,11 @@ type Number
        ```
              2^3
        ```
+
+       Returns an Integer
+
+             8
+
     ^ : Number -> Number
     ^ self that = integer_pow self that
 
@@ -152,6 +177,11 @@ type Number
        ```
              1.asin
        ```
+
+       Returns a Float
+
+             1.5707963267948966
+
     asin : Float
     asin self = Math.asin self.to_float
 
@@ -169,6 +199,11 @@ type Number
        ```
              1.acos
        ```
+
+       Returns a Float
+
+             0.0
+
     acos : Float
     acos self = Math.acos self.to_float
 
@@ -186,6 +221,11 @@ type Number
        ```
              1.atan
        ```
+
+       Returns a Float
+
+             0.7853981633974483
+
     atan : Float
     atan self = Math.atan self.to_float
 
@@ -207,6 +247,11 @@ type Number
        ```
              1.atan_2 2
        ```
+
+       Returns a Float
+
+             0.4636476090008061
+
     atan_2 : Number -> Float
     atan_2 self y = Math.atan2 self.to_float y.to_float
 
@@ -223,6 +268,11 @@ type Number
        ```
              2.sin
        ```
+
+       Returns a Float
+
+             0.9092974268256817
+
     sin : Float
     sin self = Math.sin self.to_float
 
@@ -239,6 +289,11 @@ type Number
        ```
              2.cos
        ```
+
+       Returns a Float
+
+             -0.4161468365471424
+
     cos : Float
     cos self = Math.cos self.to_float
 
@@ -255,6 +310,11 @@ type Number
        ```
              2.tan
        ```
+
+       Returns a Float
+
+             -2.185039863261519
+
     tan : Float
     tan self = Math.tan self.to_float
 
@@ -270,6 +330,11 @@ type Number
        ```
              1.sinh
        ```
+
+       Returns a Float
+
+             1.1752011936438014
+
     sinh : Float
     sinh self = Math.sinh self.to_float
 
@@ -285,6 +350,11 @@ type Number
        ```
              1.cosh
        ```
+
+       Returns a Float
+
+             1.543080634815244
+
     cosh : Float
     cosh self = Math.cosh self.to_float
 
@@ -300,6 +370,11 @@ type Number
        ```
              1.tanh
        ```
+
+       Returns a Float
+
+             0.7615941559557649
+
     tanh : Float
     tanh self = Math.tanh self.to_float
 
@@ -317,6 +392,11 @@ type Number
        ```
              4.exp
        ```
+
+       Returns a Float
+
+             54.598150033144236
+
     exp : Float
     exp self = Math.exp self.to_float
 
@@ -333,6 +413,11 @@ type Number
        ```
              2.ln
        ```
+
+       Returns a Float
+
+             0.6931471805599453
+
     ln : Float
     ln self = Math.log self.to_float
 
@@ -349,6 +434,11 @@ type Number
        ```
              8.sqrt
        ```
+
+       Returns a Float
+
+             2.8284271247461903
+
     sqrt : Float
     sqrt self = Math.sqrt self.to_float
 
@@ -368,6 +458,11 @@ type Number
        ```
              4.log 2
        ```
+
+       Returns a Float
+
+             2.0
+
     log : Number -> Float
     log self base = self.ln / base.ln
 
@@ -389,6 +484,11 @@ type Number
        ```
              5000.format "#,##0"
        ```
+
+       Returns a Text
+
+             "5,000"
+
     @format make_number_format_selector
     format : Text -> Locale -> Text
     format self format:Text="" locale:Locale=Locale.default =
@@ -414,6 +514,10 @@ type Number
              1.equals 1.0000001 epsilon=0.001
        ```
 
+       Returns a Boolean
+
+             True
+
        ## Errors
        If either of the arguments is `Number.nan`, an `Incomparable_Values` error
        is raised.
@@ -435,6 +539,10 @@ type Number
        ```
              2.min 5
        ```
+
+       Returns an Integer
+
+             2
 
        ## Remarks
 
@@ -460,6 +568,10 @@ type Number
        ```
              2.max 5
        ```
+
+       Returns an Integer
+
+             5
 
        ## Remarks
 
@@ -593,6 +705,11 @@ type Float
        ```
              10.1 + 15
        ```
+
+       Returns a Float
+
+             25.1
+
     + self that:Number -> Number = float_plus self that
 
     ## ---
@@ -611,6 +728,11 @@ type Float
        ```
              2.78 - 5
        ```
+
+       Returns a Float
+
+             -2.22
+
     - self that:Number -> Number = float_minus self that
 
     ## ---
@@ -632,6 +754,11 @@ type Float
        ```
              5.27 * 3
        ```
+
+       Returns a Float
+
+             15.809999999999999
+
     * self that:Number -> Number = float_times self that
 
     ## ---
@@ -653,6 +780,11 @@ type Float
        ```
              10 / 4.5
        ```
+
+       Returns a Float
+
+             2.2222222222222223
+
     / self that:Number -> Number = float_divide self that
 
     ## ---
@@ -672,20 +804,32 @@ type Float
        ### Computing the remainder when dividing 3.5 by 2.
 
        ```
-             3.5 % 2 == 1.5
+             3.5 % 2
        ```
+
+       Returns a Float
+
+             1.5
 
        ### Computing the fractional part of a number.
 
        ```
-             10.5 % 1.0 == 0.5
+             10.5 % 1.0
        ```
+
+       Returns a Float
+
+             0.5
 
        ### Computing the remainder of a negative number.
 
        ```
-             -5 % 3 == -2
+             -5 % 3
        ```
+
+       Returns an Integer
+
+             -2
 
        ## Remarks
 
@@ -710,6 +854,11 @@ type Float
        ```
              2.2^3
        ```
+
+       Returns a Float
+
+             10.648000000000003
+
     ^ self that:Number -> Number = float_pow self that
 
     ## ---
@@ -728,6 +877,11 @@ type Float
        ```
              10 > 7.3
        ```
+
+       Returns a Boolean
+
+             True
+
     > self that:Number -> Boolean = float_greater self that
 
     ## ---
@@ -746,6 +900,11 @@ type Float
        ```
              10 >= 7.3
        ```
+
+       Returns a Boolean
+
+             True
+
     >= self that:Number -> Boolean = float_greater_equal self that
 
     ## ---
@@ -764,6 +923,11 @@ type Float
        ```
              10 < 7.3
        ```
+
+       Returns a Boolean
+
+             False
+
     < self that:Number -> Boolean = float_less self that
 
     ## ---
@@ -782,6 +946,11 @@ type Float
        ```
              10.4 <= 7
        ```
+
+       Returns a Boolean
+
+             False
+
     <= self that:Number -> Boolean = float_less_equal self that
 
     ## ---
@@ -798,6 +967,11 @@ type Float
        ```
             -10.63.abs
        ```
+
+       Returns a Float
+
+             10.63
+
     abs self -> Float = float_abs self
 
     ## ---
@@ -813,6 +987,11 @@ type Float
        ```
              4.736.ceil
        ```
+
+       Returns an Integer
+
+             5
+
     ceil self -> Integer = float_ceil self
 
     ## ---
@@ -828,6 +1007,11 @@ type Float
        ```
              4.323.floor
        ```
+
+       Returns an Integer
+
+             4
+
     floor self -> Integer = float_floor self
 
     ## ---
@@ -863,26 +1047,42 @@ type Float
        ### Round to the nearest integer.
 
        ```
-            3.3 . round == 3
+            3.3 . round
        ```
+
+       Returns an Integer
+
+             3
 
        ### Round to two decimal places.
 
        ```
-            3.1415 . round 2 == 3.14
+            3.1415 . round 2
        ```
+
+       Returns a Float
+
+             3.14
 
        ### Round to the nearest hundred.
 
        ```
-            1234.0 . round -2 == 1200
+            1234.0 . round -2
        ```
+
+       Returns an Integer
+
+             1200
 
        ### Use Banker's Rounding.
 
        ```
-            2.5 . round rounding_mode=Rounding_Mode.Bankers == 2
+            2.5 . round rounding_mode=Rounding_Mode.Bankers
        ```
+
+       Returns an Integer
+
+             2
 
        ## Errors
        If `self` is outside the range -99999999999999..99999999999999
@@ -914,6 +1114,11 @@ type Float
        ```
              5.1.negate
        ```
+
+       Returns a Float
+
+             -5.1
+
     negate self -> Float = float_negate self
 
     ## ---
@@ -929,6 +1134,11 @@ type Float
        ```
              5.0.to_float
        ```
+
+       Returns a Float
+
+             5.0
+
     to_float self -> Float = self
 
     ## ---
@@ -942,8 +1152,12 @@ type Float
 
        ```
              12.3 . to_decimal
-             # => Decimal.new "12.3"
        ```
+
+       Returns a Decimal
+
+             12.3
+
     to_decimal : Decimal
     to_decimal self -> Decimal = Decimal.from_float self
 
@@ -965,36 +1179,51 @@ type Float
 
        ```
              Float.parse "123456789.87654"
-             # => 123456789.87654
        ```
+
+       Returns a Float
+
+             1.2345678987654E8
 
        ### Parse a `Float` with the default locale.
 
        ```
              Float.parse "123,456,789.87654" locale=Locale.default
-             # => 123456789.87654
        ```
+
+       Returns a Float
+
+             1.2345678987654E8
 
        ### Parse a `Float` with the US locale.
 
        ```
              Float.parse "123,456,789.87654" locale=Locale.us
-             # => 123456789.87654
        ```
+
+       Returns a Float
+
+             1.2345678987654E8
 
        ### Parse a `Float` with the Italy locale.
 
        ```
              Float.parse "123.456.789,87654" locale=Locale.italy
-             # => 123456789.87654
        ```
+
+       Returns a Float
+
+             1.2345678987654E8
 
        ### Parse a `Float` with an explicit negative number format.
 
        ```
              Float.parse "(123,456,789.654)" format="###,###.##;(###,###.##)"
-             # => -123456789.654
        ```
+
+       Returns a Float
+
+             -1.23456789654E8
 
        ## Errors
         - If `text` is incorrectly formatted, a `Number_Parse_Error` is thrown.
@@ -1076,6 +1305,11 @@ type Integer
        ```
              10 + 15
        ```
+
+       Returns an Integer
+
+             25
+
     + self that:Integer -> Integer = integer_plus self that
 
     ## ---
@@ -1094,6 +1328,11 @@ type Integer
        ```
              2 - 5
        ```
+
+       Returns an Integer
+
+             -3
+
     - self that:Integer -> Integer = integer_minus self that
 
     ## ---
@@ -1115,6 +1354,11 @@ type Integer
        ```
              3 * 5
        ```
+
+       Returns an Integer
+
+             15
+
     * self that:Integer -> Integer = integer_times self that
 
     ## ---
@@ -1136,6 +1380,11 @@ type Integer
        ```
              10 / 4
        ```
+
+       Returns a Float
+
+             2.5
+
     / self that:Integer -> Number = integer_divide self that
 
     ## ---
@@ -1159,11 +1408,19 @@ type Integer
              10 % 3
        ```
 
+       Returns an Integer
+
+             1
+
        ### Computing the remainder of a negative number.
 
        ```
-             -5 % 3 == -2
+             -5 % 3
        ```
+
+       Returns an Integer
+
+             -2
 
        ## Remarks
 
@@ -1188,6 +1445,10 @@ type Integer
        ```
              2^3
        ```
+
+       Returns an Integer
+
+             8
 
        ## Remarks
 
@@ -1218,6 +1479,11 @@ type Integer
        ```
              10 > 7
        ```
+
+       Returns a Boolean
+
+             True
+
     > self that:Number -> Boolean = integer_greater self that
 
     ## ---
@@ -1236,6 +1502,11 @@ type Integer
        ```
              10 >= 7
        ```
+
+       Returns a Boolean
+
+             True
+
     >= self that:Number -> Boolean = integer_greater_equal self that
 
     ## ---
@@ -1254,6 +1525,11 @@ type Integer
        ```
              10 < 7
        ```
+
+       Returns a Boolean
+
+             False
+
     < self that:Number -> Boolean = integer_less self that
 
     ## ---
@@ -1272,6 +1548,11 @@ type Integer
        ```
              10 <= 7
        ```
+
+       Returns a Boolean
+
+             False
+
     <= self that:Number -> Boolean = integer_less_equal self that
 
     ## ---
@@ -1288,6 +1569,11 @@ type Integer
        ```
             -10.abs
        ```
+
+       Returns an Integer
+
+             10
+
     abs self -> Integer = integer_abs self
 
     ## ---
@@ -1304,6 +1590,11 @@ type Integer
        ```
              4.ceil
        ```
+
+       Returns an Integer
+
+             4
+
     ceil self -> Integer = integer_ceil self
 
     ## ---
@@ -1324,6 +1615,11 @@ type Integer
        ```
              10.div 3
        ```
+
+       Returns an Integer
+
+             3
+
     div self that:Integer -> Integer ! Arithmetic_Error = integer_div self that
 
     ## ---
@@ -1340,6 +1636,11 @@ type Integer
        ```
              4.floor
        ```
+
+       Returns an Integer
+
+             4
+
     floor self -> Integer = integer_floor self
 
     ## ---
@@ -1373,20 +1674,32 @@ type Integer
        ### Round an integer (returns the value unchanged).
 
        ```
-            3 . round == 3
+            3 . round
        ```
+
+       Returns an Integer
+
+             3
 
        ### Round to the nearest thousand.
 
        ```
-            2511 . round -3 == 3000
+            2511 . round -3
        ```
+
+       Returns an Integer
+
+             3000
 
        ### Round to the nearest hundred, using Banker's Rounding.
 
        ```
-            12250 . round -2 rounding_mode=Rounding_Mode.Bankers == 12200
+            12250 . round -2 rounding_mode=Rounding_Mode.Bankers
        ```
+
+       Returns an Integer
+
+             12200
 
        ## Errors
        If `self` is outside the range -99999999999999..99999999999999
@@ -1420,6 +1733,11 @@ type Integer
        ```
              5.negate
        ```
+
+       Returns an Integer
+
+             -5
+
     negate self -> Integer = integer_negate self
 
     ## ---
@@ -1433,6 +1751,11 @@ type Integer
        ```
              5.to_float
        ```
+
+       Returns a Float
+
+             5.0
+
     to_float self -> Float = integer_to_float self
 
     ## ---
@@ -1446,8 +1769,12 @@ type Integer
 
        ```
              12 . to_decimal
-             # => Decimal.new "12"
        ```
+
+       Returns a Decimal
+
+             12
+
     to_decimal : Decimal
     to_decimal self -> Decimal = Decimal.from_integer self
 
@@ -1469,6 +1796,11 @@ type Integer
        ```
              0b01101101.bit_and 0b11110000
        ```
+
+       Returns an Integer
+
+             96
+
     bit_and self that:Integer -> Integer = integer_bit_and self that
 
     ## ---
@@ -1484,6 +1816,11 @@ type Integer
        ```
              0b0110.bit_not
        ```
+
+       Returns an Integer
+
+             -7
+
     bit_not self -> Integer = integer_bit_not self
 
     ## ---
@@ -1504,6 +1841,11 @@ type Integer
        ```
              0b01101101.bit_or 0b11110000
        ```
+
+       Returns an Integer
+
+             253
+
     bit_or self that:Integer -> Integer = integer_bit_or self that
 
     ## ---
@@ -1524,6 +1866,11 @@ type Integer
        ```
              0b01101101.bit_xor 0b11110000
        ```
+
+       Returns an Integer
+
+             157
+
     bit_xor self that:Integer -> Integer = integer_bit_xor self that
 
     ## ---
@@ -1546,6 +1893,11 @@ type Integer
        ```
              1.bit_shift 4
        ```
+
+       Returns an Integer
+
+             16
+
     bit_shift self that:Integer -> Integer ! Arithmetic_Error = integer_bit_shift self that
 
     ## ---
@@ -1568,6 +1920,11 @@ type Integer
        ```
              1.bit_shift_l 4
        ```
+
+       Returns an Integer
+
+             16
+
     bit_shift_l self that:Integer -> Integer ! Arithmetic_Error = self.bit_shift that
 
     ## ---
@@ -1590,6 +1947,11 @@ type Integer
        ```
              1.bit_shift_r 4
        ```
+
+       Returns an Integer
+
+             0
+
     bit_shift_r self that:Integer -> Integer ! Arithmetic_Error = integer_bit_shift_r self that
 
     ## ---
@@ -1613,6 +1975,11 @@ type Integer
        ```
             Integer.parse "20220216"
        ```
+
+       Returns an Integer
+
+             20220216
+
     parse text:Text (radix:Integer = 10) -> Integer ! Number_Parse_Error = integer_parse text radix
 
     ## ---
