@@ -680,7 +680,7 @@
   by its position gives another one. Databases still promise no order.][1290]
 - [`cross_tab` and `transpose` work on tables in PostgreSQL, DuckDB, SQLite and
   SQL Server, without reading the table first. The names of the new columns are
-  read when the component runs, up to 250 of them.][NNNN]
+  read when the component runs, up to 250 of them.][1325]
 - [DuckDB's spatial functions work again, and distances and areas are right:
   London to Washington is 5,913 km, not 8,574 km. DuckDB and Parquet files need
   no network: the spatial extension is downloaded when it is first needed.
@@ -830,7 +830,7 @@
 [1201]: https://github.com/jdunkerley/enso/pull/1201
 [1307]: https://github.com/jdunkerley/enso/pull/1307
 [1290]: https://github.com/jdunkerley/enso/pull/1290
-[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
+[1325]: https://github.com/jdunkerley/enso/pull/1325
 [1234]: https://github.com/jdunkerley/enso/pull/1234
 [1157]: https://github.com/jdunkerley/enso/pull/1157
 [1247]: https://github.com/jdunkerley/enso/pull/1247
