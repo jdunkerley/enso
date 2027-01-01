@@ -1,3 +1,4 @@
+import { OLD_ONE_OPENED, oldGraphs } from '@/components/GraphEditor/__tests__/oldGraphs'
 import {
   opened,
   randomColumns,
@@ -5,13 +6,7 @@ import {
   seededRandom,
   type SeededRandom,
 } from '@/components/GraphEditor/__tests__/randomColumns'
-import { boxAt, relayout, type LayoutNode } from '@/components/GraphEditor/nodeDisplacement'
-import {
-  derivePushes,
-  pushDirection,
-  type Point,
-  type PushNode,
-} from '@/components/GraphEditor/nodePushes'
+import { derivePushes, pushDirection, type PushNode } from '@/components/GraphEditor/nodePushes'
 import { describe, expect, test } from 'vitest'
 
 const ROW = { x: 100, y: 32 }
@@ -182,14 +177,6 @@ describe('contacts', () => {
   })
 })
 
-/** Today's layout after the node `id` is opened. */
-function relayoutOnOpen(before: PushNode[], after: PushNode[], id: string): Map<string, Point> {
-  const toLayout = ({ id, home, size }: PushNode): LayoutNode => ({ id, pos: home, size })
-  const old = before.find((n) => n.id === id)!
-  const placed = relayout(after.map(toLayout), [{ id, old: boxAt(old.home, old.size), adds: true }])
-  return new Map(after.map((n) => [n.id, placed.get(n.id)?.pos ?? n.home]))
-}
-
 function openSome(nodes: PushNode[], random: SeededRandom, count: number): PushNode[] {
   const chosen = new Set(Array.from({ length: count }, () => random.int(0, nodes.length)))
   return nodes.map((n, i) => (chosen.has(i) ? opened(n, randomContent(random)) : n))
@@ -200,14 +187,13 @@ const scale = Number(process.env['RUNS'] ?? 1)
 
 // Drawing thousands of graphs passes the default of 5 s on a busy CI machine.
 describe('random graphs', { timeout: 30_000 * scale }, () => {
-  test('one open node gives the picture that today’s displacement gives', () => {
-    const random = seededRandom(1)
-    for (let run = 0; run < 1000 * scale; run++) {
-      const before = randomColumns(random)
-      const index = random.int(0, before.length)
-      const after = before.map((n, i) => (i === index ? opened(n, randomContent(random)) : n))
-      const { places } = derivePushes(after)
-      expect(places, `run ${run}`).toEqual(relayoutOnOpen(before, after, before[index]!.id))
+  test('one open node gives the picture that the layout of before homes gave', () => {
+    for (const [run, graph] of oldGraphs(OLD_ONE_OPENED).entries()) {
+      const nodes = graph.map(({ id, saved, displaced, bare, size, open }): PushNode => ({
+        ...{ id, home: displaced?.home ?? saved, bare, size, open },
+      }))
+      const { places } = derivePushes(nodes)
+      expect(places, `graph ${run}`).toEqual(new Map(graph.map(({ id, saved }) => [id, saved])))
     }
   })
 

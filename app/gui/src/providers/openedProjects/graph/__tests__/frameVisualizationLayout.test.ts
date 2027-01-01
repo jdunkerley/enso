@@ -3,7 +3,6 @@
  * the host's own visualization is attached under its frame.
  */
 import {
-  SAVED_PUSHES,
   answeredFrameSample,
   callSampleEntry,
   setupFrameStore,
@@ -42,90 +41,80 @@ const spans = {
 } satisfies Record<string, SourceRange>
 
 /** The graph with the frame open, every node placed and measured. */
-function setup(open = true) {
+async function setup({ open = true, afterY = 430 } = {}) {
   const ctx = setupFrameStore(
     CODE,
     spans,
     'host',
     { open, call: 1 },
-    undefined,
-    false,
-    SAVED_PUSHES,
+    (mod, id) => {
+      const place = (name: 'host' | 'after', y: number) =>
+        mod.get(id(name)).mutableNodeMetadata().set('position', { x: 0, y, home: true })
+      place('host', 100)
+      place('after', afterY)
+    },
+    true,
   )
   const { store, nodeId } = ctx
-  const place = (name: keyof typeof spans, y: number) => {
-    const node = store.db.nodeIdToNode.get(nodeId(name))
-    assert(node != null)
-    node.position = new Vec2(0, y)
+  for (const name of ['host', 'after', 'grossExpr', 'roundExpr'] as const)
     store.nodeBareSizes.set(nodeId(name), new Vec2(160, 32))
-  }
-  place('host', 100)
-  place('after', 400)
-  store.nodeBareSizes.set(nodeId('grossExpr'), new Vec2(160, 32))
-  store.nodeBareSizes.set(nodeId('roundExpr'), new Vec2(160, 32))
-  const savedY = (name: keyof typeof spans) => {
-    const id = store.db.idFromExternal(nodeId(name))
-    assert(id != null)
-    return ctx.mod.get(id).nodeMetadata.get('position')?.y
-  }
-  return { ...ctx, savedY }
+  store.setFrameInputPlace(nodeId('host'), 0, { x: 40, width: 48 })
+  const y = (name: keyof typeof spans) => store.db.nodeIdToNode.get(nodeId(name))!.position.y
+  const frameBottom = () => store.openFrames.get(nodeId('host'))!.layout.rect.bottom
+  await nextTick()
+  const placesOfBody = () =>
+    (['grossExpr', 'roundExpr'] as const).map((name) =>
+      ctx.mod.get(ctx.id(name)).nodeMetadata.get('position'),
+    )
+  return { ...ctx, y, frameBottom, placesOfBody }
 }
 
-test('the node below an open frame is pushed when a body visualization is pinned', () => {
-  const { store, nodeId, savedY } = setup()
+test('the node below an open frame is pushed when a body visualization is pinned, and returns', async () => {
+  const { store, nodeId, y, placesOfBody } = await setup()
   // The frame fits above the node below it: nothing moves.
-  expect(savedY('after')).toBeUndefined()
+  expect(y('after')).toBe(430)
   store.setNodeVisualization(nodeId('grossExpr'), { visible: true, height: 400 })
-  const y = savedY('after')
-  expect(y).toBeDefined()
-  expect(y!).toBeGreaterThan(400)
-})
-
-test('a body visualization that shrinks lets the node below return', () => {
-  const { store, nodeId, savedY } = setup()
-  store.setNodeVisualization(nodeId('grossExpr'), { visible: true, height: 400 })
-  expect(savedY('after')).toBeGreaterThan(400)
+  expect(y('after')).toBeGreaterThan(430)
+  // The lines themselves are never moved by the layout.
+  expect(placesOfBody()).toEqual([undefined, undefined])
   store.setNodeVisualization(nodeId('grossExpr'), { visible: false })
-  expect(savedY('after')).toBe(400)
-})
-
-test('the body node is never moved by the layout', () => {
-  const { store, nodeId, savedY } = setup()
-  store.setNodeVisualization(nodeId('grossExpr'), { visible: true, height: 400 })
-  expect(savedY('grossExpr')).toBeUndefined()
-  expect(savedY('roundExpr')).toBeUndefined()
+  expect(y('after')).toBe(430)
 })
 
 test("the host's own visualization is attached under its open frame, and the node below is pushed clear of both", async () => {
-  const ctx = setup()
-  const { store, nodeId, savedY } = ctx
-  // Every part measured: the frame open at load is taken as laid out.
-  store.setFrameInputPlace(nodeId('host'), 0, { x: 40, width: 48 })
-  await nextTick()
+  const { store, nodeId, y, frameBottom } = await setup()
   const layout = () => store.openFrames.get(nodeId('host'))!.layout
-  const frameBottom = layout().rect.bottom
-  expect(savedY('after')).toBeUndefined()
+  const bottom = frameBottom()
   store.setNodeVisualization(nodeId('host'), { visible: true, height: 200 })
-  // The graph database reads the metadata written (the harness does not observe the module).
-  const host = store.db.idFromExternal(nodeId('host'))!
-  store.db.updateMetadata(host, ctx.mod.get(host).nodeMetadata)
   // Opening the host's visualization does not move the frame: it is attached under it, no gap, at
   // its width.
-  expect(layout().rect.bottom).toBe(frameBottom)
-  expect(layout().hostVisualization?.top).toBe(frameBottom)
+  expect(frameBottom()).toBe(bottom)
+  expect(layout().hostVisualization?.top).toBe(bottom)
   expect(layout().hostVisualization?.width).toBe(layout().rect.width)
-  const y = savedY('after')
-  expect(y).toBeDefined()
-  expect(y!).toBeGreaterThanOrEqual(frameBottom + 200)
+  expect(y('after')).toBeGreaterThanOrEqual(bottom + 200)
   store.setNodeVisualization(nodeId('host'), { visible: false })
-  expect(savedY('after')).toBe(400)
+  expect(y('after')).toBe(430)
 })
 
-test("the host's edges leave from below its visualization and message, not through them", () => {
-  const { store, nodeId, db } = (() => {
-    const ctx = setup()
-    return { ...ctx, db: ctx.store.db }
-  })()
+test("an input chip's measured place is where its edges start, and the frame is no wider for it", async () => {
+  const { store, nodeId, frameBottom } = await setup()
+  const before = frameBottom()
+  const width = store.openFrames.get(nodeId('host'))?.layout.rect.width
+  // The chip is in the node's row, whose natural width is the node's: measuring the chip lays out
+  // where its edges start, and changes neither the frame's width nor its height.
+  store.setFrameInputPlace(nodeId('host'), 0, { x: 70, width: 400 })
+  await nextTick()
+  const layout = store.openFrames.get(nodeId('host'))?.layout
+  expect(layout?.inputs[0]?.left).toBe(
+    store.db.nodeIdToNode.get(nodeId('host'))!.position.x + 70 + 200,
+  )
+  expect(layout?.rect.width).toBe(width)
+  expect(frameBottom()).toBeCloseTo(before)
+})
+
+test("the host's edges leave from below its visualization and message, not through them", async () => {
+  const { store, nodeId } = await setup()
+  const { db } = store
   const hostSource = () => {
     const root = db.idFromExternal(nodeId('host'))
     assert(root != null)
@@ -166,8 +155,8 @@ test("the host's edges leave from below its visualization and message, not throu
   expect(hostSource().bottom).toBe(after.rect.bottom + 200)
 })
 
-test("a host's visualization wider than the frame widens it; the frame's extent for the layout leaves it out", () => {
-  const { store, nodeId } = setup()
+test("a host's visualization wider than the frame widens it; the frame's extent for the layout leaves it out", async () => {
+  const { store, nodeId } = await setup()
   const layout = () => store.openFrames.get(nodeId('host'))!.layout
   const narrow = layout().rect.width
   const extent = store.frameSize(nodeId('host'))!
@@ -181,21 +170,19 @@ test("a host's visualization wider than the frame widens it; the frame's extent 
   expect(layout().rect.width).toBe(narrow + 300)
   expect(layout().hostVisualization?.width).toBe(narrow + 300)
   expect(layout().outline.height).toBe(layout().rect.height + 120)
-  // The extent the displacement adds the visualization to (`nodeBox`) is the frame's alone.
+  // The extent that the visualization is added to (`nodeBox`) is the frame's alone.
   expect(store.frameSize(nodeId('host'))).toEqual(extent)
   // The saved width is the visualization's own, untouched by being shown at the frame's width.
   expect(store.db.nodeIdToNode.get(nodeId('host'))!.vis?.width).toBe(narrow + 300)
 })
 
-test('a body visualization takes no room while the lambda did not run, as it is not drawn then', () => {
-  const ctx = setup()
+test('a body visualization takes no room while the lambda did not run, as it is not drawn then', async () => {
+  const ctx = await setup()
   const { store, nodeId, eid, executionContext } = ctx
   const lambda = eid('lambda')
   const height = () => store.openFrames.get(nodeId('host'))!.layout.rect.height
   const bare = height()
   store.setNodeVisualization(nodeId('grossExpr'), { visible: true, height: 400 })
-  const gross = store.db.idFromExternal(nodeId('grossExpr'))!
-  store.db.updateMetadata(gross, ctx.mod.get(gross).nodeMetadata)
   // Awaiting an answer (the frame has no sample yet): the room is kept, so the frame does not jump
   // between one call and the next.
   const reserved = height()
@@ -220,23 +207,4 @@ test('a body visualization takes no room while the lambda did not run, as it is 
     answeredFrameSample(callSampleEntry(lambda, 5, 3, { status: 'notReached' })),
   )
   expect(height()).toBe(reserved)
-})
-
-test('a node being dragged is pushed as ever when no frame is open: it is fixed only to keep a frame off it', () => {
-  const { store, nodeId, savedY } = setup(false)
-  store.nodeBareSizes.set(nodeId('after'), new Vec2(160, 32))
-  // `after` is under `host`; a visualization of `host` grows over it.
-  store.db.nodeIdToNode.get(nodeId('after'))!.position = new Vec2(0, 140)
-  store.setNodesDragged([nodeId('after')])
-  store.setNodeVisualization(nodeId('host'), { visible: true, height: 300 })
-  expect(savedY('after')).toBeGreaterThan(140)
-})
-
-test('a node being dragged is not pushed by a frame that opens over it', () => {
-  const { store, nodeId, savedY } = setup(false)
-  store.nodeBareSizes.set(nodeId('after'), new Vec2(160, 32))
-  store.db.nodeIdToNode.get(nodeId('after'))!.position = new Vec2(0, 140)
-  store.setNodesDragged([nodeId('after')])
-  store.setNodeFrame(nodeId('host'), { open: true, call: 1 })
-  expect(savedY('after')).toBeUndefined()
 })

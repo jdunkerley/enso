@@ -37,6 +37,9 @@ polyglot java import java.lang.IndexOutOfBoundsException
 ## The basic, immutable, vector type.
    A vector allows to store an arbitrary number of elements, in linear memory.
    It is the recommended data structure for most applications.
+   A vector written in brackets with an error in it, such as `[1, x, 3]` when `x`
+   is an error, is that error with the index of the item, as with `Vector.new` and
+   `map`.
 
    ## Examples
    ### A vector containing the elements `1`, `2`, and `3`, in this order is:
