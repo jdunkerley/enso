@@ -40,6 +40,8 @@ from Standard.Database.Internal.Base_Generator import lift_binary_op
 from Standard.Database.Internal.IR.Operation_Metadata import Date_Period_Metadata
 from Standard.Database.Internal.JDBC_Connection import JDBC_Connection
 
+import project.Internal.SQLServer_Aggregates
+
 polyglot java import java.sql.Types as Java_Types
 
 ## ---
@@ -48,7 +50,16 @@ polyglot java import java.sql.Types as Java_Types
    The dialect of SQL Server databases.
 sqlserver : SQLServer_Dialect
 sqlserver =
-    SQLServer_Dialect.Value make_dialect_operations
+    SQLServer_Dialect.Value make_dialect_operations has_product=False
+
+## ---
+   private: true
+   ---
+   The dialect of a server with the `PRODUCT` aggregate: SQL Server 2025 and
+   Azure SQL.
+sqlserver_with_product : SQLServer_Dialect
+sqlserver_with_product =
+    SQLServer_Dialect.Value make_dialect_operations has_product=True
 
 ## ---
    private: true
@@ -59,7 +70,7 @@ type SQLServer_Dialect
        private: true
        ---
        The dialect of SQL Server databases.
-    private Value internal_dialect_operations
+    private Value internal_dialect_operations has_product:Boolean
 
     ## ---
        private: true
@@ -246,6 +257,9 @@ type SQLServer_Dialect
             # A `SUM` of `INT` is an `INT` here, and overflows.
             "SUM" ->
                 if is_int (args.at 0) then "BIGINT" else Nothing
+            # Nor is there an `INT` or `BIGINT` that a product soon fits in.
+            "PRODUCT" ->
+                if is_int (args.at 0) then "DECIMAL(38,0)" else Nothing
             _ -> Nothing
 
         if cast_to.is_nothing then expression else
@@ -280,33 +294,37 @@ type SQLServer_Dialect
         case aggregate of
             Aggregate_Column.Group_By _ _ -> True
             Aggregate_Column.Count _ -> True
-            Aggregate_Column.Count_Distinct columns _ _ ->
-                if columns.length == 1 then True else
-                    unsupported "Count_Distinct on multiple columns"
+            Aggregate_Column.Count_Distinct _ _ _ -> True
             Aggregate_Column.Count_Not_Nothing _ _ -> True
             Aggregate_Column.Count_Nothing _ _ -> True
             Aggregate_Column.Count_Not_Empty _ _ -> True
             Aggregate_Column.Count_Empty _ _ -> True
-            Aggregate_Column.Percentile _ _ _ -> unsupported "Percentile"
-            Aggregate_Column.Mode _ _ -> unsupported "Mode"
-            Aggregate_Column.First _ _ _ _ -> unsupported "First"
-            Aggregate_Column.Last _ _ _ _ -> unsupported "Last"
+            Aggregate_Column.Percentile _ _ _ -> True
+            Aggregate_Column.Mode _ _ -> True
+            Aggregate_Column.First _ _ _ _ -> True
+            Aggregate_Column.Last _ _ _ _ -> True
             Aggregate_Column.Maximum _ _ -> True
             Aggregate_Column.Minimum _ _ -> True
-            Aggregate_Column.Shortest _ _ -> unsupported "Shortest"
-            Aggregate_Column.Longest _ _ -> unsupported "Longest"
+            Aggregate_Column.Shortest _ _ -> True
+            Aggregate_Column.Longest _ _ -> True
             Aggregate_Column.Standard_Deviation _ _ _ -> True
             Aggregate_Column.Concatenate _ _ _ _ _ _ -> True
             Aggregate_Column.Sum _ _ -> True
-            Aggregate_Column.Product _ _ -> unsupported "Product"
+            Aggregate_Column.Product _ _ -> if self.has_product then True else unsupported "Product"
             Aggregate_Column.Average _ _ -> True
             Aggregate_Column.Weighted_Average _ _ _ -> True
-            Aggregate_Column.Median _ _ -> unsupported "Median"
+            Aggregate_Column.Median _ _ -> True
             Aggregate_Column.SQL _ _ _ -> True
             Aggregate_Column.ST_Union _ _ -> unsupported "ST_Union"
             Aggregate_Column.ST_Intersection _ _ -> unsupported "ST_Intersection"
             Aggregate_Column.ST_Extent _ _ -> unsupported "ST_Extent"
             Aggregate_Column.Array_Agg _ _ _ _ -> unsupported "Array_Agg"
+
+    ## ---
+       private: true
+       ---
+    custom_build_aggregate self base_table key_columns resolved_aggregates problem_builder =
+        SQLServer_Aggregates.build self base_table key_columns resolved_aggregates problem_builder
 
     ## ---
        private: true
@@ -634,17 +652,17 @@ private _op_return_kind op -> Expression_Kind =
     if return_bool_ops.contains op then Expression_Kind.Boolean_Condition else Expression_Kind.Value
 
 private _is_window_function op -> Boolean =
-    ["ROW_NUMBER", "ROW_NUMBER_IN_GROUP", "GROUP_NUMBER", "GROUP_NUMBER_EQUAL_COUNT", "GROUP_NUMBER_EQUAL_SUM", "GROUP_NUMBER_STANDARD_DEVIATION_POPULATION", "GROUP_NUMBER_STANDARD_DEVIATION_SAMPLE", "LEAD", "LAG", "LEAD_CLOSEST", "LAG_CLOSEST"].contains op
+    ["ROW_NUMBER", "ROW_NUMBER_IN_GROUP", "GROUP_NUMBER", "GROUP_NUMBER_EQUAL_COUNT", "GROUP_NUMBER_EQUAL_SUM", "GROUP_NUMBER_STANDARD_DEVIATION_POPULATION", "GROUP_NUMBER_STANDARD_DEVIATION_SAMPLE", "LEAD", "LAG", "LEAD_CLOSEST", "LAG_CLOSEST", "PERCENTILE_WINDOW", "WINDOW_COUNT", "WINDOW_MAX"].contains op
 
 private _op_needs_to_materialize_null_checks op -> Boolean =
-    ["FILL_NULL", "COALESCE", "COUNT_IS_NULL", "COUNT_EMPTY", "COUNT_NOT_EMPTY", "COUNT", "SUM", "AVG", "WEIGHTED_AVERAGE", "LONGEST", "SHORTEST", "COUNT_DISTINCT", "COUNT_DISTINCT_INCLUDE_NULL", "STDDEV_POP", "STDDEV_SAMP", "CONCAT", "CONCAT_QUOTE_IF_NEEDED", "MIN", "MAX", "RUNTIME_ERROR", "IS_NULL", "ROW_MIN", "ROW_MAX", "IS_IN", "IS_IN_COLUMN"].contains op
+    ["FILL_NULL", "COALESCE", "COUNT_IS_NULL", "COUNT_EMPTY", "COUNT_NOT_EMPTY", "COUNT", "SUM", "AVG", "WEIGHTED_AVERAGE", "LONGEST", "SHORTEST", "COUNT_DISTINCT", "COUNT_DISTINCT_INCLUDE_NULL", "STDDEV_POP", "STDDEV_SAMP", "CONCAT", "CONCAT_QUOTE_IF_NEEDED", "CONCAT_ORDERED", "CONCAT_QUOTE_IF_NEEDED_ORDERED", "MIN", "MAX", "RUNTIME_ERROR", "IS_NULL", "ROW_MIN", "ROW_MAX", "IS_IN", "IS_IN_COLUMN"].contains op
 
 ## ---
    private: true
    ---
 make_dialect_operations =
     cases = [["LOWER", Base_Generator.make_function "LOWER"], ["UPPER", Base_Generator.make_function "UPPER"]]
-    text = [starts_with, contains, ends_with, like, agg_shortest, agg_longest, make_case_sensitive, ["REPLACE", replace], left, right, ["SUBSTR", _make_mid], index_of, last_index_of, _make_reverse, _make_pad "PAD_LEFT", _make_pad "PAD_RIGHT"]+concat_ops+cases+trim_ops
+    text = [starts_with, contains, ends_with, like, make_case_sensitive, ["REPLACE", replace], left, right, ["SUBSTR", _make_mid], index_of, last_index_of, _make_reverse, _make_pad "PAD_LEFT", _make_pad "PAD_RIGHT"]+concat_ops+cases+trim_ops
     counts = [agg_count_is_null, agg_count_empty, agg_count_not_empty, ["COUNT_DISTINCT", agg_count_distinct], ["COUNT_DISTINCT_INCLUDE_NULL", agg_count_distinct_include_null]]
     arith_extensions = [floating_point_div, mod_op, decimal_div, decimal_mod, ["ROW_MIN", _make_row_extreme "LEAST"], ["ROW_MAX", _make_row_extreme "GREATEST"]]
     numbers = [power, ["ADD_TEXT", Base_Generator.make_binary_op "+"], ["ROUND", _make_round], truncate, ["CEIL", Base_Generator.make_function "CEILING"], ["LN", _where "LOG" "> 0"], ["LOG10", _where "LOG10" "> 0"], ["SQRT", _where "SQRT" ">= 0"], ["EXP", _where "EXP" "<= 709.78"], ["ASIN", _where "ASIN" "BETWEEN -1 AND 1"], ["ACOS", _where "ACOS" "BETWEEN -1 AND 1"], sinh, cosh, tanh, is_finite, is_inf]
@@ -656,9 +674,28 @@ make_dialect_operations =
     date_ops = [["year", Base_Generator.make_function "year"], make_datepart "quarter", ["month", Base_Generator.make_function "month"], make_datepart "week" "iso_week", ["day", Base_Generator.make_function "day"], make_datepart "hour", make_datepart "minute", make_datepart "day_of_year" "dayofyear", make_day_of_week, make_datepart "second", make_datepart "millisecond", make_extract_microsecond, ["date_add", make_date_add], ["date_diff", make_date_diff], ["date_trunc_to_day", make_date_trunc_to_day], ["first_of_month", make_first_of_month], ["end_of_month", make_end_of_month]]
     special_overrides = [is_empty, ["IIF", _make_iif], ["IS_IN", _make_is_in], length]
     other = [["RUNTIME_ERROR", make_runtime_error_op], ["ROW_NUMBER_IN_GROUP", _make_row_number_in_group]]
-    windows = [["LEAD", _make_lead_lag "LEAD"], ["LAG", _make_lead_lag "LAG"], ["LEAD_CLOSEST", _make_lead_lag_closest_value "LEAD"], ["LAG_CLOSEST", _make_lead_lag_closest_value "LAG"], ["GROUP_NUMBER_STANDARD_DEVIATION_POPULATION", make_group_number_standard_deviation "STDEVP"], ["GROUP_NUMBER_STANDARD_DEVIATION_SAMPLE", make_group_number_standard_deviation "STDEV"]]
+    windows = [percentile_window, ["WINDOW_COUNT", _make_partitioned "COUNT"], ["WINDOW_MAX", _make_partitioned "MAX"], ["PRODUCT", Base_Generator.make_function "PRODUCT"], ["LEAD", _make_lead_lag "LEAD"], ["LAG", _make_lead_lag "LAG"], ["LEAD_CLOSEST", _make_lead_lag_closest_value "LEAD"], ["LAG_CLOSEST", _make_lead_lag_closest_value "LAG"], ["GROUP_NUMBER_STANDARD_DEVIATION_POPULATION", make_group_number_standard_deviation "STDEVP"], ["GROUP_NUMBER_STANDARD_DEVIATION_SAMPLE", make_group_number_standard_deviation "STDEV"]]
     my_mappings = text + counts + arith_extensions + numbers + bool + stats + date_ops + special_overrides + other + windows
     Base_Generator.base_dialect_operations . extend_with my_mappings
+
+## The percentile of the values of each group. The arguments are the fraction,
+   the value and then the keys of the groups.
+private percentile_window =
+    generator arguments:Vector =
+        fraction = arguments.at 0
+        value = arguments.at 1
+        SQL_Builder.code "PERCENTILE_CONT(" ++ fraction ++ ") WITHIN GROUP (ORDER BY " ++ value ++ ") OVER (" ++ _partition (arguments.drop (..First 2)) ++ ")"
+    ["PERCENTILE_WINDOW", generator]
+
+## An aggregate function as a window function: of its first argument, over the
+   rows that agree in the others.
+private _make_partitioned function_name =
+    generator arguments:Vector =
+        SQL_Builder.code function_name+"(" ++ arguments.first ++ ") OVER (" ++ _partition (arguments.drop (..First 1)) ++ ")"
+    generator
+
+private _partition keys =
+    if keys.is_empty then SQL_Builder.code "" else SQL_Builder.code "PARTITION BY " ++ SQL_Builder.join ", " keys
 
 ## A function of one number, `Nothing` where it has no result: SQL Server would
    fail the query, having neither NaN nor infinity.
@@ -770,17 +807,6 @@ agg_count_empty = Base_Generator.lift_unary_op "COUNT_EMPTY" arg->
 agg_count_not_empty = Base_Generator.lift_unary_op "COUNT_NOT_EMPTY" arg->
     SQL_Builder.code "COALESCE(SUM(CASE WHEN (" ++ arg.paren ++ " IS NOT NULL) AND (" ++ arg.paren ++ " != '') THEN 1 ELSE 0 END), 0)"
 
-## ---
-   private: true
-   ---
-agg_shortest = Base_Generator.lift_unary_op "SHORTEST" arg->
-     SQL_Builder.code "FIRST_VALUE(" ++ arg ++ ") IGNORE NULLS OVER (ORDER BY LEN(" ++ arg ++ "))"
-
-## ---
-   private: true
-   ---
-agg_longest = Base_Generator.lift_unary_op "LONGEST" arg->
-     SQL_Builder.code "FIRST_VALUE(" ++ arg ++ ") IGNORE NULLS OVER (ORDER BY LEN(" ++ arg ++ ") DESC)"
 
 ## ---
    private: true
@@ -789,7 +815,12 @@ concat_ops =
     make_raw_concat_expr expr separator =
         SQL_Builder.code "string_agg(" ++ expr ++ ", " ++ separator ++ ")"
     concat = Base_Generator.make_concat make_raw_concat_expr make_contains_expr append_char="+"
-    [["CONCAT", concat (has_quote=False)], ["CONCAT_QUOTE_IF_NEEDED", concat (has_quote=True)]]
+    # The last argument numbers the rows in the order to join them in.
+    ordered has_quote arguments =
+        in_order expr separator = make_raw_concat_expr expr separator ++ " WITHIN GROUP (ORDER BY " ++ arguments.last ++ ")"
+        Base_Generator.make_concat in_order make_contains_expr has_quote (arguments.drop (..Last 1)) append_char="+"
+    plain = [["CONCAT", concat (has_quote=False)], ["CONCAT_QUOTE_IF_NEEDED", concat (has_quote=True)]]
+    plain + [["CONCAT_ORDERED", ordered False], ["CONCAT_QUOTE_IF_NEEDED_ORDERED", ordered True]]
 
 ## ---
    private: true

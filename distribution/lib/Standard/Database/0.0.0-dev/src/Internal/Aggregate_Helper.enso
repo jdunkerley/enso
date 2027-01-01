@@ -318,6 +318,7 @@ map_column_inputs f:Function aggregate_column:Aggregate_Column -> Aggregate_Colu
         Aggregate_Column.Minimum c as -> Aggregate_Column.Minimum (f c) as
         Aggregate_Column.Shortest c as -> Aggregate_Column.Shortest (f c) as
         Aggregate_Column.Longest c as -> Aggregate_Column.Longest (f c) as
+        Aggregate_Column.SQL expression columns as -> Aggregate_Column.SQL expression ((columns:Vector).map f) as
 
 ## ---
    private: true

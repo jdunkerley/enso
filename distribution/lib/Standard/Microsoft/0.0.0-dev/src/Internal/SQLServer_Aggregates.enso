@@ -1,0 +1,235 @@
+private
+
+from Standard.Base import all hiding First, Last
+import Standard.Base.Data.Vector.No_Wrap
+
+from Standard.Table import Aggregate_Column
+
+import Standard.Database.DB_Table.DB_Table
+import Standard.Database.Internal.Aggregate_Helper
+import Standard.Database.Internal.Aggregate_Helper.Aggregate_With_Helper_Expressions
+import Standard.Database.Internal.Common.Row_Number_Helpers
+import Standard.Database.Internal.IR.Internal_Column.Internal_Column
+import Standard.Database.Internal.IR.Nulls_Order.Nulls_Order
+import Standard.Database.Internal.IR.Order_Descriptor.Order_Descriptor
+import Standard.Database.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
+import Standard.Database.Internal.IR.SQL_IR_From_Part.SQL_IR_From_Part
+import Standard.Database.Internal.IR.SQL_IR_Source.SQL_IR_Source
+import Standard.Database.Internal.SQL_Type_Reference.SQL_Type_Reference
+
+polyglot java import java.sql.Types as Java_Types
+
+## ---
+   private: true
+   ---
+   Builds the aggregates of a SQL Server query. Most of those that T-SQL has no
+   aggregate function for are computed in two steps: a window function in a
+   subquery, over the rows of each group, and then an ordinary aggregate.
+
+   The results are those of the in-memory table, where "the first row" is the
+   first in the order of the table: its sort, or else its primary key.
+build dialect base_table key_columns resolved_aggregates problem_builder =
+    ordered = _with_table_order base_table
+    prepared = _with_mode_columns ordered.first ordered.second key_columns resolved_aggregates
+    table = prepared.table
+    row_order = prepared.row_order
+
+    helpers aggregate keys =
+        partitions = keys.map .expression
+        row_number order = [Pair.new "row-number" (Row_Number_Helpers.make_row_number 1 1 order partitions)]
+        case aggregate of
+            Aggregate_Column.Median column _ -> [_percentile 0.5 column partitions]
+            Aggregate_Column.Percentile p column _ -> [_percentile p column partitions]
+            Aggregate_Column.Mode column _ ->
+                counted = prepared.mode_columns.at column.name
+                row_number <| [_ascending (_is_missing column.expression), _descending counted.count, _ascending counted.last, _ascending counted.position]
+            Aggregate_Column.First column _ ignore_nothing order_by -> case Aggregate_Helper.is_non_empty_selector order_by of
+                True -> row_number <| _first_order dialect column ignore_nothing order_by row_order
+                False -> []
+            Aggregate_Column.Last column _ ignore_nothing order_by -> case Aggregate_Helper.is_non_empty_selector order_by of
+                ## The last row is the first of the reversed order, except that
+                   missing values still go to the end.
+                True ->
+                    order = _first_order dialect column False order_by row_order . map .reverse
+                    row_number <| if ignore_nothing then [_ascending (_is_missing column.expression)] + order else order
+                False -> []
+            Aggregate_Column.Shortest column _ -> row_number <| _length_order column Sort_Direction.Ascending row_order
+            Aggregate_Column.Longest column _ -> row_number <| _length_order column Sort_Direction.Descending row_order
+            Aggregate_Column.Concatenate _ _ _ _ _ _ -> if row_order.is_empty then [] else row_number row_order
+            Aggregate_Column.Count_Distinct columns _ _ -> if columns.length < 2 then [] else
+                any_order = [_ascending (SQL_IR_Expression.Literal "(SELECT NULL)")]
+                [Pair.new "distinct-number" (Row_Number_Helpers.make_row_number 1 1 any_order partitions+(columns.map .expression))]
+            _ -> []
+
+    make_aggregate aggregate as helper_columns source infer_return_type problem_builder =
+        default _ = Aggregate_Helper.make_aggregate_column source aggregate as dialect infer_return_type problem_builder
+        of_type column expression = Internal_Column.Value as column.sql_type_reference expression
+        computed op_kind columns expression =
+            Internal_Column.Value as (infer_return_type op_kind columns expression) expression
+        ## The value of the row that the helper numbered 1.
+        of_first_row column =
+            of_type column (_value_where_first column helper_columns.first.expression)
+        if helper_columns.is_empty then default Nothing else case aggregate of
+            Aggregate_Column.Median column _ ->
+                computed "MAX" [column] (SQL_IR_Expression.Operation "MAX" [helper_columns.first.expression])
+            Aggregate_Column.Percentile _ column _ ->
+                computed "MAX" [column] (SQL_IR_Expression.Operation "MAX" [helper_columns.first.expression])
+            Aggregate_Column.Mode column _ ->
+                # The shared builder warns of grouping floating point values.
+                warned = default Nothing
+                warned.if_not_error <| of_first_row column
+            Aggregate_Column.First column _ _ _ -> of_first_row column
+            Aggregate_Column.Last column _ _ _ -> of_first_row column
+            Aggregate_Column.Shortest column _ -> of_first_row column
+            Aggregate_Column.Longest column _ -> of_first_row column
+            Aggregate_Column.Concatenate column _ separator prefix suffix quote_char ->
+                texts = [column.expression] + ([separator, prefix, suffix].map SQL_IR_Expression.Constant)
+                quoted = quote_char.is_empty . not
+                arguments = texts + (if quoted then [SQL_IR_Expression.Constant quote_char] else []) + [helper_columns.first.expression]
+                op_kind = if quoted then "CONCAT_QUOTE_IF_NEEDED_ORDERED" else "CONCAT_ORDERED"
+                computed op_kind [column] (SQL_IR_Expression.Operation op_kind arguments)
+            Aggregate_Column.Count_Distinct columns _ ignore_nothing ->
+                computed "COUNT_DISTINCT" columns (_count_of_first_rows columns helper_columns.first.expression ignore_nothing)
+            _ -> default Nothing
+
+    setup = Aggregate_With_Helper_Expressions.Value helpers make_aggregate
+    setup.build dialect table prepared.key_columns prepared.aggregates problem_builder
+
+private _ascending expression = Order_Descriptor.Value expression Sort_Direction.Ascending
+private _descending expression = Order_Descriptor.Value expression Sort_Direction.Descending
+
+## 1 where `expression` is missing and 0 where it is not, to order by: T-SQL has
+   no `NULLS LAST`, and no Boolean values to order by.
+private _is_missing expression =
+    condition = SQL_IR_Expression.Operation "IS_NULL" [expression]
+    SQL_IR_Expression.Operation "IIF" [condition, SQL_IR_Expression.Literal "1", SQL_IR_Expression.Literal "0"]
+
+## An ordering that says where missing values go, as T-SQL writes it.
+private _without_nulls_order order =
+    if order.nulls_order.is_nothing then [order] else
+        missing = _is_missing order.expression
+        first = if order.nulls_order == Nulls_Order.First then _descending missing else _ascending missing
+        [first, Order_Descriptor.Value order.expression order.direction collation=order.collation]
+
+private _percentile p column partitions =
+    fraction = SQL_IR_Expression.Literal (p.max 0 . min 1 . to_text)
+    Pair.new "percentile" (SQL_IR_Expression.Operation "PERCENTILE_WINDOW" [fraction, column.expression]+partitions)
+
+## The order in which the first row of a group is the answer of `First`.
+private _first_order dialect column ignore_nothing order_by row_order =
+    requested = order_by.map on_problems=No_Wrap.Value reference->
+        dialect.prepare_order_descriptor reference.column reference.direction text_ordering=Nothing
+    order = (requested.flat_map on_problems=No_Wrap.Value _without_nulls_order) + row_order
+    if ignore_nothing then [_ascending (_is_missing column.expression)] + order else order
+
+## Of texts of the same length, the first in the order of the table.
+private _length_order column direction row_order =
+    length = SQL_IR_Expression.Operation "LENGTH" [column.expression]
+    [_ascending (_is_missing column.expression), Order_Descriptor.Value length direction] + row_order
+
+## The value of `column` in the row whose `row_number` is 1.
+private _value_where_first column row_number =
+    is_first = SQL_IR_Expression.Operation "==" [row_number, SQL_IR_Expression.Literal "1"]
+    value = SQL_IR_Expression.Operation "IIF" [is_first, column.expression, SQL_IR_Expression.Literal "NULL"]
+    # There is no `MAX` of a `BIT`.
+    is_bit = [Java_Types.BIT, Java_Types.BOOLEAN].contains column.sql_type_reference.get.typeid
+    if is_bit . not then SQL_IR_Expression.Operation "MAX" [value] else
+        cast expression type_name = SQL_IR_Expression.Operation "CAST" [expression, SQL_IR_Expression.Literal type_name]
+        cast (SQL_IR_Expression.Operation "MAX" [cast value "TINYINT"]) "BIT"
+
+## The number of rows numbered 1 in their tuple of values, which is the number of
+   distinct tuples.
+private _count_of_first_rows columns row_number ignore_nothing =
+    is_first = SQL_IR_Expression.Operation "==" [row_number, SQL_IR_Expression.Literal "1"]
+    counted = if ignore_nothing.not then is_first else
+        all_missing = columns.map (column-> SQL_IR_Expression.Operation "IS_NULL" [column.expression]) . reduce a-> b->
+            SQL_IR_Expression.Operation "AND" [a, b]
+        SQL_IR_Expression.Operation "AND" [is_first, SQL_IR_Expression.Operation "NOT" [all_missing]]
+    one = SQL_IR_Expression.Operation "IIF" [counted, SQL_IR_Expression.Literal "1", SQL_IR_Expression.Literal "0"]
+    # A `SUM` of no rows is `NULL`, and the count of none is 0.
+    total = SQL_IR_Expression.Operation "COALESCE" [SQL_IR_Expression.Operation "SUM" [one], SQL_IR_Expression.Literal "0"]
+    SQL_IR_Expression.Operation "CAST" [total, SQL_IR_Expression.Literal "BIGINT"]
+
+## The table and the order of its rows. `aggregate` moves a sorted table into a
+   subquery, which leaves its order behind: the subquery is built again here,
+   with the expressions of the ordering among its columns.
+private _with_table_order (table : DB_Table) =
+    context = table.context
+    case context.from_spec of
+        SQL_IR_From_Part.Sub_Query columns inner alias -> if inner.orders.is_empty then _own_order table else
+            orders = inner.orders.flat_map on_problems=No_Wrap.Value _without_nulls_order
+            names = orders.map_with_index i-> _-> "__enso_row_order_"+i.to_text
+            helpers = names.zip orders name-> order-> [name, order.expression]
+            # A limit picks its rows by the ordering, so that stays with it.
+            ordered_inner = if inner.limit.is_nothing then inner.set_orders [] else inner
+            from = SQL_IR_From_Part.Sub_Query columns+helpers ordered_inner alias
+            new_context = SQL_IR_Source.Value from context.where_filters context.orders context.groups context.limit context.extensions
+            outer = orders.zip names order-> name->
+                Order_Descriptor.Value (SQL_IR_Expression.Column alias name) order.direction collation=order.collation
+            Pair.new (table.updated_context new_context) outer
+        _ -> _own_order table
+
+private _own_order table =
+    orders = table.default_ordering.if_nothing []
+    Pair.new table (orders.flat_map on_problems=No_Wrap.Value _without_nulls_order)
+
+
+## The columns that `Mode` of one column orders its rows by.
+private type Mode_Columns
+    private Value count last position
+
+private type Prepared
+    private Value table key_columns aggregates mode_columns row_order
+
+## `Mode` takes the most frequent value, and of several the one that got there
+   first. So each row needs how often its value appears in its group, and the
+   last position it appears at: window functions over a row number, which T-SQL
+   takes only from a subquery below.
+private _with_mode_columns (table : DB_Table) row_order key_columns resolved_aggregates =
+    modes = resolved_aggregates.filter p-> case p.second of
+        Aggregate_Column.Mode _ _ -> True
+        _ -> False
+    if modes.is_empty then Prepared.Value table key_columns resolved_aggregates Nothing row_order else
+        columns = modes.map p-> case p.second of
+            Aggregate_Column.Mode column _ -> column
+        inputs = columns.distinct .name
+        partitions = key_columns.map .expression
+        renamer = table.connection.base_connection.column_naming_helper.create_unique_name_strategy
+        renamer.mark_used (table.internal_columns.map .name)
+        helper name expression = Internal_Column.Value (renamer.make_unique name) SQL_Type_Reference.null expression
+
+        ## Without an ordering of the table, the smallest value wins a tie.
+        positions = inputs.map column->
+            order = if row_order.is_empty then [_ascending column.expression] else row_order
+            helper "__enso_mode_position" (Row_Number_Helpers.make_row_number 1 1 order [])
+        order_columns = row_order.map order-> helper "__enso_mode_order" order.expression
+        below = table.context.as_subquery table.name [table.internal_columns, positions, order_columns]
+        lower_columns = below.new_columns.first
+        lower_positions = below.new_columns.second
+        lower_keys = key_columns.map below.remap_column
+        lower = SQL_IR_Source.for_subquery below.subquery
+
+        counts = inputs.zip lower_positions column-> position->
+            partition = lower_keys.map .expression . to_vector
+            value = below.remap_column column . expression
+            count = SQL_IR_Expression.Operation "WINDOW_COUNT" [value]+partition+[value]
+            last = SQL_IR_Expression.Operation "WINDOW_MAX" [position.expression]+partition+[value]
+            [helper "__enso_mode_count" count, helper "__enso_mode_last" last]
+        flat_counts = counts.flat_map on_problems=No_Wrap.Value x->x
+        above = lower.as_subquery table.name [lower_columns, lower_positions, flat_counts, below.new_columns.at 2]
+        upper_columns = above.new_columns.first
+        upper = SQL_IR_Source.for_subquery above.subquery
+        upper_table = table.updated_context_and_columns upper upper_columns subquery=True
+
+        upper_positions = above.new_columns.second
+        upper_counts = above.new_columns.at 2
+        mode_columns = Dictionary.from_vector <| inputs.map_with_index i-> column->
+            counted = Mode_Columns.Value (upper_counts.at i*2).expression (upper_counts.at i*2+1).expression (upper_positions.at i).expression
+            Pair.new column.name counted . to_vector
+        remap column = above.remap_column (below.remap_column column)
+        aggregates = resolved_aggregates.map p->
+            Pair.new p.first (Aggregate_Helper.map_column_inputs remap p.second)
+        upper_keys = key_columns.map remap
+        upper_order = row_order.zip (above.new_columns.at 3) order-> column->
+            Order_Descriptor.Value column.expression order.direction collation=order.collation
+        Prepared.Value upper_table upper_keys aggregates mode_columns upper_order

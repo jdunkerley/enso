@@ -58,7 +58,8 @@ type SQLServer_Connection
         ## jdbc reports table name length limit as 128, but it actually seems to be 116 for temp tables so we override it
         limited = Encoding_Limited_Naming_Properties.Instance Encoding.utf_8 limit=116 is_case_sensitive=False
         modified_entity_naming_properties = Entity_Naming_Properties.Value for_table_names=limited for_column_names=jdbc_entity_naming_properties.for_column_names for_generated_column_names=jdbc_entity_naming_properties.for_generated_column_names
-        SQLServer_Connection.Value (Connection.new jdbc_connection SQLServer_Connection.get_dialect SQLServer_Type_Mapping modified_entity_naming_properties data_link_setup) make_new
+        dialect = if _has_product jdbc_connection then SQLServer_Dialect.sqlserver_with_product else SQLServer_Connection.get_dialect
+        SQLServer_Connection.Value (Connection.new jdbc_connection dialect SQLServer_Type_Mapping modified_entity_naming_properties data_link_setup) make_new
 
     ## ---
        private: true
@@ -466,3 +467,11 @@ Viz_Table.from (that:SQLServer_Connection) =
    ---
 schema_black_list =
     ["INFORMATION_SCHEMA", "sys", "db_accessadmin", "db_backupoperator", "db_datareader", "db_datawriter", "db_ddladmin", "db_denydatareader", "db_denydatawriter", "db_owner", "db_securityadmin"]
+
+## Whether the server has the `PRODUCT` aggregate. Its version number does not
+   say: Azure SQL reports an old one.
+private _has_product jdbc_connection =
+    probe = jdbc_connection.with_connection java_connection->
+        java_connection.createStatement.executeQuery "SELECT PRODUCT([x]) FROM (VALUES (1)) AS t([x])"
+        True
+    probe.catch Any _->False
