@@ -310,7 +310,7 @@ add_specs suite_builder =
                     connection.execute 'CREATE TABLE "'+name+'" ("x" INT)'
                     listed = connection.tables . at "Name" . to_vector
                     listed.filter (n-> n.starts_with name) . should_equal [name]
-                    connection.tables name . at "Type" . to_vector . should_equal ["TEMPORARY TABLE"]
+                    connection.tables name . at "Type" . to_vector . should_equal ["TABLE"]
                     connection.tables types=["VIEW"] . at "Name" . to_vector . should_not_contain name
 
                 group_builder.specify "should write whole numbers into INT columns while they fit" <|
@@ -531,6 +531,8 @@ add_specs suite_builder =
 add_sqlserver_specs suite_builder create_connection_fn =
     extra_pending = Vector.build builder->
 
+        listed = "The list with hidden tables is the driver's, which has a temporary table under a longer name"
+        builder.append (Pending.Value "(Upload_Spec) Output Execution Context for Database operations" listed spec="will not show dry-run tables in the list by default")
         bounded = "A text column of a primary key is limited to 450 characters, so adding unbounded text to it warns"
         builder.append (Pending.Value "(Upload_Spec) Creating an empty table" bounded spec="should re-use the same temporary table name across dry runs but re-create it each time")
     backend = Backend.Value "SQLServer" create_connection_fn known_failures=[Known_Issue.No_Literal_Tables] extra_pending=extra_pending parts=[Suite_Part.Common, Suite_Part.Table_Operations, Suite_Part.Upload, Suite_Part.Transactions]

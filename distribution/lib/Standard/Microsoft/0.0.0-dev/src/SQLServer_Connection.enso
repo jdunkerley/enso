@@ -595,16 +595,19 @@ private _with_temporary_tables connection name_like listed =
     statement = SQL_Builder.code "SELECT LEFT(t.name, n.size) AS name FROM tempdb.sys.tables AS t CROSS JOIN (SELECT TOP 116 ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS size FROM sys.all_objects) AS n WHERE t.name LIKE '#%' AND OBJECT_ID('tempdb..' + QUOTENAME(LEFT(t.name, n.size))) = t.object_id AND LEFT(t.name, n.size) LIKE " ++ SQL_Builder.interpolation (if name_like == "" then "%" else name_like)
     hidden = connection.hidden_table_registry.list_hidden_tables
     names = connection.read_statement statement.build . at "name" . to_vector . filter (name-> hidden.contains name . not)
-    permanent = listed.filter "Name" (name-> name.starts_with "#" . not)
-    if names.is_empty then permanent else
-        value column name = case column of
-            "Database" -> "tempdb"
-            "Schema" -> "dbo"
-            "Name" -> name
-            "Type" -> "TABLE"
-            _ -> Nothing
-        Table.new <| listed.column_names.map column->
-            [column, (permanent.at column . to_vector) + (names.map (value column))]
+    ## In `tempdb` the driver lists the temporary tables too, by their padded
+       names.
+    listed_names = listed.at "Name" . to_vector
+    permanent = 0.up_to listed_names.length . to_vector . filter i-> listed_names.at i . starts_with "#" . not
+    value column name = case column of
+        "Database" -> "tempdb"
+        "Schema" -> "dbo"
+        "Name" -> name
+        "Type" -> "TABLE"
+        _ -> Nothing
+    Table.new <| listed.column_names.map column->
+        values = listed.at column . to_vector
+        [column, (permanent.map i-> values.at i) + (names.map (value column))]
 
 private _resolve_table connection table = case table of
     _ : Text -> table
