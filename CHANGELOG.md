@@ -641,6 +641,10 @@
   `Date_Period.Week` (`start_of`, `end_of`) and `Date_Column.first_of_week`,
   which started on Monday, and in the date pickers. Pass `Day_Of_Week.Monday`
   for the old results. Week numbers stay ISO 8601 weeks.][1201]
+- [In memory, `Table.aggregate` and `Table.cross_tab` give their groups, and
+  `cross_tab` its new columns, in the order in which they first appear in the
+  table. Before, they came in no useful order, so a workflow that takes a group
+  by its position gives another one. Databases still promise no order.][1290]
 - [SQL Server tables can be merged and cross joined, and values in them
   replaced. Deleting rows and filters with `and` or `or` work, and sums of whole
   numbers no longer overflow.][1272]
@@ -758,6 +762,7 @@
 [1246]: https://github.com/jdunkerley/enso/pull/1246
 [1211]: https://github.com/jdunkerley/enso/pull/1211
 [1201]: https://github.com/jdunkerley/enso/pull/1201
+[1290]: https://github.com/jdunkerley/enso/pull/1290
 [1234]: https://github.com/jdunkerley/enso/pull/1234
 [1157]: https://github.com/jdunkerley/enso/pull/1157
 [1247]: https://github.com/jdunkerley/enso/pull/1247

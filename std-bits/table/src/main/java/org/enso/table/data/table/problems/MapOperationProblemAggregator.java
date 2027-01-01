@@ -1,6 +1,6 @@
 package org.enso.table.data.table.problems;
 
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Set;
 import org.enso.table.data.column.storage.type.StorageType;
 import org.enso.table.problems.ColumnAggregatedProblemAggregator;
@@ -20,7 +20,7 @@ public class MapOperationProblemAggregator extends ColumnAggregatedProblemAggreg
   private StorageType<?> overflowTargetType = null;
 
   private long invalidJSONCount = 0;
-  private Set<String> invalidJSONExamples = new HashSet<>();
+  private Set<String> invalidJSONExamples = new LinkedHashSet<>();
 
   public MapOperationProblemAggregator(ProblemAggregator parent, String location) {
     super(parent);

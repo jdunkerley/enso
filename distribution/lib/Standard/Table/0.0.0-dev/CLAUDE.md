@@ -16,7 +16,10 @@ and reading/writing delimited text (CSV/TSV).
 - `Table.select_columns` / `Table.remove_columns` — pick or drop columns.
 - `Table.sort` — sort rows.
 - `Table.aggregate` — group rows; `Aggregate_Column` has `..Count`, `..Sum`,
-  `..Average`, `..Group_By`, `..First`, … (autoscope).
+  `..Average`, `..Group_By`, `..First`, … (autoscope). In memory the groups of
+  it and of `cross_tab` are in order of first appearance (Note [Groups In Order
+  Of First Appearance] in `MultiValueIndex.java`); a database promises no order,
+  so a shared spec must not expect one.
 - `Table.cross_tab` — pivot rows to columns with an aggregation.
 - `Table.join` — join two tables; supports inner, left, right, full.
 - `Column` — column type with `.map`, `.filter`, `.zip`, etc.
