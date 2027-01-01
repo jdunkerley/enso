@@ -7,14 +7,37 @@ from Standard.Test import all
 import Standard.DuckDB.DuckDB.DuckDB
 
 import Standard.Database_Test_Suite
-from Standard.Database_Test_Suite import Backend, Suite_Part
+from Standard.Database_Test_Suite import Backend, Known_Differences, Pending, Suite_Part
 
 ## DuckDB in memory, as the suite runs it: the worked example of
    "Testing a database backend" (Standard.Database_Test_Suite's CLAUDE.md).
-   DuckDB runs the common database specs, the table operations and the
-   transactions, builds ordinary tables, and has no known issues.
+   DuckDB runs every part of the suite but the internal representation of
+   queries, and builds ordinary tables.
 duckdb_backend =
-    Backend.Value "DuckDB In-Memory" (_ -> Database.connect DuckDB.In_Memory) temporary_tables=False parts=[Suite_Part.Common, Suite_Part.Table_Operations, Suite_Part.Transactions]
+    Backend.Value "DuckDB In-Memory" (_ -> Database.connect DuckDB.In_Memory) temporary_tables=False persistent_connections=False parts=[Suite_Part.Common, Suite_Part.Table_Operations, Suite_Part.Upload, Suite_Part.Transactions, Suite_Part.Comparison] known_differences=(Known_Differences.of "DuckDB") extra_pending=upload_bugs
+
+## What is wrong with uploads to DuckDB. Each is a bug to fix: none follows from
+   what DuckDB is.
+upload_bugs -> Vector Pending =
+    unlisted = "Bug: a temporary table is not in the list of tables, so Enso does not find it."
+    key = "Bug: DuckDB's error for a key that is empty or not unique is not translated."
+    empty_table = "(Upload_Spec) Creating an empty table"
+    from_memory = "(Upload_Spec) Uploading an in-memory Table"
+    from_query = "(Upload_Spec) Persisting a Database Table (query)"
+    Vector.build pending->
+        pending.append (Pending.Value empty_table unlisted spec="should fail if the table already exists")
+        pending.append (Pending.Value empty_table unlisted spec="should not fail if the table exists, if `allow_existing=True`, even if the structure does not match")
+        pending.append (Pending.Value empty_table unlisted spec="should include the temporary table in the tables directory")
+        pending.append (Pending.Value from_memory unlisted spec="should include the temporary table in the tables directory")
+        pending.append (Pending.Value from_memory unlisted spec="should fail if the target table already exists")
+        pending.append (Pending.Value from_query unlisted spec="should fail if the target table already exists")
+        pending.append (Pending.Value "(Upload_Spec) Output Execution Context for Database operations" unlisted spec="will not show dry-run tables in the list by default")
+        pending.append (Pending.Value from_memory key spec="should fail if the primary key contains nulls")
+        pending.append (Pending.Value from_memory key spec="should fail if the primary key is not unique")
+        pending.append (Pending.Value from_query key spec="should fail when the primary key contains nulls")
+        pending.append (Pending.Value from_query key spec="should fail when the primary key is not unique")
+        pending.append (Pending.Value "(Upload_Spec) Appending an in-memory table to a Database table" key spec="should fail if the key is not unique in the input table")
+        pending.append (Pending.Value "(Upload_Spec) Appending a Database table to a Database table" key spec="should fail if the key is not unique in the input table")
 
 add_specs suite_builder =
     Database_Test_Suite.add_specs suite_builder duckdb_backend

@@ -678,6 +678,10 @@
   no network: the spatial extension is downloaded when it is first needed.
   `..GeoJSON` writes one collection, and with `feature_collection=False` one
   feature on each line.][1308]
+- [DuckDB is version 2.0. It opens database files made before, but DuckDB 1.5
+  and older cannot open files it creates. SQL you write yourself may need a
+  change: a lambda is now `lambda x: x + 1`, `~` finds a part of a text, and `%`
+  or `//` by zero is an error.][1319]
 - [SQL Server tables can be merged and cross joined, and values in them
   replaced. Deleting rows and filters with `and` or `or` work, and sums of whole
   numbers no longer overflow.][1272]
@@ -838,6 +842,7 @@
 [1006]: https://github.com/jdunkerley/enso/pull/1006
 [1005]: https://github.com/jdunkerley/enso/pull/1005
 [1272]: https://github.com/jdunkerley/enso/pull/1272
+[1319]: https://github.com/jdunkerley/enso/pull/1319
 [1308]: https://github.com/jdunkerley/enso/pull/1308
 [997]: https://github.com/jdunkerley/enso/pull/997
 [977]: https://github.com/jdunkerley/enso/pull/977
