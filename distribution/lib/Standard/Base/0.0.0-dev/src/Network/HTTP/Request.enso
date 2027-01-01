@@ -215,12 +215,14 @@ type Request
           name; the other headers of `self` are kept.
 
        ## Examples
-       ### Create a request and unset all the headers.
+       ### Set two headers of a request.
 
        ```
+             import Standard.Base.Network.HTTP.Header.Header
              import Standard.Base.Network.HTTP.Request.Request
 
-             example_with_headers = Request.delete.with_headers []
+             request = Request.get "http://example.com"
+             example_with_headers = request.with_headers [Header.new "Accept" "text/csv", Header.new "X-Id" "7"]
        ```
     with_headers : Vector Header -> Request
     with_headers self new_headers =
