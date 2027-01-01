@@ -31,15 +31,22 @@ class RecomputeContextCmd(
     ec: ExecutionContext
   ): Future[Unit] =
     if (doesContextExist) {
-      invalidateCache() flatMap (scheduleExecutionIfNeeded(_))
+      invalidateCache() flatMap (_.fold(Future.successful(()))(
+        scheduleExecution(_)
+      ))
     } else {
       replyWithContextNotExistError()
     }
 
+  /** Asks for the invalidation.
+    *
+    * @return the frames that are shown, if any. The run is one of these, even
+    *         if others are shown when the code is compiled
+    */
   private def invalidateCache()(implicit
     ctx: RuntimeContext,
     ec: ExecutionContext
-  ): Future[Boolean] = {
+  ): Future[Option[List[InstrumentFrame]]] = {
     Future {
       ctx.locking.withReadContextLock(
         ctx.locking.getOrCreateContextLock(request.contextId),
@@ -53,20 +60,24 @@ class RecomputeContextCmd(
             "recompute context",
             false
           )
-          val stack = ctx.contextManager.getStack(request.contextId)
+          val stack = ctx.contextManager.getStack(request.contextId).toList
           if (stack.isEmpty) {
             reply(Api.EmptyStackError(request.contextId))
-            false
+            None
           } else {
-            ctx.state.executionHooks.add(
-              InvalidateExpressions(
-                request.contextId,
-                request.expressions,
-                request.expressionConfigs
-              )
+            val invalidate = InvalidateExpressions(
+              request.contextId,
+              stack,
+              request.expressions,
+              request.expressionConfigs
             )
+            // Note [A Live Run Invalidates For Itself] in ExecuteJob
+            if (ExecuteJob.isLive(request.executionEnvironment)) {
+              ctx.state.executionHooks
+                .addForLiveRun(request.contextId, invalidate)
+            } else ctx.state.executionHooks.add(invalidate)
             reply(Api.RecomputeContextResponse(request.contextId))
-            true
+            Some(stack)
           }
         }
       )
@@ -85,50 +96,47 @@ class RecomputeContextCmd(
       reply(Api.ContextNotExistError(request.contextId))
     }
 
-  private def scheduleExecutionIfNeeded(isStackNonEmpty: Boolean)(implicit
+  private def scheduleExecution(stack: List[InstrumentFrame])(implicit
     ctx: RuntimeContext,
     ec: ExecutionContext
   ): Future[Unit] = {
-    if (isStackNonEmpty) {
-      val stack = ctx.contextManager.getStack(request.contextId)
-      val executionConfig =
-        ExecutionConfig.create(
+    val executionConfig =
+      ExecutionConfig.create(
+        request.executionEnvironment,
+        request.expressionConfigs
+      )
+    ctx.state.expressionExecutionState
+      .setExpressionConfigs(executionConfig.expressionConfigs)
+    for {
+      _ <- ctx.jobProcessor.run(EnsureCompiledJob(stack))
+      _ <- ctx.jobProcessor.run(
+        new ExecuteJob(
+          request.contextId,
+          stack,
           request.executionEnvironment,
-          request.expressionConfigs
+          "recompute context"
         )
-      ctx.state.expressionExecutionState
-        .setExpressionConfigs(executionConfig.expressionConfigs)
-      for {
-        _ <- ctx.jobProcessor.run(EnsureCompiledJob(stack))
-        _ <- ctx.jobProcessor.run(
-          new ExecuteJob(
-            request.contextId,
-            stack.toList,
-            request.executionEnvironment,
-            "recompute context"
-          )
-        )
-      } yield ()
-    } else {
-      Future.successful(())
-    }
+      )
+    } yield ()
   }
 
 }
 
 object RecomputeContextCmd {
 
-  /** Invalidate caches for the request. */
+  /** Invalidate caches for the request.
+    *
+    * @param stack the frames that were shown when the request was made
+    */
   sealed private case class InvalidateExpressions(
     contextId: Api.ContextId,
+    stack: List[InstrumentFrame],
     expressions: Option[Api.InvalidatedExpressions],
     expressionConfigs: Seq[Api.ExpressionConfig]
   )(implicit ctx: RuntimeContext)
       extends Runnable {
 
     override def run(): Unit = {
-      val stack = ctx.contextManager.getStack(contextId)
-
       val invalidationCommands =
         ctx.locking.withWriteCompilationLock(
           classOf[RecomputeContextCmd],

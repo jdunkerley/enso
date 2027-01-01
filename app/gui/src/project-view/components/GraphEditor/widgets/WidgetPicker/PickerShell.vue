@@ -105,7 +105,7 @@ function onClick(event: MouseEvent) {
   if (isNodeClick(event)) return
   if (isWholeNode.value) {
     const node = widgetRoot.value?.closest('.GraphNode')
-    if (event.shiftKey || !node?.classList.contains('selected')) return
+    if (!node?.classList.contains('selected')) return
   }
   event.stopPropagation()
   toggleMenu()

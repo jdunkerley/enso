@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.WeakHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.logging.Level;
 import org.enso.common.CompilationStage;
@@ -62,7 +63,9 @@ import org.slf4j.LoggerFactory;
  */
 @ExportLibrary(InteropLibrary.class)
 public final class Module extends EnsoObject {
-  private ModuleSources sources;
+  /** See Note [A Reader Puts No Text Back]. */
+  private final AtomicReference<ModuleSources> sources;
+
   private QualifiedName name;
   private ModuleScope scope;
   private final Package<TruffleFile> pkg;
@@ -70,7 +73,7 @@ public final class Module extends EnsoObject {
   private boolean wasLoadedFromCache;
   private final boolean synthetic;
   private PatchedModuleValues patchedValues;
-  private final Map<Source, Module> allSources = new WeakHashMap<>();
+  private final Map<Source, Module> allSources = Collections.synchronizedMap(new WeakHashMap<>());
   private CompilationStage compilationStage = CompilationStage.INITIAL;
   private org.enso.compiler.core.ir.Module ir;
   private Map<UUID, IR> uuidsMap;
@@ -96,7 +99,7 @@ public final class Module extends EnsoObject {
    */
   public Module(QualifiedName name, Package<TruffleFile> pkg, TruffleFile sourceFile) {
     ensureConsistentName(name, pkg);
-    this.sources = ModuleSources.NONE.newWith(sourceFile);
+    this.sources = new AtomicReference<>(ModuleSources.NONE.newWith(sourceFile));
     this.name = name;
     this.pkg = pkg;
     this.cache = ModuleCache.create(this);
@@ -118,7 +121,7 @@ public final class Module extends EnsoObject {
    */
   public Module(QualifiedName name, Package<TruffleFile> pkg, String literalSource) {
     ensureConsistentName(name, pkg);
-    this.sources = ModuleSources.NONE.newWith(Rope.apply(literalSource));
+    this.sources = new AtomicReference<>(ModuleSources.NONE.newWith(Rope.apply(literalSource)));
     this.name = name;
     this.pkg = pkg;
     this.cache = ModuleCache.create(this);
@@ -137,7 +140,7 @@ public final class Module extends EnsoObject {
    */
   public Module(QualifiedName name, Package<TruffleFile> pkg, Rope literalSource) {
     ensureConsistentName(name, pkg);
-    this.sources = ModuleSources.NONE.newWith(literalSource);
+    this.sources = new AtomicReference<>(ModuleSources.NONE.newWith(literalSource));
     this.name = name;
     this.pkg = pkg;
     this.cache = ModuleCache.create(this);
@@ -163,7 +166,8 @@ public final class Module extends EnsoObject {
       Rope literalSource) {
     ensureConsistentName(name, pkg);
     this.sources =
-        literalSource == null ? ModuleSources.NONE : ModuleSources.NONE.newWith(literalSource);
+        new AtomicReference<>(
+            literalSource == null ? ModuleSources.NONE : ModuleSources.NONE.newWith(literalSource));
     this.name = name;
     var scopeBuilder = TruffleCompilerContext.findCompilerModule(this).newScopeBuilder();
     this.pkg = pkg;
@@ -254,7 +258,7 @@ public final class Module extends EnsoObject {
   /** Clears any literal source set for this module. */
   public void unsetLiteralSource() {
     this.disposeInteractive();
-    this.sources = this.sources.reset();
+    this.sources.updateAndGet(ModuleSources::reset);
     this.compilationStage = CompilationStage.INITIAL;
   }
 
@@ -262,7 +266,7 @@ public final class Module extends EnsoObject {
    * @return the literal source of this module.
    */
   public Rope getLiteralSource() {
-    return sources.rope();
+    return sources.get().rope();
   }
 
   /**
@@ -327,7 +331,7 @@ public final class Module extends EnsoObject {
         this.patchedValues = new PatchedModuleValues(this);
       }
       if (patchedValues.simpleUpdate(update)) {
-        this.sources = this.sources.newWith(source);
+        this.sources.updateAndGet(old -> old.newWith(source));
         final java.util.function.Function<Expression, Expression> fn =
             new java.util.function.Function<Expression, Expression>() {
               @Override
@@ -347,7 +351,7 @@ public final class Module extends EnsoObject {
       // See Note [Opening A Module With The Text It Was Compiled From]
       return;
     }
-    this.sources = this.sources.newWith(source);
+    this.sources.updateAndGet(old -> old.newWith(source));
     this.compilationStage = CompilationStage.INITIAL;
   }
 
@@ -378,7 +382,7 @@ public final class Module extends EnsoObject {
     if (needsCompilation()) {
       return false;
     }
-    var current = sources.rope();
+    var current = sources.get().rope();
     return current != null && current.toString().equals(source.toString());
   }
 
@@ -388,7 +392,7 @@ public final class Module extends EnsoObject {
    * @param file the module source file.
    */
   public void setSourceFile(TruffleFile file) {
-    this.sources = ModuleSources.NONE.newWith(file);
+    this.sources.set(ModuleSources.NONE.newWith(file));
     this.compilationStage = CompilationStage.INITIAL;
     disposeInteractive();
   }
@@ -405,7 +409,7 @@ public final class Module extends EnsoObject {
    * @return the location of this module.
    */
   public String getPath() {
-    return sources.getPath();
+    return sources.get().getPath();
   }
 
   /**
@@ -448,15 +452,29 @@ public final class Module extends EnsoObject {
    * @throws IOException when the source comes from a file that can't be read.
    */
   public Source getSource() throws IOException {
-    final Source cached = sources.source();
-    if (cached != null) {
-      return cached;
+    while (true) {
+      var before = sources.get();
+      if (before.source() != null) {
+        return before.source();
+      }
+      var read = before.ensureSource(name);
+      allSources.put(read.source(), this);
+      if (sources.compareAndSet(before, read)) {
+        return read.source();
+      }
     }
-    ModuleSources newSources = sources.ensureSource(name);
-    sources = newSources;
-    allSources.put(newSources.source(), this);
-    return newSources.source();
   }
+
+  /* Note [A Reader Puts No Text Back]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The Truffle `Source` of a module is made when somebody first asks for it, and kept in
+   * `sources` together with the text it was made from. Making it takes time, above all when the
+   * text is read from the file, and jobs in the background ask for it without any lock
+   * (`AnalyzeModuleJob`). If the module gets another text meanwhile, as when a file is closed and
+   * opened again, the reader must not put what it has read in its place: the text of the client
+   * would be lost for good, and all later edits be applied to the wrong one. So it only keeps its
+   * `Source` if the text is still the one it was made from, and else starts again.
+   */
 
   /**
    * Constructs source section for current {@link #getSource()} of this module.
@@ -626,7 +644,7 @@ public final class Module extends EnsoObject {
    * @return the source file of this module.
    */
   public TruffleFile getSourceFile() {
-    return sources.file();
+    return sources.get().file();
   }
 
   /**
@@ -724,7 +742,7 @@ public final class Module extends EnsoObject {
     private static Module reparse(Module module, Object[] args, EnsoContext context)
         throws ArityException {
       Types.extractArguments(args);
-      module.sources = module.sources.newWith((Rope) null);
+      module.sources.updateAndGet(old -> old.newWith((Rope) null));
       module.disposeInteractive();
       module.wasLoadedFromCache = false;
       try {

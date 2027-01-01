@@ -2,6 +2,13 @@
 
 #### Enso IDE
 
+- [A component that something open moves aside keeps the place you gave it, and
+  goes back there when that is closed, in whatever order things were opened,
+  moved and closed. Undo and redo around function frames, visualizations and
+  arguments in rows go exactly one step at a time. The first time you change the
+  layout of a function saved by an older version, the places of all its
+  components are saved in the new way, in one step: expect one larger change of
+  the project's file.][1147]
 - [A list longer than 1,000 items can be scrolled to its end and sorted as a
   whole in the table visualization. Before, it showed only the rows up to a
   limit, and sorted only those.][1126] [The same goes for dictionaries, sets and
@@ -16,12 +23,21 @@
   arguments, "Arguments in rows" in its menu, or `Ctrl+Alt+E` shows them one to
   a line, and a call inside them can be opened the same way. Connections go in
   from the left, each to its own row.][1064]
+- [An argument that takes a function and is not shown until it is set, such as
+  `on` and `by` of `Vector.sort`, can have its function created too: a
+  component's `+` menu of further arguments has "Create function for on", which
+  writes the function and opens it as a frame.][1145]
+- [Typing a comment no longer runs the program again: neither the comment of a
+  component nor the documentation of a function. A program that is running goes
+  on.][1130]
 - [In an open function frame, adding a component no longer changes what the
   function returns: the result stays what it was until you change it. Each input
   of the function has its own `+` underneath it, for adding a component that
   uses it, and the inputs' connections are drawn as smooth curves. The
   component's visualization stays attached to the bottom of the open frame, as
   wide as the frame, rather than hanging separately below it.][1012]
+- [A type name that does not fit in a visualization's toolbar is no longer cut
+  short: it is hidden, and shown when the pointer is over its place.][1225]
 - [An empty argument that takes a function, such as the `function` of
   `prices.map`, shows a `+`. Pressing it writes a function that passes its first
   parameter through (`item-> item`) and opens it as a frame, ready for
@@ -592,12 +608,18 @@
 
 #### Enso Standard Library
 
+- [Dividing `Decimal` values no longer fails when the result has no exact
+  decimal form, as `1 / 3` has none: it is rounded to 34 significant digits, as
+  in `Decimal` columns.][1211]
 - [A week starts on Sunday by default everywhere, as in Excel: also for
   `Date_Period.Week` (`start_of`, `end_of`) and `Date_Column.first_of_week`,
   which started on Monday, and in the date pickers. Pass `Day_Of_Week.Monday`
   for the old results. Week numbers stay ISO 8601 weeks.][1201]
 - [`YXDB_Format.spatial_column_to_geojson` offers only spatial columns in its
   column dropdown, not the numbers and text beside them.][951]
+- [`Table.expand_column` and `Table.expand_to_rows` convert a column whose
+  values have no common type, such as numbers and text, to text and warn, as
+  `union` does, instead of making a `Mixed` column.][1212]
 - [Selecting a node shows the arguments you most often change: `format` on
   `Data.read`, `Data.read_many` and `File.read`, `name_filter` on `Data.list`
   and `as` on `Table.set`.][940]
@@ -698,18 +720,24 @@
   respectively). Strava's `stats` function keeps its own `statistics` tag, which
   now has a real bar-chart icon rather than falling back to the logo too.
 
+[1211]: https://github.com/jdunkerley/enso/pull/1211
 [1201]: https://github.com/jdunkerley/enso/pull/1201
 [1157]: https://github.com/jdunkerley/enso/pull/1157
+[1212]: https://github.com/jdunkerley/enso/pull/1212
 [1012]: https://github.com/jdunkerley/enso/pull/1012
+[1145]: https://github.com/jdunkerley/enso/pull/1145
 [1126]: https://github.com/jdunkerley/enso/pull/1126
+[1225]: https://github.com/jdunkerley/enso/pull/1225
 [1202]: https://github.com/jdunkerley/enso/pull/1202
 [1064]: https://github.com/jdunkerley/enso/pull/1064
+[1147]: https://github.com/jdunkerley/enso/pull/1147
 [1006]: https://github.com/jdunkerley/enso/pull/1006
 [1005]: https://github.com/jdunkerley/enso/pull/1005
 [997]: https://github.com/jdunkerley/enso/pull/997
 [977]: https://github.com/jdunkerley/enso/pull/977
 [976]: https://github.com/jdunkerley/enso/pull/976
 [967]: https://github.com/jdunkerley/enso/pull/967
+[1130]: https://github.com/jdunkerley/enso/pull/1130
 [960]: https://github.com/jdunkerley/enso/pull/960
 [953]: https://github.com/jdunkerley/enso/pull/953
 [949]: https://github.com/jdunkerley/enso/pull/949

@@ -1,0 +1,66 @@
+from Standard.Base import all
+import Standard.Base.Errors.File_Error.File_Error
+import Standard.Base.Runtime.Context
+
+from Standard.Test import all
+
+## Writing to the `data` folder of a project that has none. This test project
+   has no such folder, and each case removes the one it made.
+add_specs suite_builder =
+    suite_builder.group "enso_project.data, when the project has no data folder" group_builder->
+        data = enso_project.data
+
+        ## The assertion comes first, so a `data` folder that was already there
+           is never removed.
+        without_data_folder ~action =
+            data.exists . should_be_false
+            Panic.with_finalizer (data.delete_if_exists recursive=True) action
+
+        group_builder.specify "a write creates it" <|
+            without_data_folder <|
+                "abc".write (data / "sub.txt") . should_succeed
+                (data / "sub.txt").read_text . should_equal "abc"
+
+        group_builder.specify "so does writing bytes, appending and requiring a new file" <|
+            without_data_folder <|
+                [1, 2, 3].write_bytes (data / "bytes.bin") . should_succeed
+                (data / "bytes.bin").read_bytes . should_equal [1, 2, 3]
+            without_data_folder <|
+                "abc".write (data / "append.txt") on_existing_file=..Append . should_succeed
+            without_data_folder <|
+                "abc".write (data / "new.txt") on_existing_file=..Error . should_succeed
+
+        group_builder.specify "so does copying or moving a file into it" <|
+            source = File.create_temporary_file "data-folder" ".txt"
+            "abc".write source on_existing_file=..Overwrite . should_succeed
+            without_data_folder <|
+                source.copy_to (data / "copy.txt") . should_succeed
+                (data / "copy.txt").read_text . should_equal "abc"
+            without_data_folder <|
+                source.move_to (data / "moved.txt") . should_succeed
+                (data / "moved.txt").read_text . should_equal "abc"
+
+        group_builder.specify "reading does not create it, and says the file is not found" <|
+            without_data_folder <|
+                r = (data / "missing.txt").read_text
+                r.should_fail_with File_Error
+                r.catch.should_be_a File_Error.Not_Found
+                data.exists . should_be_false
+
+        group_builder.specify "a dry run does not create it" <|
+            without_data_folder <|
+                Context.Output.with_disabled <|
+                    "abc".write (data / "dry.txt") . should_succeed
+                data.exists . should_be_false
+
+        group_builder.specify "a write that cannot succeed does not create it" <|
+            without_data_folder <|
+                "abc".write (data / "no_such_folder" / "a.txt") . should_fail_with File_Error
+                data.exists . should_be_false
+                (data / "missing.txt").copy_to (data / "copy.txt") . should_fail_with File_Error
+                data.exists . should_be_false
+
+main filter=Nothing =
+    suite = Test.build suite_builder->
+        add_specs suite_builder
+    suite.run_with_filter filter
