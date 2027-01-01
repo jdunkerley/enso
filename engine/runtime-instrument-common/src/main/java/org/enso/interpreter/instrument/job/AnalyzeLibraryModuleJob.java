@@ -1,5 +1,6 @@
 package org.enso.interpreter.instrument.job;
 
+import java.io.IOException;
 import org.enso.compiler.context.CompilerContext;
 import org.enso.compiler.suggestions.ExportsBuilder;
 import org.enso.compiler.suggestions.ModuleExportsDiff;
@@ -87,18 +88,25 @@ public final class AnalyzeLibraryModuleJob extends BackgroundJob<Void>
   private static void analyzeModule(Module module, RuntimeContext ctx) {
     var moduleName = module.getName();
     var compiler = ctx.executionService().getContext().getCompiler();
-    var state = ctx.state().suggestions().getOrCreateFresh(module, module.getIr());
+    var indexing = ctx.state().suggestions();
+    try {
+      indexing.libraryModuleFound(module, module.getIr(), module.getSource().getCharacters());
+    } catch (IOException ex) {
+      logger.warn("Cannot read the source of library module [{}].", moduleName, ex);
+      return;
+    }
+    var changes = indexing.findChanges(module).orElse(null);
 
-    if (!state.isIndexed()) {
+    if (changes != null && changes.sent() == null) {
+      var ir = changes.compiled().ir();
       logger.debug("Analyzing library module [{}].", moduleName);
       var types = Module.findTypeHierarchy(compiler.context());
       var newSuggestions =
-          SuggestionBuilder.apply(module.asCompilerModule(), types, compiler)
-              .build(moduleName, state.ir());
+          SuggestionBuilder.apply(module.asCompilerModule(), types, compiler).build(moduleName, ir);
       var prevExports =
           new ModuleExports(
               moduleName.toString(), (scala.collection.immutable.Set) Set$.MODULE$.empty());
-      var newExports = exportsBuilder.build(moduleName, state.ir());
+      var newExports = exportsBuilder.build(moduleName, ir);
       Runtime$Api$SuggestionsDatabaseAction cleanAction =
           new Runtime$Api$SuggestionsDatabaseAction$Clean(moduleName.toString());
       var actions = ScalaConversions.seq(java.util.List.of(cleanAction));
@@ -108,7 +116,7 @@ public final class AnalyzeLibraryModuleJob extends BackgroundJob<Void>
               actions.toVector(),
               ModuleExportsDiff.compute(prevExports, newExports),
               SuggestionDiff.compute(Tree.empty(), newSuggestions));
-      if (ctx.state().suggestions().markAsIndexed(module, state)) {
+      if (indexing.markAsSent(module, changes)) {
         sendModuleUpdate(notification, ctx);
       } else {
         logger.debug(
