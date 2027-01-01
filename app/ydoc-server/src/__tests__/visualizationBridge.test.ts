@@ -241,6 +241,24 @@ describe('VisualizationBridge', () => {
     expect(kinds).toEqual(['attach'])
   })
 
+  it('cancels an in-frame evaluation whose slot is removed before the answer', () => {
+    const f = makeFixture()
+    const requestId = newVisRequestId()
+    f.vis.createSlot(
+      {
+        visualizationId: VIS_ID,
+        contextId: CTX_ID,
+        nodeExternalId: NODE_ID,
+        request: { visualizationModule: '', expression: { inFrame: '1 + 2' } },
+      },
+      requestId,
+    )
+    f.vis.removeSlot(requestId)
+    expect(f.controlFromBridge.map((m) => JSON.parse(m)).slice(1)).toEqual([
+      { kind: 'detach', requestId, visualizationId: VIS_ID, contextId: CTX_ID },
+    ])
+  })
+
   it('supersede: new slot for same visualizationId triggers attach after old slot detach', () => {
     const f = makeFixture()
     const oldRequest = newVisRequestId()

@@ -177,6 +177,21 @@ object Runtime {
           wasInterrupted: Boolean = false
         ) extends Payload
 
+        /** Indicates that the run that was to compute the expression was
+          * stopped. It has no value, and nothing computes it until the client
+          * asks for a run: then it is pending again.
+          *
+          * @param wasRunning whether it was being computed, and not only waiting
+          * @param written for one that was being computed, whether something was
+          * written: `false` if nothing was or all of it was undone, `None` if
+          * that is not known. `false` for one that was waiting.
+          */
+        @named("expressionUpdatePayloadStopped")
+        case class Stopped(
+          wasRunning: Boolean,
+          written: Option[Boolean]
+        ) extends Payload
+
         /** Indicates that the expression was computed to an error.
           *
           * @param trace the list of expressions leading to the root error.
@@ -1041,6 +1056,14 @@ object Runtime {
       /** The function the context runs has no lambda with this id. */
       @named("callSampleNotFound")
       case class NotFound() extends CallSampleStatus
+
+      /** The run was stopped before the lambda's host had its value. The
+        * counts are those up to then. The values are those the selected call
+        * had by then; every other expression of the body is unavailable
+        * because of the Stop, all of them if the call had not begun.
+        */
+      @named("callSampleStopped")
+      case class Stopped() extends CallSampleStatus
     }
 
     /** Why the value of a body expression is not in a sample. */
@@ -1056,6 +1079,10 @@ object Runtime {
         */
       @named("tailCall")
       case class TailCall() extends UnavailableReason
+
+      /** The run was stopped before the expression completed. */
+      @named("stopped")
+      case class Stopped() extends UnavailableReason
     }
 
     /** A body expression with no value in a sample.
@@ -1128,6 +1155,33 @@ object Runtime {
     @named("interruptContextResponse")
     final case class InterruptContextResponse(contextId: ContextId)
         extends ApiResponse
+
+    /** Signals that a run of a context has begun. Each is followed by one
+      * [[ExecutionEnded]], and a context has one run at a time.
+      *
+      * @param contextId the context's id.
+      */
+    @named("executionStarted")
+    final case class ExecutionStarted(contextId: ContextId)
+        extends ApiNotification
+
+    /** Signals that the run of a context has really ended: none of its code
+      * runs any more, and all its updates come before this. Also sent, alone,
+      * for an [[InterruptContextRequest]] that comes when nothing runs.
+      *
+      * @param contextId the context's id.
+      * @param wasStopped whether an [[InterruptContextRequest]] came since the
+      * run began. This is the answer to all those that did.
+      */
+    @named("executionEnded")
+    final case class ExecutionEnded(contextId: ContextId, wasStopped: Boolean)
+        extends ApiNotification
+
+    /** What [[VisualizationEvaluationFailed]] says of an evaluation that a
+      * Stop has ended. The IDE knows it by this text
+      * (`EXECUTION_STOPPED_MESSAGE` in `ydoc-shared`).
+      */
+    val ExecutionStoppedMessage = "The execution was stopped."
 
     /** A request sent from the client to the runtime server to get the
       * component groups loaded in runtime.

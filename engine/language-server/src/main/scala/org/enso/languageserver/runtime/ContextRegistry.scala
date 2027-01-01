@@ -80,6 +80,10 @@ final class ContextRegistry(
     context.system.eventStream
       .subscribe(self, classOf[Api.ExecutionComplete])
     context.system.eventStream
+      .subscribe(self, classOf[Api.ExecutionStarted])
+    context.system.eventStream
+      .subscribe(self, classOf[Api.ExecutionEnded])
+    context.system.eventStream
       .subscribe(self, classOf[Api.ExecutionUpdate])
     context.system.eventStream
       .subscribe(self, classOf[Api.CallSamplesUpdate])
@@ -105,6 +109,12 @@ final class ContextRegistry(
         store.getListener(update.contextId).foreach(_ ! update)
 
       case update: Api.ExecutionComplete =>
+        store.getListener(update.contextId).foreach(_ ! update)
+
+      case update: Api.ExecutionStarted =>
+        store.getListener(update.contextId).foreach(_ ! update)
+
+      case update: Api.ExecutionEnded =>
         store.getListener(update.contextId).foreach(_ ! update)
 
       case update: Api.ExecutionUpdate =>
