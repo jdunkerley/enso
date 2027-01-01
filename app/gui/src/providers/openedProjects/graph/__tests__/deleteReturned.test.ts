@@ -61,6 +61,7 @@ test('main with no result may be left empty, as selecting all of it and deleting
 test('one undo brings back the component and the returned line', async () => {
   const code = 'f a =\n    r = foo 0\n    r\n'
   const { module, remove } = setup(code, true)
+  assert('doc' in module)
   const manager = module.undoManager.manager
   await remove('r')
   expect(module.root.code()).toBe('f a =\n    Nothing\n')

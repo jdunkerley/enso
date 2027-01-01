@@ -935,7 +935,10 @@ test('a node of the method whose saved position is removed keeps its place and i
   expect(store.db.nodeIdToNode.get(nodeId('host'))!.height).toBe(120)
   // Another client, or the code editor, removes the position.
   const astId = store.db.idFromExternal(nodeId('host'))!
-  mod.transact(() => mod.getVersion(mod.get(astId)).mutableNodeMetadata().delete('position'))
+  mod.transact(() => {
+    const metadata = mod.getVersion(mod.get(astId)).mutableNodeMetadata()
+    ;(metadata as typeof metadata & Pick<Map<string, unknown>, 'delete'>).delete('position')
+  })
   await nextTick()
   // An undo can remove it as well, when two clients wrote it at the same moment (`lastPlaces.ts`).
   expect(store.db.nodeIdToNode.get(nodeId('host'))!.position).toEqual(new Vec2(100, 50))

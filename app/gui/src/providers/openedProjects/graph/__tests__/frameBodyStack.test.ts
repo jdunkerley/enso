@@ -39,7 +39,7 @@ function layoutWith(
     for (const name of LINES) {
       const meta = mod.get(id(name)).mutableNodeMetadata()
       // What \`nodeMetadataToFile\` writes for a node with a visualization and no position.
-      meta.set('visualization', { identifier: undefined, visible: true })
+      meta.set('visualization', { identifier: null, visible: true, width: null, height: null })
       const position = saved[name]
       if (position) meta.set('position', position)
     }
