@@ -12,6 +12,7 @@ import {
   type Ref,
   ref,
   shallowReactive,
+  watch,
   watchEffect,
   watchPostEffect,
 } from 'vue'
@@ -49,6 +50,11 @@ const props = defineProps<{
    * then only fade in, and showing them changes the size of nothing.
    */
   keepHandlesRoom?: boolean
+  /**
+   * Draw the handle and the remove button of an item over what is beside it, and only while the pointer
+   * or the focus is on the item: they take no room. (For a horizontal list.)
+   */
+  handlesOver?: boolean
   axis: 'x' | 'y'
   horizontalScroll?: boolean
   /** Without the button that adds an item: something else beside the list does. */
@@ -447,6 +453,17 @@ function pressRemove(index: number) {
 
 const handlesDrawn = computed(() => props.showHandles || (props.keepHandlesRoom ?? false))
 
+/** When their place changes, the buttons come and go without a transition. */
+const isPlaceChanging = ref(false)
+watch(
+  () => props.handlesOver,
+  async () => {
+    isPlaceChanging.value = true
+    await nextTick()
+    isPlaceChanging.value = false
+  },
+)
+
 const placeholderSizeProp = computed(() => `--placeholder-${props.axis}` as const)
 </script>
 
@@ -461,6 +478,7 @@ const placeholderSizeProp = computed(() => `--placeholder-${props.axis}` as cons
       horizontalScroll,
       keepsHandlesRoom: props.keepHandlesRoom,
       handlesHidden: props.keepHandlesRoom && !props.showHandles,
+      handlesOver: props.handlesOver,
     }"
     :css="dropInfo != null || draggedKey != null"
     @pointerdown="
@@ -481,7 +499,7 @@ const placeholderSizeProp = computed(() => `--placeholder-${props.axis}` as cons
           v-bind="props.itemAttributes?.(entry.item)"
         >
           <div :ref="(el) => setItemRef(el, entry.index)" class="draggableContent">
-            <SizeTransition width>
+            <SizeTransition width :disabled="props.handlesOver || isPlaceChanging">
               <!-- This wrapper is needed because an SVG element cannot directly be draggable. -->
               <div
                 v-if="handlesDrawn"
@@ -502,7 +520,7 @@ const placeholderSizeProp = computed(() => `--placeholder-${props.axis}` as cons
             >
               <slot :item="entry.item" :index="entry.index"></slot>
             </div>
-            <SizeTransition width>
+            <SizeTransition width :disabled="props.handlesOver || isPlaceChanging">
               <!-- This wrapper is needed to animate an `SvgButton` because it ultimately contains a `TooltipTrigger`, which has a fragment root. -->
               <div v-if="handlesDrawn" class="iconWrapper">
                 <SvgButton
@@ -711,6 +729,41 @@ div {
     opacity: 0;
     /* Out of reach too: not clicked, not focused, not read out. */
     visibility: hidden;
+  }
+}
+
+.handlesOver {
+  .draggableContent {
+    position: relative;
+  }
+  /* Over the next item, and over what comes after the last. */
+  .item:hover,
+  .item:focus-within {
+    z-index: 1;
+  }
+  .draggableContent > .handleWrapper,
+  .draggableContent > .iconWrapper {
+    position: absolute;
+    top: 0;
+    border-radius: var(--node-port-border-radius);
+    background-color: var(--color-node-background);
+    /* (Not `visibility`: the keyboard could not get to it.) */
+    opacity: 0;
+    pointer-events: none;
+  }
+  .draggableContent > .handleWrapper {
+    right: 100%;
+  }
+  .draggableContent > .iconWrapper {
+    left: 100%;
+  }
+  .draggableContent:hover,
+  .draggableContent:focus-within {
+    & > .handleWrapper,
+    & > .iconWrapper {
+      opacity: 1;
+      pointer-events: auto;
+    }
   }
 }
 
