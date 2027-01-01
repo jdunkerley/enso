@@ -20,6 +20,12 @@ abstract class AsynchronousCommand(maybeRequestId: Option[RequestId])
     */
   def followsEdits: Boolean = false
 
+  /** Whether the command starts only once the edits that arrived before it are
+    * noted (Note [An Attach Follows The Edits Before It] in
+    * CommandExecutionEngine).
+    */
+  def countsOnEdits: Boolean = false
+
   final override def execute(implicit
     ctx: RuntimeContext,
     ec: ExecutionContext
