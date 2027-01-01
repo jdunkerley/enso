@@ -1730,7 +1730,9 @@ class RuntimeVisualizationsTest
       )
   }
 
-  it should "not reorder visualization commands" in withContext() { context =>
+  it should "not reorder visualization commands" in withContext(
+    sequentialExecution = false
+  ) { context =>
     val contents = context.Main.code
     val mainFile = context.writeMain(contents)
     val visualizationFile =
@@ -5693,8 +5695,9 @@ class RuntimeVisualizationsTest
         )
       )
 
-      val attachVisualizationResponses3 =
-        context.receiveNIgnoreExpressionUpdates(2)
+      // The first attach may still hold the compilation lock. This one is then
+      // evaluated by a run, which sends more than the two messages.
+      val attachVisualizationResponses3 = receiveUntilQuiet(context, 2)
       attachVisualizationResponses3 should contain(
         Api.Response(requestId, Api.VisualizationAttached())
       )
