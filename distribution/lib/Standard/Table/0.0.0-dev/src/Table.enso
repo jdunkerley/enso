@@ -2468,7 +2468,8 @@ type Table
        workflow with `limit` runs on both.
 
        ## Arguments
-        - `max_rows`: The maximum number of rows to keep.
+        - `max_rows`: The maximum number of rows to keep. A negative number sets
+          no limit.
 
        ## Examples
        ### Keep the first 10 rows of the table.

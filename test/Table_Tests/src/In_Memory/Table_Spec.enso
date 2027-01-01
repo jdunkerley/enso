@@ -691,6 +691,7 @@ add_specs suite_builder =
             t.limit 3 . at "x" . to_vector . should_equal [1, 2, 3]
             t.limit . row_count . should_equal 1000
             t.limit 0 . row_count . should_equal 0
+            t.limit -1 . row_count . should_equal t.row_count
 
         group_builder.specify 'should allow taking first n rows' <|
             i_1 = ['ix', [1, 2, 3]]

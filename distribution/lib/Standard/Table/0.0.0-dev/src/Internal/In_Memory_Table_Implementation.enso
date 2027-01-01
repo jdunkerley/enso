@@ -394,7 +394,9 @@ type In_Memory_Table_Implementation
     drop (this_table : Table & In_Memory_Table) (range : Index_Sub_Range | Range | Integer) =
         drop_helper (this_table : Table & In_Memory_Table).row_count (this_table.rows.at _) this_table.slice (slice_ranges this_table) range
 
-    limit (this_table : Table & In_Memory_Table) (max_rows : Integer) = this_table.take max_rows
+    limit (this_table : Table & In_Memory_Table) (max_rows : Integer) =
+        # As for a database table, where a negative number sets no limit.
+        if max_rows < 0 then this_table else this_table.take max_rows
 
     remove_all_rows (this_table : Table & In_Memory_Table) = this_table.take 0
 
