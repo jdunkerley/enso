@@ -6382,7 +6382,8 @@ class RuntimeVisualizationsTest
     finally context.executionGate.release()
 
     val responses = receiveUntilQuiet(context, 5)
-    oneShotAnswers(responses, shared) shouldEqual Seq(
+    // in the order they were registered, which need not be the order sent
+    oneShotAnswers(responses, shared) should contain theSameElementsAs Seq(
       Right("six"),
       Right("twelve")
     )
