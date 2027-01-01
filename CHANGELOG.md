@@ -669,6 +669,11 @@
   `cross_tab` its new columns, in the order in which they first appear in the
   table. Before, they came in no useful order, so a workflow that takes a group
   by its position gives another one. Databases still promise no order.][1290]
+- [DuckDB's spatial functions work again, and distances and areas are right:
+  London to Washington is 5,913 km, not 8,574 km. DuckDB and Parquet files need
+  no network: the spatial extension is downloaded when it is first needed.
+  `..GeoJSON` writes one collection, and with `feature_collection=False` one
+  feature on each line.][1308]
 - [SQL Server tables can be merged and cross joined, and values in them
   replaced. Deleting rows and filters with `and` or `or` work, and sums of whole
   numbers no longer overflow.][1272]
@@ -693,6 +698,11 @@
   multiplies the values of a column. Weights that add up to 0 give `Nothing`,
   with a warning on an in-memory table. Database tables support
   `Weighted_Average`; only DuckDB can compute a `Product`.
+- [`update_rows` and `delete_rows` on a database table of another schema change
+  that table. Before, they changed the table of the same name in the
+  connection's own schema.][1307]
+- [A `limit` on a database table is kept when the table is read or viewed.
+  Before, `table.limit 2 . read` gave every row.][1307]
 - [`Date_Time`'s functions are documented with examples you can copy into the
   graph][903]
 - [`Time_Of_Day`'s functions are documented with examples you can copy into the
@@ -797,6 +807,7 @@
 [1246]: https://github.com/jdunkerley/enso/pull/1246
 [1211]: https://github.com/jdunkerley/enso/pull/1211
 [1201]: https://github.com/jdunkerley/enso/pull/1201
+[1307]: https://github.com/jdunkerley/enso/pull/1307
 [1290]: https://github.com/jdunkerley/enso/pull/1290
 [1234]: https://github.com/jdunkerley/enso/pull/1234
 [1157]: https://github.com/jdunkerley/enso/pull/1157
@@ -819,6 +830,7 @@
 [1006]: https://github.com/jdunkerley/enso/pull/1006
 [1005]: https://github.com/jdunkerley/enso/pull/1005
 [1272]: https://github.com/jdunkerley/enso/pull/1272
+[1308]: https://github.com/jdunkerley/enso/pull/1308
 [997]: https://github.com/jdunkerley/enso/pull/997
 [977]: https://github.com/jdunkerley/enso/pull/977
 [1171]: https://github.com/jdunkerley/enso/pull/1171

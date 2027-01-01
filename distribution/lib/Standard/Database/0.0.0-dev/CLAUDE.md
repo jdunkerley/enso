@@ -64,6 +64,11 @@ raw = conn.query (..Raw_SQL "SELECT id, name FROM users WHERE active = true")
   `SQL_Type_Reference.known`, which is `Nothing` for a type not fetched yet
   (kind `Other`, type name `""`), where `get` would run a query
   (`src/Internal/SQL_Type_Reference.enso`).
+- `src/Internal/IR/SQL_IR_Statement.enso` — a statement that changes a table a
+  user gave (`update_rows`, `delete_rows`) carries that table's schema
+  (`DB_Table.schema_of_trivial_query`): without it, it would change the table of
+  the same name in the connection's own schema. `drop_table`, `truncate_table`
+  and the uploads take a name, which the database resolves as `query` does.
 - `src/Internal/DB_Viz_Source.enso` — the conversion of `DB_Table` to
   `Viz_Table` and `SQL_Viz`.
 - `visualizations/SQL_Query.vue` — the SQL Query view of a `DB_Table` or

@@ -41,15 +41,10 @@ public final class JDBCProxy {
    * @param properties configuration for the connection
    * @param catalog the catalog to set on the connection, or null to not set it
    * @param schema the schema to set on the connection, or null to not set it
-   * @param initScript an initialization script to run when creating a database connection
    * @return a connection
    */
   public static Connection getConnectionWithCatalogSchema(
-      String url,
-      Map<String, EnsoHideableValue> properties,
-      String catalog,
-      String schema,
-      String initScript)
+      String url, Map<String, EnsoHideableValue> properties, String catalog, String schema)
       throws SQLException {
     // We need to manually register all the drivers because the DriverManager is not able
     // to correctly use our class loader, it only delegates to the platform class loader when
@@ -76,13 +71,10 @@ public final class JDBCProxy {
       }
 
       if ("cloud".equals(audited)) {
-        runInitScript(rawConnection, initScript);
         return new CloudAuditedConnection(rawConnection, partitionedProperties.getRelatedAssetId());
       }
 
-      var connection = withQueryLogging(rawConnection);
-      runInitScript(connection, initScript);
-      return connection;
+      return withQueryLogging(rawConnection);
     } catch (Throwable e) {
       // Don't leak the connection when setting it up fails.
       try {
@@ -108,14 +100,6 @@ public final class JDBCProxy {
       return new LocalAuditedConnection(rawConnection);
     } catch (RuntimeException | LinkageError e) {
       return rawConnection;
-    }
-  }
-
-  private static void runInitScript(Connection connection, String initScript) throws SQLException {
-    if (initScript != null && !initScript.isEmpty()) {
-      try (var statement = connection.createStatement()) {
-        statement.executeUpdate(initScript);
-      }
     }
   }
 

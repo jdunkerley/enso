@@ -150,6 +150,18 @@ type SQL_IR_Source
     ## ---
        private: true
        ---
+       Returns a copy of the context with at most `rows` rows: a smaller `limit`
+       that it has already is kept.
+
+       ## Arguments
+        - `rows`: The largest number of rows to return.
+    cap_limit : Integer -> SQL_IR_Source
+    cap_limit self rows =
+       self.set_limit (if self.limit.is_nothing || self.limit < 0 then rows else self.limit.min rows)
+
+    ## ---
+       private: true
+       ---
        Returns a copy of the context with an added extension.
     add_extension : SQL_IR_Source_Extension -> SQL_IR_Source
     add_extension self extension =
