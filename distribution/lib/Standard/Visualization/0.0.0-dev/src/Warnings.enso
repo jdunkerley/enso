@@ -27,7 +27,7 @@ process_to_json_text value = time_visualization Warnings ("process_to_json_text:
 ## ---
    private: true
    ---
-   The longest text of a warning that is listed.
+   A warning's text is cut after this many characters.
 private max_warning_length = 10000
 
 ## ---
@@ -39,4 +39,5 @@ private warning_text value -> Text = case value of
     Map_Error.Error index inner -> "Error at index " + index.to_text + ": " + warning_text inner
     _ ->
         text = safe_display_text value
-        if text.is_empty || (text.length > max_warning_length) then unreadable_text value else text
+        if text.is_empty then unreadable_text value else
+            if text.length > max_warning_length then text.take max_warning_length + "…" else text
