@@ -7,6 +7,7 @@ from Standard.Base.Metadata.Widget import Single_Choice, Vector_Editor
 from Standard.Base.Widget_Helpers import make_any_selector, make_format_chooser
 
 import project.Column_Ref.Column_Ref
+import project.Date_Part.Date_Part
 import project.Expression.Expression
 import project.In_Memory_Table.In_Memory_Table
 import project.Internal.Table_Ref.Table_Ref
@@ -319,7 +320,7 @@ type Date_Operation
     Add (length : Column_Ref|Expression|Integer = 1) (period : Date_Period|Time_Period = Date_Period.Day)
 
     ## Returns part of a date/time column.
-    Part (period : Date_Period|Time_Period = Date_Period.Day)
+    Part (period : Date_Period|Time_Period|Date_Part = Date_Period.Day)
 
     ## Returns the difference between two date/time columns.
     Diff (end : Column_Ref|Expression|Date_Time|Date|Time_Of_Day = Missing_Argument.throw "end") (period:Date_Period|Time_Period = Date_Period.Day)
@@ -330,8 +331,22 @@ type Date_Operation
     ## Returns the year of a Date or a Date_Time column.
     Year
 
+    ## Returns the quarter of a Date or a Date_Time column.
+    Quarter
+
     ## Returns the month of a Date or a Date_Time column.
     Month
+
+    ## Returns the ISO 8601 week number of a Date or a Date_Time column.
+    Week_Of_Year
+
+    ## Returns the year that the ISO 8601 week of a Date or a Date_Time column
+       belongs to.
+    Year_Of_Week
+
+    ## Returns the day of the week of a Date or a Date_Time column, from 1 for the
+       first day to 7.
+    Day_Of_Week (first_day : Day_Of_Week = Day_Of_Week.Sunday)
 
     ## Returns the day of a Date or a Date_Time column.
     Day
@@ -359,7 +374,11 @@ type Date_Operation
             builder.append (Option "diff" "..Diff" [["end", with_date]])
             builder.append (Option "truncate" "..Truncate")
             builder.append (Option "year" "..Year")
+            builder.append (Option "quarter" "..Quarter")
             builder.append (Option "month" "..Month")
+            builder.append (Option "week of year" "..Week_Of_Year")
+            builder.append (Option "year of week" "..Year_Of_Week")
+            builder.append (Option "day of week" "..Day_Of_Week")
             builder.append (Option "day" "..Day")
             builder.append (Option "hour" "..Hour")
             builder.append (Option "minute" "..Minute")
@@ -378,7 +397,11 @@ type Date_Operation
             Date_Operation.Diff end period -> column.date_diff (table.resolve end) period
             Date_Operation.Truncate -> column.truncate
             Date_Operation.Year -> column.year
+            Date_Operation.Quarter -> column.quarter
             Date_Operation.Month -> column.month
+            Date_Operation.Week_Of_Year -> column.week_of_year
+            Date_Operation.Year_Of_Week -> column.year_of_week
+            Date_Operation.Day_Of_Week first_day -> column.day_of_week first_day
             Date_Operation.Day -> column.day
             Date_Operation.Hour -> column.hour
             Date_Operation.Minute -> column.minute
@@ -502,7 +525,7 @@ type Simple_Calculation
     Date_Add (length : Column_Ref|Expression|Integer = 1) (period : Date_Period|Time_Period = Date_Period.Day)
 
     ## Returns part of a date/time column.
-    Date_Part (period : Date_Period|Time_Period = Date_Period.Day)
+    Date_Part (period : Date_Period|Time_Period|Date_Part = Date_Period.Day)
 
     ## Returns the difference between two date/time columns.
     Date_Diff (end : Column_Ref|Expression|Date_Time|Date|Time_Of_Day = Missing_Argument.throw "end") (period:Date_Period|Time_Period = Date_Period.Day)

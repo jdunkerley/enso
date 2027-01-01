@@ -22,6 +22,7 @@ import Standard.Visualization.Viz_Tree.Viz_Tree
 import Standard.Visualization.Viz_Tree.Viz_Tree_Child
 import project.Internal.Viz_Helpers
 import project.Data_Formatter.Data_Formatter
+import project.Date_Part.Date_Part
 import project.Fill_With.Fill_With
 import project.In_Memory_Column.In_Memory_Column
 import project.Internal.Date_Time_Helpers
@@ -1562,6 +1563,16 @@ type Column
        group: Standard.Base.DateTime
        icon: time
        ---
+       Gets the quarter as a number (1-4) from the date stored in the column.
+       Applies only to columns that hold the `Date` or `Date_Time` types.
+       Returns a column of `Integer` type.
+    quarter self -> Column & Any ! Invalid_Value_Type =
+        self.implementation.quarter self
+
+    ## ---
+       group: Standard.Base.DateTime
+       icon: time
+       ---
        Gets the month as a number (1-12) from the date stored in the column.
        Applies only to columns that hold the `Date` or `Date_Time` types.
        Returns a column of `Integer` type.
@@ -1589,6 +1600,32 @@ type Column
        Returns a column of `Integer` type.
     day_of_year self -> Column & Any ! Invalid_Value_Type =
         self.implementation.day_of_year self
+
+    ## ---
+       aliases: [week number, isoweeknum]
+       group: Standard.Base.DateTime
+       icon: datetime
+       ---
+       Gets the ISO 8601 week number (1 - 53) from the date stored in the column.
+       The weeks start on Monday, and week 1 is the first with at least four days in
+       the year. Its year is `year_of_week`: 1 January 2021 is in week 53 of 2020.
+       Applies only to columns that hold the `Date` or `Date_Time` types.
+       Returns a column of `Integer` type.
+    week_of_year self -> Column & Any ! Invalid_Value_Type =
+        self.implementation.week_of_year self
+
+    ## ---
+       aliases: [iso year, week year]
+       group: Standard.Base.DateTime
+       icon: datetime
+       ---
+       Gets the year that the ISO 8601 week (see `week_of_year`) of the date stored
+       in the column belongs to. It differs from `year` for some days at the start
+       and at the end of a year: 1 January 2021 is in week 53 of 2020.
+       Applies only to columns that hold the `Date` or `Date_Time` types.
+       Returns a column of `Integer` type.
+    year_of_week self -> Column & Any ! Invalid_Value_Type =
+        self.implementation.year_of_week self
 
     ## ---
        aliases: [weekday]
@@ -1646,8 +1683,8 @@ type Column
        The week is the ISO 8601 week of year, whose weeks start on Monday, whatever
        first day `..Week` has.
        Returns a column of `Integer` type.
-    @period Date_Time_Helpers.make_period_selector_for_column
-    date_part self (period : Date_Period | Time_Period = ..Day) -> Column & Any ! Invalid_Value_Type | Illegal_Argument =
+    @period Date_Time_Helpers.make_part_selector_for_column
+    date_part self (period : Date_Period | Time_Period | Date_Part = ..Day) -> Column & Any ! Invalid_Value_Type | Illegal_Argument =
         self.implementation.date_part self period
 
     ## ---

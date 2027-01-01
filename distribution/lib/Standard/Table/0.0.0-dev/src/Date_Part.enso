@@ -1,0 +1,15 @@
+from Standard.Base import all
+
+## A part of a date that `Column.date_part` can give and that is no period of
+   time, as those of `Date_Period` and `Time_Period` are.
+type Date_Part
+    ## The year that the ISO 8601 week of the date belongs to. It differs from the
+       year of the date for some days at the start and at the end of a year.
+    Year_Of_Week
+
+    ## The day of the week, from 1 for the first day to 7.
+       By default, the first day of the week is Sunday, as in Excel.
+    Day_Of_Week (first_day : Day_Of_Week = Day_Of_Week.Sunday)
+
+    ## The day of the year, from 1 to 366.
+    Day_Of_Year

@@ -31,6 +31,10 @@ public class DatePartOperation implements UnaryOperation {
   public static final UnaryOperation WEEK_INSTANCE =
       new DatePartOperation(WEEK, IsoFields.WEEK_OF_WEEK_BASED_YEAR, false);
 
+  public static final String YEAR_OF_WEEK = "year_of_week";
+  public static final UnaryOperation YEAR_OF_WEEK_INSTANCE =
+      new DatePartOperation(YEAR_OF_WEEK, IsoFields.WEEK_BASED_YEAR, false);
+
   public static final String DAY = "day";
   public static final UnaryOperation DAY_INSTANCE =
       new DatePartOperation(DAY, ChronoField.DAY_OF_MONTH, false);
