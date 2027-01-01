@@ -6,7 +6,12 @@ import {
   seededRandom,
   type SeededRandom,
 } from '@/components/GraphEditor/__tests__/randomColumns'
-import { derivePushes, pushDirection, type PushNode } from '@/components/GraphEditor/nodePushes'
+import {
+  COVER_GAP,
+  derivePushes,
+  pushDirection,
+  type PushNode,
+} from '@/components/GraphEditor/nodePushes'
 import { describe, expect, test } from 'vitest'
 
 const ROW = { x: 100, y: 32 }
@@ -130,6 +135,91 @@ describe('how far a node is pushed', () => {
     )
     expect(places.a).toEqual(at(1420, 0))
     expect(places.c).toEqual(at(0, 210))
+  })
+})
+
+describe('a node that is tall with nothing open on it', () => {
+  /** A table of 100 x 158: a row, and what it shows under it. */
+  function tall(id: string, x: number, y: number, extra: Partial<PushNode> = {}): PushNode {
+    const bare = { x: 100, y: 158 }
+    return { id, home: { x, y }, bare, size: bare, open: false, covers: true, ...extra }
+  }
+
+  test('moves what it covers to just below it, and nothing else', () => {
+    // Covered; clear by 0 and by 12 px; beside it; started in its first row.
+    const nodes = [
+      tall('t', 0, 0),
+      node('covered', 0, 100),
+      node('touching', 200, 158),
+      tall('u', 200, 0),
+      node('beside', 100, 60),
+      node('inItsRow', 20, 31),
+    ]
+    expect(placesOf(...nodes)).toEqual({
+      t: at(0, 0),
+      u: at(200, 0),
+      covered: at(0, 158 + COVER_GAP),
+      touching: at(200, 158),
+      beside: at(100, 60),
+      inItsRow: at(20, 31),
+    })
+  })
+
+  test('what it moves moves only what that covers in turn', () => {
+    const nodes = [
+      tall('t', 0, 0),
+      node('a', 0, 100),
+      // Covered by `a` where that is drawn now.
+      node('b', 0, 170),
+      // 2 px under `b`, where that is drawn now: an open node or a pushed one would keep it further.
+      node('c', 0, 240),
+    ]
+    expect(placesOf(...nodes)).toEqual({
+      t: at(0, 0),
+      a: at(0, 166),
+      b: at(0, 166 + 32 + COVER_GAP),
+      c: at(0, 240),
+    })
+  })
+
+  test('an open node pushes as before, and a pushed tall node too', () => {
+    // `v` pushes `t` down by its visualization, and `t` keeps its gap from `n`, as any pushed node.
+    const nodes = [open('v', 0, 0), tall('t', 0, 40), node('n', 0, 220)]
+    const without = [open('v', 0, 0), tall('t', 0, 40, { covers: false }), node('n', 0, 220)]
+    expect(placesOf(...nodes)).toEqual(placesOf(...without))
+  })
+
+  test('a node that was put on it stays there', () => {
+    const put = node('n', 0, 100, { contacts: [{ id: 't', gap: null }] })
+    expect(placesOf(tall('t', 0, 0), put)).toEqual({ t: at(0, 0), n: at(0, 100) })
+  })
+
+  test('whatever the graph, what starts a row below it is not hidden under it', () => {
+    let moved = 0
+    for (let seed = 1; seed <= 200 * scale; seed++) {
+      const random = seededRandom(seed)
+      const nodes = randomColumns(random).map((node) => {
+        if (random.random() > 0.2) return node
+        const bare = { x: node.bare.x, y: random.int(60, 250) }
+        return { ...node, bare, size: bare, covers: true }
+      })
+      const { places } = derivePushes(nodes)
+      for (const by of nodes.filter(({ covers }) => covers)) {
+        const end = places.get(by.id)!.y + by.size.y
+        for (const of of nodes) {
+          const inLine = of.home.x < by.home.x + by.size.x && by.home.x < of.home.x + of.size.x
+          if (of === by || !inLine || of.home.y < by.home.y + 32) continue
+          expect(places.get(of.id)!.y, `seed ${seed}`).toBeGreaterThan(end - 1)
+          if (places.get(of.id)!.y !== of.home.y) moved++
+        }
+      }
+    }
+    expect(moved).toBeGreaterThan(100)
+  })
+
+  test('an input node is not moved', () => {
+    const input = node('n', 0, 100, { fixed: true })
+    expect(placesOf(tall('t', 0, 0), input)).toEqual({ t: at(0, 0), n: at(0, 100) })
   })
 })
 

@@ -2,6 +2,9 @@
 
 #### Enso IDE
 
+- [A tall component, such as a table being typed in or a text of several lines,
+  no longer hides what is below it: a component under it is shown just below,
+  also in a project you only open. Where you put it is not changed.][NNNN]
 - [A component that something open moves aside keeps the place you gave it, and
   goes back there when that is closed, in whatever order things were opened,
   moved and closed. Undo and redo around function frames, visualizations and
@@ -739,6 +742,7 @@
   respectively). Strava's `stats` function keeps its own `statistics` tag, which
   now has a real bar-chart icon rather than falling back to the logo too.
 
+[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
 [1246]: https://github.com/jdunkerley/enso/pull/1246
 [1211]: https://github.com/jdunkerley/enso/pull/1211
 [1201]: https://github.com/jdunkerley/enso/pull/1201

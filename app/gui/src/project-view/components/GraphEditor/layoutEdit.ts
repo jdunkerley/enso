@@ -15,6 +15,7 @@ import {
   type Point,
   type Push,
   type PushDirection,
+  type Pushing,
   type PushNode,
 } from '@/components/GraphEditor/nodePushes'
 
@@ -77,6 +78,8 @@ class LayoutEdit {
   private pushes: readonly Push[] = []
   /** {@link pushes} by the pushed node, once it is asked for. */
   private directions: ReturnType<typeof pushesByTarget> | undefined
+  /** Of {@link pushes}, which way each node was pushed, once it is asked for. */
+  private pushed: Record<'fully' | 'covering', Set<string>> | undefined
 
   constructor(before: readonly PlacedNode[], after: readonly PlacedNode[]) {
     this.before = byId(before)
@@ -189,8 +192,25 @@ class LayoutEdit {
     for (const by of this.nodes.values())
       for (const dir of ['down', 'right'] as const)
         if (by.id !== node.id)
-          offset[dir] = Math.max(offset[dir], pushFrom(dir, by, this.drawn.get(by.id)!, node))
+          offset[dir] = Math.max(
+            offset[dir],
+            pushFrom(dir, by, this.drawn.get(by.id)!, node, this.pushing(by, dir)),
+          )
     return { x: node.home.x + offset.right, y: node.home.y + offset.down }
+  }
+
+  /** How `by` pushes in this direction: as it is, and as it was pushed when the graph was drawn. */
+  private pushing(by: PlacedNode, dir: PushDirection): Pushing {
+    if (!this.pushed) {
+      this.pushed = { fully: new Set(), covering: new Set() }
+      for (const { of, dir, covering } of this.pushes)
+        this.pushed[covering ? 'covering' : 'fully'].add(`${dir} ${of}`)
+    }
+    const key = `${dir} ${by.id}`
+    return {
+      fully: by.open || this.pushed.fully.has(key),
+      covering: by.covers === true || this.pushed.covering.has(key),
+    }
   }
 
   /** Whether the edit draws the node somewhere else, though the user did not move it. */
@@ -304,6 +324,7 @@ class LayoutEdit {
     this.drawn = drawn
     this.pushes = pushes
     this.directions = undefined
+    this.pushed = undefined
     return false
   }
 
@@ -319,18 +340,22 @@ class LayoutEdit {
   private cannotGoBack(node: PlacedNode, home: Point): boolean {
     const drawn = this.drawn.get(node.id)!
     if (isSamePlace(home, drawn)) return false
-    const movesNoOther = !node.open && isSamePoint(node.home, drawn)
+    const movesNoOther = !canPush(node) && isSamePoint(node.home, drawn)
     const returning = { ...node, home, contacts: [] }
     for (const other of this.nodes.values()) {
       if (other.id === node.id) continue
       const place = this.drawn.get(other.id)!
-      const stays = movesNoOther || (!node.open && isSamePoint(other.home, place))
+      const stays = movesNoOther || (!canPush(node) && isSamePoint(other.home, place))
       if (
         (stays || place.y === other.home.y) &&
-        pushFrom('down', other, place, returning) >= TOLERANCE
+        pushFrom('down', other, place, returning, this.pushing(other, 'down')) >= TOLERANCE
       )
         return true
-      if (stays && pushFrom('right', other, place, returning) >= TOLERANCE) return true
+      if (
+        stays &&
+        pushFrom('right', other, place, returning, this.pushing(other, 'right')) >= TOLERANCE
+      )
+        return true
       if (stays && overlap(node, home, other, place)) return true
     }
     return false
@@ -355,11 +380,11 @@ class LayoutEdit {
     return true
   }
 
-  /** A contact has no reason left when the node it names is gone, or closed and at home. */
+  /** A contact has no reason left when the node it names is gone, or cannot push and is at home. */
   dropIdleContacts() {
     this.forgetContactsWith((id) => {
       const node = this.nodes.get(id)
-      return !node || (!node.open && isSamePlace(node.home, this.drawn.get(id)))
+      return !node || (!canPush(node) && isSamePlace(node.home, this.drawn.get(id)))
     })
   }
 
@@ -382,6 +407,7 @@ class LayoutEdit {
 
   private redraw() {
     this.directions = undefined
+    this.pushed = undefined
     ;({ places: this.drawn, pushes: this.pushes } = derivePushes([...this.nodes.values()]))
   }
 
@@ -404,6 +430,11 @@ class LayoutEdit {
       if (contacts?.some((contact) => isForgotten(contact.id)))
         this.change(id, { contacts: contacts.filter((contact) => !isForgotten(contact.id)) })
   }
+}
+
+/** Whether the node pushes others also where it is at home. */
+function canPush({ open, covers }: PlacedNode): boolean {
+  return open || covers === true
 }
 
 function byId(nodes: readonly PlacedNode[]): Map<string, PlacedNode> {
