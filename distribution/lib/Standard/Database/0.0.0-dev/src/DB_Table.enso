@@ -292,6 +292,19 @@ type DB_Table
     ## ---
        private: true
        ---
+       The schema of the table that this trivial query refers to, or `""` if it
+       was queried without one. A statement that changes the table has to name
+       it with the schema: without, it would change the table of the same name in
+       the connection's own schema.
+    schema_of_trivial_query self -> Text =
+        case self.context.from_spec of
+            SQL_IR_From_Part.Table table_name schema_name _ _ -> if self.name == table_name then schema_name else
+                Panic.throw (Illegal_State.Error "The table "+self.name+" refers to the table "+table_name+", so it cannot be changed. This is a bug in the Database library.")
+            _ -> Panic.throw (Illegal_State.Error "The table "+self.name+" is not a simple table reference, so it cannot be changed. This is a bug in the Database library.")
+
+    ## ---
+       private: true
+       ---
     table_name_schema self =
         case self.context.from_spec of
             SQL_IR_From_Part.Table table_name schema_name _ _ -> if self.name != table_name then Nothing else

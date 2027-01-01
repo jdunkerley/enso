@@ -46,8 +46,8 @@ type Spatial_Table
        ## Arguments
         - `max_rows`: specifies the maximum number of rows to read.
     read_as_geojson self (max_rows : Rows_To_Read = (self:Table).implementation.default_max_rows) -> Table & Any =
-        folded = self.spatial_columns.fold self cur->col-> cur.st_to_geojson col as=col.name
-        folded.read max_rows
+        folded = self.spatial_columns.fold self cur->col-> (cur:Spatial_Table).st_to_geojson col as=col.name
+        (folded:Table).read max_rows
 
     ## ---
        icon: data_input
@@ -59,8 +59,8 @@ type Spatial_Table
        ## Arguments
         - `max_rows`: specifies the maximum number of rows to read.
     read_as_wkt self (max_rows : Rows_To_Read = (self:Table).implementation.default_max_rows) -> Table & Any =
-        folded = self.spatial_columns.fold self cur->col-> cur.st_to_wkt col as=col.name
-        folded.read max_rows
+        folded = self.spatial_columns.fold self cur->col-> (cur:Spatial_Table).st_to_wkt col as=col.name
+        (folded:Table).read max_rows
 
     ## ---
        aliases: [create_points]
@@ -307,9 +307,9 @@ type Spatial_Table
        group: Standard.Base.Calculations
        icon: spatial
        ---
-       Gets the distance between two spatial objects on each row.
-       Note this will be the distance in the coordinate system of the spatial objects, i.e. for
-         WGS84 coordinates this will be in degrees. For distance in metres use st_length.
+       Gets the distance in meters between two points on each row, over the
+       surface of the earth.
+       Note this assumes that the points are in WGS84 coordinate system (EPSG:4326).
 
        ## Arguments
         - `from_column`: The column, expression, or name/index of the column containing the starting spatial objects.
@@ -329,8 +329,9 @@ type Spatial_Table
        group: Standard.Base.Calculations
        icon: spatial
        ---
-       Gets the distance in meters between two spatial objects on each row.
-       Note this assumes that the spatial objects are in WGS84 coordinate system (EPSG:4326).
+       Gets the distance in meters between two points on each row: another name
+       for `st_distance`.
+       Note this assumes that the points are in WGS84 coordinate system (EPSG:4326).
 
        ## Arguments
         - `from_column`: The column, expression, or name/index of the column containing the starting spatial objects.
@@ -608,12 +609,10 @@ type Spatial_Join_Condition
     private resolve on:(Vector (Spatial_Join_Condition | Join_Condition | Text) | Text | Join_Condition | Spatial_Join_Condition) =
         any_spatial = Ref.new False
         result = Vector.unify_vector_or_element on . map jc->
-            if jc.is_a Function . not then Join_Condition.from jc else
-                sjc = Panic.catch Type_Error handler=_->jc <|
-                    spatial_join = jc:Spatial_Join_Condition
-                    any_spatial.put True
-                    spatial_join
-                sjc
+            resolved = if jc.is_a Function . not then jc else
+                Panic.catch Type_Error handler=_->jc (jc:Spatial_Join_Condition)
+            if resolved.is_a Spatial_Join_Condition then any_spatial.put True
+            if resolved.is_a Function then resolved else Join_Condition.from resolved
         [any_spatial.get, result]
 
     ## The dropdown option for Spatial_Join_Condition, used by the join condition widget.

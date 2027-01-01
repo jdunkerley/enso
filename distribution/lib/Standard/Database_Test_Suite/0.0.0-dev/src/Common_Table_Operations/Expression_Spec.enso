@@ -142,7 +142,9 @@ add_expression_specs suite_builder detailed setup =
                 _ : SQL_Error -> Nothing
                 _ ->
                     c.name.should_equal "[X] == '\0'"
-                    c.to_vector.should_equal [True, False, False]
+                    # A database's collation may also take no account of a NUL character.
+                    empty_is_nul = setup.flagged ..Case_Sensitive_Text_Comparison . not
+                    c.to_vector.should_equal [True, False, empty_is_nul]
 
     suite_builder.group prefix+"Expression Nothing literals" group_builder->
         if setup.is_database.not then specify_test "should be able to add an nothing column" group_builder expression_test->
