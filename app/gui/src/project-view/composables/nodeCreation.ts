@@ -14,6 +14,7 @@ import { functionFrameOf } from '$/providers/openedProjects/graph/functionFrame'
 import { asNodeId, sameBlock, type NodeBlock } from '$/providers/openedProjects/graph/graphDatabase'
 import type { ModuleStore } from '$/providers/openedProjects/module'
 import type { RequiredImport } from '$/providers/openedProjects/module/imports'
+import type { ImportLeftOut } from '$/providers/openedProjects/module/writtenImports'
 import type { Typename } from '$/providers/openedProjects/suggestionDatabase/entry'
 import type { ToValue } from '$/utils/reactivity'
 import {
@@ -85,7 +86,7 @@ export function useNodeCreation(
   /** The nodes could not be written where they were asked for (see `frameBodyAsBlock`). */
   onRefused?: (reason: string) => void,
   /** The nodes were created, but these names of their {@link NodeCreationOptions.imports} are taken. */
-  onImportsLeftOut?: (names: ReadonlySet<string>) => void,
+  onImportsLeftOut?: (leftOut: readonly ImportLeftOut[]) => void,
 ) {
   function tryMouse() {
     const pos = toValue(sceneMousePos)
@@ -332,7 +333,7 @@ export function useNodeCreation(
     const created = new Set<NodeId>()
     const createdIdentifiers = new Set<Identifier>()
     const identifiersRenameMap = new Map<Identifier, Identifier>()
-    let importsLeftOut: ReadonlySet<string> = new Set()
+    let importsLeftOut: readonly ImportLeftOut[] = []
     const result = attempt(() =>
       toValue(moduleStore).edit((edit) => {
         const statements = new Array<Ast.Owned<Ast.MutableStatement>>()
@@ -348,7 +349,11 @@ export function useNodeCreation(
         // Before the imports that the code is found to need: these say which they are.
         const imports = new Set(parsed.flatMap(({ options }) => options.imports ?? []))
         if (imports.size > 0)
-          importsLeftOut = toValue(moduleStore).addMissingImportLines(edit, imports)
+          importsLeftOut = toValue(moduleStore).addMissingImportLines(
+            edit,
+            imports,
+            parsed.map(({ rhs }) => rhs),
+          )
         // The function as the module has it now, and where its new lines go in it: the graph
         // database's frame may be a tick behind (two creations in one handler), and the target was
         // decided when the gesture started.
@@ -478,7 +483,7 @@ export function useNodeCreation(
       if (result.error.payload !== NOTHING_PARSED) onRefused?.(`${result.error.payload}`)
       return new Set()
     }
-    if (importsLeftOut.size > 0) onImportsLeftOut?.(importsLeftOut)
+    if (importsLeftOut.length > 0) onImportsLeftOut?.(importsLeftOut)
     graph.doAfterUpdate(() => onCreated(created))
   }
 

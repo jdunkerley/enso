@@ -144,9 +144,12 @@ test('createNodes adds the imports that came with the nodes before it looks for 
       f(module)
     },
     addMissingImports: () => [],
-    addMissingImportLines: (_: unknown, lines: Iterable<string>) => {
-      calls.push([...lines])
-      return new Set(['Taken'])
+    addMissingImportLines: (_: unknown, lines: Iterable<string>, code: readonly Ast.Ast[]) => {
+      calls.push(
+        [...lines],
+        code.map((ast) => ast.code()),
+      )
+      return [{ name: 'Taken' }]
     },
     addDetectedImports: () => void calls.push('detected'),
   }
@@ -174,6 +177,12 @@ test('createNodes adds the imports that came with the nodes before it looks for 
     imports: ['import A.B', 'import A.C'],
   })
   createNodes([node('B.x'), node('C.y')])
-  expect(calls).toEqual(['edit', ['import A.B', 'import A.C'], 'detected', 'detected'])
-  expect(onImportsLeftOut).toHaveBeenCalledExactlyOnceWith(new Set(['Taken']))
+  expect(calls).toEqual([
+    'edit',
+    ['import A.B', 'import A.C'],
+    ['B.x', 'C.y'],
+    'detected',
+    'detected',
+  ])
+  expect(onImportsLeftOut).toHaveBeenCalledExactlyOnceWith([{ name: 'Taken' }])
 })

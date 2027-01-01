@@ -46,7 +46,7 @@ import {
   type RequiredImport,
 } from './imports'
 import { whenReadyOnce } from './openImportCheck'
-import { addWrittenImports } from './writtenImports'
+import { addWrittenImports, type ImportLeftOut } from './writtenImports'
 
 /**
  * How long to wait for the module's first AST before giving up with "Failed to open project".
@@ -437,13 +437,17 @@ export async function createModuleStore(
     }
 
     /**
-     * Add, in `edit`, the imports of these import lines that the module lacks.
+     * Add, in `edit`, the imports of these import lines, which came with `code`, that the module lacks.
      * @returns the names not imported, as they mean something else in the module.
      */
-    function addMissingImportLines(edit: MutableModule, lines: Iterable<string>): Set<string> {
-      if (!root.value) return new Set()
+    function addMissingImportLines(
+      edit: MutableModule,
+      lines: Iterable<string>,
+      code: readonly Ast.Ast[],
+    ): ImportLeftOut[] {
+      if (!root.value) return []
       const topLevel = edit.getVersion(root.value)
-      return addWrittenImports(topLevel, lines, suggestionDb.entries, projectNames)
+      return addWrittenImports(topLevel, lines, suggestionDb.entries, projectNames, code)
     }
 
     /**

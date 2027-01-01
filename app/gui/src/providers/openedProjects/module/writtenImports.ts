@@ -36,15 +36,22 @@ function lastName({ path, project }: ProjectPath): Identifier | undefined {
   return last && (qnLastSegment(last) as Identifier)
 }
 
+interface ImportedName {
+  name: Identifier
+  path: ProjectPath
+  /** The form of the import: it decides which of two things with the same path is meant. */
+  kind: 'Module' | 'List'
+}
+
 /** What an import binds by name: nothing that can be listed for `import all`. */
-function importedNames({ from, imported }: AbstractImport) {
+function importedNames({ from, imported }: AbstractImport): ImportedName[] {
   switch (imported.kind) {
     case 'Module': {
       const name = imported.alias ?? lastName(from)
-      return name ? [{ name, path: from }] : []
+      return name ? [{ name, path: from, kind: 'Module' }] : []
     }
     case 'List':
-      return imported.names.map((name) => ({ name, path: from.append(name) }))
+      return imported.names.map((name) => ({ name, path: from.append(name), kind: 'List' }))
     case 'All':
       return []
   }
@@ -71,12 +78,15 @@ function isImportable(entry: SuggestionEntry): boolean {
   }
 }
 
-/** The entry that `path` names, where it is defined or where it is exported again. */
-function findEntry(db: SuggestionDb, path: ProjectPath): SuggestionEntry | undefined {
+/** The entry with this path, where it is defined. */
+function findDefined(db: SuggestionDb, path: ProjectPath): SuggestionEntry | undefined {
   // The entry of a project's own module, and what it defines, have `Main` in their paths.
   const inMain = path.withPath((path.path ? `Main.${path.path}` : 'Main') as QualifiedName)
-  const defined = db.getEntryByProjectPath(path) ?? db.getEntryByProjectPath(inMain)
-  if (defined) return defined
+  return db.getEntryByProjectPath(path) ?? db.getEntryByProjectPath(inMain)
+}
+
+/** The entry that the module (or type) at the path's parent exports. */
+function findExported(db: SuggestionDb, path: ProjectPath): SuggestionEntry | undefined {
   const split = path.splitAtName()
   if (!split) return undefined
   const [parent, name] = split
@@ -88,16 +98,86 @@ function findEntry(db: SuggestionDb, path: ProjectPath): SuggestionEntry | undef
 }
 
 /**
- * Whether two entries serve the same code. A type and the module that defines it under its own name
- * (`Maybe.Maybe`, Enso's usual layout) do: `Maybe.Some` is written the same for both.
+ * The entry that an import binds to a name. The same path may name two: `import Standard.Image.Matrix`
+ * is the module, `from Standard.Image import Matrix` the type that the library exports.
  */
-function isSame(a: SuggestionEntry, b: SuggestionEntry): boolean {
-  const defines = (module: SuggestionEntry, type: SuggestionEntry) =>
+function findEntry(
+  db: SuggestionDb,
+  { path, kind }: { path: ProjectPath; kind: 'Module' | 'List' },
+): SuggestionEntry | undefined {
+  return kind === 'Module' ?
+      (findDefined(db, path) ?? findExported(db, path))
+    : (findExported(db, path) ?? findDefined(db, path))
+}
+
+/** Whether `module` is the module that defines `type` under its own name (`Maybe.Maybe`, Enso's usual layout). */
+function isModuleOf(module: SuggestionEntry, type: SuggestionEntry): boolean {
+  return (
     module.kind === SuggestionKind.Module &&
     type.kind === SuggestionKind.Type &&
     type.definedIn.equals(module.definedIn) &&
     lastName(module.definedIn) === type.name
-  return a.definitionPath.equals(b.definitionPath) || defines(a, b) || defines(b, a)
+  )
+}
+
+/**
+ * Whether all that `code` asks of `name` is a constructor or method of the type: written for the module
+ * of that name, it works with the type just as well, or only with it.
+ */
+function asksOnlyTheType(
+  db: SuggestionDb,
+  code: Iterable<Ast.Ast>,
+  name: string,
+  type: SuggestionEntry,
+): boolean {
+  let only = true
+  const visit = (ast: Ast.Ast): boolean | Ast.Ast[] => {
+    if (ast instanceof Ast.PropertyAccess) {
+      if (!(ast.lhs instanceof Ast.Ident)) return ast.lhs ? [ast.lhs] : false
+      if (ast.lhs.code() === name) {
+        const member = type.definitionPath.append(ast.rhs.code() as Identifier)
+        if (!db.getEntryByProjectPath(member)) only = false
+      }
+      return false
+    }
+    if (ast instanceof Ast.AutoscopedIdentifier) return false
+    if (ast instanceof Ast.Ident && ast.code() === name) only = false
+    return only
+  }
+  for (const ast of code) Ast.visitRecursive(ast, visit)
+  return only
+}
+
+/** A name of pasted code that could not be imported, as it means something else in the module. */
+export interface ImportLeftOut {
+  name: string
+  /** Set when the two are a type and the module that defines it, which have the same name. */
+  sameNamed?: {
+    needed: 'type' | 'module'
+    /** The type's own name: `name` may be an alias. */
+    typeName: string
+    /** The module, as an import writes it. */
+    module: string
+  }
+}
+
+/** What to tell the user about the names that were not imported. */
+export function leftOutMessage(leftOut: readonly ImportLeftOut[]): string {
+  const others = leftOut.filter(({ sameNamed }) => !sameNamed).map(({ name }) => name)
+  const messages = leftOut.flatMap(({ name, sameNamed }) => {
+    if (!sameNamed) return []
+    const { needed, typeName, module } = sameNamed
+    return needed === 'type' ?
+        `The pasted code needs the type ${name}, but this project imports the module ${name}. ` +
+          `Write ${name}.${typeName} in the pasted code.`
+      : `The pasted code needs the module ${name}, but in this project ${name} is the type. ` +
+          `Add “import ${module} as ${name}_Module”, and write ${name}_Module in the pasted code.`
+  })
+  if (others.length > 0)
+    messages.push(
+      `Not imported, because this project uses the name for something else: ${others.join(', ')}`,
+    )
+  return messages.join(' ')
 }
 
 /**
@@ -112,15 +192,23 @@ export function canAddImport(
 ): boolean {
   const read = readImport(line, projectNames)
   if (!read) return false
-  const paths =
-    read.imported.kind === 'List' ? importedNames(read).map(({ path }) => path) : [read.from]
-  return paths.every((path) => findEntry(db, path)?.isPrivate === false)
+  const imported =
+    read.imported.kind === 'All' ?
+      [{ path: read.from, kind: 'Module' as const }]
+    : importedNames(read)
+  return imported.every((one) => findEntry(db, one)?.isPrivate === false)
 }
 
 /**
  * Add the imports written in `lines` to a module, those that it lacks. One is there already also when
  * something else brings the same entity in by the same name, such as `from Standard.Base import all`. A
- * name that means something else in the module is left out: importing it would make it ambiguous.
+ * name that means something else in the module is left out: importing it would change what the rest of
+ * the module means by it.
+ *
+ * A type and the module that defines it are two things, though they share a name: after
+ * `import X.Maybe`, `Maybe` is the module, and `Maybe.Some` is an error. Only code written for the
+ * module that asks it for nothing but the type's members is served by the type.
+ * @param code - The code that the imports came with.
  * @returns the names left out.
  */
 export function addWrittenImports(
@@ -128,34 +216,60 @@ export function addWrittenImports(
   lines: Iterable<string>,
   db: SuggestionDb,
   projectNames: ProjectNameStore,
-): Set<string> {
+  code: readonly Ast.Ast[] = [],
+): ImportLeftOut[] {
   const existing = [...analyzeImports(scope, projectNames)]
-  const clashes = new Set<string>()
+  const defined = boundNames(scope, [])
+  const leftOut = new Map<string, ImportLeftOut>()
 
-  function stateOf(name: Identifier, path: ProjectPath): 'present' | 'clashes' | 'missing' {
-    const entry = findEntry(db, path)
-    let isTaken = boundNames(scope, existing).has(name)
-    for (const other of existing) {
-      if (other.imported.kind !== 'All') {
-        for (const bound of importedNames(other)) {
-          if (bound.name !== name) continue
-          if (bound.path.equals(path)) return 'present'
-          const found = entry && findEntry(db, bound.path)
-          if (found && isSame(found, entry)) return 'present'
-        }
-      } else if (!other.imported.except.includes(name)) {
-        if (path.splitAtName()?.[1] === name && path.splitAtName()![0].equals(other.from))
-          return 'present'
-        for (const id of db.conflictingNames.lookup(name)) {
-          const exported = db.get(id)
-          if (!exported || !isImportable(exported) || !isExportedFrom(exported, other.from))
-            continue
-          if (entry && isSame(exported, entry)) return 'present'
-          isTaken = true
-        }
+  /** What the module means by a name it imports: its own imports of the name go before any `import all`. */
+  function importedAs(
+    name: Identifier,
+  ): { path?: ProjectPath; entry?: SuggestionEntry | undefined }[] {
+    const named = existing
+      .flatMap(importedNames)
+      .filter((bound) => bound.name === name)
+      .map((bound) => ({ path: bound.path, entry: findEntry(db, bound) }))
+    if (named.length > 0) return named
+    return existing.flatMap(({ from, imported }) => {
+      if (imported.kind !== 'All' || imported.except.includes(name)) return []
+      return [...db.conflictingNames.lookup(name)].flatMap((id) => {
+        const entry = db.get(id)
+        return entry && isImportable(entry) && isExportedFrom(entry, from) ? [{ entry }] : []
+      })
+    })
+  }
+
+  function stateOf(needed: ImportedName): 'present' | 'missing' | ImportLeftOut {
+    const { name, path } = needed
+    // A type of the module itself goes before all imports.
+    if (/^[A-Z]/.test(name) && defined.has(name)) return { name }
+    const entry = findEntry(db, needed)
+    const there = importedAs(name)
+    for (const found of there) {
+      if (
+        entry && found.entry ?
+          entry.definitionPath.equals(found.entry.definitionPath)
+        : found.path?.equals(path)
+      )
+        return 'present'
+    }
+    for (const { entry: found } of there) {
+      if (!entry || !found) continue
+      const needsType = isModuleOf(found, entry)
+      if (!needsType && !isModuleOf(entry, found)) continue
+      if (!needsType && asksOnlyTheType(db, code, name, found)) return 'present'
+      const [module, type] = needsType ? [found, entry] : [entry, found]
+      return {
+        name,
+        sameNamed: {
+          needed: needsType ? 'type' : 'module',
+          typeName: type.name,
+          module: projectNames.printProjectPath(module.definedIn.normalized()),
+        },
       }
     }
-    return isTaken ? 'clashes' : 'missing'
+    return there.length > 0 || defined.has(name) ? { name } : 'missing'
   }
 
   /** The part of the import that is to be added. */
@@ -170,10 +284,10 @@ export function addWrittenImports(
       )
       return isThere ? undefined : read
     }
-    const names = importedNames(read).flatMap(({ name, path }) => {
-      const state = stateOf(name, path)
-      if (state === 'clashes') clashes.add(name)
-      return state === 'missing' ? [name] : []
+    const names = importedNames(read).flatMap((needed) => {
+      const state = stateOf(needed)
+      if (typeof state === 'object') leftOut.set(needed.name, state)
+      return state === 'missing' ? [needed.name] : []
     })
     if (names.length === 0) return undefined
     return imported.kind === 'List' ? { from, imported: { kind: 'List', names } } : read
@@ -188,7 +302,7 @@ export function addWrittenImports(
     scope.insert(newImportsLocation(scope), statement)
     existing.push(missing)
   }
-  return clashes
+  return [...leftOut.values()]
 }
 
 function importCode({ from, imported }: AbstractImport, projectNames: ProjectNameStore): string {
