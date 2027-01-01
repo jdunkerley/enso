@@ -89,6 +89,8 @@ type XML_Document
 
        Returns an XML_Document
 
+             XML_Document <foo>
+
     parse xml_string:Text=(Missing_Argument.throw "xml_string") -> XML_Document ! XML_Error =
         _xml_errors <| XML_Document.Value (Dom.parse_text xml_string)
 
@@ -128,6 +130,8 @@ type XML_Document
        ```
 
        Returns an XML_Element
+
+             XML_Element <foo>
 
     root_element self -> XML_Element =
         java_element = Dom.document_element self.java_document
@@ -526,7 +530,13 @@ type XML_Document
        private: true
        ---
        Convert to a display representation of this XML_Document.
-    to_display_text self -> Text = "XML_Document (" + self.root_element.to_display_text + ")"
+    to_display_text self -> Text = self.to_text
+
+    ## ---
+       private: true
+       ---
+       The document's root element with its attributes.
+    to_text self -> Text = "XML_Document " + self.root_element.start_tag
 
 type XML_Element
     ## ---
@@ -946,7 +956,21 @@ type XML_Element
        private: true
        ---
        Convert to a display representation of this XML_Element.
-    to_display_text self -> Text = 'XML_Element "' + self.name + '"'
+    to_display_text self -> Text = self.to_text
+
+    ## ---
+       private: true
+       ---
+       The element's name and attributes: `XML_Element <book id="1">`.
+    to_text self -> Text = "XML_Element " + self.start_tag
+
+    ## ---
+       private: true
+       ---
+    start_tag self -> Text =
+        attributes = self.attribute_names.map name->
+            " " + name + '="' + (self.attribute name) + '"'
+        "<" + self.name + (attributes.join "") + ">"
 
     ## ---
        private: true
@@ -1195,7 +1219,8 @@ private _element_js (element : XML_Element) (nested : Boolean) -> JS_Object =
         builder.append ["tag", element.name]
         if element.attributes.length > 0 then builder.append ["attributes", element.attributes.to_js_object]
         if element.children_cache.length > 0 then
-            inner_render = if nested then _.to_display_text else
+            ## The text of a grandchild in the visualization names its element only.
+            inner_render = if nested then (c-> if c.is_a XML_Element then 'XML_Element "' + c.name + '"' else c.to_display_text) else
                 c-> case c of
                     _ : XML_Element -> _element_js c True
                     _ -> c

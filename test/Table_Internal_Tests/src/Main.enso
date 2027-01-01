@@ -2,6 +2,7 @@ from Standard.Base import all hiding IO
 
 from Standard.Test import Test
 
+import project.Database.Dialect_Contract_Spec
 import project.Helpers.Auto_Constructor_Instrumentation_Spec
 import project.Project_Data_Folder_Spec
 import project.Types.Table_Column_Any_Spec
@@ -9,6 +10,7 @@ import project.Types.Table_Column_Any_Spec
 main filter=Nothing =
     suite = Test.build suite_builder->
         Auto_Constructor_Instrumentation_Spec.add_specs suite_builder
+        Dialect_Contract_Spec.add_specs suite_builder
         Table_Column_Any_Spec.add_specs suite_builder
         Project_Data_Folder_Spec.add_specs suite_builder
 

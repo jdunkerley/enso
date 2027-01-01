@@ -42,6 +42,8 @@ import project.XML.XML_Document
 
    Returns an XML_Document
 
+         XML_Document <Books>
+
    ## Errors
     - If a column in `element_columns`, `attribute_columns` or `value_column` is
       not in the input table, a `Missing_Input_Columns` is raised as an error.

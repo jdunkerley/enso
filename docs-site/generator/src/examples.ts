@@ -190,11 +190,27 @@ const SIDE_EFFECTS: Record<SideEffect, RegExp> = {
   database: /\b(Database|Generic_JDBC_Connection)\.connect\b|\bEnso_(Secret|User|File)\b/,
 }
 
+/**
+ * A line without its comment. A `#` inside a text starts none; a `'` after a name is part of the
+ * name and opens no text.
+ */
+function withoutComment(line: string): string {
+  let quote: string | undefined
+  for (let i = 0; i < line.length; i++) {
+    const char = line[i]!
+    if (quote) {
+      // only a single-quoted text has escapes
+      if (char === '\\' && quote === "'") i++
+      else if (char === quote) quote = undefined
+    } else if (char === '#') return line.slice(0, i)
+    else if (char === '"' || (char === "'" && !/\w/.test(line[i - 1] ?? ''))) quote = char
+  }
+  return line
+}
+
 /** The side effects an example's code shows. */
 export function sideEffects(example: Example): SideEffect[] {
-  const code = [...example.definitions, ...example.body]
-    .map((line) => line.replace(/#.*$/, ''))
-    .join('\n')
+  const code = [...example.definitions, ...example.body].map(withoutComment).join('\n')
   return (Object.keys(SIDE_EFFECTS) as SideEffect[]).filter((kind) => SIDE_EFFECTS[kind].test(code))
 }
 
@@ -213,6 +229,10 @@ export const END_MARKER = '@@docs-example-end'
 const PRELUDE = `
 docs_check_row cells = cells.map (x-> x.to_display_text) . to_vector . join '\\t'
 
+# the rows shown of a column, and the first one beyond them that a comparison would fail on
+docs_check_column values =
+    values.take 100 + (values.drop (..First 100) . filter (x-> x != True) . take 1)
+
 docs_check_table names rows =
     lines = [docs_check_row names] + (rows.map docs_check_row).to_vector
     ["TABLE " + (lines.join '\\n')]
@@ -223,7 +243,7 @@ docs_check_forms value =
         case value of
             # first: a table or column with one value is a Text value too
             _ : Table -> ["Table"] + (docs_check_table value.column_names (value.rows.take 100 . map .to_vector))
-            _ : Column -> ["Column"] + (docs_check_table [value.name] (value.to_vector.take 100 . map x-> [x]))
+            _ : Column -> ["Column"] + (docs_check_table [value.name] (docs_check_column value.to_vector . map x-> [x]))
             _ : Text -> ["Text", '"' + value + '"', value, value.pretty]
             # pretty is how the value is written: ['a'], where to_text gives [a]
             _ -> [(Meta.type_of value).to_text, value.to_text, value.to_display_text, value.pretty]
@@ -266,7 +286,7 @@ function importedNames(imports: readonly string[]): Set<string> {
  */
 function pastedImports(example: Example, publicTypes: ReadonlyMap<string, string>): string[] {
   const code = [...example.definitions, ...example.body]
-    .map((line) => line.replace(/#.*$/, '').replace(/'[^']*'|"[^"]*"/g, ''))
+    .map((line) => withoutComment(line).replace(/'[^']*'|"[^"]*"/g, ''))
     .join('\n')
   const defined = new Set([...code.matchAll(/^type (\w+)/gm)].map((match) => match[1]!))
   const imported = importedNames(example.imports)
@@ -399,6 +419,20 @@ export function parseOutput(stdout: string): Map<number, Printed> {
         ?.push(line.replace(/\\(\\|n)/g, (_, escaped: string) => (escaped === 'n' ? '\n' : '\\')))
   }
   return results
+}
+
+/**
+ * Why a run that reports nothing wrong is still not to be believed, if it is not: the engine
+ * stopped with an error, there is nothing left to run, and no example ended the run.
+ */
+export function unexplainedFailure(
+  status: number | null,
+  run: ReadonlyMap<number, Printed>,
+  left: readonly number[],
+): string | undefined {
+  if (status === 0 || left.length || [...run.values()].some((result) => !result.ended)) return
+  const how = status == null ? 'a signal' : `status ${status}`
+  return `The engine stopped with ${how}, and no example explains it`
 }
 
 /** The first compile error of each example (by index) that has one. */

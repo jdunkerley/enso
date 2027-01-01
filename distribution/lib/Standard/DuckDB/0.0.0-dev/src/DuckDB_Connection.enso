@@ -41,6 +41,7 @@ import project.Internal.DuckDB_Type_Mapping.DuckDB_Type_Mapping
 polyglot java import java.lang.ArithmeticException
 polyglot java import org.enso.database.JDBCProxy
 polyglot java import org.enso.duckdb.DuckDBUtils
+polyglot java import org.enso.duckdb.SpatialExtension
 polyglot java import org.enso.table.data.column.storage.type.BigDecimalType
 
 type DuckDB_Connection
@@ -62,10 +63,17 @@ type DuckDB_Connection
         - `schema`: The initial schema to connect to.
     create : Text -> Vector -> (Text -> Text -> DuckDB_Connection) -> Text -> DuckDB_Connection
     create url properties make_new schema =
-        jdbc_connection = JDBC_Connection.create url properties schema=schema init_script='INSTALL spatial;\nLOAD spatial;'
+        # See Note [The Spatial Extension Is Loaded When Needed] in `SpatialExtension.java`.
+        spatial = SpatialExtension.new
+        jdbc_connection = JDBC_Connection.create url properties schema=schema before_statement=(java_connection-> sql-> spatial.beforeStatement java_connection sql)
+        is_in_memory = url=="jdbc:duckdb::memory:"
+        opened = if is_in_memory then Nothing else
+            jdbc_connection.with_connection java_connection-> spatial.afterOpening java_connection
+        if opened.is_error then jdbc_connection.close
 
         ## For initial work using DuckDB, we will use the Postgres dialect.
-        DuckDB_Connection.Value (Connection.new jdbc_connection DuckDB_Connection.get_dialect DuckDB_Type_Mapping DuckDB_Entity_Naming_Properties.new) make_new (url=="jdbc:duckdb::memory:")
+        opened.if_not_error <|
+            DuckDB_Connection.Value (Connection.new jdbc_connection DuckDB_Connection.get_dialect DuckDB_Type_Mapping DuckDB_Entity_Naming_Properties.new) make_new is_in_memory
 
     ## ---
        private: true
@@ -327,7 +335,8 @@ type DuckDB_Connection
 
                 ## Get the spatial columns and add RTree indexes on them
                 describe = self.execute_query ('DESCRIBE "' + escaped_as + '";')
-                spatial_columns = describe.filter "column_type" (..Equal "GEOMETRY") . at "column_name" . to_vector
+                # The type has the coordinate system of the file in it: `GEOMETRY('EPSG:4326')`.
+                spatial_columns = describe.filter "column_type" (..Starts_With "GEOMETRY") . at "column_name" . to_vector
 
                 ## Create spatial indices
                 with_spatial_indexes = spatial_columns.fold as table->column->
@@ -576,7 +585,7 @@ type DuckDB_Connection
             if removed.column_count != table.column_count then Error.throw (Illegal_Argument.Error "The table contains columns with unsupported types (Null, Mixed, Binary, or Unsupported_Data_Type) that cannot be uploaded to DuckDB. Please remove or convert these columns before uploading.")
 
             ## Check if table exists
-            exists = self.query (..Table_Name table_name) . is_error . not
+            exists = _is_own_table self table_name
             if exists && if_exists==Bulk_Load_Exists.Raise_Error then Error.throw (Table_Already_Exists.Error table_name)
 
             ## Check Execution Context
@@ -638,7 +647,8 @@ type DuckDB_Connection
           does not exist. Defaults to `False`.
     drop_table : Text -> Boolean -> Nothing
     drop_table self table_name if_exists=False =
-        self.connection.drop_table table_name if_exists
+        if _is_only_in_another_schema self table_name . not then self.connection.drop_table table_name if_exists else
+            if if_exists then Nothing else Error.throw (Table_Not_Found.Error table_name)
 
     ## ---
        private: true
@@ -649,7 +659,8 @@ type DuckDB_Connection
         - `table_name`: the name of the table to truncate.
     truncate_table : Text -> Nothing ! Table_Not_Found
     truncate_table self table_name =
-        self.connection.truncate_table table_name
+        if _is_only_in_another_schema self table_name then Error.throw (Table_Not_Found.Error table_name) else
+            self.connection.truncate_table table_name
 
     ## ---
        private: true
@@ -848,6 +859,20 @@ Viz_Table.from (that:DuckDB_Connection) =
             Viz_Table.from_columns [Viz_Header.Link "Table" "table" "query (..Table_Name {{@Table}} {{@Schema}})", Viz_Header.Label "Schema"] [tables.at "Name" . to_vector, tables.at "Schema" . to_vector]
         False ->
             Viz_Table.from_columns [Viz_Header.Link "Table" "table" "query (..Table_Name {{@Table}})"] [tables.at "Name" . to_vector]
+
+## Whether the connection's own schema has the table or view, or it is a
+   temporary one. DuckDB ignores the case of names.
+private _is_own_table connection table_name:Text -> Boolean =
+    quoted_name = "'" + (table_name.replace "'" "''") + "'"
+    found = connection.execute_query limit=..All_Rows write_operation=False <|
+        "SELECT COUNT(*) FROM information_schema.tables WHERE LOWER(table_name) = LOWER(" + quoted_name + ") AND (table_catalog = 'temp' OR (table_catalog = CURRENT_DATABASE() AND table_schema = CURRENT_SCHEMA()))"
+    found.at 0 . at 0 > 0
+
+## DuckDB looks for a name that its current schema does not have in the schema
+   `main`, too. A statement that removes a table or its rows must not do that:
+   it was given the name of a table in the connection's schema.
+private _is_only_in_another_schema connection table_name:Text -> Boolean =
+    _is_own_table connection table_name . not && (connection.query (..Table_Name table_name) . is_error . not)
 
 private _resolve_table connection table = case table of
     _ : Text -> table

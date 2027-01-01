@@ -1,8 +1,12 @@
 import project.Any.Any
+import project.Data.Boolean.Boolean
+from project.Data.Boolean import False, True
 import project.Data.Filter_Condition.Filter_Condition
 import project.Data.Text.Case.Case
 import project.Data.Text.Text
 import project.Data.Vector.Vector
+import project.Error.Error
+import project.Errors.Illegal_Argument.Illegal_Argument
 import project.Meta
 import project.Metadata.Widget
 import project.Panic.Panic
@@ -10,7 +14,9 @@ from project.Data.Text.Extensions import all
 from project.Metadata.Choice import Option
 from project.Nothing import all
 
+polyglot java import java.util.IllformedLocaleException
 polyglot java import java.util.Locale as JavaLocale
+polyglot java import java.util.Locale.Builder as JavaLocaleBuilder
 
 ## A type representing a locale.
    A locale consists of three parts:
@@ -82,7 +88,7 @@ type Locale
        string.
 
        ## Examples
-       ### Creating the locale en_US.
+       ### Creating the locale en-US.
 
        ```
              import Standard.Base.Data.Locale.Locale
@@ -97,8 +103,8 @@ type Locale
        ## Remarks
 
        ### Language Tag Syntax
-       If the specified language tag contains any ill-formed subtags, the first
-       such subtag and all following subtags are ignored.
+       An empty tag gives the default locale. A tag with an ill-formed subtag
+       (`en_US`, whose separator should be `-`) is an `Illegal_Argument`.
        The following conversions are performed:
        - The language code "und" is mapped to language "".
        - The language codes "he", "yi", and "id" are mapped to "iw", "ji", and
@@ -117,10 +123,10 @@ type Locale
        This implements the 'Language-Tag' production of BCP47, and so supports
        grandfathered (regular and irregular) as well as private use language
        tags.
-    from_language_tag : Text -> Locale
+    from_language_tag : Text -> Locale ! Illegal_Argument
     from_language_tag tag =
-        java_locale = JavaLocale.forLanguageTag tag
-        Locale.Value java_locale
+        if tag == "" || is_language_tag tag then Locale.Value (JavaLocale.forLanguageTag tag) else
+            Error.throw (Illegal_Argument.Error (ill_formed_tag_message tag))
 
     ## ---
        icon: text
@@ -379,8 +385,10 @@ type Locale
 
        Returns a Locale
 
+             (Locale.Value ja_JP)
+
     japan : Locale
-    japan = Locale.from_language_tag "jp-JP"
+    japan = Locale.from_language_tag "ja-JP"
 
     ## ---
        icon: text
@@ -781,3 +789,15 @@ type Locale
 Widget.from (that : Locale.type) -> Widget =
     _ = that
     Widget.Single_Choice values=Locale.widget_options
+
+private is_language_tag tag:Text -> Boolean =
+    Panic.catch IllformedLocaleException handler=(_->False) <|
+        JavaLocaleBuilder.new . setLanguageTag tag
+        True
+
+private ill_formed_tag_message tag:Text -> Text =
+    message = "`" + tag + "` is not a well-formed language tag."
+    ## The slips of a locale name as operating systems write it: `en_US.UTF-8`
+    corrected = tag.split "." . first . replace "_" "-"
+    if corrected == tag || (is_language_tag corrected . not) then message else
+        message + " Did you mean `" + (JavaLocale.forLanguageTag corrected . toLanguageTag) + "`?"

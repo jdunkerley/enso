@@ -78,13 +78,14 @@ type SQL_IR_Statement
 
        ## Arguments
         - `table_name`: the name of the table to insert to.
+        - `schema`: the schema of that table, or `""` for the connection's own.
         - `column_names`: a vector of names of target table columns. If not all
           columns of the target table are provided, the remaining ones will be
           initialized with their default values.
         - `select`: the query whose results will be inserted into the target
           table. The columns in that query should correspond to the columns in
           specified in `column_names`, matching by position.
-    Insert_From_Select (table_name:Text) (column_names : Vector Text) (select:SQL_IR_Statement)
+    Insert_From_Select (table_name:Text) (schema:Text) (column_names : Vector Text) (select:SQL_IR_Statement)
 
     ## ---
        private: true
@@ -95,7 +96,9 @@ type SQL_IR_Statement
        This will usually be a query of the form `UPDATE target SET c1=source.c1,
        ... FROM source WHERE target.key1=source.key1 AND ...` where `c1` comes
        from `column_names` and `key1` comes from `key_columns`.
-    Update_From_Table (target_table_name:Text) (source_table_name:Text) (column_names : Vector Text) (key_columns : Vector Text)
+       `target_schema` is the schema of the target table, or `""` for the
+       connection's own.
+    Update_From_Table (target_table_name:Text) (target_schema:Text) (source_table_name:Text) (column_names : Vector Text) (key_columns : Vector Text)
 
     ## ---
        private: true
@@ -106,7 +109,9 @@ type SQL_IR_Statement
        This will usually be a query of the form `DELETE FROM target WHERE
        (key_columns...) NOT EXISTS (SELECT 1 FROM source WHERE source.key_columns
        = target.key_columns)`.
-    Delete_Unmatched_Rows (target_table_name:Text) (source_table_name:Text) (key_columns : Vector Text)
+       `target_schema` is the schema of the target table, or `""` for the
+       connection's own.
+    Delete_Unmatched_Rows (target_table_name:Text) (target_schema:Text) (source_table_name:Text) (key_columns : Vector Text)
 
     ## ---
        private: true
@@ -118,7 +123,9 @@ type SQL_IR_Statement
        This will usually be a query of the form `DELETE FROM target WHERE
        (key_columns...) EXISTS (SELECT 1 FROM source WHERE source.key_columns =
        target.key_columns)`.
-    Delete_Matching_Rows (target_table_name:Text) (source_table_name:Text) (key_columns : Vector Text)
+       `target_schema` is the schema of the target table, or `""` for the
+       connection's own.
+    Delete_Matching_Rows (target_table_name:Text) (target_schema:Text) (source_table_name:Text) (key_columns : Vector Text)
 
     ## ---
        private: true
@@ -139,9 +146,9 @@ type SQL_IR_Statement
             SQL_IR_Statement.Create_Table _ _ _ _ -> self
             SQL_IR_Statement.Drop_Table _ _ -> self
             SQL_IR_Statement.Truncate_Table _ -> self
-            SQL_IR_Statement.Insert_From_Select table_name column_names select ->
-                SQL_IR_Statement.Insert_From_Select table_name column_names (rec select)
-            SQL_IR_Statement.Update_From_Table _ _ _ _ -> self
-            SQL_IR_Statement.Delete_Unmatched_Rows _ _ _ -> self
-            SQL_IR_Statement.Delete_Matching_Rows _ _ _ -> self
+            SQL_IR_Statement.Insert_From_Select table_name schema column_names select ->
+                SQL_IR_Statement.Insert_From_Select table_name schema column_names (rec select)
+            SQL_IR_Statement.Update_From_Table _ _ _ _ _ -> self
+            SQL_IR_Statement.Delete_Unmatched_Rows _ _ _ _ -> self
+            SQL_IR_Statement.Delete_Matching_Rows _ _ _ _ -> self
         f new_query

@@ -34,6 +34,7 @@ import {
   privateExamples,
   publicTypeNames,
   sideEffects,
+  unexplainedFailure,
   type Example,
   type Outcome,
   type Printed,
@@ -61,8 +62,8 @@ const launcher = join(dist, 'bin', windows ? 'enso.bat' : 'enso')
  */
 const MACHINE_OPTIONS = '-Duser.timezone=UTC -Duser.language=en -Duser.country=US'
 
-/** Runs a project and returns its standard output and error. */
-function runProject(projectDir: string): { stdout: string; stderr: string } {
+/** Runs a project and returns its standard output and error, and the status it ended with. */
+function runProject(projectDir: string): { stdout: string; stderr: string; status: number | null } {
   const options = {
     encoding: 'utf8',
     timeout: RUN_TIMEOUT_MS,
@@ -80,7 +81,7 @@ function runProject(projectDir: string): { stdout: string; stderr: string } {
     : spawnSync(launcher, ['--run', projectDir], options)
   // A run that was cut off still says which examples it got through.
   if (result.error && !result.stdout) throw result.error
-  return { stdout: result.stdout, stderr: result.stderr }
+  return { stdout: result.stdout, stderr: result.stderr, status: result.status }
 }
 
 function writeProject(projectDir: string, files: ReadonlyMap<string, string>) {
@@ -137,13 +138,15 @@ const outcomes = new Map<number, Outcome>()
 const printed = new Map<number, Printed>()
 let pending = [...remaining.keys()].filter((i) => !sideEffects(remaining.get(i)!).length)
 let launches = 0
+// why the run cannot be judged; the temporary project is still removed
+let broken: string | undefined
 try {
   // One launch, unless something does not compile or ends the run: that is left out, and the rest
   // go again.
   for (;;) {
     const project = generateProject(remaining, pending, publicTypes)
     writeProject(projectDir, project.files)
-    const { stdout, stderr } = runProject(projectDir)
+    const { stdout, stderr, status } = runProject(projectDir)
     launches++
     const errors = compileErrors(`${stdout}\n${stderr}`)
     if (errors.size) {
@@ -158,9 +161,13 @@ try {
     for (const [index, result] of run) printed.set(index, result)
     const left = pending.filter((i) => !run.has(i))
     if (left.length && !run.size) {
-      console.error(`${stdout}\n${stderr}`)
-      console.error('The generated project did not run (output above).')
-      process.exit(1)
+      broken = `${stdout}\n${stderr}\nThe generated project did not run (output above).`
+      break
+    }
+    const failure = unexplainedFailure(status, run, left)
+    if (failure) {
+      broken = `${stdout}\n${stderr}\n${failure} (output above).`
+      break
     }
     if (!left.length) break
     pending = left
@@ -173,6 +180,10 @@ try {
 } finally {
   if (values.keep) console.info(`The project is in ${projectDir}`)
   else rmSync(workDir, { recursive: true, force: true })
+}
+if (broken) {
+  console.error(broken)
+  process.exit(1)
 }
 
 const results = examples.map((example, i) => {
