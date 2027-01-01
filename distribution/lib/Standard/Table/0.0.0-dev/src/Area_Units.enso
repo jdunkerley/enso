@@ -1,0 +1,29 @@
+from Standard.Base import all
+
+## A type of area units.
+type Area_Units
+    ## Use square meters as the unit.
+    Square_Meters
+
+    ## Use square kilometers as the unit.
+    Square_Kilometers
+
+    ## Use hectares as the unit: squares of 100 by 100 meters.
+    Hectares
+
+    ## Use acres as the unit: 4,840 square yards.
+    Acres
+
+    ## Use square miles as the unit.
+    Square_Miles
+
+    ## ---
+       private: true
+       ---
+       How many square meters one of the unit is.
+    in_square_meters self -> Float = case self of
+        Area_Units.Square_Meters -> 1.0
+        Area_Units.Square_Kilometers -> 1000000.0
+        Area_Units.Hectares -> 10000.0
+        Area_Units.Acres -> 4046.8564224
+        Area_Units.Square_Miles -> 2589988.110336

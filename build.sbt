@@ -141,6 +141,7 @@ GatherLicenses.distributions := Seq(
     Distribution.sbtProjects(`std-fixed-width`)
   ),
   makeStdLibDistribution("YXDB", Distribution.sbtProjects(`std-yxdb`)),
+  makeStdLibDistribution("Geo", Distribution.sbtProjects(`std-geo`)),
   makeStdLibDistribution("Excel", Distribution.sbtProjects(`std-excel`)),
   makeStdLibDistribution("Image", Distribution.sbtProjects(`std-image`)),
   makeStdLibDistribution("AWS", Distribution.sbtProjects(`std-aws`)),
@@ -296,6 +297,7 @@ ciBuildEngineDistribution := Def
             "SQLite",
             "Postgres",
             "YXDB",
+            "Geo",
             "Excel"
           )
         ) {
@@ -548,6 +550,7 @@ lazy val enso = (project in file("."))
     `std-edi`,
     `std-fixed-width`,
     `std-yxdb`,
+    `std-geo`,
     `std-excel`,
     `std-duckdb`,
     `sqlite-wrapper`,
@@ -2748,6 +2751,7 @@ lazy val runtime = (project in file("engine/runtime"))
       .dependsOn(`std-edi` / Compile / packageBin)
       .dependsOn(`std-fixed-width` / Compile / packageBin)
       .dependsOn(`std-yxdb` / Compile / packageBin)
+      .dependsOn(`std-geo` / Compile / packageBin)
       .dependsOn(`std-excel` / Compile / packageBin)
       .dependsOn(`std-snowflake` / Compile / packageBin)
       .dependsOn(`std-table` / Compile / packageBin)
@@ -3998,6 +4002,7 @@ lazy val `std-benchmarks` = (project in file("std-bits/benchmarks"))
         (`std-edi` / Compile / packageBin).value
         (`std-fixed-width` / Compile / packageBin).value
         (`std-yxdb` / Compile / packageBin).value
+        (`std-geo` / Compile / packageBin).value
         (`std-excel` / Compile / packageBin).value
         (`std-snowflake` / Compile / packageBin).value
         (`std-table` / Compile / packageBin).value
@@ -4498,6 +4503,8 @@ val `fixed-width-polyglot-root` =
   stdLibComponentRoot("Fixed_Width") / "polyglot" / "java"
 val `yxdb-polyglot-root` =
   stdLibComponentRoot("YXDB") / "polyglot" / "java"
+val `geo-polyglot-root` =
+  stdLibComponentRoot("Geo") / "polyglot" / "java"
 val `excel-polyglot-root` =
   stdLibComponentRoot("Excel") / "polyglot" / "java"
 val `database-test-suite-polyglot-root` =
@@ -5539,6 +5546,45 @@ lazy val `std-yxdb` = project
     clean := Def.task {
       val _ = clean.value
       IO.delete(`yxdb-polyglot-root`)
+    }.value
+  )
+  .dependsOn(`std-base` % "provided")
+  .dependsOn(`std-table` % "provided")
+
+lazy val `std-geo` = project
+  .in(file("std-bits") / "geo")
+  .settings(
+    frgaalJavaCompilerSetting,
+    autoScalaLibrary := false,
+    Compile / compile / compileInputs := (Compile / compile / compileInputs)
+      .dependsOn(SPIHelpers.ensureSPIConsistency)
+      .value,
+    Compile / packageBin / artifactPath :=
+      `geo-polyglot-root` / "std-geo.jar",
+    libraryDependencies ++= Seq(
+      "org.graalvm.polyglot"        % "polyglot"           % graalMavenPackagesVersion % "provided",
+      "com.fasterxml.jackson.core"  % "jackson-databind"   % jacksonVersion            % "provided",
+      "org.locationtech.jts"        % "jts-core"           % "1.20.0",
+      "io.github.geographiclib"     % "GeographicLib-Java" % "2.2"
+    ),
+    Compile / packageBin := {
+      val result            = (Compile / packageBin).value
+      val cacheStoreFactory = streams.value.cacheStoreFactory
+      StdBits
+        .copyDependencies(
+          `geo-polyglot-root`,
+          Seq("std-geo.jar"),
+          ignoreScalaLibrary = true,
+          libraryUpdates     = (Compile / update).value,
+          unmanagedClasspath = (Compile / unmanagedClasspath).value,
+          logger             = streams.value.log,
+          cacheStoreFactory
+        )
+      result
+    },
+    clean := Def.task {
+      val _ = clean.value
+      IO.delete(`geo-polyglot-root`)
     }.value
   )
   .dependsOn(`std-base` % "provided")

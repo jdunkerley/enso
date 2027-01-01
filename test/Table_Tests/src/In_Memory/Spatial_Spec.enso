@@ -1,0 +1,68 @@
+from Standard.Base import all
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
+
+from Standard.Table import all
+import Standard.Table.Spatial_Table.Spatial_Table
+from Standard.Table.Errors import Coordinate_System_Mismatch, Invalid_Value_Type
+
+import Standard.Visualization.Geo_Map
+
+from Standard.Test import all
+
+expect_message result text =
+    result.should_fail_with Illegal_Argument
+    result.catch.to_display_text . should_contain text
+
+## What only tables in memory do. `Spatial_Spec` of the shared suite has the rest.
+add_specs suite_builder = suite_builder.group "Spatial functions in memory" group_builder->
+    cities = Table.new [["city", ["London", "Paris"]], ["lon", [-0.1276, 2.3522]], ["lat", [51.5072, 48.8566]]]
+
+    group_builder.specify "a table with geometries has them, and every table can make geometries" <|
+        (cities.is_a Spatial_Table) . should_be_false
+        points = cities.st_point "lon" "lat" as="place"
+        (points.is_a Spatial_Table) . should_be_true
+        points.st_longitude "place" as="x" . at "x" . to_vector . should_equal [-0.1276, 2.3522]
+        (points.select_columns ["place"] . is_a Spatial_Table) . should_be_true
+        (points.remove_columns ["place"] . is_a Spatial_Table) . should_be_false
+        # The only column of geometries need not be named.
+        points.st_geometry_type as="t" . at "t" . to_vector . should_equal ["POINT", "POINT"]
+
+    group_builder.specify "points go everywhere that geometries go" <|
+        points = cities.st_point "lon" "lat" as="place"
+        points.filter "city" (..Equal "Paris") . at "place" . to_vector . should_equal [Geometry.point 2.3522 48.8566]
+        points.union points . distinct ["place"] . row_count . should_equal 2
+        points.join points on="place" . row_count . should_equal 2
+        Geo_Map.process_to_json_text points . parse_json . get "layers" . length . should_equal 2
+
+    group_builder.specify "numbers that are no place are an error with their row" <|
+        expect_message (Table.new [["x", [0, 51.5]], ["y", [0, -100.1]]] . st_point "x" "y") "Row 1: there is no longitude 51.5 with latitude -100.1. Longitude and latitude look swapped"
+        expect_message (Table.new [["x", [530000]], ["y", [180000]]] . st_point "x" "y") "national grid or another system, set `coordinate_system`"
+        expect_message (Table.new [["x", [Number.nan]], ["y", [1]]] . st_point "x" "y") "Row 0"
+        expect_message (Table.new [["w", ["POINT (530000 180000)"]]] . st_from_wkt "w") "set `coordinate_system`"
+        cities.st_point "city" "lat" . should_fail_with Invalid_Value_Type
+
+    group_builder.specify "text that is no geometry is an error with its row" <|
+        expect_message (Table.new [["w", ["POINT (1 2)", "nonsense"]]] . st_from_wkt "w") "Row 1: 'nonsense' is not a geometry"
+        expect_message (Table.new [["j", ["{"]]] . st_from_geojson "j") "it is not JSON"
+        expect_message (Table.new [["j", ['{"type":"Feature"}']]] . st_from_geojson "j") "Take its member `geometry`"
+
+    group_builder.specify "GeoJSON that says its coordinate system keeps it" <|
+        grid = Table.new [["g", [Geometry.point 530000 180000 27700]]]
+        back = grid.st_to_geojson "g" "j" . st_from_geojson "j" "g2"
+        back.at "g2" . to_vector . should_equal (grid.at "g" . to_vector)
+        both = Table.new [["j", ['{"type":"Point","coordinates":[1,2]}', grid.at "g" . at 0 . to_geojson]]]
+        both.st_from_geojson "j" . should_fail_with Coordinate_System_Mismatch
+
+    group_builder.specify "a distance from a shape says what to do" <|
+        shape = Table.new [["w", ["LINESTRING (0 0, 1 1)"]]] . st_from_wkt "w" "g"
+        expect_message (shape.st_distance "g" "g") "g is a LINESTRING, and this measures between two points. Use `st_centroid`"
+
+    group_builder.specify "what does not work in memory yet says so" <|
+        points = cities.st_point "lon" "lat" as="place"
+        [points.st_union ["place"], points.st_intersection ["place"], points.st_convex_hull "place", points.st_concave_hull "place", points.st_make_lines "place", points.st_make_polygons "place"].each result->
+            expect_message result "does not work on a table in memory yet. Load the table into DuckDB"
+
+main filter=Nothing =
+    suite = Test.build suite_builder->
+        add_specs suite_builder
+    suite.run_with_filter filter

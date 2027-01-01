@@ -1,0 +1,129 @@
+from Standard.Base import all
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
+
+from Standard.Table import all
+import Standard.Table.Spatial_Table.Spatial_Table
+from Standard.Table.Errors import Swapped_Coordinates
+
+import Standard.Database.Dialects.Feature.Feature
+from Standard.Database.Errors import SQL_Error
+
+from Standard.Test import all
+
+from project.Common_Table_Operations.Util import run_default_backend
+
+main filter=Nothing = run_default_backend add_specs filter
+
+values (table : Table) column = table.at column . to_vector
+
+expect_numbers table column expected epsilon = Test.with_clue (column+": ") <|
+    found = values table column
+    found.length . should_equal expected.length
+    found.zip expected actual-> number-> if Nothing == number then actual.should_equal Nothing else
+        actual.should_equal number epsilon=epsilon
+
+## The `st_*` functions have one meaning, whatever calculates them. The numbers
+   are those of GeographicLib.
+add_specs suite_builder setup = if setup.is_feature_supported Feature.Spatial then
+    build columns = (setup.light_table_builder columns):Spatial_Table
+    probe = (setup.light_table_builder [["x", [1]]] : Spatial_Table).st_point "x" "x" "p"
+    pending = if probe.is_error && (probe.catch.to_display_text.contains "could not be loaded") then "The database's spatial extension could not be downloaded." else Nothing
+
+    suite_builder.group setup.prefix+"Spatial functions" pending=pending group_builder->
+        flights = build [["n", [1, 2, 3, 4]], ["lon1", [-0.1167, 0, 179.5, Nothing]], ["lat1", [51.5103, 0, 10, 1]], ["lon2", [-77.0090, 180, -179.5, 1]], ["lat2", [38.8899, 0, 10, 1]]]
+        points = ((flights.st_point "lon1" "lat1" "a") : Spatial_Table).st_point "lon2" "lat2" "b" . sort "n" : Spatial_Table
+
+        # A box of one degree, one with a hole, two boxes, a line, a point, nothing and an empty one.
+        box = "POLYGON ((0 51, 1 51, 1 52, 0 52, 0 51))"
+        with_hole = "POLYGON ((0 51, 1 51, 1 52, 0 52, 0 51), (0.25 51.25, 0.75 51.25, 0.75 51.75, 0.25 51.75, 0.25 51.25))"
+        two = "MULTIPOLYGON (((0 51, 1 51, 1 52, 0 52, 0 51)), ((2 51, 3 51, 3 52, 2 52, 2 51)))"
+        line = "LINESTRING (0 51, 1 51, 1 52)"
+        texts = [box, with_hole, two, line, "POINT (1 2)", Nothing, "POLYGON EMPTY"]
+        shapes = build [["n", [1, 2, 3, 4, 5, 6, 7]], ["wkt", texts]] . st_from_wkt "wkt" "g" . sort "n" : Spatial_Table
+
+        group_builder.specify "points from two columns" <|
+            values (points.st_to_wkt "a" "w") "w" . should_equal ["POINT (-0.1167 51.5103)", "POINT (0 0)", "POINT (179.5 10)", Nothing]
+            values (points.st_geometry_type "a" "t") "t" . should_equal ["POINT", "POINT", "POINT", Nothing]
+            expect_numbers (points.st_longitude "a" as="x") "x" [-0.1167, 0, 179.5, Nothing] 0
+            expect_numbers (points.st_latitude "a" as="y") "y" [51.5103, 0, 10, Nothing] 0
+            (points:Table).at "a" . value_type . should_equal Value_Type.Geometry
+            (points:Table).at "a" . at 0 . should_equal (Geometry.point -0.1167 51.5103)
+            flights.st_point "n" "lat1" . column_names . last . should_equal "st_point([n], [lat1])"
+
+        group_builder.specify "points in another coordinate system" <|
+            grid = build [["e", [530000]], ["n", [180000]]] . st_point "e" "n" "p" 27700 : Spatial_Table
+            (grid:Table).at "p" . value_type . should_equal (Value_Type.Geometry 27700)
+            values grid "p" . should_equal [Geometry.point 530000 180000 27700]
+            grid.st_distance "p" "p" . should_fail_with Illegal_Argument
+            grid.st_distance "p" "p" . catch . to_display_text . should_contain "EPSG:27700, and this needs longitude and latitude"
+
+        group_builder.specify "a longitude in the place of a latitude gives a warning" <|
+            swapped = build [["lat", [51]], ["lon", [0]]] . st_point "lat" "lon" "p"
+            Problems.expect_only_warning Swapped_Coordinates swapped
+            Problems.assume_no_problems (build [["lat", [51]], ["lon", [0]]] . st_point "lon" "lat" "p")
+
+        group_builder.specify "distances over the surface of the earth" <|
+            # Half way around the equator the shortest way is over a pole, and the third pair is across the date line.
+            expected = [5912986.06, 20003931.46, 109639.36, Nothing]
+            expect_numbers (points.st_distance "a" "b" "m") "m" expected 0.01
+            expect_numbers (points.st_distance "a" "b" "km" ..Kilometers) "km" (expected.map (v-> if v.is_nothing then v else v/1000)) 0.0001
+            expect_numbers (points.st_distance "a" "b" "mi" ..Miles) "mi" (expected.map (v-> if v.is_nothing then v else v/1609.344)) 0.0001
+            expect_numbers ((points:Table).set (expr "st_distance([a], [b])") "m") "m" expected 0.01
+
+        group_builder.specify "a distance is between two points" <|
+            r = ((shapes:Table).filter "n" (..Equal 1) : Spatial_Table).st_distance "g" "g" "m"
+            # A database calculates it when it is read.
+            (if r.is_error then r else (r:Table).read).is_error . should_be_true
+
+        group_builder.specify "areas, borders and lengths" <|
+            hole = 1930000000
+            areas = values (shapes.st_area "g" "m2") "m2"
+            areas.at 0 . should_equal 7725535575.8 epsilon=1
+            (areas.at 0 - areas.at 1) . should_equal hole epsilon=5000000
+            areas.at 2 . should_equal 2*7725535575.8 epsilon=1
+            areas.drop 3 . should_equal [0, 0, Nothing, 0]
+            expect_numbers (shapes.st_area "g" "ha" ..Hectares) "ha" (areas.map (v-> if v.is_nothing then v else v/10000)) 0.001
+            borders = values (shapes.st_perimeter "g" "m") "m"
+            borders.at 0 . should_equal 361390.27 epsilon=0.01
+            borders.at 2 . should_equal 2*361390.27 epsilon=0.01
+            borders.drop 3 . should_equal [0, 0, Nothing, 0]
+            (borders.at 1 > borders.at 0 + 180000) . should_be_true
+            lengths = values (shapes.st_length "g" "m") "m"
+            lengths.at 3 . should_equal 181439.47 epsilon=2000
+            [0, 1, 2, 4, 6].each i-> lengths.at i . should_equal 0
+            lengths.at 5 . should_equal Nothing
+
+        group_builder.specify "middles and boxes" <|
+            middles = shapes.st_centroid "g" "c" : Spatial_Table
+            (middles:Table).at "c" . value_type . should_equal Value_Type.Geometry
+            expect_numbers (middles.st_longitude "c" as="x") "x" [0.5, 0.5, 1.5, 0.75, 1, Nothing, Nothing] 0.000001
+            expect_numbers (shapes.st_latitude "g" as="y") "y" [51.5, 51.5, 51.5, 51.25, 2, Nothing, Nothing] 0.000001
+            expect_numbers (shapes.st_longitude "g" ..Minimum as="x") "x" [0, 0, 0, 0, 1, Nothing, Nothing] 0
+            expect_numbers (shapes.st_longitude "g" ..Maximum as="x") "x" [1, 1, 3, 1, 1, Nothing, Nothing] 0
+            expect_numbers (shapes.st_latitude "g" ..Minimum as="y") "y" [51, 51, 51, 51, 2, Nothing, Nothing] 0
+            expect_numbers (shapes.st_latitude "g" ..Maximum as="y") "y" [52, 52, 52, 52, 2, Nothing, Nothing] 0
+            boxes = shapes.st_extent "g" "b" : Spatial_Table
+            values (boxes.st_geometry_type "b" "t") "t" . take 5 . should_equal ["POLYGON", "POLYGON", "POLYGON", "POLYGON", "POINT"]
+            expect_numbers (boxes.st_longitude "b" ..Maximum as="x") "x" [1, 1, 3, 1, 1, Nothing, Nothing] 0
+
+        group_builder.specify "well-known text" <|
+            values (shapes.st_to_wkt "g" "w") "w" . should_equal texts
+            kinds = ["MULTIPOINT ((1 2), (3 4))", "MULTILINESTRING ((0 0, 1 1), (2 2, 3 3))", "GEOMETRYCOLLECTION (POINT (1 2), LINESTRING (0 0, 1 1))", "POINT Z (1 2 3)", "POINT EMPTY", "LINESTRING EMPTY"]
+            others = build [["n", 1.up_to 7 . to_vector], ["w", kinds]] . st_from_wkt "w" "g" . sort "n" : Spatial_Table
+            values (others.st_to_wkt "g" "back") "back" . should_equal kinds
+            wrong = build [["w", ["POINT (1 2)", "nonsense"]]] . st_from_wkt "w" "g"
+            (if wrong.is_error then wrong else (wrong:Table).read).is_error . should_be_true
+
+        group_builder.specify "GeoJSON" <|
+            as_json = shapes.st_to_geojson "g" "j" : Spatial_Table
+            values as_json "j" . first . parse_json . should_equal ('{"type":"Polygon","coordinates":[[[0,51],[1,51],[1,52],[0,52],[0,51]]]}'.parse_json)
+            values as_json "j" . at 5 . should_equal Nothing
+            back = as_json.st_from_geojson "j" "g2" : Spatial_Table
+            values (back.st_to_wkt "g2" "w") "w" . take 6 . should_equal (texts.take 6)
+            wrong = build [["j", ['{"type":"Nothing"}']]] . st_from_geojson "j" "g"
+            (if wrong.is_error then wrong else (wrong:Table).read).is_error . should_be_true
+
+        group_builder.specify "a column that is not spatial is an error" <|
+            [shapes.st_area "n", shapes.st_to_wkt "wkt", shapes.st_centroid "wkt", points.st_distance "a" "n"].each r->
+                r.should_fail_with Illegal_Argument
+                r.catch.to_display_text . should_contain "is not of a spatial type"

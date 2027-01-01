@@ -562,6 +562,25 @@ type Column_Type_Mismatch
     to_display_text self =
         "The column ["+self.column_name+"] expects type "+self.expected_type.to_display_text+" but one of the provided tables had type "+self.got_type.to_display_text+" which is not compatible with it."
 
+## A warning that the names of two columns say that the longitude and the
+   latitude of a point are the wrong way around.
+
+   ## Arguments
+    - `longitude`: The name of the column that was given for the longitude.
+    - `latitude`: The name of the column that was given for the latitude.
+type Swapped_Coordinates
+    ## ---
+       private: true
+       ---
+    Warning longitude:Text latitude:Text
+
+    ## ---
+       private: true
+       ---
+       Create a human-readable version of the warning.
+    to_display_text self -> Text =
+        "The longitude comes first, and here it is the column '"+self.longitude+"', with the latitude '"+self.latitude+"'. Are they the wrong way around?"
+
 ## Indicates that geometries in two coordinate systems met, in one column, a
    comparison or a join. Their coordinates have different meanings.
 

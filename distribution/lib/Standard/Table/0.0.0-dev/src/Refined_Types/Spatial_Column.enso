@@ -1,6 +1,8 @@
 from Standard.Base import all
 
+import project.Area_Units.Area_Units
 import project.Column.Column
+import project.Distance_Units.Distance_Units
 import project.Expression.Expression
 import project.Spatial_Table.Lat_Long_Type
 import project.Spatial_Table.Spatial_Table
@@ -85,62 +87,69 @@ type Spatial_Column
        group: Standard.Base.Calculations
        icon: spatial
        ---
-       Gets the perimeter of each spatial object in the spatial column in meters.
-       Note this assumes that the spatial objects are in WGS84 coordinate system (EPSG:4326).
+       Gets the length of the border of each polygon, with the borders of its
+       holes, over the surface of the earth.
+       The column needs to be in longitude and latitude.
+
+       ## Arguments
+        - `unit`: The unit of the result.
 
        ## Returns
        A new table with the existing columns and a new column containing the perimeter.
-    st_perimeter self =
+    st_perimeter self unit:Distance_Units=..Meters =
         temp_name = self.parent_table.parent.make_temp_column_name
-        self.parent_table.st_perimeter self.column as=temp_name . get temp_name
+        self.parent_table.st_perimeter self.column as=temp_name unit=unit . get temp_name
 
     ## ---
        group: Standard.Base.Calculations
        icon: spatial
        ---
-       Gets the area of each spatial object in the spatial column in meters².
-       Note this assumes that the spatial objects are in WGS84 coordinate system (EPSG:4326).
+       Gets the area of each polygon, over the surface of the earth.
+       The column needs to be in longitude and latitude.
+
+       ## Arguments
+        - `unit`: The unit of the result.
 
        ## Returns
        A new table with the existing columns and a new column containing the area.
-    st_area self =
+    st_area self unit:Area_Units=..Square_Meters =
         temp_name = self.parent_table.parent.make_temp_column_name
-        self.parent_table.st_area self.column as=temp_name . get temp_name
+        self.parent_table.st_area self.column as=temp_name unit=unit . get temp_name
 
     ## ---
        group: Standard.Base.Calculations
        icon: spatial
        ---
-       Gets the distance in meters between two points on each row, over the
+       Gets the distance between two points on each row, over the
        surface of the earth.
-       Note this assumes that the points are in WGS84 coordinate system (EPSG:4326).
+       The points need to be in longitude and latitude.
 
        ## Arguments
         - `end_column`: The column, expression, or name/index of the column containing the ending spatial objects.
+        - `unit`: The unit of the result.
 
        ## Returns
        A new table with the existing columns and a new column containing the distance.
-    st_distance self (to_column : Column | Expression | Text | Integer = Missing_Argument.throw "to_column") =
+    st_distance self (to_column : Column | Expression | Text | Integer = Missing_Argument.throw "to_column") unit:Distance_Units=..Meters =
         temp_name = self.parent_table.parent.make_temp_column_name
-        self.parent_table.st_distance self.column to_column as=temp_name . get temp_name
+        self.parent_table.st_distance self.column to_column as=temp_name unit=unit . get temp_name
 
     ## ---
-       aliases: [st_distance]
        group: Standard.Base.Calculations
        icon: spatial
        ---
-       Gets the distance in meters between two points on each row: another name
-       for `st_distance`.
-       Note this assumes that the points are in WGS84 coordinate system (EPSG:4326).
+       Gets the length of each line in the spatial column, over the surface of
+       the earth. For the distance between two points use `st_distance`.
+       The column needs to be in longitude and latitude.
 
        ## Arguments
-        - `end_column`: The column, expression, or name/index of the column containing the ending spatial objects.
+        - `unit`: The unit of the result.
 
        ## Returns
-       A new table with the existing columns and a new column containing the distance.
-    st_length self (to_column : Column | Expression | Text | Integer = Missing_Argument.throw "to_column") =
+       A new column containing the length.
+    st_length self unit:Distance_Units=..Meters =
         temp_name = self.parent_table.parent.make_temp_column_name
-        self.parent_table.st_length self.column to_column as=temp_name . get temp_name
+        self.parent_table.st_length self.column as=temp_name unit=unit . get temp_name
 
     ## ---
        group: Standard.Base.Conversions
@@ -212,16 +221,17 @@ type Spatial_Input_Column
        icon: spatial
        ---
        Creates a new column containing points from longitude and latitude columns.
-       Note: Enso assumes that the points are in WGS84 coordinate system (EPSG:4326).
 
        ## Arguments
         - `latitude`: The column, expression, or name/index of the column containing latitude values
+        - `coordinate_system`: The EPSG number of the coordinate system, if it is
+          not longitude and latitude.
 
        ## Returns
        A new table with the existing columns and the new point column.
-    st_point self (latitude : Column | Expression | Text | Integer = Missing_Argument.throw "latitude") =
+    st_point self (latitude : Column | Expression | Text | Integer = Missing_Argument.throw "latitude") coordinate_system:Integer=4326 =
         temp_name = self.parent_table.parent.make_temp_column_name
-        self.parent_table.st_point self.column latitude as=temp_name . get temp_name
+        self.parent_table.st_point self.column latitude as=temp_name coordinate_system=coordinate_system . get temp_name
 
     ## ---
        group: Standard.Base.Conversions
@@ -229,12 +239,16 @@ type Spatial_Input_Column
        ---
        Converts a text column in GeoJSON format to spatial objects.
 
+       ## Arguments
+        - `coordinate_system`: The EPSG number of the coordinate system, if it is
+          not longitude and latitude.
+
        ## Returns
        A new table with the existing columns and a new column containing the
        spatial objects.
-    st_from_geojson self =
+    st_from_geojson self coordinate_system:Integer=4326 =
         temp_name = self.parent_table.parent.make_temp_column_name
-        self.parent_table.st_from_geojson self.column as=temp_name . get temp_name
+        self.parent_table.st_from_geojson self.column as=temp_name coordinate_system=coordinate_system . get temp_name
 
     ## ---
        group: Standard.Base.Conversions
@@ -242,9 +256,13 @@ type Spatial_Input_Column
        ---
        Converts a text column in Well Known Text format to spatial objects.
 
+       ## Arguments
+        - `coordinate_system`: The EPSG number of the coordinate system, if it is
+          not longitude and latitude.
+
        ## Returns
        A new table with the existing columns and a new column containing the
        spatial objects.
-    st_from_wkt self =
+    st_from_wkt self coordinate_system:Integer=4326 =
         temp_name = self.parent_table.parent.make_temp_column_name
-        self.parent_table.st_from_wkt self.column as=temp_name . get temp_name
+        self.parent_table.st_from_wkt self.column as=temp_name coordinate_system=coordinate_system . get temp_name

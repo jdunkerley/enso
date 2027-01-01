@@ -1,0 +1,40 @@
+from Standard.Base import all
+
+## A type of distance units.
+type Distance_Units
+    ## Use meters as the unit.
+    Meters
+
+    ## Use kilometers as the unit.
+    Kilometers
+
+    ## Use feet as the unit.
+    Feet
+
+    ## Use yards as the unit.
+    Yards
+
+    ## Use miles as the unit.
+    Miles
+
+    ## Use Smoots as the unit.
+       https://en.wikipedia.org/wiki/Smoot
+    Smoots
+
+    ## ---
+       private: true
+       ---
+       How many meters one of the unit is.
+    in_meters self -> Float = case self of
+        Distance_Units.Meters -> 1.0
+        Distance_Units.Kilometers -> 1000.0
+        Distance_Units.Feet -> 0.3048
+        Distance_Units.Yards -> 0.9144
+        Distance_Units.Miles -> 1609.344
+        Distance_Units.Smoots -> 1.7018
+
+    ## ---
+       private: true
+       ---
+       Converts meters to the unit.
+    from_meters self meters:Float -> Float = meters / self.in_meters

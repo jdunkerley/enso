@@ -2,6 +2,8 @@ from Standard.Base import all
 
 export project.Aggregate_Column.Aggregate_Column
 
+export project.Area_Units.Area_Units
+
 export project.Blank_Selector.Blank_Selector
 
 export project.Column.Column
@@ -18,6 +20,8 @@ export project.Delimited.Delimited_Format.Delimited_Format
 export project.Delimited.Quote_Style.Quote_Style
 
 export project.Date_Part.Date_Part
+
+export project.Distance_Units.Distance_Units
 
 export project.Expression.expr
 

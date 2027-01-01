@@ -87,7 +87,7 @@ add_specs suite_builder =
         group_builder.specify "distances and areas are in meters" <|
             # By GeographicLib: London to Washington, and a box of one degree at 51 degrees north.
             expect_number (points.st_distance "a" "b" "m") "m" 5912986.06 0.01
-            expect_number (points.st_length "a" "b" "m") "m" 5912986.06 0.01
+            expect_number ((sql "SELECT ST_MakeLine(ST_Point(-0.1167, 51.5103), ST_Point(-77.0090, 38.8899)) AS l").st_length "l" "m") "m" 5912986.06 0.01
             values (points.st_distance "a" "b" "m") "m" . last . should_equal Nothing
             expect_number (box.st_area "g" "m2") "m2" 7725535575.8 1
             expect_number (box.st_perimeter "g" "m") "m" 361390.27 0.01
@@ -96,13 +96,12 @@ add_specs suite_builder =
             ["EPSG:4326", "OGC:CRS84"].each system->
                 t = in_system system
                 expect_number (t.st_distance "a" "b" "m") "m" 5912986.06 0.01
-                expect_number (t.st_length "a" "b" "m") "m" 5912986.06 0.01
                 expect_number (t.st_area "g" "m2") "m2" 7725535575.8 1
                 expect_number (t.st_perimeter "g" "m") "m" 361390.27 0.01
 
         group_builder.specify "another coordinate system is an error, not a wrong number" <|
             grid = sql "SELECT ST_Point(531979, 179606)::GEOMETRY('EPSG:27700') AS p, ST_MakeEnvelope(531979, 179606, 532979, 180606)::GEOMETRY('EPSG:27700') AS g"
-            [grid.st_distance "p" "p", grid.st_length "p" "p", grid.st_area "g", grid.st_perimeter "g"] . should_fail_with Illegal_Argument
+            [grid.st_distance "p" "p", grid.st_length "p", grid.st_area "g", grid.st_perimeter "g"] . should_fail_with Illegal_Argument
             failed = grid.st_area "g"
             failed.catch.to_display_text . should_contain "EPSG:27700"
             fix = 'ST_Transform("g", ' + "'EPSG:4326')"
@@ -113,7 +112,7 @@ add_specs suite_builder =
 
         group_builder.specify "a column that is not spatial is an error" <|
             cities.st_area "lon" . should_fail_with Illegal_Argument
-            cities.st_length "lon" "lat" . should_fail_with Illegal_Argument
+            cities.st_length "lon" . should_fail_with Illegal_Argument
 
         group_builder.specify "shapes can be made and taken apart" <|
             values (points.st_to_wkt "a" "w") "w" . should_equal ["POINT (-0.1167 51.5103)", Nothing]

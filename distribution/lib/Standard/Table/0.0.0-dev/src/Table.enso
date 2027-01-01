@@ -4047,6 +4047,74 @@ type Table
         self.implementation.generate_rows self.underlying over as on_problems
 
     ## ---
+       aliases: [create_points, geometry, map, location, coordinates]
+       group: Standard.Base.Calculations
+       icon: spatial
+       ---
+       Adds a column of points, from a column of longitudes and one of latitudes.
+       Points can be shown on the map, and measured with `st_distance`.
+
+       ## Arguments
+        - `longitude`: The column, expression, or name/index of the column with
+          the longitudes, which come first.
+        - `latitude`: The column, expression, or name/index of the column with
+          the latitudes.
+        - `as`: The name for the new column. If not provided, a default name will
+          be generated.
+        - `coordinate_system`: The EPSG number of the coordinate system of the
+          numbers, if they are not longitude and latitude, such as 27700 for the
+          British National Grid.
+
+       ## Examples
+       ### Points of two cities
+
+       ```
+       cities = Table.new [["lon", [-0.1276, 2.3522]], ["lat", [51.5072, 48.8566]]]
+       cities.st_point "lon" "lat" as="place"
+       ```
+    @longitude (Widget.Column_Name kinds=[Column_Kind.Numeric] expression=True)
+    @latitude (Widget.Column_Name kinds=[Column_Kind.Numeric] expression=True)
+    st_point self (longitude : Column | Expression | Text | Integer = Missing_Argument.throw "longitude") (latitude : Column | Expression | Text | Integer = Missing_Argument.throw "latitude") as:Text="" coordinate_system:Integer=4326 -> Table =
+        (self:Spatial_Table).st_point longitude latitude as coordinate_system
+
+    ## ---
+       aliases: [parse geometry, map]
+       group: Standard.Base.Conversions
+       icon: convert
+       ---
+       Adds a column of geometries, from a column with their well-known text
+       (WKT), such as `POINT (-0.1276 51.5072)`.
+
+       ## Arguments
+        - `column`: The column, expression, or name/index of the column with the
+          text.
+        - `as`: The name for the new column. If not provided, a default name will
+          be generated.
+        - `coordinate_system`: The EPSG number of the coordinate system of the
+          text, if it is not longitude and latitude.
+    @column (Widget.Column_Name kinds=[Column_Kind.Textual] expression=True)
+    st_from_wkt self (column : Column | Expression | Text | Integer = Missing_Argument.throw "column") as:Text="" coordinate_system:Integer=4326 -> Table =
+        (self:Spatial_Table).st_from_wkt column as coordinate_system
+
+    ## ---
+       aliases: [parse geometry, map]
+       group: Standard.Base.Conversions
+       icon: convert
+       ---
+       Adds a column of geometries, from a column with their GeoJSON.
+
+       ## Arguments
+        - `column`: The column, expression, or name/index of the column with the
+          text.
+        - `as`: The name for the new column. If not provided, a default name will
+          be generated.
+        - `coordinate_system`: The EPSG number of the coordinate system of the
+          text, if it is not longitude and latitude.
+    @column (Widget.Column_Name kinds=[Column_Kind.Textual] expression=True)
+    st_from_geojson self (column : Column | Expression | Text | Integer = Missing_Argument.throw "column") as:Text="" coordinate_system:Integer=4326 -> Table =
+        (self:Spatial_Table).st_from_geojson column as coordinate_system
+
+    ## ---
        private: true
        ---
     column_naming_helper : Column_Naming_Helper
