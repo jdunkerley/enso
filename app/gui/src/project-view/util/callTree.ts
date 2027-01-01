@@ -757,6 +757,34 @@ export function autoscopedConstructorName(
   return isIdentifierOrOperatorIdentifier(name) ? name : undefined
 }
 
+/** The constructors called `name`. */
+export function constructorsNamed(
+  name: IdentifierOrOperatorIdentifier,
+  suggestionDb: SuggestionDb,
+): ConstructorSuggestionEntry[] {
+  const constructors: ConstructorSuggestionEntry[] = []
+  for (const id of suggestionDb.conflictingNames.lookup(name)) {
+    const entry = suggestionDb.get(id)
+    if (entry?.kind === SuggestionKind.Constructor) constructors.push(entry)
+  }
+  return constructors
+}
+
+/**
+ * Those of `entries` whose type `expectedType` names: any member of a union, or a type inside a
+ * `Vector`.
+ */
+export function constructorsOfExpectedType<T extends { memberOf: ProjectPath }>(
+  entries: T[],
+  expectedType: string | undefined,
+): T[] {
+  const named = [...new Set(expectedType?.match(/[A-Za-z_][\w.]*/g) ?? [])]
+  return entries.filter((entry) => {
+    const type = entry.memberOf.path
+    return type != null && named.some((qn) => qn === type || qn.endsWith('.' + type))
+  })
+}
+
 /**
  * Call info for an auto-scoped constructor call (`..Equals 'county'`) that the engine has not
  * resolved, from the suggestion database. The engine resolves `..Equals` only when the call it is
@@ -776,16 +804,8 @@ export function deriveAutoscopedCallInfo(
 ): MethodCallInfo | undefined {
   const name = autoscopedConstructorName(call)
   if (name == null) return
-  const constructors: ConstructorSuggestionEntry[] = []
-  for (const id of suggestionDb.conflictingNames.lookup(name)) {
-    const entry = suggestionDb.get(id)
-    if (entry?.kind === SuggestionKind.Constructor) constructors.push(entry)
-  }
-  const named = new Set(expectedType?.match(/[A-Za-z_][\w.]*/g) ?? [])
-  const expected = constructors.filter((entry) => {
-    const type = entry.memberOf.path
-    return type != null && [...named].some((qn) => qn === type || qn.endsWith('.' + type))
-  })
+  const constructors = constructorsNamed(name, suggestionDb)
+  const expected = constructorsOfExpectedType(constructors, expectedType)
   const suggestion =
     expected.length === 1 ? expected[0]
     : constructors.length === 1 ? constructors[0]
