@@ -66,6 +66,7 @@ const CHOICES = [
   { name: 'Equal', args: ['to'] },
   { name: 'Not_Equal', args: ['to'] },
   { name: 'Less', args: ['than'] },
+  { name: 'Is_Nothing', args: [] },
 ]
 
 const choiceWidget = {
@@ -136,7 +137,7 @@ async function choose(page: Page, node: locate.Node, choice: string) {
 
 const FILTERED = "filtered = Data.filter_by 'county' "
 
-test('a condition keeps its connected value when the choice has it by name', async ({
+test('a condition keeps its connected value, by name and as the main value', async ({
   editorPage,
   page,
   localApi,
@@ -155,9 +156,14 @@ test('a condition keeps its connected value when the choice has it by name', asy
   await locate.graphEditor(page).press('ControlOrMeta+Z')
   await expect.poll(() => moduleCode(page)).toContain(`${FILTERED}(..Equal limit)\n`)
 
-  // `Less` has no `to`: the value is dropped, and choosing back invents nothing.
+  // `Less` calls its value `than`.
   await choose(page, node, 'Less')
-  expect(await moduleCode(page)).toContain(`${FILTERED}..Less\n`)
+  expect(await moduleCode(page)).toContain(`${FILTERED}(..Less limit)\n`)
+  await expect(await wires()).toHaveCount(connected)
+
+  // `Is_Nothing` takes no value: it is dropped, and choosing back invents nothing.
+  await choose(page, node, 'Is_Nothing')
+  expect(await moduleCode(page)).toContain(`${FILTERED}..Is_Nothing\n`)
   await choose(page, node, 'Equal')
   expect(await moduleCode(page)).toContain(`${FILTERED}..Equal\n`)
 })

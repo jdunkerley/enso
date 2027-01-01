@@ -2,6 +2,9 @@
 
 #### Enso IDE
 
+- [Choosing another condition or text operation in a dropdown keeps what you
+  compare with, also where it has another name: `..Equal` to `..Less`,
+  `..Starts_With` or `..Contains` keeps the value or the connection.][NNNN]
 - [Choosing another option in a dropdown keeps the arguments the new option also
   has. Changing `filter`'s condition from `..Equal` to `..Not_Equal` keeps the
   value, or the connection, you gave it.][1222]
@@ -723,6 +726,7 @@
 [1126]: https://github.com/jdunkerley/enso/pull/1126
 [1202]: https://github.com/jdunkerley/enso/pull/1202
 [1222]: https://github.com/jdunkerley/enso/pull/1222
+[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
 [1064]: https://github.com/jdunkerley/enso/pull/1064
 [1147]: https://github.com/jdunkerley/enso/pull/1147
 [1006]: https://github.com/jdunkerley/enso/pull/1006
