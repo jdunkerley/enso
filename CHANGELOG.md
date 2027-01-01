@@ -482,7 +482,7 @@
 
 #### Enso Language & Runtime
 
-- [A name that is both a module and its type now means one or the other][NNNN].
+- [A name that is both a module and its type now means one or the other][1231].
   After `from project.Mod import Mod`, `Mod` is the type: the module's other
   types and its submodules can no longer be reached through it (`Mod.Other`,
   `Mod.Mod`). That is now a compile error that names the import to add, or
@@ -736,7 +736,7 @@
 [1005]: https://github.com/jdunkerley/enso/pull/1005
 [997]: https://github.com/jdunkerley/enso/pull/997
 [977]: https://github.com/jdunkerley/enso/pull/977
-[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
+[1231]: https://github.com/jdunkerley/enso/pull/1231
 [976]: https://github.com/jdunkerley/enso/pull/976
 [967]: https://github.com/jdunkerley/enso/pull/967
 [960]: https://github.com/jdunkerley/enso/pull/960
