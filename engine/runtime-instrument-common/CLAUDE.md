@@ -11,6 +11,15 @@ caches and visualizations.
 - A request becomes a **command** (`command/*Cmd`), which runs synchronously or
   asynchronously and usually schedules one or more **jobs** (`job/*Job`) on the
   `JobControlPlane`.
+- An edit that changes only comments, documentation and blank lines is compiled
+  but not executed, and neither aborts nor invalidates anything (Note [A Comment
+  Runs Nothing] in `EditFileCmd`, #999). A new reason to run after an edit must
+  not rely on every edit asking for a run, and a command that changes a file's
+  code without asking for one has to say so (`FilePrograms.changedWithoutRun`).
+- Edits are handled one by one on a thread of their own, other commands on a
+  pool, so a command can overtake an edit. One whose run has effects must not:
+  it overrides `followsEdits` (Note [A Run With Effects Follows The Edits Before
+  It] in `CommandExecutionEngine`).
 - An `ExecuteJob` requested while an equal one runs is dropped only if the
   running one has not started its program yet; otherwise it runs once that one
   ends (Note [A Duplicate Must Not Drop A Needed Job] in `JobExecutionEngine`).
@@ -19,6 +28,12 @@ caches and visualizations.
   cancellation once it has covered a newer request (Note [An Aborted Job Can Be
   Needed Again], #987). Two `ExecuteJob`s are equal only if they show the same
   frames, not just the same stack items.
+- A context has one run at a time, from its hooks to its end (Note [One Run Of A
+  Context At A Time] in `ExecuteJob`). An ordinary run whose frames are not
+  shown any more does nothing. A Live run (`recompute` with the environment
+  `live`) is dropped only if its context is destroyed: somebody asked for its
+  effects. It alone runs the hooks of its request, such as the invalidation of
+  what it is to evaluate.
 - A visualization is **deferred** (`UpsertVisualizationJob`) when it cannot take
   the write compilation lock, e.g. while a background `SerializeModuleJob` holds
   the read lock. `ProgramExecutionSupport` evaluates it from the value just

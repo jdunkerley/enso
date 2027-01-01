@@ -79,6 +79,19 @@ public interface Locking {
       ContextLock contextLock, Class<?> where, String context, Callable<T> callable);
 
   /**
+   * Executes `callable` while no other execution of the context runs. It is obtained before any
+   * other lock, that of the context included, and is independent of the context's read and write
+   * locks (Note [One Run Of A Context At A Time] in {@code ExecuteJob}).
+   *
+   * @param contextLock the lock of the context
+   * @param where the class requesting the lock
+   * @param callable code to be executed while holding the lock
+   * @return the result of calling `callable` or null, if no result is expected or the wait for the
+   *     lock was interrupted
+   */
+  <T> T withRunLock(ContextLock contextLock, Class<?> where, Callable<T> callable);
+
+  /**
    * Removes a context lock.
    *
    * @param contextLock a context lock to remove
@@ -102,6 +115,16 @@ public interface Locking {
    * @return lock wrapper
    */
   ContextLock getOrCreateContextLock(UUID contextId);
+
+  /**
+   * Like {@link #withReadCompilationLock(Class, Callable)}, but waits only for a compilation that
+   * is at work, not for those that wait for the lock themselves (for example until a program ends).
+   *
+   * @param where the class requesting the lock
+   * @param callable code to be executed while holding the lock
+   * @return the result of calling `callable` or null, if no result is expected
+   */
+  <T> T withReadCompilationLockAheadOfWaiting(Class<?> where, Callable<T> callable);
 
   /**
    * If one can enter write compilation lock without blocking, then invokes {@code action.run()}

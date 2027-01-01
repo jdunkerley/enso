@@ -22,6 +22,7 @@ import org.enso.interpreter.runtime.`type`.{Types, TypesGen}
 import org.enso.interpreter.runtime.data.atom.AtomConstructor
 import org.enso.interpreter.runtime.callable.function.Function
 import org.enso.interpreter.runtime.control.ThreadInterruptedException
+import org.enso.interpreter.runtime.data.Type
 import org.enso.interpreter.runtime.error.{DataflowError, PanicSentinel}
 import org.enso.interpreter.service.ExecutionService.{
   ExpressionCall,
@@ -417,7 +418,7 @@ object ProgramExecutionSupport {
     // Note [A Run Owns One Snapshot] in CallSamplesOfRun
     val callSamples = new CallSamplesOfRun(
       contextId,
-      ctx.contextManager.snapshotCallSamples(contextId),
+      ctx.contextManager.snapshotCallSamples(contextId, stack),
       env
     )
     // whether the run failed by an interrupt or an abort
@@ -725,22 +726,12 @@ object ProgramExecutionSupport {
           ) {
             val warnsMap =
               WarningsLibrary.getUncached.getWarnings(value.getValue, false)
-            val warnings      = Warning.fromMapToArray(warnsMap)
-            val warningsCount = warnings.length
-            val warning =
-              if (warningsCount > 0) {
-                previewOrNone(
-                  WarningPreview.execute(warnings(0).getValue),
-                  expressionId
-                )
-              } else {
-                None
-              }
+            val warnings = Warning.fromMapToArray(warnsMap)
 
             Api.ExpressionUpdate.Payload.Value
               .Warnings(
-                warningsCount,
-                warning,
+                warnings.length,
+                describeWarnings(warnings, expressionId),
                 WarningsLibrary.getUncached.isLimitReached(value.getValue)
               )
           }
@@ -823,6 +814,37 @@ object ProgramExecutionSupport {
     preview: java.util.function.Supplier[String]
   ): Option[String] =
     previewOrNone(preview.get(), null)
+
+  /** How many of the oldest warnings are asked for their text. */
+  private val WarningPreviewAttempts = 3
+
+  /** What stands for a value's warnings: the text of the oldest one that has
+    * one, of the first few, and otherwise the type of the oldest (whose
+    * `to_display_text` is guest code, and may fail or give no text).
+    *
+    * @param warnings the warnings, the oldest first
+    * @param expressionId the expression, for the log
+    */
+  private def describeWarnings(
+    warnings: Array[Warning],
+    expressionId: UUID
+  )(implicit ctx: RuntimeContext): Option[String] =
+    warnings.iterator
+      .take(WarningPreviewAttempts)
+      .flatMap(warning =>
+        previewOrNone(
+          WarningPreview.execute(warning.getValue),
+          expressionId
+        )
+      )
+      .nextOption()
+      .orElse(warnings.headOption.flatMap(w => typeNameOf(w.getValue)))
+
+  private def typeNameOf(value: AnyRef): Option[String] =
+    TypeOfNode.getUncached.findTypeOrError(value) match {
+      case tpe: Type => Some(tpe.getName)
+      case _         => None
+    }
 
   private def sendVisualizationUpdates(
     contextId: Api.ContextId,

@@ -131,7 +131,7 @@ async function frameOf<T extends Record<string, string>>(
       ctx.module as never,
       ctx.store,
       new Rect(Vec2.Zero, new Vec2(1000, 800)),
-      undefined,
+      null,
       (nodes) => created.push(...nodes),
       (reason) => refused.push(reason),
     ),
@@ -634,13 +634,13 @@ test('nodes created on the graph still go right of a taken place, and where the 
   creation.createNodes([{ placement: { type: 'source', node: prices }, expression: 'prices.sum' }])
   await nextTick()
   const hostRect = store.nodeRects.get(result)!
-  expect(positionOf(created[0]!)).toEqual({ x: hostRect.right + 40, y: 50 })
+  expect(positionOf(created[0]!)).toEqual({ x: hostRect.right + 40, y: 50, home: true })
   // A place given by the pointer is taken as it is, even on a node.
   creation.createNodes([
     { placement: { type: 'fixed', position: new Vec2(110, -20) }, expression: 'prices.length' },
   ])
   await nextTick()
-  expect(positionOf(created[1]!)).toEqual({ x: 110, y: -20 })
+  expect(positionOf(created[1]!)).toEqual({ x: 110, y: -20, home: true })
 })
 
 test('undoing a node made from the returned line takes the line’s name and the returned name back, and the graph follows', async () => {
@@ -1374,10 +1374,11 @@ test('a carried draft whose source no longer has the name the draft reads it by 
 test('a refused creation is an edit logged as a warning: the user is told by the toast', async () => {
   const host = 'prices.combine (item-> item * 2) 5'
   const { creation, inFrame, at, refused, module } = await frameOf(host)
+  const edit = vi.spyOn(module, 'edit')
   creation.createNodes([{ placement: at(60, 200), expression: 'item + 1' }], undefined, inFrame)
   expect(refused).toHaveLength(1)
   // `ModuleStore.edit` logs a failed edit at the level it is given (an error by default).
-  expect(module.edit).toHaveBeenLastCalledWith(
+  expect(edit).toHaveBeenLastCalledWith(
     expect.any(Function),
     expect.objectContaining({ logLevel: 'warn' }),
   )

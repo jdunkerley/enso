@@ -8,7 +8,7 @@ import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 import Standard.Base.Runtime.Debug
 
 from Standard.Table import Table, Column, Aggregate_Column, Blank_Selector, Value_Type, Auto
-from Standard.Table.Errors import Invalid_Column_Names, Duplicate_Output_Column_Names, No_Such_Column, Row_Count_Mismatch
+from Standard.Table.Errors import Invalid_Column_Names, Invalid_Value_Type, Duplicate_Output_Column_Names, Loss_Of_Decimal_Precision, No_Such_Column, Row_Count_Mismatch
 
 import Standard.Visualization
 
@@ -242,6 +242,33 @@ add_specs suite_builder =
             r2 = Table.new [['ściana', [1, 2, 3]], ['s\u0301ciana', [4, 5, 6]]]
             r2.should_fail_with Illegal_Argument
 
+        group_builder.specify "should make a column of floats of decimals and a number that is infinite or none" <|
+            d = Decimal.new "2.5"
+            inf = Number.positive_infinity
+            [[d, inf], [inf, d], [1, 1.5, d, -inf], [1.5, inf, 2, d], [10^20, d, inf], [d, Nothing, inf], [Nothing, inf, Decimal.new "2.50"]].each values->
+                c = Table.new [["x", values]] . at "x"
+                c.value_type . should_equal Value_Type.Float
+                c.to_vector . should_equal values
+                Problems.assume_no_problems c
+            with_nan = Table.new [["x", [d, Number.nan]]] . at "x"
+            with_nan.value_type . should_equal Value_Type.Float
+            with_nan.at 1 . is_nan . should_be_true
+            # As the union of the two columns.
+            union = Table.new [["x", [d]]] . union (Table.new [["x", [inf]]]) . at "x"
+            union.value_type . should_equal Value_Type.Float
+            union.to_vector . should_equal [d, inf]
+            # The digits a float does not have are missed.
+            long = Decimal.new "1.00000000000000000001"
+            [[long, inf], [inf, long]].each values->
+                Problems.expect_only_warning Loss_Of_Decimal_Precision (Table.new [["x", values]] . at "x")
+            # A text among them: each keeps its type.
+            mixed = Table.new [["x", [d, inf, 3, long, "x"]]] . at "x"
+            mixed.value_type . should_equal Value_Type.Mixed
+            mixed.to_vector . should_equal [d, inf, 3, long, "x"]
+            # Finite floats among decimals are decimals still.
+            Table.new [["x", [d, 1.5, 3]]] . at "x" . value_type . is_same_type (Value_Type.Decimal 5 1) . should_be_true
+            Column.from_vector "x" [d, inf] (Value_Type.Decimal) . should_fail_with Invalid_Value_Type
+
     suite_builder.group "Vector conversion" group_builder->
         group_builder.specify "should allow converting columns to valid vectors" <|
             col_1 = Column.from_vector 'x' [1, 2, 3]
@@ -422,6 +449,22 @@ add_specs suite_builder =
             df = Table.new [c_1, c_2]
             r = df.sort (['val'])
             r.at 'id' . to_vector . should_equal [1,3,6,2,4,5]
+
+        group_builder.specify 'should sort decimals, also among other numbers and very large ones' <|
+            d text = Decimal.new text
+            order values = Table.new [["x", values], ["id", 0.up_to values.length . to_vector]] . sort "x" . at "id" . to_vector
+            order [d "2.5", d "1.25", d "10.75", d "-3.5"] . should_equal [3, 1, 0, 2]
+            order [d "2.5", 7, Nothing, 1.5, 10^30, d "1E31", d "-1E30"] . should_equal [2, 6, 3, 0, 1, 4, 5]
+            # More digits than a float has.
+            order [d "1.00000000000000000002", d "1.00000000000000000001", 1] . should_equal [2, 1, 0]
+            # Equal in value: the order they had.
+            order [d "2.50", d "2.5", d "1"] . should_equal [2, 0, 1]
+            t = Table.new [["x", [d "2.5", d "1.25", d "10.75"]]]
+            t.sort [..Name "x" ..Descending] . at "x" . to_vector . should_equal [d "10.75", d "2.5", d "1.25"]
+            t.at "x" . sort . to_vector . should_equal [d "1.25", d "2.5", d "10.75"]
+            range = t.aggregate [] [Aggregate_Column.Minimum "x", Aggregate_Column.Maximum "x"]
+            range.at 0 . to_vector . should_equal [d "1.25"]
+            range.at 1 . to_vector . should_equal [d "10.75"]
 
         group_builder.specify 'should correctly reorder all kinds of columns and leave the original columns untouched' <|
             ord = [0, 3, 2, 4, 1]

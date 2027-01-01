@@ -453,9 +453,13 @@ type DB_Column_Implementation
         Value_Type_Checks.has_date this_column
         make_unary_op this_column "day_of_year"
 
-    day_of_week (this_column : Column & DB_Column) =
+    day_of_week (this_column : Column & DB_Column) (first_day : Day_Of_Week) =
         Value_Type_Checks.has_date this_column
-        make_unary_op this_column "day_of_week"
+        # The operation of the dialects is 1 for Monday to 7 for Sunday.
+        from_monday = make_unary_op this_column "day_of_week"
+        if first_day == Day_Of_Week.Monday then from_monday else
+            offset = first_day.to_integer start_at_zero=True
+            ((from_monday + (7 - offset)) % 7 + 1).rename from_monday.name
 
     hour (this_column : Column & DB_Column) =
         Value_Type_Checks.has_time this_column

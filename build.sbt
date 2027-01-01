@@ -3186,8 +3186,7 @@ lazy val `runtime-parser` =
         "org.scalatest"   %% "scalatest"               % scalatestVersion   % Test,
         "org.netbeans.api" % "org-openide-util-lookup" % netbeansApiVersion % "provided"
       ),
-      Compile / moduleDependencies ++= Seq(
-      ),
+      Compile / moduleDependencies ++= slf4jApi,
       // Java compiler is not able to correctly find all the annotation processors, because
       // one of them is on module-path. To overcome this, we explicitly list all of them here.
       Compile / javacOptions ++= {

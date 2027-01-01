@@ -9,7 +9,7 @@ polyglot java import org.enso.table.problems.ProblemAggregator
 ## ---
    private: true
    ---
-with_inferred_builder : Integer -> (Builder -> Any) -> Any
+with_inferred_builder : Integer -> ((builder : Builder) -> Any) -> Any
 with_inferred_builder initial_size func =
     aggregator = ProblemAggregator.makeTopLevelAggregator
     builder = Builder.getInferredBuilder initial_size aggregator

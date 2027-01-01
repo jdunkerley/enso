@@ -14,6 +14,13 @@ constructor.
   fixed message is a singleton class in `ir/expression/errors/Syntax.java`
   (`EmptyParentheses`, `TypeContextUnsupported`, …), so tests can compare it by
   identity.
+- **A part that is missing is one, too.** In code that is only half typed, most
+  parts of a `Tree` can be `null` (`0x`, `if x then`), and the IR's constructors
+  throw on a missing child. Make a syntax error at the place. What is overlooked
+  is caught at its line and logged (Note [The Last Net Under The Translation]),
+  and `HalfTypedCodeTest`, which translates random edits of a program, fails on
+  it. Run that with more texts (`RANDOM_EDITS`, `SEED`) after a change to
+  `TreeToIr` or to the parser's trees.
 - **IR persistance ids are explicit.** `ir/IrPersistance.java` registers each
   persisted IR class with `@Persistable(clazz = …, id = N)`. Not every IR class
   is persisted: a class only needs it if it can survive the compiler passes, and
@@ -24,6 +31,11 @@ constructor.
   (`BuildVersion.ensoVersion()`), so there is no separate cache version to bump.
 - **`T in Ctx` in a type is a syntax error** (`Syntax.TypeContextUnsupported`);
   the `Type.Context` IR node was removed. `in` itself is not reserved.
+- **`ProgramText` tells whether two texts are the same program** (they differ in
+  comments, documentation and blank lines only). What the parser adds to its
+  trees counts as a difference until somebody decides otherwise, and
+  `ProgramTextTest` fails until then. If `TreeToIr` comes to read something that
+  it leaves out (a line break, documentation), it has to count that.
 
 ## Tests
 

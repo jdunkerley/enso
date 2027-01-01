@@ -2,7 +2,10 @@
  * @file Every way the graph editor changes the layout, on the real graph store: each is one edit, and
  * so one undo step that takes back the change and the room that was made for it.
  */
-import { setupFrameStore } from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
+import {
+  setupFrameStore,
+  withoutMark,
+} from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
 import { collapseNodes } from '@/components/GraphEditor/collapseNodes'
 import { createSelectionAlignmentHandlers } from '@/components/GraphEditor/selectionAlignment'
 import { useGraphTidy } from '@/components/GraphEditor/tidy/useGraphTidy'
@@ -81,7 +84,7 @@ async function setup() {
     undo,
     node,
     picture,
-    saved: (name: Name) => mod.tryGet(id(name))?.nodeMetadata.get('position'),
+    saved: (name: Name) => withoutMark(mod.tryGet(id(name))?.nodeMetadata.get('position')),
     show: (name: Name, visible = true) => store.setNodeVisualization(nodeId(name), { visible }),
   }
 }
@@ -101,13 +104,7 @@ const EDITS: Record<string, (ctx: Ctx) => unknown> = {
   'a deletion': ({ store, nodeId }) => store.deleteNodes([nodeId('a')]),
   'a collapse': (ctx) => collapse(ctx, 'a', 'm'),
   'a creation': ({ module, store }) =>
-    useNodeCreation(
-      module as never,
-      store,
-      ref(undefined) as never,
-      undefined,
-      () => {},
-    ).createNodes([
+    useNodeCreation(module as never, store, ref(undefined) as never, null, () => {}).createNodes([
       { placement: { type: 'fixed', position: new Vec2(20, 900) }, expression: 'f 1' },
     ]),
   'a creation by an agent': ({ module, store }) =>
@@ -161,19 +158,20 @@ test.each(Object.entries(EDITS))('%s is one undo step, room and all', async (_, 
 
 test('collapsing one of two pushers lets the pushed node back as far as the other allows', async () => {
   const ctx = await setup()
-  const { show, saved, store, mod } = ctx
+  const { show, saved, node, store, mod } = ctx
   show('a')
   show('b')
   await nextTick()
-  const pushedByBoth = saved('n')!.y
+  const pushedByBoth = node('n').position.y
   const { callNode } = collapse(ctx, 'a', 'm')
   await nextTick()
   // `b` is back at its own place, and `n` is clear of it.
   expect(saved('b')).toEqual({ x: 50, y: 70 })
-  expect(saved('n')!.y).toBeLessThan(pushedByBoth)
-  expect(saved('n')!.y).toBeGreaterThanOrEqual(70 + 32 + 150)
+  expect(node('b').position).toEqual(new Vec2(50, 70))
+  expect(node('n').position.y).toBeLessThan(pushedByBoth)
+  expect(node('n').position.y).toBeGreaterThanOrEqual(70 + 32 + 150)
   const call = mod.get(store.db.idFromExternal(callNode)!)
-  expect(call.nodeMetadata.get('position')).toEqual({ x: 300, y: 900 })
+  expect(call.nodeMetadata.get('position')).toEqual({ x: 300, y: 900, home: true })
 })
 
 test('the left handle moves a node sideways only', async () => {

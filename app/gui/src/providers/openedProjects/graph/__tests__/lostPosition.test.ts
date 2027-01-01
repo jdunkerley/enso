@@ -1,8 +1,17 @@
 /**
  * @file A saved position that an undo removes: two clients wrote it at the same moment, one undoes,
  * and `Y.UndoManager` deletes its own value without restoring the one before it.
+ *
+ * These tests undo with `Y.UndoManager` itself, as versions do in which `NodesUndoManager` puts back the
+ * parts of a syntax tree only: such a client may edit the project together with this one. It puts back a
+ * node's position too since the first edit of an old method writes the positions of all its nodes: two
+ * clients making it at once, and one undo, left a method with no places at all. That is tested at the
+ * end, and in `homesReview.test.ts`.
  */
-import { setupFrameStore } from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
+import {
+  setupFrameStore,
+  withoutMark,
+} from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
 import { assert } from '@/util/assert'
 import { Ast } from '@/util/ast'
 import { Vec2 } from '@/util/data/vec2'
@@ -39,7 +48,8 @@ const HOST = rangeOf(`f x->
         y = x
         y`)
 const START: Record<Name, { x: number; y: number; h?: number }> = {
-  a: { x: 0, y: 0, h: 70 },
+  // (A height of less than a line: it makes no room for itself.)
+  a: { x: 0, y: 0, h: 20 },
   b: { x: 0, y: 100 },
   c: { x: 0, y: 200 },
 }
@@ -48,7 +58,11 @@ const START: Record<Name, { x: number; y: number; h?: number }> = {
  * The graph store of this client, and the document of another that takes updates when told. Of two
  * values written at the same moment, that of `winner` stays. The nodes of `unplaced` have no place.
  */
-function twoClients(winner: 'here' | 'there' = 'here', unplaced: readonly Name[] = []) {
+function twoClients(
+  winner: 'here' | 'there' = 'here',
+  unplaced: readonly Name[] = [],
+  UndoManager: typeof Y.UndoManager | typeof NodesUndoManager = Y.UndoManager,
+) {
   const ctx = setupFrameStore(
     CODE,
     { ...spans, d: HOST },
@@ -74,7 +88,7 @@ function twoClients(winner: 'here' | 'there' = 'here', unplaced: readonly Name[]
   here.clientID = LOWEST_EDIT_CLIENT_ID + 2
   there.clientID = LOWEST_EDIT_CLIENT_ID + (winner === 'here' ? 1 : 3)
   const undoOf = (doc: Y.Doc) => {
-    const manager = new NodesUndoManager(doc.getMap('nodes'), { captureTimeout: 0 })
+    const manager = new UndoManager(doc.getMap('nodes'), { captureTimeout: 0 })
     for (const origin of localUserActionOrigins) manager.addTrackedOrigin(origin)
     return manager
   }
@@ -91,7 +105,7 @@ function twoClients(winner: 'here' | 'there' = 'here', unplaced: readonly Name[]
     here,
     module,
     host: nodeId('d'),
-    saved: (name: Name) => mod.tryGet(id(name))?.nodeMetadata.get('position'),
+    saved: (name: Name) => withoutMark(mod.tryGet(id(name))?.nodeMetadata.get('position')),
     node: (name: Name) => store.db.nodeIdToNode.get(nodeId(name)),
     moveHere: (name: Name, x: number, y: number) =>
       store.setNodePositions([[nodeId(name), new Vec2(x, y)]]),
@@ -131,14 +145,14 @@ async function losePosition() {
 test('a node that loses its saved position stays where it was, with its height', async () => {
   const { node } = await losePosition()
   expect(node('a')!.position).toEqual(new Vec2(300, 0))
-  expect(node('a')!.height).toBe(70)
+  expect(node('a')!.height).toBe(20)
 })
 
 test('the next layout edit saves the lost place, and its undo does not move the node', async () => {
   const { node, saved, moveHere, undo } = await losePosition()
   moveHere('c', 0, 400)
   await nextTick()
-  expect(saved('a')).toEqual({ x: 300, y: 0, h: 70 })
+  expect(saved('a')).toEqual({ x: 300, y: 0, h: 20 })
   undo.undo()
   await nextTick()
   expect(saved('c')).toEqual(START.c)
@@ -170,13 +184,13 @@ test.each<[string, (clients: Awaited<ReturnType<typeof losePosition>>) => unknow
   const clients = await losePosition()
   await edit(clients)
   await nextTick()
-  expect(clients.saved('a')).toEqual({ x: 300, y: 0, h: 70 })
+  expect(clients.saved('a')).toEqual({ x: 300, y: 0, h: 20 })
 })
 
 test('a move of the node itself keeps its height', async () => {
   const { saved, moveHere } = await losePosition()
   moveHere('a', 50, 50)
-  expect(saved('a')).toEqual({ x: 50, y: 50, h: 70 })
+  expect(saved('a')).toEqual({ x: 50, y: 50, h: 20 })
 })
 
 test.each(['moved', 'dragged'])(
@@ -198,10 +212,10 @@ test.each(['moved', 'dragged'])(
       undo.undo()
       await nextTick()
       expect(node('a')!.position).toEqual(new Vec2(300, 0))
-      expect(node('a')!.height).toBe(70)
+      expect(node('a')!.height).toBe(20)
       undo.redo()
       await nextTick()
-      expect(saved('a')).toEqual({ x: 50, y: 50, h: 70 })
+      expect(saved('a')).toEqual({ x: 50, y: 50, h: 20 })
       expect(node('a')!.position).toEqual(new Vec2(50, 50))
     }
   },
@@ -234,14 +248,14 @@ test('the client that did not undo keeps the place, but does not save it: the ot
   undoThere.redo()
   receive()
   await nextTick()
-  expect(saved('a')).toEqual({ x: 600, y: 0, h: 70 })
+  expect(saved('a')).toEqual({ x: 600, y: 0, h: 20 })
   expect(saved('c')).toEqual({ x: 0, y: 400 })
   // Lost again, and moved here: that saves it, with its height.
   undoThere.undo()
   receive()
   await nextTick()
   moveHere('a', 50, 50)
-  expect(saved('a')).toEqual({ x: 50, y: 50, h: 70 })
+  expect(saved('a')).toEqual({ x: 50, y: 50, h: 20 })
 })
 
 test('undoing the first placing of a node saves no place for it', async () => {
@@ -288,7 +302,7 @@ test('a node that is new to the graph again is where it was, not placed as a new
   await nextTick()
   expect(saved('a')).toBeUndefined()
   expect(node('a')!.position).toEqual(new Vec2(300, 0))
-  expect(node('a')!.height).toBe(70)
+  expect(node('a')!.height).toBe(20)
 })
 
 test('a redo brings back the move or nothing, never the next edit as well', async () => {
@@ -338,45 +352,78 @@ function seededRandom(seed: number) {
 /** `RUNS=1500` for the long run. */
 const RUNS = Number(process.env.RUNS ?? 40)
 
-test('random edits of two clients: a node always has a place, and an undo writes nothing', async () => {
-  let lost = 0
-  for (let seed = 1; seed <= RUNS; seed++) {
-    const random = seededRandom(seed)
-    const pick = <T>(items: readonly T[]) => items[Math.floor(random() * items.length)]!
-    const place = () => Math.floor(random() * 50) * 10
-    const clients = twoClients()
-    const { here, undo, node, saved } = clients
-    if (random() < 0.5) here.clientID = LOWEST_EDIT_CLIENT_ID
-    let written: unknown[] = []
-    here.on('afterTransaction', (tr: Y.Transaction) => {
-      if (tr.changed.size > 0) written.push(tr.origin)
-    })
-    await nextTick()
-    for (let step = 0; step < 20; step++) {
-      const action = random()
-      const name = pick(NAMES)
-      if (action < 0.25) clients.moveHere(name, place(), place())
-      else if (action < 0.5) clients.moveThere(name, place(), place())
-      else if (action < 0.6) clients.receive()
-      else if (action < 0.7) clients.send()
-      else {
-        written = []
-        if (action < 0.88) undo.undo()
-        else undo.redo()
-        await nextTick()
-        await nextTick()
-        expect(written.filter((origin) => origin !== undo)).toEqual([])
-      }
+test('with the undo of this version the position before the move is back, and the redo works', async () => {
+  const { store, nodeId, node, saved, moveHere, moveThere, receive, send, undo, undoThere } =
+    twoClients('here', [], NodesUndoManager)
+  await nextTick()
+  moveHere('a', 300, 0)
+  moveThere('a', 600, 0)
+  send()
+  receive()
+  await nextTick()
+  undo.undo()
+  await nextTick()
+  expect(saved('a')).toEqual(START.a)
+  expect(node('a')!.position).toEqual(new Vec2(0, 0))
+  expect(store.db.lastPlaces.lost(nodeId('a'))).toBeUndefined()
+  undo.redo()
+  await nextTick()
+  expect(saved('a')).toEqual({ x: 300, y: 0, h: 20 })
+  // The one whose value did not stay takes nothing away.
+  send()
+  undoThere.undo()
+  receive()
+  await nextTick()
+  expect(saved('a')).toEqual({ x: 300, y: 0, h: 20 })
+})
+
+test.each([
+  ['an older version', Y.UndoManager],
+  ['this version', NodesUndoManager],
+])(
+  'random edits of two clients, with the undo of %s: a node always has a place, and an undo writes nothing',
+  async (_, UndoManager) => {
+    let lost = 0
+    for (let seed = 1; seed <= RUNS; seed++) {
+      const random = seededRandom(seed)
+      const pick = <T>(items: readonly T[]) => items[Math.floor(random() * items.length)]!
+      const place = () => Math.floor(random() * 50) * 10
+      const clients = twoClients('here', [], UndoManager)
+      const { here, undo, node, saved } = clients
+      if (random() < 0.5) here.clientID = LOWEST_EDIT_CLIENT_ID
+      let written: unknown[] = []
+      here.on('afterTransaction', (tr: Y.Transaction) => {
+        if (tr.changed.size > 0) written.push(tr.origin)
+      })
       await nextTick()
-      for (const name of NAMES) {
-        const position = node(name)!.position
-        expect(position.equals(Vec2.Infinity), `seed ${seed}, step ${step}`).toBe(false)
-        const at = saved(name)
-        if (at) expect(position).toEqual(new Vec2(at.x, at.y))
-        else lost++
+      for (let step = 0; step < 20; step++) {
+        const action = random()
+        const name = pick(NAMES)
+        if (action < 0.25) clients.moveHere(name, place(), place())
+        else if (action < 0.5) clients.moveThere(name, place(), place())
+        else if (action < 0.6) clients.receive()
+        else if (action < 0.7) clients.send()
+        else {
+          written = []
+          if (action < 0.88) undo.undo()
+          else undo.redo()
+          await nextTick()
+          await nextTick()
+          expect(written.filter((origin) => origin !== undo)).toEqual([])
+        }
+        await nextTick()
+        for (const name of NAMES) {
+          const position = node(name)!.position
+          expect(position.equals(Vec2.Infinity), `seed ${seed}, step ${step}`).toBe(false)
+          const at = saved(name)
+          if (at) expect(position).toEqual(new Vec2(at.x, at.y))
+          else lost++
+        }
       }
     }
-  }
-  // The runs do meet the case.
-  expect(lost).toBeGreaterThan(0)
-}, 120_000)
+    // The runs do meet the case.
+    if (UndoManager === Y.UndoManager) expect(lost).toBeGreaterThan(0)
+    else expect(lost).toBe(0)
+  },
+  120_000,
+)

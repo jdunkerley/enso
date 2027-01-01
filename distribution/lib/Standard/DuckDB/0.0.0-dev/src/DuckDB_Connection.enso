@@ -3,6 +3,7 @@ import Standard.Base.Data.Vector.No_Wrap
 import Standard.Base.Enso_Cloud.Data_Link_Helpers
 import Standard.Base.Errors.File_Error.File_Error
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
+import Standard.Base.Internal.Project_Data_Folder
 import Standard.Base.Metadata.Widget
 import Standard.Base.Runtime.Context
 import Standard.Base.System.File.Generic.Writable_File.Writable_File
@@ -883,7 +884,10 @@ private _handle_existing_file path on_existing_file allow_append:Boolean=False =
         Existing_File_Behavior.Error -> Error.throw (File_Error.Already_Exists path)
         _ -> Nothing
 
-    if path.exists.not || on_existing_file==Existing_File_Behavior.Append then action-> action path else
+    write_directly action =
+        Project_Data_Folder.ensure_data_folder path
+        action path
+    if path.exists.not || on_existing_file==Existing_File_Behavior.Append then write_directly else
         action ->
             tmp_file = File.create_temporary_file prefix="duckdb_write_" suffix=".tmp"
             path.move_to tmp_file replace_existing=True

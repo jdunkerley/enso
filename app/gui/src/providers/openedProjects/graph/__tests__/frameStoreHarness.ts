@@ -35,6 +35,21 @@ const pointer: MethodPointer = {
 }
 
 /**
+ * Today's file, yesterday's layout: pushes are saved, as they were before a saved position was a
+ * node's home. The app does not use it any more; it goes with step 10 of
+ * `docs/superpowers/plans/2026-12-30-pushed-nodes-are-derived.md`. Its tests have twins in
+ * `homes*.test.ts`.
+ */
+export const SAVED_PUSHES = { savesHomes: false }
+
+/** The saved position without its mark as a home (`home: true`), to compare the place. */
+export function withoutMark<T extends { home?: unknown }>(position: T | undefined) {
+  if (!position) return undefined
+  const { home: _, ...place } = position
+  return place
+}
+
+/**
  * A real graph store over `code`, with the project and module stores faked: the edits run directly
  * on the parsed module. A test helper for store functions that need an open function frame.
  */
@@ -55,6 +70,10 @@ export function setupFrameStore<T extends Record<string, SourceRange>>(
   options?: Parameters<typeof createGraphStore>[4],
   /** With `live`, the document of another client: this one starts from what it holds. */
   from?: Y.Doc,
+  /** With `live`: undo as an older version does, which loses a position that two clients wrote. */
+  losesPositions = false,
+  /** The engine has run the method before the store is made. */
+  hasRun = false,
 ) {
   const { ast: parsedAst, id, eid, getSpan } = parseWithSpans(code, spans)
   const host = parsedAst.module.get(id(hostSpan))
@@ -68,13 +87,19 @@ export function setupFrameStore<T extends Record<string, SourceRange>>(
   prepare?.(parsedAst.module, id)
   const scope = effectScope()
   const module =
-    live ? liveModule(parsedAst.module, scope, from) : staticModule(parsedAst, code, getSpan)
+    live ?
+      liveModule(parsedAst.module, scope, from, losesPositions)
+    : staticModule(parsedAst, code, getSpan)
   const mod = module.ast
   const ast = live ? (mod.root() as Ast.MutableBodyBlock) : parsedAst
   const runEvents = new ObservableV2<{ executionComplete(): void; executionFailed(): void }>()
   const executionContext = shallowReactive({
     on: runEvents.on.bind(runEvents),
     off: runEvents.off.bind(runEvents),
+    /** Whether the engine has the method that is shown. */
+    isStackSynced: (): boolean => true,
+    /** Whether it has run that already. */
+    hasRunStack: () => hasRun,
     getStackTop: () => ({ type: 'ExplicitCall' as const, methodPointer: pointer }),
     setCallSample: vi.fn(),
     frameSamples: shallowReactive(new Map<ExternalId, FrameSample>()),
@@ -95,7 +120,6 @@ export function setupFrameStore<T extends Record<string, SourceRange>>(
   const proj = {
     moduleProjectPath: Ok(pointer.module),
     executionContext,
-    firstExecution: new Promise<void>(() => {}),
     computedValueRegistry: registry,
     dataflowErrors: { lookup: lookupIn(ordinaryErrors) },
     bodyDataflowErrors: { db: bodyErrorDb, lookup: lookupIn(bodyErrors) },
@@ -111,6 +135,18 @@ export function setupFrameStore<T extends Record<string, SourceRange>>(
       options,
     ),
   )!
+  // Vitest keeps every mock, with what it was called with, and that leads to the store. Long random runs
+  // have no room for all of theirs.
+  scope.run(() =>
+    onScopeDispose(() => {
+      const mocks = [
+        setFrameSampleKey,
+        ...Object.values(executionContext),
+        ...Object.values(module),
+      ]
+      for (const mock of mocks) if (vi.isMockFunction(mock)) mock.mockClear()
+    }),
+  )
   /** The node for the expression named in `spans`. */
   const nodeId = (name: keyof T): NodeId => asNodeId(eid(name))
   const trackedBodyErrors = () => bodyErrorDb.keys()
@@ -124,8 +160,22 @@ export function setupFrameStore<T extends Record<string, SourceRange>>(
     eid,
     nodeId,
     executionContext,
-    /** The engine has run the method. */
-    endRun: () => runEvents.emit('executionComplete', []),
+    /** The engine has run a method, whose nodes have values then, if they are to. */
+    endRun: (
+      withValues = true,
+      event: 'executionComplete' | 'executionFailed' = 'executionComplete',
+    ) => {
+      if (withValues)
+        for (const { innerExpr } of store.db.nodeIdToNode.values())
+          registry.db.set(innerExpr.externalId, {
+            typeInfo: undefined,
+            methodCall: undefined,
+            payload: { type: 'Value' },
+            profilingInfo: [],
+            evaluationId: 1,
+          })
+      runEvents.emit(event, [])
+    },
     registry,
     scope,
     ordinaryErrors,
@@ -155,7 +205,8 @@ function staticModule(
     source: { text: code, getSpan },
     observe: () => () => {},
     edit: vi.fn((f: (edit: Ast.MutableModule) => unknown) => f(mod)),
-    batchEdits: vi.fn((f: () => void) => f()),
+    batchEdits: vi.fn((f: () => void, _origin?: Origin) => f()),
+    beforeEditApplied: () => () => {},
     mutableNodeMetadata: vi.fn((node: Ast.AstId | undefined, edit?: Ast.MutableModule) =>
       node != null ? (edit ?? mod).tryGet(node)?.mutableNodeMetadata() : undefined,
     ),
@@ -169,8 +220,15 @@ function staticModule(
   }
 }
 
-/** The module store of {@link setupFrameStore} with `live`: see there. */
-function liveModule(parsed: Ast.MutableModule, scope: EffectScope, from?: Y.Doc) {
+/**
+ * The module store of {@link setupFrameStore} with `live`: see there.
+ */
+function liveModule(
+  parsed: Ast.MutableModule,
+  scope: EffectScope,
+  from: Y.Doc | undefined,
+  losesPositions: boolean,
+) {
   const doc = new Y.Doc()
   if (from) Y.applyUpdate(doc, Y.encodeStateAsUpdate(from))
   else new Ast.MutableModule(doc).applyEdit(parsed)
@@ -188,10 +246,12 @@ function liveModule(parsed: Ast.MutableModule, scope: EffectScope, from?: Y.Doc)
       for (const f of cleanups) f()
     }),
   )
-  let manager: NodesUndoManager | undefined
+  let manager: Y.UndoManager | undefined
+  const beforeEdits = new Set<(edit: Ast.MutableModule, origin?: Origin) => void>()
   /** As the app's (`ModuleStore`): the module's `nodes` map, the user's actions. */
   function createManager() {
-    const created = new NodesUndoManager(doc.getMap('nodes'))
+    const nodes = doc.getMap('nodes')
+    const created = losesPositions ? new Y.UndoManager([nodes]) : new NodesUndoManager(nodes)
     for (const origin of localUserActionOrigins) created.addTrackedOrigin(origin)
     return created
   }
@@ -227,24 +287,30 @@ function liveModule(parsed: Ast.MutableModule, scope: EffectScope, from?: Y.Doc)
      * As `ModuleStore.edit`: on a fork, applied in one update when `f` succeeds (once its promise
      * resolves, for an async `f`).
      */
-    edit: vi.fn((f: (edit: Ast.MutableModule) => unknown, options?: { origin?: Origin }) => {
+    edit: (f: (edit: Ast.MutableModule) => unknown, options?: { origin?: Origin }) => {
       const edit = mod.edit()
       const apply = (result: unknown) => {
         const failed =
           result != null && typeof result === 'object' && 'ok' in result && result.ok === false
-        if (!failed) mod.applyEdit(edit, options?.origin)
+        if (!failed) {
+          edit.transact(() => beforeEdits.forEach((f) => f(edit, options?.origin)))
+          mod.applyEdit(edit, options?.origin)
+        }
         return result
       }
       const result = edit.transact(() => f(edit))
       return result instanceof Promise ? result.then(apply) : apply(result)
-    }),
+    },
+    beforeEditApplied: (f: (edit: Ast.MutableModule, origin?: Origin) => void) => {
+      beforeEdits.add(f)
+      return () => beforeEdits.delete(f)
+    },
     batchEdits: vi.fn((f: () => void, origin?: Origin) => mod.transact(f, origin)),
-    mutableNodeMetadata: vi.fn((node: Ast.AstId | undefined, edit?: Ast.MutableModule) =>
+    mutableNodeMetadata: (node: Ast.AstId | undefined, edit?: Ast.MutableModule) =>
       node != null ? (edit ?? mod).tryGet(node)?.mutableNodeMetadata() : undefined,
-    ),
     /** The method of that name, else the first (a test may change the method to none). */
-    getMethodAst: (method: MethodPointer | undefined) => {
-      const root = mod.root()
+    getMethodAst: (method: MethodPointer | undefined, edit?: Ast.MutableModule) => {
+      const root = (edit ?? mod).root()
       const functions =
         root instanceof Ast.BodyBlock ?
           [...root.statements()].filter((statement) => statement instanceof Ast.FunctionDef)

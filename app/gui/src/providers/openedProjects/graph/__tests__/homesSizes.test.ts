@@ -8,6 +8,7 @@ import {
   setupHomes,
   type HomesCtx,
 } from '$/providers/openedProjects/graph/__tests__/homesHarness'
+import { ARRIVAL_MS } from '$/providers/openedProjects/graph/rowsRelayout'
 import { SIZES_SETTLE_MS, useNodeAppearanceCache } from '@/composables/nodeAppearanceCache'
 import { Vec2 } from '@/util/data/vec2'
 import type { Identifier } from '@/util/qualifiedName'
@@ -237,6 +238,29 @@ describe('what is written', () => {
     expect(ctx.store.canSaveSizes).toBe(true)
   })
 
+  test('nothing when only the run of the method that was left has ended', async () => {
+    const ctx = await setup(COLUMN)
+    ctx.executionContext.isStackSynced = () => false
+    ctx.endRun()
+    expect(ctx.store.canSaveSizes).toBe(false)
+    ctx.executionContext.isStackSynced = () => true
+    ctx.endRun()
+    expect(ctx.store.canSaveSizes).toBe(true)
+  })
+
+  test('a height that the user gives a line of a frame', async () => {
+    const before = await setup(COLUMN)
+    await before.toggle('a', true)
+    const ctx = withCache(setupHomes({}, { from: before.module.doc }))
+    await ctx.rest()
+    await ctx.step(() => {
+      ctx.store.setNodeHeight(ctx.nodeId('aBody'), 120)
+      ctx.bodySize.a = new Vec2(ROW.x, 120)
+    })
+    expect(ctx.store.canSaveSizes).toBe(true)
+    expect(ctx.cached().a?.openSize).toEqual(extentOf(ctx, 'a'))
+  })
+
   test.each(['b', 'a', 'aBody'] as const)(
     'nothing when %s is selected and shows more; nothing moves either',
     async (name) => {
@@ -407,13 +431,16 @@ describe('the first picture', () => {
     expect(ctx.writes).toEqual([])
   })
 
-  test('with a cache that is out of date, takes the measured size at once', async () => {
+  test('with a cache that is out of date, takes the measured size once the nodes have arrived', async () => {
     const { ctx, before, measureAll } = await reopened()
     ctx.bodySize.a = ROW
     ctx.endRun()
     await ctx.settle(false)
     expect(ctx.drawn('b')).toEqual(before.drawn('b'))
+    // It may grow again as the engine answers. When that is over, its size counts.
     await measureAll()
+    await vi.advanceTimersByTimeAsync(ARRIVAL_MS)
+    await ctx.rest()
     expect(ctx.drawn('b').y).toBe(before.drawn('b').y - 168)
     expect(ctx.writes).toHaveLength(1)
   })
@@ -489,5 +516,58 @@ other =
     onTestFinished(() => ctx.scope.stop())
     ctx.store.nodeBareSizes.delete(ctx.nodeId('a'))
     expect(ctx.store.areSizesKnown).toBe(true)
+  })
+})
+
+describe('a node that is given a height', () => {
+  /** What the handle does, and what `GraphNode` measures then. */
+  const setHeight = (ctx: HomesCtx, height: number) =>
+    ctx.step(() => {
+      ctx.store.setNodeHeight(ctx.nodeId('b'), height)
+      ctx.store.nodeBareSizes.set(ctx.nodeId('b'), new Vec2(ROW.x, height))
+    })
+
+  test('pushes what it would cover, until it is made low again, and that undoes', async () => {
+    const ctx = setupHomes(COLUMN)
+    onTestFinished(() => ctx.scope.stop())
+    await ctx.settle()
+    await setHeight(ctx, 150.4)
+    expect(ctx.metadata('b')?.get('position')).toMatchObject({ h: 150 })
+    expect(ctx.drawn('n').y).toBe(100 + 150 + 32)
+    // Where the user put it is not changed.
+    expect(ctx.metadata('n')?.get('position')).toMatchObject({ x: 0, y: 170 })
+    await setHeight(ctx, ROW.y)
+    expect(ctx.drawn('n').y).toBe(170)
+    await setHeight(ctx, 150)
+    expect(ctx.drawn('n').y).toBe(282)
+    await ctx.undoStep()
+    expect(ctx.drawn('n').y).toBe(170)
+    await ctx.redoStep()
+    expect(ctx.drawn('n').y).toBe(282)
+    expect(ctx.strayWrites).toEqual([])
+  })
+
+  test('makes the same room when the project is opened again', async () => {
+    const ctx = setupHomes(COLUMN)
+    onTestFinished(() => ctx.scope.stop())
+    await ctx.settle()
+    await setHeight(ctx, 150)
+    const again = setupHomes({}, { from: ctx.module.doc })
+    onTestFinished(() => again.scope.stop())
+    again.store.nodeBareSizes.set(again.nodeId('b'), new Vec2(ROW.x, 150))
+    await again.settle()
+    expect(again.drawn('n').y).toBe(282)
+  })
+
+  test('has the room of its rows, not of its height, while its arguments are in rows', async () => {
+    const ctx = setupHomes(COLUMN)
+    onTestFinished(() => ctx.scope.stop())
+    await ctx.settle()
+    await setHeight(ctx, 250)
+    await ctx.rows(true)
+    expect(ctx.drawn('n').y).toBe(100 + ctx.rowsSize.b.y + 32)
+    await ctx.rows(false)
+    // (Measured by the harness as a node of one line: the height that is saved counts.)
+    expect(ctx.drawn('n').y).toBe(100 + 250 + 32)
   })
 })

@@ -20,15 +20,16 @@ final class PendingFileEdits(
     }
 
   /** @inheritdoc */
+  override def peek(file: File): Seq[PendingEdit] =
+    pending.getOrElse(file, Seq())
+
+  /** @inheritdoc */
   override def dequeue(file: File): Seq[PendingEdit] =
     pending.remove(file).getOrElse(Seq())
 
   /** @inheritdoc */
   override def updateIdMap(file: File, idMap: IdMap): Unit =
-    idMaps.updateWith(file) {
-      case Some(v) => Some(IdMap(v.values :++ idMap.values))
-      case None    => Some(idMap)
-    }
+    idMaps.update(file, idMap)
 
   /** @inheritdoc */
   override def removeIdMap(file: File): Option[IdMap] =

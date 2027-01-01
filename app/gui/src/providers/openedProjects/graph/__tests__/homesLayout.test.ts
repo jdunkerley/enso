@@ -10,8 +10,10 @@ import {
   setupHomes,
   type HomesCtx,
   type HomesNode,
+  type Positions,
 } from '$/providers/openedProjects/graph/__tests__/homesHarness'
 import { asNodeId } from '$/providers/openedProjects/graph/graphDatabase'
+import { ARRIVAL_MS } from '$/providers/openedProjects/graph/rowsRelayout'
 import { collapseNodes } from '@/components/GraphEditor/collapseNodes'
 import { nodesToClipboardData } from '@/components/GraphEditor/graphClipboard'
 import { createSelectionAlignmentHandlers } from '@/components/GraphEditor/selectionAlignment'
@@ -399,7 +401,7 @@ describe('edits by hand', () => {
       module as never,
       store,
       ref(undefined) as never,
-      undefined,
+      null,
       () => {},
     )
     await ctx.step(() =>
@@ -542,6 +544,9 @@ describe('a method saved with the places where nodes were drawn', () => {
   test('a copy of a node has the place where it is drawn', async () => {
     const ctx = openedFrom(await savedByToday())
     await ctx.settle()
+    // It has run, and its nodes have their sizes: what grows now pushes.
+    ctx.endRun()
+    await vi.advanceTimersByTimeAsync(ARRIVAL_MS + 1)
     ctx.bodySize.a = TALL.add(new Vec2(0, 100))
     await ctx.settle()
     const drawn = y(ctx, 'b')
@@ -695,9 +700,13 @@ describe('a frame that was created and saved before it was measured (#1011)', ()
 })
 
 describe('two clients', () => {
-  async function twoClients(positions = COLUMN) {
-    const one = await setup(positions)
-    const two = setupHomes({}, { from: one.module.doc })
+  /**
+   * With `losesPositions` their undo takes a position away that both wrote, as in an older version, which
+   * may still edit with this one. Now it puts the earlier one back.
+   */
+  async function twoClients(positions: Positions = COLUMN, losesPositions = false) {
+    const one = await setup(positions, { losesPositions })
+    const two = setupHomes({}, { from: one.module.doc, losesPositions })
     onTestFinished(() => two.scope.stop())
     await two.settle()
     // The second one wins what both write. Ids that edits keep (`clientIds.ts`).
@@ -738,12 +747,27 @@ describe('two clients', () => {
     await two.undoStep()
     expect(two.undo.undoStack.length).toBe(depth - 1)
     await sync()
-    // (Undoing a write of the same node at the same moment removes its position: `lastPlaces.ts`.)
-    if (one.node('m') && position(one, 'b')) expectSame()
+    expect(position(one, 'b')).toBeDefined()
+    if (one.node('m')) expectSame()
+  })
+
+  test('an undo of a position that both wrote brings back the one before', async () => {
+    const { one, two, sync, expectSame } = await twoClients()
+    await one.move({ b: new Vec2(20, 200) })
+    await two.move({ b: new Vec2(300, 300) })
+    await sync()
+    await two.undoStep()
+    await sync()
+    expect(position(one, 'b')).toEqual(home(0, 100))
+    expectSame()
+    await two.redoStep()
+    await sync()
+    expect(position(one, 'b')).toEqual(home(300, 300))
+    expectSame()
   })
 
   test('a position that an undo removes leaves the node where it is; moved again, it is saved', async () => {
-    const { one, two, sync } = await twoClients()
+    const { one, two, sync } = await twoClients(COLUMN, true)
     await one.move({ b: new Vec2(20, 200) })
     await two.move({ b: new Vec2(300, 300) })
     await sync()
@@ -760,7 +784,7 @@ describe('two clients', () => {
   })
 
   test('an edit that changes a contact of a node whose position is gone does not write it', async () => {
-    const { one, two, sync } = await twoClients({ ...COLUMN, n: home(900, 0) })
+    const { one, two, sync } = await twoClients({ ...COLUMN, n: home(900, 0) }, true)
     await one.toggle('a', true)
     await sync()
     const place = new Vec2(20, bottomOf(one, 'a') + 8)
@@ -781,7 +805,7 @@ describe('two clients', () => {
   })
 
   test('the edit that saved a lost place undone: the node goes back to it', async () => {
-    const { one, two, sync } = await twoClients()
+    const { one, two, sync } = await twoClients(COLUMN, true)
     await one.move({ b: new Vec2(20, 200) })
     await two.move({ b: new Vec2(300, 300) })
     await sync()

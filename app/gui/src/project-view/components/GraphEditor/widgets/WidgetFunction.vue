@@ -23,7 +23,10 @@ import {
   type HiddenParameter,
 } from '@/components/GraphEditor/widgets/WidgetFunction/hiddenParameters'
 import ArgumentRowsToggle from '@/components/GraphEditor/widgets/WidgetFunction/ArgumentRowsToggle.vue'
+import { keepArgumentsInPlace } from '@/components/GraphEditor/widgets/WidgetFunction/removeArgument'
 import ParameterMenu from '@/components/GraphEditor/widgets/WidgetFunction/ParameterMenu.vue'
+import { createFunction } from '@/components/GraphEditor/widgets/WidgetFunctionCreate/createFunction'
+import { functionWouldBeFrame } from '@/components/GraphEditor/widgets/WidgetFunctionCreate/createMatch'
 import {
   getPotentialModuleFunctionPointer,
   useWidgetFunctionCallInfo,
@@ -31,7 +34,6 @@ import {
 import { injectCallRows, provideCallRows, useRowsLayout } from '@/providers/argumentRow'
 import { injectFunctionInfo, prefixCallsOf, provideFunctionInfo } from '@/providers/functionInfo'
 import { injectWidgetTree } from '@/providers/widgetTree'
-import { assert, assertUnreachable } from '@/util/assert'
 import { Ast } from '@/util/ast'
 import {
   ArgumentApplication,
@@ -42,7 +44,6 @@ import {
 } from '@/util/callTree'
 import { partitionPoint } from '@/util/data/array'
 import { methodPointerEquals, type MethodPointer } from '@/util/methodPointer'
-import { isIdentifier } from '@/util/qualifiedName'
 import { useToast } from '@/util/toast'
 import { Err, Ok } from 'enso-common/src/utilities/data/result'
 import { computed, nextTick, ref, toRef, useTemplateRef, watchEffect } from 'vue'
@@ -247,6 +248,30 @@ const showParameterMenu = computed(
   () => hidden.value.length > 0 && (rows.value || !!tree?.showDetails),
 )
 /**
+ * Whether the menu offers to create the function of an argument that takes one: under the rules of
+ * the `+` of a shown argument (so not for a call that holds a function already).
+ */
+const canCreateFunction = computed(() =>
+  functionWouldBeFrame(graph.value.db, nodeId.value, prefixCallsOf(props.input.value)),
+)
+
+/** Create the function of a hidden parameter, which is written as a named argument. */
+function createParameterFunction(parameter: HiddenParameter) {
+  const hostId = tree?.externalId
+  if (hostId == null || parameter.functionType == null) return
+  void createFunction(graph.value, hostId, parameter.functionType, (edit, lambda) =>
+    applyArgUpdate(
+      {
+        edit,
+        portUpdate: { origin: parameter.portId, value: lambda },
+        directInteraction: true,
+      },
+      true,
+    ),
+  )
+}
+
+/**
  * A call inside another call's argument. It is drawn as an outlined group, so that its ＋, after
  * its own last argument, clearly belongs to it; the outermost call's ＋ ends the node.
  */
@@ -359,6 +384,10 @@ function applyArgUpdate(update: WidgetUpdate, forceNamed: boolean = false): Hand
       } else if (value == null && argApp?.argument instanceof ArgumentAst) {
         /* Case: Removing existing argument. */
 
+        if (argApp.appTree instanceof Ast.App && !keepArgumentsInPlace(edit, applications, argApp))
+          // Another argument would fill its parameter: it is only unset.
+          return props.updateCallback({ ...update, edit })
+
         // HACK: Temporarily modify expression info to include the deleted argument on a list, so it
         // immediately appears back as a placeholder after deletion, before the engine respones.
         // The engine will soon send another expression update, overwriting this change anyway.
@@ -386,8 +415,8 @@ function applyArgUpdate(update: WidgetUpdate, forceNamed: boolean = false): Hand
         if (argApp.appTree instanceof Ast.App && argApp.appTree.argumentName != null) {
           /* Case: Removing named prefix argument. */
 
-          // Named argument can always be removed immediately. Replace the whole application with its
-          // target, effectively removing the argument from the call.
+          // Replace the whole application with its target, effectively removing the argument from
+          // the call.
           const func = edit.getVersion(argApp.appTree.function).take()
           return props.updateCallback({
             edit,
@@ -417,34 +446,14 @@ function applyArgUpdate(update: WidgetUpdate, forceNamed: boolean = false): Hand
         } else if (argApp.appTree instanceof Ast.App && argApp.appTree.argumentName == null) {
           /* Case: Removing positional prefix argument. */
 
-          // Since the update of this kind can affect following arguments, it may be necessary to
-          // replace the AST for multiple levels of application.
-
-          // Traverse the application chain, starting from the outermost application and going
-          // towards the innermost target.
-          for (const innerApp of applications) {
-            if (innerApp.appTree.id === argApp.appTree.id) {
-              // Found the application with the argument to remove. Skip the argument and use the
-              // application target's code. This is the final iteration of the loop.
-              const appTree = edit.getVersion(argApp.appTree)
-              if (graph.value.db.isNodeId(appTree.externalId)) {
-                // If the modified application is a node root, preserve its identity and metadata.
-                appTree.updateValue((appTree) => appTree.function.take())
-              } else {
-                appTree.update((appTree) => appTree.function.take())
-              }
-              return props.updateCallback({ edit, directInteraction })
-            } else {
-              // Process an argument to the right of the removed argument.
-              assert(innerApp.appTree instanceof Ast.App)
-              const infoName = innerApp.argument.argInfo?.name
-              // Positional arguments following the deleted argument must all be rewritten to named.
-              if (infoName && isIdentifier(infoName) && !innerApp.appTree.argumentName) {
-                edit.getVersion(innerApp.appTree).setArgumentName(infoName)
-              }
-            }
+          const appTree = edit.getVersion(argApp.appTree)
+          if (graph.value.db.isNodeId(appTree.externalId)) {
+            // If the modified application is a node root, preserve its identity and metadata.
+            appTree.updateValue((appTree) => appTree.function.take())
+          } else {
+            appTree.update((appTree) => appTree.function.take())
           }
-          assertUnreachable()
+          return props.updateCallback({ edit, directInteraction })
         } else if (value == null && argApp.argument instanceof ArgumentPlaceholder) {
           /* Case: Removing placeholder value. */
           // Do nothing. The argument already doesn't exist, so there is nothing to update.
@@ -545,7 +554,9 @@ export const widgetDefinition = defineWidget(
       :port="props.input.value.id"
       :parameters="hidden"
       :nested="nested"
+      :canCreateFunction="canCreateFunction"
       @pick="insertParameter"
+      @createFunction="createParameterFunction"
     />
     <ArgumentRowsToggle
       v-if="showToggle"

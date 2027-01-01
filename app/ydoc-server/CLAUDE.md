@@ -119,6 +119,9 @@ This server:
   what both sides typed. It is skipped, in CI too, unless `ENSO_TEST_ENGINE`
   names a built engine package: run it after a change to the sync or to
   `CollaborativeBuffer`.
+- When a socket opens, no update goes either way before each side has what it
+  missed: Note [Updates Wait Until Both Sides Have Caught Up] in `ydoc.ts`. A
+  stand-in for a GUI's socket must answer the server's sync step 1.
 - Binary messages use a custom framing (`YjsBinaryChannel`); don't assume plain
   Yjs awareness protocol works end-to-end.
 - **The binary data channel is shared and reference-counted, not per socket.**

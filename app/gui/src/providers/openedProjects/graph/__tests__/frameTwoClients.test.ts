@@ -88,7 +88,7 @@ async function twoClients(open: boolean) {
       lambdaId: () => store.openFrames.get(host)!.frame.lambdaId,
       /** The last call this client selected in the engine for `lambdaId`. */
       selected: (lambdaId: string) =>
-        executionContext.setCallSample.mock.calls.findLast(([id]) => id === lambdaId)?.[1],
+        executionContext.setCallSample.mock.calls.filter(([id]) => id === lambdaId).at(-1)?.[1],
       step: async (call: number) => {
         store.setNodeFrame(host, { open: true, call })
         await nextTick()
