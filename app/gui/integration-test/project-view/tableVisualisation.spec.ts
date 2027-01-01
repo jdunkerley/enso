@@ -8,6 +8,8 @@ import {
   answerVisualization,
   failVisualization,
   mockRunReport,
+  visualizationRequestMark,
+  visualizationRequestsSince,
 } from 'integration-test/mock/lsHandler'
 import { matrixView } from 'integration-test/mock/tableView'
 import { EXECUTION_STOPPED_MESSAGE } from 'ydoc-shared/languageServerTypes'
@@ -123,6 +125,16 @@ test('Rows that a Stop left unloaded are no error, and the next run loads them',
   await expect(said).toHaveText('Stopped before these rows were loaded.')
   await expect(tableVisualization).not.toContainText('could not be loaded')
 
+  // A run that only reaches the component still stopped is answered as stopped too: nothing asks
+  // for its rows again, or that answer would start the next such run, for ever.
+  const asked = visualizationRequestMark()
+  for (let run = 0; run < 3; run++) {
+    mockRunReport('started')
+    mockRunReport({ wasStopped: true })
+  }
+  await page.waitForTimeout(1000)
+  expect(visualizationRequestsSince(asked, GET_ROWS)).toHaveLength(0)
+
   answerVisualization(GET_ROWS, () => ({
     row_count: 3,
     index: [0, 1, 2],
@@ -132,6 +144,7 @@ test('Rows that a Stop left unloaded are no error, and the next run loads them',
   mockRunReport({ wasStopped: false })
   await expect(tableVisualization).toContainText('gamma')
   await expect(said).toHaveCount(0)
+  expect(visualizationRequestsSince(asked, GET_ROWS)).toHaveLength(1)
 })
 
 const GET_DISTINCT = 'Standard.Visualization.Table.Visualization.get_distinct_values_for_column'

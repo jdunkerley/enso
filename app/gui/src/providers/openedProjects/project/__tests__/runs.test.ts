@@ -155,3 +155,17 @@ test('a run that finishes is counted, one that a Stop ends is not', () => {
   runs.engineEnded({ wasStopped: true })
   expect(runs.finishedRuns).toBe(1)
 })
+
+test('a run that only reaches a stopped component says nothing of what the Stop wrote', () => {
+  const { runs } = model()
+  runs.engineStarted(true)
+  runs.stop()
+  runs.engineEnded({ wasStopped: true })
+  expect(runs.stoppedRunWrote).toBe(true)
+  // A visualization opened afterwards: its run reaches the stopped component, and ends as stopped.
+  runs.engineStarted(false)
+  runs.engineEnded({ wasStopped: true })
+  expect(runs.stoppedRunWrote).toBe(true)
+  expect(runs.finishedRuns).toBe(0)
+  expect(runs.phase).toBe('idle')
+})

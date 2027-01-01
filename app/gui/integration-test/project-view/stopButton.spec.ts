@@ -78,12 +78,19 @@ test('a stopped write of a run that came to write says nothing was written, and 
   mockRunReport('started')
   await expect(writeAll(page)).toHaveAccessibleName('Stop')
   mockRunReport('startedWriting')
+  await writeAll(page).click()
   await stopped(page, 'final', true, false, true)
   mockRunReport({ wasStopped: true })
 
   const message = locate.graphNodeByBinding(page, 'final').locator('.GraphNodeStoppedMessage')
   await expect(message).toHaveText(/^Stopped · nothing was written\s*Write$/)
   await expect(writeAll(page)).toHaveAccessibleName('Write All')
+
+  // A run that only reaches the stopped component, as for a visualization, ends as stopped too.
+  mockRunReport('started')
+  mockRunReport({ wasStopped: true })
+  await expect(writeAll(page)).toHaveAccessibleName('Write All')
+  await expect(message).toHaveText(/^Stopped · nothing was written\s*Write$/)
 })
 
 test('while anything runs, a component offers to stop everything', async ({ editorPage, page }) => {

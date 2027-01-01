@@ -169,7 +169,7 @@ test('the retry delay doubles up to a cap and starts over after an answer', asyn
   expect(defaults.lookup(DATE, frameA)).toEqual({ kind: 'Date_Input' })
 })
 
-test('a query a Stop ended is no failure: asked again in the same frame, after the same delay', async () => {
+test('a query a Stop ended is no failure of its frame: asked there again, backing off', async () => {
   const stopped = async () => Err(EXECUTION_STOPPED_MESSAGE)
   const query = vi
     .fn<Query>()
@@ -182,7 +182,13 @@ test('a query a Stop ended is no failure: asked again in the same frame, after t
   for (let ask = 0; ask < 3; ask++) {
     defaults.lookup(DATE, frameA)
     await flushPromises()
-    vi.advanceTimersByTime(RETRY_DELAY_MS)
+    // Not sooner than after any other query without an answer: a run that only reaches a stopped
+    // component answers the same, however often it is asked.
+    vi.advanceTimersByTime(RETRY_DELAY_MS * 2 ** ask - 1)
+    defaults.lookup(DATE, frameA)
+    await flushPromises()
+    expect(query).toHaveBeenCalledTimes(ask + 1)
+    vi.advanceTimersByTime(1)
   }
   expect(query.mock.calls.map(([frame]) => frame)).toEqual([frameA, frameA, frameA])
   expect(defaults.lookup(DATE, frameA)).toEqual({ kind: 'Date_Input' })

@@ -367,9 +367,9 @@ export class TypeDefaults {
     if (this.disposed) return
     // No answer yet (no frame, subdoc not synced), a timeout or a failed slot: ask again later.
     if (result == null || !result.ok) {
-      // A Stop ended it: no fault of the frame's or the type's, and no reason to wait longer.
-      if (result != null && endedByStop(result)) this.delays.delete(type)
-      else if (frame != null) {
+      // A query that a Stop ended is no fault of its frame's. It backs off as the others do: a run
+      // that only reaches a stopped component answers the same, however often it is asked.
+      if (frame != null && (result == null || !endedByStop(result))) {
         const failed = this.failedFrames.get(type) ?? new Set<ExternalId>()
         this.failedFrames.set(type, failed.add(frame))
       }

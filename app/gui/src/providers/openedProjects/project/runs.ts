@@ -72,15 +72,21 @@ export function createRunModel(
       runWrites = writes ?? (liveAsked || writesByDefault())
       liveAsked = false
     },
-    /** The run has really ended; `wasStopped` also answers a Stop that found nothing running. */
+    /**
+     * The run has really ended. `wasStopped` also answers a Stop that found nothing running, and is
+     * true of a run that only reached a component an earlier Stop left: only the end of a Stop
+     * asked for here says something of that Stop.
+     */
     engineEnded({ wasStopped }: { wasStopped: boolean }) {
       engineReports = true
       engineRunning.value = false
+      const stopAsked = stopping.value
       stopping.value = false
-      if (wasStopped) {
+      if (!wasStopped) finishedRuns.value++
+      else if (stopAsked) {
         stoppedRunWrote.value = runWrites
         liveAsked = false
-      } else finishedRuns.value++
+      }
       runWrites = false
     },
     /** Stop everything that runs or waits. */
