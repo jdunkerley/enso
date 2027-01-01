@@ -27,8 +27,6 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.Function;
-import java.util.function.Predicate;
 import java.util.function.Supplier;
 import org.enso.common.MethodNames;
 import org.enso.interpreter.runtime.control.ThreadInterruptedException;
@@ -455,9 +453,5 @@ public class IdExecutionTimeTest {
       entered.countDown();
       return null;
     }
-
-    @Override
-    public void updateLocalExecutionEnvironment(
-        UUID uuid, Predicate<Object> shouldUpdate, Function<Object, Object> onSuccess) {}
   }
 }

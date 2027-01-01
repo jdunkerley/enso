@@ -608,9 +608,17 @@
 
 #### Enso Standard Library
 
+- [A function written in place for `by` of `sort`, or for `Vector.build` or a
+  test group, gets parameters named for what they hold, such as `left` and
+  `right`.][1246]
 - [Dividing `Decimal` values no longer fails when the result has no exact
   decimal form, as `1 / 3` has none: it is rounded to 34 significant digits, as
   in `Decimal` columns.][1211]
+- [`Column.day_of_week` counts from Sunday, as Excel does: Sunday is 1 and
+  Saturday is 7. Before, Monday was 1 and Sunday was 7, so a workflow that uses
+  these numbers gives other results, without an error. For the old numbers use
+  `column.day_of_week Day_Of_Week.Monday`, or `day_of_week([Date], ..Monday)` in
+  a table expression.][1234]
 - [A week starts on Sunday by default everywhere, as in Excel: also for
   `Date_Period.Week` (`start_of`, `end_of`) and `Date_Column.first_of_week`,
   which started on Monday, and in the date pickers. Pass `Day_Of_Week.Monday`
@@ -720,8 +728,10 @@
   respectively). Strava's `stats` function keeps its own `statistics` tag, which
   now has a real bar-chart icon rather than falling back to the logo too.
 
+[1246]: https://github.com/jdunkerley/enso/pull/1246
 [1211]: https://github.com/jdunkerley/enso/pull/1211
 [1201]: https://github.com/jdunkerley/enso/pull/1201
+[1234]: https://github.com/jdunkerley/enso/pull/1234
 [1157]: https://github.com/jdunkerley/enso/pull/1157
 [1212]: https://github.com/jdunkerley/enso/pull/1212
 [1012]: https://github.com/jdunkerley/enso/pull/1012

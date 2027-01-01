@@ -342,9 +342,12 @@ test('a block function given by name needs no call information', () => {
 })
 
 test.each([
-  ['the call is not known', () => undefined],
+  ['the call is not known', (): string | undefined => undefined],
   // `wrap f=10 x->` gives `10` to `wrap`; `wrap (x-> …) f=10` gives it to what `wrap` returns.
-  ['the argument is named as the parameter the function fills', () => 'on_problems'],
+  [
+    'the argument is named as the parameter the function fills',
+    (): string | undefined => 'on_problems',
+  ],
 ] as const)('nothing is written before a block function when %s', (_name, filledParameter) => {
   const before = `prices.map item->${BLOCK_BODY}`
   const result = setArgument(before, map, 'on_problems', () => '..Ignore', MENU, filledParameter)

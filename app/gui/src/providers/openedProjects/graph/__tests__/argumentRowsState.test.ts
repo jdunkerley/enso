@@ -2,6 +2,7 @@
 import { setupFrameStore } from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
 import { assert } from '@/util/assert'
 import { Ast } from '@/util/ast'
+import type { Identifier } from '@/util/qualifiedName'
 import { Ok } from 'enso-common/src/utilities/data/result'
 import { expect, test } from 'vitest'
 import { nextTick } from 'vue'
@@ -72,7 +73,9 @@ test('one undo of an argument written and the node opened closes the node again'
   module.edit((edit: Ast.MutableModule) => {
     edit
       .getVersion(node().rootExpr)
-      .updateValue((call) => Ast.App.new(edit, call, 'on', Ast.parseExpression("'id'", edit)!))
+      .updateValue((call) =>
+        Ast.App.new(edit, call, 'on' as Identifier, Ast.parseExpression("'id'", edit)!),
+      )
     return Ok()
   })
   await nextTick()
@@ -91,7 +94,9 @@ test('an open node stays open when an argument is written into its call', async 
   module.edit((edit: Ast.MutableModule) => {
     edit
       .getVersion(node().rootExpr)
-      .updateValue((call) => Ast.App.new(edit, call, 'on', Ast.parseExpression("'id'", edit)!))
+      .updateValue((call) =>
+        Ast.App.new(edit, call, 'on' as Identifier, Ast.parseExpression("'id'", edit)!),
+      )
     return Ok()
   })
   await nextTick()

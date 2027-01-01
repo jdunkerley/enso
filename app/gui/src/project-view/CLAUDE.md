@@ -101,7 +101,9 @@ design is
   ("settling").
 - **Two sizes.** `PlacesNode.bare` is the node's first line, on one line, which
   says in which direction it pushes; its whole size, with what is open on it, is
-  what others are kept clear of.
+  what others are kept clear of. A height given by hand (`position.h`, also in
+  the file) is part of what is open: the node's line is then `BODY_ROW_HEIGHT`,
+  whatever is measured.
 - **A smaller size waits 500 ms** when only a measurement made it so; whatever
   is saved of the size (`PlacesNode.savedSize`), and a change of rows, is used
   at once. What only selecting a node adds to its width is not laid out

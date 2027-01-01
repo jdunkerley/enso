@@ -29,6 +29,11 @@ public class SetExecutionEnvironmentCommand extends AsynchronousCommand {
   }
 
   @Override
+  public boolean followsEdits() {
+    return true;
+  }
+
+  @Override
   public Future<BoxedUnit> executeAsynchronously(RuntimeContext ctx, ExecutionContext ec) {
     return Future.apply(
         () -> {

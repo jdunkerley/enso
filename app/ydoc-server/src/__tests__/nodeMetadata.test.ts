@@ -564,7 +564,6 @@ describe('the parts of a home', () => {
 
   test('a file that differs in one part only is applied; one that does not, writes nothing', () => {
     const node = expression()
-    // The document has a height, which the file does not hold.
     const inDocument = { ...HOME, h: 80 }
     node.mutableNodeMetadata().set('position', inDocument)
     const file = nodeMetadataToFile(node.nodeMetadata)!
@@ -574,17 +573,24 @@ describe('the parts of a home', () => {
       ...file,
       position: { ...file.position, contacts: [] },
     })
-    // The node is where it was: it keeps its height.
     const { earlier } = HOME
     expect(node.nodeMetadata.get('position')).toEqual({ x, y, h: 80, home: true, earlier })
-    // One that is moved in the file, or into a frame, does not.
-    for (const position of [{ vector: [5, -2] }, { vector: [5, -2], inFrame: true }]) {
-      node.mutableNodeMetadata().set('position', { x, y, h: 80 })
+  })
+
+  test('the height is kept in the file, after the other parts', () => {
+    const { file, position } = reload({ x, y, h: 150 })
+    expect(JSON.stringify(file.position)).toBe('{"vector":[1,-2],"h":150}')
+    expect(position).toEqual({ x, y, h: 150 })
+    const all = reload({ ...HOME, h: 150 }).file.position
+    expect(Object.keys(all).at(-1)).toBe('h')
+    // One that is not a height is dropped, and only it.
+    for (const h of [0, -3, 1.5, 'tall']) {
+      const node = expression()
       applyNodeMetadataFromFile(
         node.mutableNodeMetadata(),
-        parseIde({ node: { [NODE_A]: { position } } }).node[NODE_A]!,
+        parseIde({ node: { [NODE_A]: { position: { vector: [1, -2], h } } } }).node[NODE_A]!,
       )
-      expect(node.nodeMetadata.get('position')?.h).toBeUndefined()
+      expect(node.nodeMetadata.get('position')).toEqual({ x, y })
     }
   })
 })

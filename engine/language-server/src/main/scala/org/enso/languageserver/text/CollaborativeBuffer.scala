@@ -925,9 +925,7 @@ class CollaborativeBuffer(
         sender() ! failure
 
       case Right(modifiedBuffer) =>
-        sender() ! ApplyEditSuccess
-        val subscribers = clients.filterNot(_._1 == clientId).values
-        subscribers foreach { _.rpcController ! TextDidChange(List(change)) }
+        // before the answer: what a client asks for next must not overtake it
         runtimeConnector ! Api.Request(
           Api.SetExpressionValueNotification(
             buffer.fileWithMetadata.file,
@@ -936,6 +934,9 @@ class CollaborativeBuffer(
             expressionValue
           )
         )
+        sender() ! ApplyEditSuccess
+        val subscribers = clients.filterNot(_._1 == clientId).values
+        subscribers foreach { _.rpcController ! TextDidChange(List(change)) }
         val newAutoSave: Map[ClientId, Cancellable] =
           if (buffer.inMemory) autoSave
           else upsertAutoSaveTimer(autoSave, clientId)
@@ -960,10 +961,8 @@ class CollaborativeBuffer(
         sender() ! failure
 
       case Right(modifiedBuffer) =>
-        sender() ! ApplyEditSuccess
-        val subscribers =
-          clients.filterNot(kv => clientId.contains(kv._1)).values
-        subscribers foreach { _.rpcController ! TextDidChange(List(change)) }
+        // before the answer: a client that waits for it before it asks for a run
+        // that writes counts on the edit being there (#1227)
         clientId.foreach { _ =>
           runtimeConnector ! Api.Request(
             Api.EditFileNotification(
@@ -974,6 +973,10 @@ class CollaborativeBuffer(
             )
           )
         }
+        sender() ! ApplyEditSuccess
+        val subscribers =
+          clients.filterNot(kv => clientId.contains(kv._1)).values
+        subscribers foreach { _.rpcController ! TextDidChange(List(change)) }
         val newAutoSave: Map[ClientId, Cancellable] =
           clientId.fold(autoSave)(
             upsertAutoSaveTimer(autoSave, _)

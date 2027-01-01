@@ -1,21 +1,28 @@
 {
-  // The application with the tests of the folders that typecheck; CI runs it (`typecheck`), so
-  // that they stay that way (#1026). The exclusions are the tests still to be fixed: remove one
-  // once it has no errors. A new test folder is checked from the start.
+  // The application with its unit tests; CI runs it (`typecheck`), so that they stay
+  // type-correct (#1026). A new test is checked from the start; do not add exclusions.
   "extends": "./tsconfig.app.json",
   "compilerOptions": {
     // Not composite: tests reach files outside `include`.
     "composite": false,
-    "types": ["node", "vitest/importMeta", "@testing-library/jest-dom"]
+    "types": ["node", "vitest/importMeta", "@testing-library/jest-dom"],
+    "paths": {
+      "@/*": ["./src/project-view/*"],
+      "#/*": ["./src/dashboard/*"],
+      "$/*": ["./src/*"],
+      "integration-test/*": ["./integration-test/*"],
+      // Tests import the standard library's visualizations, which have no `node_modules` beside
+      // them: resolve what they import as `vitest.config.ts` does.
+      "builtins": ["./src/project-view/util/visualizationBuiltins.ts"],
+      "sql-formatter": ["./node_modules/sql-formatter"],
+      "vue": ["./node_modules/vue"]
+    }
   },
   "exclude": [
-    "./src/providers/**/__tests__",
-    // Changed by open pull requests (#1145, #1147); take these out once they are merged.
-    "./src/project-view/components/GraphEditor/__tests__/dragDraft.test.ts",
-    "./src/project-view/components/GraphEditor/__tests__/layoutEdits.test.ts",
-    "./src/project-view/components/GraphEditor/widgets/WidgetFunction/__tests__/hiddenParameters.test.ts",
-    // These import the standard library's visualizations, whose `.vue` files have errors.
-    "./src/project-view/stores/visualization/__tests__/availability.test.ts",
-    "./src/project-view/stores/visualization/__tests__/shipped*.test.ts"
+    // Tests of the layout that saves pushed places, which goes with step 10 of
+    // `docs/superpowers/plans/2026-12-30-pushed-nodes-are-derived.md`, and these files with it.
+    "./src/providers/openedProjects/graph/__tests__/displacement.test.ts",
+    "./src/providers/openedProjects/graph/__tests__/frameMeasuredLayout.test.ts",
+    "./src/providers/openedProjects/graph/__tests__/rowsRelayout.test.ts"
   ]
 }
