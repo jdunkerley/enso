@@ -161,6 +161,9 @@ type Response_Body
 
              example_to_text = Examples.get_geo_data.decode_as_json
        ```
+
+       Returns a JS_Object
+
     decode_as_json : Encoding | Infer -> JS_Object | Boolean | Number | Nothing | Text | Vector
     decode_as_json self (encoding : Encoding | Infer = Infer) =
         self.decode_as_text encoding . parse_json
@@ -203,6 +206,9 @@ type Response_Body
              example_write =
                 Examples.get_geo_data.write Examples.scratch_file
        ```
+
+       Writes the body to the example scratch file.
+
     @file (Widget.Text_Input)
     write : Writable_File -> Existing_File_Behavior -> File
     write self file:Writable_File on_existing_file:Existing_File_Behavior=..Backup =

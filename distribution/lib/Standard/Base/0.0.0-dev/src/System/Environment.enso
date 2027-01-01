@@ -24,6 +24,9 @@ polyglot java import java.lang.System as Java_System
 
          example_get = Environment.get "PATH"
    ```
+
+   Returns a Text
+
 get key:Text ~if_missing:Text|Nothing=Nothing -> (Text|Nothing) =
     mock_dict = State.get Environment if_missing=Nothing
     # A key present in the mock dictionary wins even when its value is `Nothing`:

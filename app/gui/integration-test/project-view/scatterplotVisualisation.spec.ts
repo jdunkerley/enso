@@ -715,3 +715,64 @@ for (const { type, data } of AXES) {
     await expectRoom()
   })
 }
+
+const yPicker = (page: Page) => page.getByRole('button', { name: 'Choose Y Axis Label' })
+
+/** Two series, and a choice of x. */
+const SAVED_DATA = { ...SERIES_DATA, x_column: 'x', x_columns: ['x', 'a', 'b'] }
+
+/** Choose `a` as the y axis' label and `b` as x. */
+async function chooseBoth(page: Page, localApi: MockLocalApi) {
+  await yPicker(page).click()
+  await page.getByRole('button', { name: 'a', exact: true }).click()
+  await expect(page.locator('.label-y')).toHaveText('a')
+  // Choices made within a moment of each other are one undo step, as other edits are.
+  await page.waitForTimeout(700)
+  await chooseX(page, localApi, 'b', SAVED_DATA)
+  await expect(xPicker(page)).toContainText('b')
+}
+
+/** Scenario: a choice is an edit like any other: undone and redone one at a time. */
+test('The choices of the axes are undone and redone', async ({ editorPage, page, localApi }) => {
+  await showScatterplot(page, editorPage, localApi, SAVED_DATA)
+  await chooseBoth(page, localApi)
+  await page.keyboard.press('ControlOrMeta+Z')
+  await expect(xPicker(page)).toContainText('Automatic')
+  await expect(yPicker(page)).toContainText('a')
+  await page.keyboard.press('ControlOrMeta+Z')
+  await expect(yPicker(page)).toContainText('No Label')
+  await page.keyboard.press('ControlOrMeta+Shift+Z')
+  await page.keyboard.press('ControlOrMeta+Shift+Z')
+  await expect(xPicker(page)).toContainText('b')
+  await expect(yPicker(page)).toContainText('a')
+})
+
+/** Scenario: a copy of a node shows what the node shows. */
+test('A pasted node has the choices of the copied one', async ({ editorPage, page, localApi }) => {
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await showScatterplot(page, editorPage, localApi, SAVED_DATA)
+  await chooseBoth(page, localApi)
+  await locate.exitFullscreenButton(page).click()
+  await locate.graphNodeByBinding(page, 'aggregated').click({ position: { x: 8, y: 8 } })
+  const nodeCount = await locate.graphNode(page).count()
+  const mark = visualizationRequestMark()
+  await page.keyboard.press('ControlOrMeta+C')
+  await page.keyboard.press('ControlOrMeta+V')
+  await expect(locate.graphNode(page)).toHaveCount(nodeCount + 1)
+  // The copy's visualization is open, as the original's, and asks for the chosen column.
+  await expect.poll(() => visualizationRequestsSince(mark, SCATTER_PLOT).at(-1)).toContain("'b'")
+})
+
+/** Scenario: choices that had not reached the file survive a new server session. */
+test('The choices are kept when the server session is replaced', async ({
+  editorPage,
+  page,
+  localApi,
+}) => {
+  await showScatterplot(page, editorPage, localApi, SAVED_DATA)
+  await chooseBoth(page, localApi)
+  await locate.exitFullscreenButton(page).click()
+  const mark = visualizationRequestMark()
+  localApi.replaceServerSession()
+  await expect.poll(() => visualizationRequestsSince(mark, SCATTER_PLOT).at(-1)).toContain("'b'")
+})

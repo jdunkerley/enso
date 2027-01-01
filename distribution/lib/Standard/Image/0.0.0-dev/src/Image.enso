@@ -48,6 +48,9 @@ type Image
              example_from_vector =
                  Image.from_vector [0, 0, 0, 0, 0, 0] rows=2 channels=1
        ```
+
+       Returns an Image
+
     from_vector : Vector -> Integer -> Integer -> Image
     from_vector values rows=1 channels=1 =
         Image.Value (Java_Image.from_vector values rows channels)
@@ -71,15 +74,22 @@ type Image
              Image.read "image.png"
        ```
 
+       Returns an Image
+
        ### Read the image with alpha channel.
        ```
              Image.read "image.png" Read_Flag.Alpha_Channel
        ```
 
+       Returns an Image
+
        ### Read the image and convert it to grayscale.
        ```
              Image.read "image.png" Read_Flag.Grayscale
        ```
+
+       Returns an Image
+
     read : File -> (Read_Flag | Vector) -> Image ! File_Error
     read (location:File) flags=[] =
         read_flags = case flags of
@@ -102,20 +112,38 @@ type Image
         - `flags`: A vector of flags that control how the image is written.
 
        ## Examples
-       ### Write the image with applying png compression.
+       ### Write an image to a file.
        ```
-             image.write path image
+             from Standard.Image import Image
+
+             image = Image.from_vector [0.1, 0.2, 0.3, 0.4] rows=2 channels=1
+             image.write (enso_project.data / "image.png")
        ```
+
+       Writes the image to `image.png` in the project's data folder.
 
        ### Write the image with applying png compression.
        ```
-             image.write path image (Write_Flag.PNG_Compression 9)
+             from Standard.Image import Image
+             from Standard.Image import Write_Flag
+
+             image = Image.from_vector [0.1, 0.2, 0.3, 0.4] rows=2 channels=1
+             image.write (enso_project.data / "image.png") (Write_Flag.PNG_Compression 9)
        ```
+
+       Writes the image to `image.png` in the project's data folder.
 
        ### Write the image with applying several flags.
        ```
-             image.write path image [Write_Flag.JPEG_Quality 40, Write_Flag.JPEG_Progressive]
+             from Standard.Image import Image
+             from Standard.Image import Write_Flag
+
+             image = Image.from_vector [0.1, 0.2, 0.3, 0.4] rows=2 channels=1
+             image.write (enso_project.data / "image.jpg") [Write_Flag.JPEG_Quality 40, Write_Flag.JPEG_Progressive]
        ```
+
+       Writes the image to `image.png` in the project's data folder.
+
     @path (Widget.Text_Input)
     write : Writable_File  -> (Write_Flag | Vector) -> Nothing ! File_Error
     write self path:Writable_File flags=[] =
@@ -154,10 +182,16 @@ type Image
        ### Get the number of rows from an image.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Image
 
-             example_rows = Examples.image.rows
+             image = Image.from_vector [0.1, 0.2, 0.3, 0.4] rows=2 channels=1
+             example_rows = image.rows
        ```
+
+       Returns an Integer
+
+             2
+
     rows : Integer
     rows self = self.opencv_mat.rows
 
@@ -170,10 +204,16 @@ type Image
        ### Get the number of columns from an image.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Image
 
-             example_cols = Examples.image.columns
+             image = Image.from_vector [0.1, 0.2, 0.3, 0.4] rows=2 channels=1
+             example_cols = image.columns
        ```
+
+       Returns an Integer
+
+             2
+
     columns : Integer
     columns self = self.opencv_mat.cols
 
@@ -186,10 +226,16 @@ type Image
        ### Get the number of channels from an image.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Image
 
-             example_channels = Examples.image.channels
+             image = Image.from_vector [0.1, 0.2, 0.3, 0.4] rows=2 channels=1
+             example_channels = image.channels
        ```
+
+       Returns an Integer
+
+             1
+
     channels : Integer
     channels self = self.opencv_mat.channels
 
@@ -206,10 +252,16 @@ type Image
        ### Get the value at the specified row and column.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Image
 
-             example_get = Examples.image.get 10 10
+             image = Image.from_vector [0.1, 0.2, 0.3, 0.4] rows=2 channels=1
+             example_get = image.get 0 0
        ```
+
+       Returns a Vector
+
+             [0.09803921568627451]
+
     get : Integer -> Integer -> Vector ! Matrix_Error
     get self row column =
         if (row < 0) || (row >= self.rows) then Error.throw (Matrix_Error.Index_Out_Of_Bounds self.rows self.columns row) else
@@ -241,37 +293,49 @@ type Image
          of the image.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Image
 
-             example_plus = Examples.image + 0.1
+             image = Image.from_vector [0.1, 0.2, 0.3, 0.4] rows=2 channels=1
+             example_plus = image + 0.1
        ```
+
+       Returns an Image
 
        ### Add 0.1 to the first channel of the image.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Image
 
-             example_plus = Examples.image + [0.1]
+             image = Image.from_vector [0.1, 0.2, 0.3, 0.4, 0.5, 0.6] rows=1 channels=3
+             example_plus = image + [0.1]
        ```
+
+       Returns an Image
 
        ### Add 0.1 to the third channel of the image.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Image
 
-             example_plus = Examples.image + [0, 0, 0.1]
+             image = Image.from_vector [0.1, 0.2, 0.3, 0.4, 0.5, 0.6] rows=1 channels=3
+             example_plus = image + [0, 0, 0.1]
        ```
+
+       Returns an Image
 
        ### Add a matrix to the image.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Image
              from Standard.Image import Matrix
 
-             example_plus =
-                 image = Examples.image
-                 image + (Matrix.zeros rows=image.rows columns=image.columns channels=image.channels)
+             image = Image.from_vector [0.1, 0.2, 0.3, 0.4] rows=2 channels=1
+             mask = Matrix.zeros rows=image.rows columns=image.columns channels=image.channels
+             example_plus = image + mask
        ```
+
+       Returns an Image
+
     + : (Number | Vector | Matrix) -> Image ! Matrix_Error
     + self value = Panic.recover Any (core_op self.opencv_mat value (Java_Image.add _ _ _)) . catch Any core_op_handler
 
@@ -300,37 +364,49 @@ type Image
          channel of the image.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Image
 
-             example_minus = Examples.image - 0.1
+             image = Image.from_vector [0.1, 0.2, 0.3, 0.4] rows=2 channels=1
+             example_minus = image - 0.1
        ```
+
+       Returns an Image
 
        ### Subtract 0.1 from the first channel of the image.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Image
 
-             example_minus = Examples.image - [0.1]
+             image = Image.from_vector [0.1, 0.2, 0.3, 0.4, 0.5, 0.6] rows=1 channels=3
+             example_minus = image - [0.1]
        ```
+
+       Returns an Image
 
        ### Subtract 0.1 from the third channel of the image.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Image
 
-             example_minus = Examples.image - [0, 0, 0.1]
+             image = Image.from_vector [0.1, 0.2, 0.3, 0.4, 0.5, 0.6] rows=1 channels=3
+             example_minus = image - [0, 0, 0.1]
        ```
+
+       Returns an Image
 
        ### Subtract a matrix from the image.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Image
              from Standard.Image import Matrix
 
-             example_minus =
-                 image = Examples.image
-                 image - (Matrix.zeros rows=image.rows columns=image.columns channels=image.channels)
+             image = Image.from_vector [0.1, 0.2, 0.3, 0.4] rows=2 channels=1
+             mask = Matrix.zeros rows=image.rows columns=image.columns channels=image.channels
+             example_minus = image - mask
        ```
+
+       Returns an Image
+
     - : (Number | Vector | Matrix) -> Image ! Matrix_Error
     - self value = Panic.recover Any (core_op self.opencv_mat value (Java_Image.subtract _ _ _)) . catch Any core_op_handler
 
@@ -357,37 +433,49 @@ type Image
        ### Multiply each channel of the image by 2.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Image
 
-             example_mul = Examples.image * 2
+             image = Image.from_vector [0.1, 0.2, 0.3, 0.4] rows=2 channels=1
+             example_mul = image * 2
        ```
+
+       Returns an Image
 
        ### Multiply first channel of the image by 2, and second channel by 4.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Image
 
-             example_mul = Examples.image * [2, 4, 1, 1]
+             image = Image.from_vector [0.1, 0.2, 0.3, 0.4] rows=1 channels=4
+             example_mul = image * [2, 4, 1, 1]
        ```
+
+       Returns an Image
 
        ### Multiply first channel of the image by 2, and zero the other channels.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Image
 
+             image = Image.from_vector [0.1, 0.2, 0.3, 0.4, 0.5, 0.6] rows=1 channels=3
              example_mul = image * [2]
        ```
+
+       Returns an Image
 
        ### Multiply a matrix and the image.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Image
              from Standard.Image import Matrix
 
-             example_mul =
-                 image = Examples.image
-                 image * (Matrix.ones rows=image.rows columns=image.columns channels=image.channels)
+             image = Image.from_vector [0.1, 0.2, 0.3, 0.4] rows=2 channels=1
+             mask = Matrix.ones rows=image.rows columns=image.columns channels=image.channels
+             example_mul = image * mask
        ```
+
+       Returns an Image
+
     * : (Number | Vector | Matrix) -> Image ! Matrix_Error
     * self value = Panic.recover Any (core_op self.opencv_mat value (Java_Image.multiply _ _ _)) . catch Any core_op_handler
 
@@ -414,38 +502,50 @@ type Image
        ### Divide each channel of the image by 2.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Image
 
-             example_div = Examples.image / 2
+             image = Image.from_vector [0.1, 0.2, 0.3, 0.4] rows=2 channels=1
+             example_div = image / 2
        ```
+
+       Returns an Image
 
        ### Divide first channel of the image by 2, and second channel by 4.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Image
 
-             example_div = Examples.image / [2, 4, 1, 1]
+             image = Image.from_vector [0.1, 0.2, 0.3, 0.4] rows=1 channels=4
+             example_div = image / [2, 4, 1, 1]
        ```
+
+       Returns an Image
 
        ### Divide first channel of the image by 2, and zero the rest of
          the channels.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Image
 
+             image = Image.from_vector [0.1, 0.2, 0.3, 0.4, 0.5, 0.6] rows=1 channels=3
              example_div = image / [2]
        ```
+
+       Returns an Image
 
        ### Divide an image by a matrix.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Image
              from Standard.Image import Matrix
 
-             example_div =
-                 image = Examples.image
-                 image / (Matrix.ones rows=image.rows columns=image.columns channels=image.channels)
+             image = Image.from_vector [0.1, 0.2, 0.3, 0.4] rows=2 channels=1
+             mask = Matrix.ones rows=image.rows columns=image.columns channels=image.channels
+             example_div = image / mask
        ```
+
+       Returns an Image
+
     / : (Number | Vector | Matrix) -> Image ! Matrix_Error
     / self value = Panic.recover Any (core_op self.opencv_mat value (Java_Image.divide _ _ _)) . catch Any core_op_handler
 
@@ -459,10 +559,16 @@ type Image
        ### Convert an image to a vector.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Image
 
-             example_to_vector = Examples.image.to_vector
+             image = Image.from_vector [0.1, 0.2, 0.3, 0.4] rows=2 channels=1
+             example_to_vector = image.to_vector
        ```
+
+       Returns a Vector
+
+             [0.09803921568627451, 0.2, 0.2980392156862745, 0.4]
+
     to_vector : Vector
     to_vector self =
         arr = Java_Image.to_vector self.opencv_mat
@@ -477,9 +583,10 @@ type Image
        ### Convert an image to a JavaScript object.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Image
 
-             example_to_json = Examples.image.to_js_object
+             image = Image.from_vector [0.1, 0.2, 0.3, 0.4] rows=2 channels=1
+             example_to_json = image.to_js_object
        ```
     to_js_object : JS_Object
     to_js_object self =
@@ -496,10 +603,14 @@ type Image
        ### Convert an image to a matrix.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Image
 
-             example_to_mat = Examples.image.to_matrix
+             image = Image.from_vector [0.1, 0.2, 0.3, 0.4] rows=2 channels=1
+             example_to_mat = image.to_matrix
        ```
+
+       Returns a Matrix
+
     to_matrix : Matrix
     to_matrix self = Matrix.from_vector self.to_vector self.rows self.channels
 
@@ -515,10 +626,14 @@ type Image
        ### Create a histogram.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Image
 
-             example_histogram = Examples.image.histogram 0
+             image = Image.from_vector [0.1, 0.2, 0.3, 0.4] rows=2 channels=1
+             example_histogram = image.histogram 0
        ```
+
+       Returns a Histogram
+
     histogram : Integer -> Histogram
     histogram self channel =
         hist = Java_Histogram.calculate self.opencv_mat channel

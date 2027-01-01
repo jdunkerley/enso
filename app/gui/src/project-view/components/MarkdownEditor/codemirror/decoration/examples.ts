@@ -1,4 +1,4 @@
-import { exampleToNodes, RESULT_LINE } from '@/components/ComponentHelp/examples'
+import { exampleToNodes } from '@/components/ComponentHelp/examples'
 import { syntaxTree } from '@codemirror/language'
 import { type EditorState, type Extension, type Range, StateField } from '@codemirror/state'
 import { Decoration, type DecorationSet, EditorView, WidgetType } from '@codemirror/view'
@@ -48,8 +48,51 @@ class CopyWidget extends WidgetType {
   }
 }
 
-function decorations(state: EditorState, onCopy: (code: string) => void): DecorationSet {
+/** What an example says it gives: the line after its code, and the value indented under that. */
+const STATES_RESULT = /^(Returns|Prints|Writes) /
+
+function resultDecorations(state: EditorState): Range<Decoration>[] {
   const ranges: Range<Decoration>[] = []
+  const lines = (from: number, to: number) => {
+    const first = state.doc.lineAt(from).number
+    const last = state.doc.lineAt(to).number
+    return Array.from({ length: last - first + 1 }, (_, i) => state.doc.line(first + i))
+  }
+  let inExamples = false
+  for (let node = syntaxTree(state).topNode.firstChild; node; node = node.nextSibling) {
+    if (node.name === 'ATXHeading2') {
+      inExamples = /^##\s*Examples\s*$/.test(state.sliceDoc(node.from, node.to))
+      continue
+    }
+    if (!inExamples || node.name !== 'FencedCode') continue
+    const says = node.nextSibling
+    if (says?.name !== 'Paragraph' || !STATES_RESULT.test(state.sliceDoc(says.from, says.to)))
+      continue
+    for (const line of lines(says.from, says.to))
+      ranges.push(Decoration.line({ class: 'cm-exampleReturns' }).range(line.from))
+    const value = says.nextSibling
+    if (value?.name !== 'CodeBlock') continue
+    const valueLines = lines(value.from, value.to)
+    // The indentation that makes it a block is markup: the value's own starts after it.
+    const indent = Math.min(
+      ...valueLines.filter((line) => line.text.trim()).map((line) => line.text.search(/\S/)),
+    )
+    valueLines.forEach((line, i) => {
+      const classes = [
+        'cm-exampleResult',
+        ...(i === 0 ? ['cm-exampleResult-first'] : []),
+        ...(i === valueLines.length - 1 ? ['cm-exampleResult-last'] : []),
+      ]
+      ranges.push(Decoration.line({ class: classes.join(' ') }).range(line.from))
+      const hidden = Math.min(indent, line.length)
+      if (hidden > 0) ranges.push(Decoration.replace({}).range(line.from, line.from + hidden))
+    })
+  }
+  return ranges
+}
+
+function decorations(state: EditorState, onCopy: (code: string) => void): DecorationSet {
+  const ranges: Range<Decoration>[] = resultDecorations(state)
   for (const block of exampleBlocks(state)) {
     if (exampleToNodes(block.code)) {
       ranges.push(
@@ -58,18 +101,11 @@ function decorations(state: EditorState, onCopy: (code: string) => void): Decora
         ),
       )
     }
-    const first = state.doc.lineAt(block.from).number
-    const last = state.doc.lineAt(block.to).number
-    for (let n = first; n <= last; n++) {
-      const line = state.doc.line(n)
-      if (RESULT_LINE.test(line.text))
-        ranges.push(Decoration.line({ class: 'cm-exampleResult' }).range(line.from))
-    }
   }
   return Decoration.set(ranges, true)
 }
 
-/** Copy buttons on the examples, and the muted style of their `# → value` lines. */
+/** Copy buttons on the examples, and the look of what each says it returns. */
 export function exampleDecoratorExt(onCopy: (code: string) => void): Extension {
   return StateField.define<DecorationSet>({
     create: (state) => decorations(state, onCopy),

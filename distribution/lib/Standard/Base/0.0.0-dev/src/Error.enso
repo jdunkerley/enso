@@ -92,6 +92,10 @@ type Error
                  error.catch Illegal_Argument (err -> err.message)
        ```
 
+       Returns a Text
+
+             "My message"
+
        ### Catching any dataflow error and turning it into a regular value.
 
        ```
@@ -99,26 +103,52 @@ type Error
 
              example_catch =
                  error = Error.throw 42
-                 error.catch == 42
+                 error.catch
        ```
 
-       ### Catch a wrapped error in various ways.
+       Returns an Integer
+
+             42
+
+       ### Catch an error as the inner error.
 
        ```
-             map_fun a = if a == 30 then Error.throw (Some_Error.Error a) else a+1
+             import Standard.Examples
 
-             # Catch an error as the inner error
-             [10, 20, 30, 40] . map map_fun . catch Some_Error
-             # => (Some_Error.Error 30)
+             map_fun a = if a == 30 then Error.throw (Examples.My_Error.Error a.to_text) else a+1
+             [10, 20, 30, 40] . map map_fun . catch Examples.My_Error
+       ```
 
-             # Catch an error as the outer error
+       Returns a My_Error
+
+             (My_Error.Error "30")
+
+       ### Catch an error as the outer error.
+
+       ```
+             import Standard.Base.Data.Vector.Map_Error
+             import Standard.Examples
+
+             map_fun a = if a == 30 then Error.throw (Examples.My_Error.Error a.to_text) else a+1
              [10, 20, 30, 40] . map map_fun . catch Map_Error
-             # => (Map_Error.Error 2 (Some_Error.Error 30))
-
-             # Catch an error without specifying an error type
-             [10, 20, 30, 40] . map map_fun . catch
-             # => (Map_Error.Error 2 (Some_Error.Error 30))
        ```
+
+       Returns a Map_Error
+
+             (Map_Error.Error 2 (My_Error.Error "30"))
+
+       ### Catch an error without naming its type.
+
+       ```
+             import Standard.Examples
+
+             map_fun a = if a == 30 then Error.throw (Examples.My_Error.Error a.to_text) else a+1
+             [10, 20, 30, 40] . map map_fun . catch
+       ```
+
+       Returns a Map_Error
+
+             (Map_Error.Error 2 (My_Error.Error "30"))
 
        ## Remarks
 
@@ -175,6 +205,11 @@ type Error
                  map = Examples.dictionary
                  map.at 10 . map_error (_ -> "The element 10 was not found.")
        ```
+
+       Returns an error
+
+             The element 10 was not found.
+
     map_error : (Error -> Error) -> Any
     map_error self f = self.catch Any (x -> Error.throw (f x))
 
@@ -202,6 +237,11 @@ type Error
        ```
              1.is_error
        ```
+
+       Returns a Boolean
+
+             False
+
     is_error : Boolean
     is_error self = True
 
@@ -243,6 +283,9 @@ type Error
        ```
              file.write "foo" . if_not_error file
        ```
+
+       Returns a File
+
     if_not_error : Any -> Any
     if_not_error self ~passthru =
         const self passthru
@@ -286,6 +329,10 @@ look_for_wrapped_error error_type=Any error_value =
             error.catch Illegal_Argument (err -> err.message)
    ```
 
+   Returns a Text
+
+         "My message"
+
    ### Catching any dataflow error and turning it into a regular value.
 
    ```
@@ -293,8 +340,13 @@ look_for_wrapped_error error_type=Any error_value =
 
          example_catch =
             error = Error.throw 42
-            error.catch == 42
+            error.catch
    ```
+
+   Returns an Integer
+
+         42
+
 Any.catch : Any -> (Error -> Any) -> Any
 Any.catch self (error_type = Any) (handler = x->x) =
    self.catch_primitive error_value->
@@ -325,6 +377,11 @@ Any.catch self (error_type = Any) (handler = x->x) =
             error = my_dictionary.at "x"
             error.map_error (_ -> Example_Error_Type.Error "x is missing")
    ```
+
+   Returns an error
+
+         Example_Error_Type.Error
+
 Any.map_error : (Error -> Error) -> Any
 Any.map_error self ~f =
    const self f
@@ -341,6 +398,11 @@ Any.map_error self ~f =
    ```
          1.is_error
    ```
+
+   Returns a Boolean
+
+         False
+
 Any.is_error self -> Boolean = False
 
 ## ---
@@ -369,4 +431,7 @@ Any.is_error self -> Boolean = False
    ```
          file.write "foo" . if_not_error file
    ```
+
+   Returns a File
+
 Any.if_not_error self ~passthru = passthru

@@ -55,6 +55,9 @@ type Process_Builder
                  builder = Process.new_builder "echo"
                  builder.set_arguments ["hello, world!"]
        ```
+
+       Returns a Process_Builder
+
     set_arguments self (arguments:Vector Text) -> Process_Builder =
         Process_Builder.Value self.command arguments self.stdin self.cwd self.env
 
@@ -77,6 +80,9 @@ type Process_Builder
                  builder = Process.new_builder "echo"
                  builder.set_stdin "hello, world!"
        ```
+
+       Returns a Process_Builder
+
     set_stdin self stdin:Text -> Process_Builder = Process_Builder.Value self.command self.arguments stdin self.cwd self.env
 
     ## ---
@@ -122,6 +128,9 @@ type Process_Builder
                  with_args = builder.set_arguments ["hello, world!"]
                  with_args.create
        ```
+
+       Returns a Process_Result
+
     create self redirect_out_err:Boolean=False -> Process_Result =
         cwd = if self.cwd != Nothing then
             self.cwd.to_text

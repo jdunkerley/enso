@@ -1,11 +1,14 @@
-import { exampleCodeText, exampleToNodes } from '@/components/ComponentHelp/examples'
+import {
+  dedentFencedCode,
+  exampleCodeText,
+  exampleToNodes,
+} from '@/components/ComponentHelp/examples'
 import { expect, test } from 'vitest'
 
 const EXAMPLE = [
   'start = Date.new 2020 1 1',
   'end = Date.new 2020 2 1',
   'start.work_days_until end',
-  '# → 23',
 ].join('\n')
 
 test('each statement becomes a node; assignments keep their names', () => {
@@ -24,8 +27,8 @@ test('nodes are stacked downwards, one under the other', () => {
   expect(ys[2]).toBeGreaterThan(ys[1]!)
 })
 
-test('comments and the result line are not nodes', () => {
-  expect(exampleToNodes('# a note\nx = 1\n# → 1')).toHaveLength(1)
+test('comments are not nodes', () => {
+  expect(exampleToNodes('# a note\nx = 1')).toHaveLength(1)
 })
 
 test('an example that does not parse, or is empty, gives no nodes', () => {
@@ -33,6 +36,16 @@ test('an example that does not parse, or is empty, gives no nodes', () => {
   expect(exampleToNodes('# only a comment')).toBeUndefined()
 })
 
-test('the text drops the result line', () => {
-  expect(exampleCodeText(EXAMPLE)).toBe(EXAMPLE.split('\n').slice(0, 3).join('\n'))
+test('the copied text has no blank lines around the code', () => {
+  expect(exampleCodeText(`\n${EXAMPLE}\n\n`)).toBe(EXAMPLE)
+})
+
+test('code is shown and copied without the indentation its source gave it', () => {
+  const lines = (...all: string[]) => all.join('\n')
+  const doc = lines('```', '      f x =', '          x', '```', '', '    | a |')
+  expect(dedentFencedCode(doc)).toBe(lines('```', 'f x =', '    x', '```', '', '    | a |'))
+  expect(dedentFencedCode(lines('- one:', '', '  ```', '      x = 1', '  ```'))).toBe(
+    lines('- one:', '', '  ```', '  x = 1', '  ```'),
+  )
+  expect(exampleCodeText(lines('    x = 1', '    x + 1'))).toBe(lines('x = 1', 'x + 1'))
 })
