@@ -1,13 +1,13 @@
 package org.enso.table.data.index;
 
 import java.util.Collection;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 
-/** Map objects to serial numbers starting at 0. */
+/** Map objects to serial numbers starting at 0. Gives the objects in the order of their numbers. */
 public class ObjectNumberer<T> {
-  private final Map<T, Integer> numbering = new HashMap<>();
+  private final Map<T, Integer> numbering = new LinkedHashMap<>();
   private int serial = 0;
 
   public ObjectNumberer() {}
