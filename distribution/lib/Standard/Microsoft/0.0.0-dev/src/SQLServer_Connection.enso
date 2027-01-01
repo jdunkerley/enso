@@ -602,8 +602,8 @@ private _with_temporary_tables connection name_like listed =
             "Name" -> name
             "Type" -> "TABLE"
             _ -> Nothing
-        temporary = Table.new (listed.column_names.map column-> [column, names.map (value column)])
-        permanent.union temporary
+        Table.new <| listed.column_names.map column->
+            [column, (permanent.at column . to_vector) + (names.map (value column))]
 
 private _resolve_table connection table = case table of
     _ : Text -> table

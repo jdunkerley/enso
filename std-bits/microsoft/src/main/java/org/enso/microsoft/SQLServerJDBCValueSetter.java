@@ -78,15 +78,18 @@ final class SQLServerJDBCValueSetter extends JDBCValueSetter {
   }
 
   private static DateTimeFormatter time(int digits) {
-    return new DateTimeFormatterBuilder()
-        .appendPattern("HH:mm:ss")
-        .appendFraction(ChronoField.NANO_OF_SECOND, digits, digits, digits > 0)
+    return withFraction(new DateTimeFormatterBuilder().appendPattern("HH:mm:ss"), digits)
         .toFormatter();
   }
 
   private static DateTimeFormatterBuilder dateTime(int digits) {
-    return new DateTimeFormatterBuilder()
-        .appendPattern("uuuu-MM-dd'T'HH:mm:ss")
-        .appendFraction(ChronoField.NANO_OF_SECOND, digits, digits, digits > 0);
+    return withFraction(
+        new DateTimeFormatterBuilder().appendPattern("uuuu-MM-dd'T'HH:mm:ss"), digits);
+  }
+
+  private static DateTimeFormatterBuilder withFraction(DateTimeFormatterBuilder text, int digits) {
+    return digits == 0
+        ? text
+        : text.appendFraction(ChronoField.NANO_OF_SECOND, digits, digits, true);
   }
 }

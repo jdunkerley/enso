@@ -239,7 +239,7 @@ add_specs suite_builder =
                     source = Table.new [["ts", values], ["tod", [Time_Of_Day.new 12 30, Time_Of_Day.new, Nothing]]]
                     uploaded = source.select_into_database_table connection (random "bulk-minutes") temporary=True primary_key=Nothing
                     # The column keeps an offset, not the name of a time zone.
-                    instants vector = vector.map (.at_zone Time_Zone.utc)
+                    instants vector = vector.map (moment-> moment.at_zone Time_Zone.utc)
                     instants (uploaded.read . at "ts" . to_vector) . should_equal (instants values)
                     uploaded.read . at "tod" . to_vector . should_equal [Time_Of_Day.new 12 30, Time_Of_Day.new, Nothing]
                     ## A column of the older type, which has no time zone.
