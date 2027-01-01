@@ -63,6 +63,11 @@ type Faker
                 template = [l, l, n, n, n, n, n, s]
                 ni_number = Faker.new . text_value template
        ```
+
+       Returns a Text, such as
+
+             'YH20552 '
+
     text_value : Vector | Text -> Text
     text_value self template =
         case template of

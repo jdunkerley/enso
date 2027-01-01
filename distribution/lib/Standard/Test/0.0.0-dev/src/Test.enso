@@ -38,6 +38,11 @@ type Test
              example_expect_panic_with =
                  Test.expect_panic_with Examples.throw_panic Examples.My_Error
        ```
+
+       Returns a My_Error
+
+             (My_Error.Error 'Example panic.')
+
     expect_panic_with : Any -> Any -> Test_Result
     expect_panic_with ~action matcher = Frame_Hider.hide <|
         handle_panic caught_panic =
@@ -85,6 +90,11 @@ type Test
 
                       IO.println 'this is not reached'
        ```
+
+       Returns a My_Error
+
+             (My_Error.Error 'Example panic.')
+
     expect_panic : Any -> Any -> Test_Result
     expect_panic matcher ~action = Frame_Hider.hide <| Test.expect_panic_with action matcher
 
@@ -113,6 +123,11 @@ type Test
 
              example_fail = Test.fail "Something went wrong."
        ```
+
+       Returns an error
+
+             Failure: Something went wrong.
+
     fail : Text -> Nothing|Text -> Spec_Result
     fail message details=Nothing =
         failure = Spec_Result.Failure (Clue.enrich_message_with_clue message) details
@@ -152,6 +167,9 @@ type Test
                                     x . should_equal 0
                 suite.run_with_filter filter
        ```
+
+       Prints the results of the tests.
+
     with_clue : Text|(Text -> Text) -> Any -> Any
     with_clue ~clue ~behavior = Clue.with_clue clue... behavior...
 
