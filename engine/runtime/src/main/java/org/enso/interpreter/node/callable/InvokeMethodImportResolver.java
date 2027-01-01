@@ -208,6 +208,7 @@ final class InvokeMethodImportResolver
         .anyMatch(
             name ->
                 name instanceof BindingsMap.ResolvedType resolved
+                    && resolved.tp().name().equals(type.getName())
                     && resolved.module().getName().equals(moduleName));
   }
 

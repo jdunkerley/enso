@@ -102,6 +102,27 @@ public class SameNamedTypeTest {
   }
 
   @Test
+  public void aMethodOfAnyImportedFromAThirdModuleIsNoSibling() throws IOException {
+    assertResult(
+        TYPE + "\nimport project.Ext",
+        "Mod.Other",
+        "any",
+        module("Ext", "from Standard.Base import Any\n\nAny.Other self = \"any\"\n"));
+  }
+
+  @Test
+  public void aSiblingExportedAsTheNameOfItsModuleHidesNothing() throws IOException {
+    assertNotFound(
+        """
+        import project.Holder
+        export project.Mod.Other as Mod\
+        """,
+        "(held -> held.Other) Holder.mine",
+        "import `Other` from `local.Proj.Mod`.",
+        module("Holder", "from project.Mod import Mod\n\nmine = Mod\n"));
+  }
+
+  @Test
   public void aSiblingTypeThroughTheTypeDoesNotCompile() throws IOException {
     assertCompileError(
         TYPE,
@@ -332,14 +353,15 @@ public class SameNamedTypeTest {
         project(imports, expression, more), res -> assertEquals(expected, res.asString()));
   }
 
-  private void assertNotFound(String imports, String expression, String hint) throws IOException {
+  private void assertNotFound(String imports, String expression, String hint, SourceModule... more)
+      throws IOException {
     var code =
         """
         Panic.catch Any (%s) caught-> caught.payload.to_display_text\
         """
             .formatted(expression);
     ProjectUtils.testProjectRun(
-        project(imports, code), res -> assertThat(res.asString(), containsString(hint)));
+        project(imports, code, more), res -> assertThat(res.asString(), containsString(hint)));
   }
 
   private void assertCompileError(

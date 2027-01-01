@@ -207,7 +207,7 @@ public final class Resolution extends ResolutionErrorGen {
    * that module and is no part of the type.
    *
    * @param written the type as the source wrote it
-   * @param advice what to do to reach {@code name}, or {@code null} where it is the type itself
+   * @param advice what to do to reach {@code name}, or {@code None} where it is the type itself
    */
   public record OnlyInModule(String written, Option<String> advice) implements Reason {
     @Override

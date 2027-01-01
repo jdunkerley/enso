@@ -455,12 +455,17 @@ case object GlobalNames extends IRPass {
       held  <- heldByModuleOnly(owner.target, funAsVar.name, bindings)
     } yield {
       val written = writtenAs(thisArg, owner.target)
-      errors.Resolution.create(
-        funAsVar,
-        new errors.Resolution.OnlyInModule(
-          written,
-          adviceFor(owner.target, held, bindings)
-        )
+      // The application stays, with the error as what it calls, so that its
+      // external ID, by which the IDE knows the node, is not lost.
+      app.copy(
+        errors.Resolution.create(
+          funAsVar,
+          new errors.Resolution.OnlyInModule(
+            written,
+            adviceFor(owner.target, held, bindings)
+          )
+        ),
+        processedArgs
       )
     }
 
@@ -533,7 +538,8 @@ case object GlobalNames extends IRPass {
           .flatMap(_.resolveExportedName(name).toOption)
         exported match {
           case Some(List(tpe: BindingsMap.ResolvedType)) =>
-            Some(Named(tpe, hidesItsModule = tpe.module.getName == child))
+            val hides = tpe.module.getName == child && tpe.tp.name == child.item
+            Some(Named(tpe, hidesItsModule = hides))
           case Some(List(other)) =>
             Some(Named(other, hidesItsModule = false))
           case Some(_) => None
@@ -576,9 +582,11 @@ case object GlobalNames extends IRPass {
             "Imported module without bindings analysis results"
           )
           .definedEntities
+        // A method of `Any` is a method of every type.
         def isMethodOfType(entity: BindingsMap.DefinedEntity) = entity match {
           case method: BindingsMap.ExtensionMethod =>
-            method.tpName == tp.name && method.methodName == member
+            method.methodName == member &&
+            (method.tpName == tp.name || method.tpName == "Any")
           case _ => false
         }
         // An extension method of a third module that is imported here, whether
@@ -587,7 +595,7 @@ case object GlobalNames extends IRPass {
           bindings.resolvedImports.exists(_.targets.exists {
             _.findExportedSymbolsFor(member).exists {
               case BindingsMap.ResolvedExtensionMethod(_, method) =>
-                method.tpName == tp.name
+                isMethodOfType(method)
               case _ => false
             }
           })
