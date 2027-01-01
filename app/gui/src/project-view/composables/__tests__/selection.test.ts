@@ -348,7 +348,7 @@ describe('hover tracking with an edge dragged', () => {
       // The innermost drawn port decides: one that refuses the value is not passed over for a port
       // around it (that would put the value somewhere else than where it is dropped).
       expect(hover.hoveredPort.value).toBe(hovered)
-      expect(hover.refusedPort.value).toBe(refused)
+      expect(hover.isDropRefused.value).toBe(refused != null)
       app.unmount()
       remove()
     },

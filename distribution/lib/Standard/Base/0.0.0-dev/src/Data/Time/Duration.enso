@@ -523,7 +523,7 @@ type Duration
 
         s = if self.seconds == 0 && self.nanoseconds == 0 then "" else
             seconds = self.seconds + self.nanoseconds/1000000000
-            seconds.format "00.##########" + "s"
+            seconds.format "0.##########" + "s"
 
         m = if self.minutes == 0 && (h=="" || s=="") then "" else self.minutes.to_text + "m "
 

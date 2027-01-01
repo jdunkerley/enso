@@ -93,7 +93,19 @@ testProjects:
     imports: [Base, Database, Database_Test_Suite, Snowflake, Table, Test]
     testImports: [Base_Tests, Cloud_Tests]
   Table_Internal_Tests:
-    imports: [Base, Database, Table, Test, Visualization]
+    imports:
+      [
+        AWS,
+        Base,
+        Database,
+        DuckDB,
+        Microsoft,
+        Snowflake,
+        SQLite,
+        Table,
+        Test,
+        Visualization,
+      ]
     testImports: []
   Table_Tests:
     imports:

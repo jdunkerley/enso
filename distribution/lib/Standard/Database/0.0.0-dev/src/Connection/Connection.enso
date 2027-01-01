@@ -17,6 +17,7 @@ import project.DB_Table.DB_Table
 import project.Internal.Connection.Entity_Naming_Properties.Entity_Naming_Properties
 import project.Internal.Data_Link_Setup.Data_Link_Setup
 from project.Internal.Data_Link_Setup import with_data_link_extension
+import project.Dialects.Dialect.Temp_Table_Style
 import project.Internal.DDL_Transaction
 import project.Internal.Hidden_Table_Registry
 import project.Internal.In_Transaction.In_Transaction
@@ -26,6 +27,7 @@ import project.Internal.JDBC_Connection.JDBC_Connection
 import project.Internal.SQL_Type_Reference.SQL_Type_Reference
 import project.Internal.SQL_Warning_Helper
 import project.Internal.Table_Naming_Helper.Table_Naming_Helper
+import project.SQL.SQL_Builder
 import project.SQL.SQL_Statement
 import project.SQL.SQL_Type
 import project.SQL_Query.SQL_Query
@@ -209,12 +211,14 @@ type Connection
        Checks if the table with the given name exists in the database.
     table_exists : Text -> Boolean
     table_exists self table_name =
-        # We fetch tables whose name is like the requested `table_name`.
-        tables = self.get_tables_advanced name_like=table_name database=self.database schema=Nothing types=Nothing all_fields=False include_hidden=True
-        ## If the name contains special patterns, this may match more than the
-           desired table so instead of an `not_empty` check, we check if the
-           exact name is contained.
-        tables.at "Name" . to_vector . contains table_name
+        marked_temporary = self.dialect.temp_table_style == Temp_Table_Style.Hash_Prefix && table_name.starts_with "#"
+        if marked_temporary then _temporary_table_exists self table_name else
+            # We fetch tables whose name is like the requested `table_name`.
+            tables = self.get_tables_advanced name_like=table_name database=self.database schema=Nothing types=Nothing all_fields=False include_hidden=True
+            ## If the name contains special patterns, this may match more than the
+               desired table so instead of an `not_empty` check, we check if the
+               exact name is contained.
+            tables.at "Name" . to_vector . contains table_name
 
     ## ---
        aliases: [import, load, open, read, sql]
@@ -580,8 +584,9 @@ type Connection
             tm = self.type_mapping
             keys_table = result_set_to_table rs tm.column_fetcher_factory tm.sql_type_to_value_type
             # The names of the columns are sometimes lowercase and sometimes uppercase, so we do a case insensitive select first.
-            selected = keys_table.select_columns ["COLUMN_NAME", "KEY_SEQ"] case_sensitivity=Case_Sensitivity.Insensitive reorder=True
-            key_column_names = selected.sort 1 . at 0 . to_vector
+            selected = keys_table.select_columns ["COLUMN_NAME", "KEY_SEQ", "TABLE_SCHEM", "TABLE_CAT"] case_sensitivity=Case_Sensitivity.Insensitive reorder=True
+            rows = _rows_of_one_table self selected.rows.to_vector
+            key_column_names = rows.sort on=(_.at 1) . map (_.at 0)
             if key_column_names.is_empty then Nothing else key_column_names
 
     ## ---
@@ -627,6 +632,21 @@ make_schema_selector connection include_any:Boolean=False =
     schemas_without_nothing = connection.schemas.filter i->i.is_nothing.not
     any_entry = if include_any then [Option "any schema" "'*'"] else []
     Single_Choice values=(schemas_without_nothing.map t-> Option t t.pretty)+any_entry
+
+## The rows of a list of key columns that are of the table that its bare name
+   means. Without a schema, a database lists the keys of every table of that
+   name. If it is not certain which one is meant, there are no rows.
+private _rows_of_one_table connection rows =
+    table_of row = [row.at 3, row.at 2]
+    tables = rows.map table_of . distinct
+    # As DuckDB and PostgreSQL report them.
+    is_temporary table = table.at 0 == "temp" || (table.at 1 . is_a Text && (table.at 1 . starts_with "pg_temp"))
+    if tables.length <= 1 then rows else
+        # A temporary table hides the others.
+        own = if tables.any is_temporary then [] else
+            in_schema = tables.filter (t-> t.at 1 == connection.schema)
+            if in_schema.length <= 1 then in_schema else in_schema.filter (t-> t.at 0 == connection.database)
+        if own.length == 1 then rows.filter (row-> table_of row == own.first) else []
 
 ## ---
    private: true
@@ -709,3 +729,13 @@ get_tables_advanced jdbc_connection name_like:Text|Nothing database:Text|Nothing
         renamed = table.rename_columns name_dict case_sensitivity=..Insensitive error_on_missing_columns=False on_problems=..Ignore
         if all_fields then renamed else
             renamed.select_columns ["Database", "Schema", "Name", "Type", "Description"]
+
+## ---
+   private: true
+   ---
+   Whether this session has a temporary table of a name starting with `#`. SQL
+   Server keeps it in `tempdb` under a longer name, so the metadata of the
+   database does not list it under its own.
+private _temporary_table_exists connection table_name =
+    query = SQL_Builder.code "SELECT OBJECT_ID('tempdb..' + QUOTENAME(" ++ SQL_Builder.interpolation table_name ++ ")) AS object_id"
+    connection.read_statement query.build . at 0 . at 0 . is_nothing . not

@@ -23,7 +23,7 @@ polyglot java import java.sql.SQLException
 polyglot java import java.sql.SQLTimeoutException
 
 import Standard.Database_Test_Suite
-from Standard.Database_Test_Suite import Backend
+from Standard.Database_Test_Suite import Backend, Known_Differences, Suite_Part
 import Standard.Database_Test_Suite.Database.Helpers.Name_Generator
 
 import project.SQLite_Type_Mapping_Spec
@@ -345,7 +345,9 @@ sqlite_specific_spec suite_builder prefix create_connection_func setup =
             t.at "x" . const (Date.new 12 4 12) . should_fail_with Unsupported_Database_Type
 
 sqlite_spec suite_builder name create_connection_func persistent_connector =
-    backend = Backend.Value name create_connection_func temporary_tables=False persistent_connections=persistent_connector
+    # A file gives the same results as memory: the comparison runs once.
+    parts = if persistent_connector then Suite_Part.all.filter (!= Suite_Part.Comparison) else Suite_Part.all
+    backend = Backend.Value name create_connection_func temporary_tables=False persistent_connections=persistent_connector parts=parts known_differences=(Known_Differences.of "SQLite")
     setup = Database_Test_Suite.add_specs suite_builder backend
     sqlite_specific_spec suite_builder setup.prefix create_connection_func setup
 

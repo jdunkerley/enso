@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useCurrentProject } from '$/components/WithCurrentProject.vue'
 import { requiredImportsForTypeName } from '$/providers/openedProjects/module/imports'
-import { holdingCall, inRows, savedCallOpen } from '$/providers/openedProjects/graph/argumentRows'
+import { holderOf, inRows, savedOpen } from '$/providers/openedProjects/graph/argumentRows'
 import { asNodeId, type MethodCallInfo } from '$/providers/openedProjects/graph/graphDatabase'
 import {
   Score,
@@ -31,7 +31,12 @@ import {
   getPotentialModuleFunctionPointer,
   useWidgetFunctionCallInfo,
 } from '@/components/GraphEditor/widgets/WidgetFunction/widgetFunctionCallInfo'
-import { injectCallRows, provideCallRows, useRowsLayout } from '@/providers/argumentRow'
+import {
+  injectCallRows,
+  provideCallRows,
+  useArrowFocus,
+  useRowsLayout,
+} from '@/providers/argumentRow'
 import { injectFunctionInfo, prefixCallsOf, provideFunctionInfo } from '@/providers/functionInfo'
 import { injectWidgetTree } from '@/providers/widgetTree'
 import { Ast } from '@/util/ast'
@@ -46,7 +51,7 @@ import { partitionPoint } from '@/util/data/array'
 import { methodPointerEquals, type MethodPointer } from '@/util/methodPointer'
 import { useToast } from '@/util/toast'
 import { Err, Ok } from 'enso-common/src/utilities/data/result'
-import { computed, nextTick, ref, toRef, useTemplateRef, watchEffect } from 'vue'
+import { computed, toRef, useTemplateRef, watchEffect } from 'vue'
 import { FunctionName } from './WidgetFunctionName.vue'
 
 const props = defineProps(widgetProps(widgetDefinition))
@@ -152,10 +157,9 @@ const showsPrefixArgument = computed(() => {
   for (const { argument } of app.iterApplications()) if (!argument.isHidden(true)) return true
   return false
 })
-/** The call is an argument of a call that is in rows. */
+/** The call is an argument of a call, or an item of a list, that is in rows. */
 const heldInRows = computed(
-  () =>
-    holder != null && holder.rows.value && holdingCall(props.input.value) === holder.callId.value,
+  () => holder != null && holder.rows.value && holderOf(props.input.value) === holder.callId.value,
 )
 const rows = computed(
   () =>
@@ -165,9 +169,9 @@ const rows = computed(
       // `tree.argumentRows` is false while a frame hangs from the node.
       frameOpen: false,
       parentInRows: heldInRows.value,
-      saved: savedCallOpen(props.input.value),
+      saved: savedOpen(props.input.value),
       depth: outermost.value ? 0 : 1,
-      // An operand is held by no call: see `holdingCall`.
+      // An operand is held by no call: see `holderOf`.
       inOperatorChain: false,
     }),
 )
@@ -203,8 +207,9 @@ watchEffect((onCleanup) => {
   onCleanup(() => nodeShowsArguments.delete(id))
 })
 
-/** The node was put on one line with the keyboard: its arrow stays while it has the focus. */
-const keepToggle = ref(false)
+// The first inside is its own: in rows it is on the first line, and on one line it is the only one.
+const arrowFocus = useArrowFocus(root, '[data-testid="toggle-argument-rows"]')
+const keepsArrow = arrowFocus.keepsArrow
 /**
  * The arrow after a call on one line. The node's own shows while the node is selected, as the ＋
  * does (in rows it is always there, on the first line: `WidgetApplication.vue`); a nested call's
@@ -212,7 +217,7 @@ const keepToggle = ref(false)
  */
 const showToggle = computed(() => {
   if (rows.value || !showsPrefixArgument.value) return false
-  if (heldInRows.value || keepToggle.value) return true
+  if (heldInRows.value || keepsArrow.value) return true
   return (
     outermost.value &&
     !!tree?.showDetails &&
@@ -222,22 +227,13 @@ const showToggle = computed(() => {
 })
 
 function toggleRows() {
-  if (nodeId.value == null) return
+  const id = nodeId.value
+  if (id == null) return
   const open = !rows.value
-  const active = document.activeElement
-  const focused =
-    active?.matches('[data-testid="toggle-argument-rows"]') && root.value?.contains(active)
-  keepToggle.value = !open && !!focused
-  if (outermost.value) graph.value.setArgumentRows([nodeId.value], open)
-  else graph.value.setCallRows(nodeId.value, props.input.value.id, open)
-  // The arrow is drawn in another place now. The first inside the call is its own: on its first
-  // line when it is in rows; on one line it is the only one.
-  if (focused)
-    void nextTick(() =>
-      root.value
-        ?.querySelector<HTMLElement>('[data-testid="toggle-argument-rows"]')
-        ?.focus({ preventScroll: true }),
-    )
+  arrowFocus.pressed(open, () => {
+    if (outermost.value) graph.value.setArgumentRows([id], open)
+    else graph.value.setCallRows(id, props.input.value.id, open)
+  })
 }
 
 /**
@@ -561,9 +557,9 @@ export const widgetDefinition = defineWidget(
     <ArgumentRowsToggle
       v-if="showToggle"
       :open="false"
-      :callName="callName"
+      :label="`Arguments of ${callName} in rows`"
       @toggle="toggleRows"
-      @blur="keepToggle = false"
+      @blur="keepsArrow = false"
     />
   </div>
 </template>

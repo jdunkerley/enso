@@ -10,36 +10,23 @@ import {
 import { cachedGetter, proxyRefs } from '$/utils/reactivity'
 import NodeWidget from '@/components/GraphEditor/NodeWidget.vue'
 import { canPopOut } from '@/components/GraphEditor/popOut/popOut'
-import { useRaf } from '@/composables/animation'
-import { useResizeObserver } from '@/composables/events'
-import type { NavigatorComposable } from '@/composables/navigator'
-import { injectGraphNavigator } from '@/providers/graphNavigator'
+import { usePortRect } from '@/composables/portRect'
 import { useGraphSelection } from '@/providers/graphSelection'
 import { injectKeyboard } from '@/providers/keyboard'
-import { injectArgumentRow, injectCallRows } from '@/providers/argumentRow'
+import { injectArgumentRow } from '@/providers/argumentRow'
+import { injectListPopup } from '@/providers/listPopup'
 import { injectPortInfo, providePortInfo, type PortId } from '@/providers/portInfo'
 import { injectWidgetTree } from '@/providers/widgetTree'
 import { assert } from '@/util/assert'
 import { Ast } from '@/util/ast'
 import { ArgumentInfoKey } from '@/util/callTree'
-import { Rect } from '@/util/data/rect'
-import {
-  computed,
-  nextTick,
-  onMounted,
-  onUpdated,
-  shallowRef,
-  toRef,
-  watch,
-  watchEffect,
-} from 'vue'
+import { computed, shallowRef, toRef, watchEffect } from 'vue'
 import { isUuid } from 'ydoc-shared/yjsModel'
 
 const props = defineProps(widgetProps(widgetDefinition))
 
 const graph = useGraphStore()
 
-const navigator = injectGraphNavigator(true)
 const tree = injectWidgetTree()
 const selection = useGraphSelection(true)
 
@@ -63,16 +50,6 @@ const isVisualTarget = computed(
 )
 
 const portRoot = shallowRef<HTMLElement>()
-const portSize = useResizeObserver(portRoot)
-
-// Compute the scene-space bounding rectangle of the expression's widget. Those bounds are later
-// used for edge positioning. Querying and updating those bounds is relatively expensive, so we only
-// do it when the node has any potential for being used as an edge source or target. This is true
-// when any of following conditions are met:
-// 1. The expression can be connected to and is currently being hovered.
-// 2. The expression is already used as an existing edge endpoint.
-const portRect = shallowRef<Rect>()
-
 // Since the port ID computation has many dependencies but rarely changes its final output, store
 // its result in an intermediate ref, and update it only when the value actually changes. That way
 // effects depending on the port ID value will not be re-triggered unnecessarily.
@@ -88,7 +65,7 @@ const portId = cachedGetter<PortId>(
 // new node is named after the argument, so an argument the suggestion database does not describe
 // is not marked.
 const popOut = computed(() => {
-  if (!canPopOut(props.input)) return undefined
+  if (isInPopup || !canPopOut(props.input)) return undefined
   const name = props.input[ArgumentInfoKey]?.info?.name
   return name != null ?
       { port: props.input.portId, name, type: props.input.expectedType }
@@ -101,16 +78,16 @@ const innerWidget = computed(() => {
 
 providePortInfo(proxyRefs({ portId, hasPersistedConnection, isVisualTarget }))
 
-// The line of the open node the port is on, and where the lines are: a port moves without changing
-// its size when a line above it grows.
+/** The line of the open node the port is on. */
 const argumentRow = injectArgumentRow(true)
 const row = toRef(() => argumentRow?.row.value)
-const rowsLayout = injectCallRows(true)?.layout
+/** What is drawn in a list's pop-up takes no edges: the node has the ports. */
+const isInPopup = injectListPopup(true) != null
 
 watchEffect(
   (onCleanup) => {
     const externalId = tree.externalId
-    if (externalId == null || !graph.db.isNodeId(externalId)) return
+    if (isInPopup || externalId == null || !graph.db.isNodeId(externalId)) return
     const id = portId.value
     const expectedType = toRef(() => props.input.expectedType)
     const instance = new PortViewInstance(
@@ -134,41 +111,7 @@ const enabled = computed(() => {
   return !isConditional || (keyboard?.mod ?? false)
 })
 
-/**
- * NOTE: Reactive dependencies of this function are enforced externally in a `watch` below. This is
- * necessary, since we don't want to introduce very noisy dependencies through `clientToSceneRect`
- * call. Since this function calls `getBoundingClientRect`, it can't automatically track all its
- * dependencies anyway and external refresh mechanisms are required.
- */
-function updateRect() {
-  const oldRect = portRect.value
-  const newRect = navigator ? relativePortSceneRect(navigator) : undefined
-  if (
-    oldRect !== newRect &&
-    (oldRect == null || newRect == null || !oldRect.equalsApproximately(newRect, 0.01))
-  ) {
-    portRect.value = newRect
-  }
-}
-
-function relativePortSceneRect(navigator: NavigatorComposable): Rect | undefined {
-  const domNode = portRoot.value
-  const rootDomNode = tree.rootElement
-  if (domNode == null || rootDomNode == null) return
-  if (!enabled.value) return
-  const exprClientRect = Rect.FromDomRect(domNode.getBoundingClientRect())
-  const nodeClientRect = Rect.FromDomRect(rootDomNode.getBoundingClientRect())
-  const exprSceneRect = navigator.clientToSceneRect(exprClientRect)
-  const exprNodeRect = navigator.clientToSceneRect(nodeClientRect)
-  const rect = exprSceneRect.offsetBy(exprNodeRect.pos.inverse())
-  return rect.isFinite() ? rect : undefined
-}
-
-watch(() => [portSize.value, portRoot.value, tree.rootElement, enabled.value], updateRect)
-watch(() => rowsLayout?.measured.value, updateRect, { flush: 'post' })
-onUpdated(() => nextTick(updateRect))
-onMounted(() => nextTick(updateRect))
-useRaf(toRef(tree, 'hasActiveAnimations'), updateRect)
+const portRect = usePortRect(portRoot, () => enabled.value)
 </script>
 
 <script lang="ts">
@@ -221,7 +164,7 @@ export const widgetDefinition = defineWidget(
   <div
     ref="portRoot"
     class="WidgetPort widgetParent"
-    :data-port="props.input.portId"
+    :data-port="isInPopup ? undefined : props.input.portId"
     :data-pop-out-port="popOut?.port"
     :data-pop-out-name="popOut?.name"
     :data-pop-out-type="popOut?.type"
@@ -284,5 +227,22 @@ export const widgetDefinition = defineWidget(
 }
 .App.debugHoverAreas .GraphEditor.draggingEdge .WidgetPort.enabled::before {
   background: rgba(128, 255, 0, 0.1);
+}
+</style>
+<!-- Not scoped: the elements are other widgets'. -->
+<style>
+/*
+ * The areas of `useGraphHover`: for a port they stand for, or taking no edge. As a port's hover area
+ * above, each lies over those of the ports around it and under those of the ports in it.
+ */
+.GraphEditor.draggingEdge :is([data-port-area], [data-refuses-edges])::before {
+  pointer-events: all;
+  content: '';
+  position: absolute;
+  display: block;
+  inset: var(--widget-port-drag-inset) 0;
+}
+.GraphEditor.draggingEdge [data-port-area] {
+  position: relative;
 }
 </style>
