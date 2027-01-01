@@ -1575,8 +1575,14 @@ type Column
 
        ```
              (Column.from_vector "Day" [Date.new 2023 8 15]).quarter
-             # => 3
        ```
+
+       Returns a Column
+
+                | quarter([Day]) |
+                |----------------|
+                | 3              |
+
     quarter self -> Column & Any ! Invalid_Value_Type =
         self.implementation.quarter self
 
@@ -1628,8 +1634,14 @@ type Column
 
        ```
              (Column.from_vector "Day" [Date.new 2021 1 1]).week_of_year
-             # => 53
        ```
+
+       Returns a Column
+
+                | week_of_year([Day]) |
+                |---------------------|
+                | 53                  |
+
     week_of_year self -> Column & Any ! Invalid_Value_Type =
         self.implementation.week_of_year self
 
@@ -1649,8 +1661,14 @@ type Column
 
        ```
              (Column.from_vector "Day" [Date.new 2021 1 1]).year_of_week
-             # => 2020
        ```
+
+       Returns a Column
+
+                | year_of_week([Day]) |
+                |---------------------|
+                | 2020                |
+
     year_of_week self -> Column & Any ! Invalid_Value_Type =
         self.implementation.year_of_week self
 
@@ -1729,8 +1747,14 @@ type Column
 
        ```
              (Column.from_vector "When" [Date_Time.new 2023 3 15 12]).to_excel_date
-             # => 45000.5
        ```
+
+       Returns a Column
+
+                | to_excel_date([When]) |
+                |-----------------------|
+                | 45000.5               |
+
     to_excel_date self -> Column & Any ! Invalid_Value_Type =
         Date_Conversions.to_excel_date self
 
