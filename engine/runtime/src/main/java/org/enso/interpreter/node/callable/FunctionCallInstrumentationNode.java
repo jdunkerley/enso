@@ -24,6 +24,7 @@ import org.enso.interpreter.runtime.data.EnsoObject;
 import org.enso.interpreter.runtime.state.State;
 import org.enso.interpreter.runtime.tag.AvoidIdInstrumentationTag;
 import org.enso.interpreter.runtime.tag.IdentifiedTag;
+import org.enso.interpreter.runtime.tag.UnidentifiedTag;
 
 /**
  * A node used for instrumenting function calls. It does nothing useful from the language
@@ -186,6 +187,9 @@ public class FunctionCallInstrumentationNode extends Node implements Instrumenta
   public boolean hasTag(Class<? extends Tag> tag) {
     if (AvoidIdInstrumentationTag.class == tag) {
       return getRootNode() instanceof ClosureRootNode c && !c.isSubjectToInstrumentation();
+    }
+    if (tag == UnidentifiedTag.class) {
+      return id == null;
     }
     return tag == StandardTags.CallTag.class || (tag == IdentifiedTag.class && id != null);
   }
