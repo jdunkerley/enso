@@ -76,7 +76,8 @@ type Project_Description
        group: Input
        icon: folder
        ---
-       Returns the root data directory of the project.
+       Returns the root data directory of the project. A new project has no such
+       folder: writing a file into it creates it.
 
        ## Examples
        ### Get the data directory of the project.

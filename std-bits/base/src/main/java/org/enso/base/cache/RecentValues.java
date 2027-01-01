@@ -19,6 +19,9 @@ public final class RecentValues {
   /** The orders of the long lists that were sorted: a number per item each. */
   public static final RecentValues LIST_ORDERS = new RecentValues(3);
 
+  /** Those orders without the items that a filter leaves out: a number per item left. */
+  public static final RecentValues LIST_FILTERED = new RecentValues(3);
+
   /** The orders of the in-memory tables that were sorted: a number per row each. */
   public static final RecentValues TABLE_ORDERS = new RecentValues(3);
 

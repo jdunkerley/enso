@@ -38,7 +38,7 @@ vi.mock('../agGridModules', () => ({ agGridModules: [] }))
  */
 async function mountGrid() {
   const columnDefs: ColDef[] = [
-    { field: 'value', colId: 'value', contextMenuItems: ['autoSizeThis'] },
+    { field: 'value', colId: 'value', context: { contextMenuItems: ['autoSizeThis'] } },
   ]
   const props = {
     rowData: [{ value: 1 }],
@@ -91,7 +91,7 @@ async function rightClickCell(
     event: new MouseEvent('contextmenu', { clientX: 10, clientY: 20 }),
     column: {
       getColId: () => 'value',
-      getColDef: () => ({ contextMenuItems: ['autoSizeThis'] }),
+      getColDef: () => ({ context: { contextMenuItems: ['autoSizeThis'] } }),
     },
     node: { data: { value: 1 } },
     value: 1,

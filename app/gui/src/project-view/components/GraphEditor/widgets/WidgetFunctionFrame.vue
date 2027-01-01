@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isNodeClick, keepPressUnlessNodeClick } from '@/bindings'
 import { useGraphStore } from '$/components/WithCurrentProject.vue'
 import { frameSummary } from '$/providers/openedProjects/graph/functionFrame'
 import { asNodeId } from '$/providers/openedProjects/graph/graphDatabase'
@@ -59,6 +60,12 @@ function toggle() {
   if (!hostId.value) return
   graph.setNodeFrame(hostId.value, { open: !open.value, call: host.value?.frame?.call ?? 1 })
 }
+
+function onToggleClick(event: MouseEvent) {
+  if (isNodeClick(event)) return
+  event.stopPropagation()
+  toggle()
+}
 </script>
 
 <script lang="ts">
@@ -108,8 +115,8 @@ export const widgetDefinition = defineWidget(
       data-testid="frame-toggle"
       aria-label="Close the function"
       aria-expanded="true"
-      @pointerdown.stop
-      @click.stop="toggle"
+      @pointerdown="keepPressUnlessNodeClick"
+      @click="onToggleClick"
     >
       <SvgIcon name="chevron_right" class="arrow up" />
     </button>
@@ -127,8 +134,8 @@ export const widgetDefinition = defineWidget(
       data-testid="frame-toggle"
       aria-label="Open the function"
       aria-expanded="false"
-      @pointerdown.stop
-      @click.stop="toggle"
+      @pointerdown="keepPressUnlessNodeClick"
+      @click="onToggleClick"
     >
       <SvgIcon name="chevron_right" class="arrow" />
     </button>

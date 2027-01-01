@@ -382,7 +382,7 @@ test.each([
   assert(removedRow != null)
   // Context menu of all cells in given row should work (even the "virtual" columns).
   for (const colDef of tableNewArgs.columnDefs.value) {
-    const removeAction = getCustomMenuItemByName('Remove Row', colDef.contextMenuItems)
+    const removeAction = getCustomMenuItemByName('Remove Row', colDef.context.contextMenuItems)
     assert(removeAction != null)
     removeAction.action({ node: { data: removedRow }, api: gridApi })
     expect(onUpdate).toHaveBeenCalledOnce()
@@ -416,13 +416,16 @@ test.each([
   const { tableNewArgs, onUpdate, addMissingImports, gridApi } = tableEditFixture(code, expected)
   const removedCol = tableNewArgs.columnDefs.value[removedColIndex]
   assert(removedCol != null)
-  const removeAction = getCustomMenuItemByName('Remove Column', removedCol.mainMenuItems)
+  const removeAction = getCustomMenuItemByName('Remove Column', removedCol.context.mainMenuItems)
   assert(removeAction != null)
   removeAction.action({ node: null, api: gridApi })
   expect(onUpdate).toHaveBeenCalledOnce()
   onUpdate.mockClear()
 
-  const cellRemoveAction = getCustomMenuItemByName('Remove Column', removedCol.contextMenuItems)
+  const cellRemoveAction = getCustomMenuItemByName(
+    'Remove Column',
+    removedCol.context.contextMenuItems,
+  )
   cellRemoveAction?.action({ node: { data: tableNewArgs.rowData.value[0] }, api: gridApi })
   expect(onUpdate).toHaveBeenCalledOnce()
 
