@@ -147,7 +147,10 @@ class RuntimeServerTest
     val indent = lines(line).indexWhere(_ != ' ')
     // the headings inside the comment are indented further than its first line
     val comment = lines.lastIndexWhere(_.startsWith(" " * indent + "##"), line)
-    model.Range(model.Position(comment, indent), model.Position(line, lines(line).length))
+    model.Range(
+      model.Position(comment, indent),
+      model.Position(line, lines(line).length)
+    )
   }
 
   private def textPlus: model.Range =
