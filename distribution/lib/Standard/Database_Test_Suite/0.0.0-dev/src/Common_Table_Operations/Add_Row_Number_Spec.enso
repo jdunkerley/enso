@@ -65,6 +65,11 @@ add_row_number_specs suite_builder setup =
             t3.at "Y" . to_vector . should_equal [1, 2, 3, 4]
             t3.at "Row" . to_vector . should_equal [2, 3, 1, 0]
 
+        group_builder.specify "should count down in the order of the table where its rows tie" <|
+            t = table_builder [["g", [1, 1, 2, 2]]] . sort "g"
+            t1 = t.add_row_number step=-1 |> materialize
+            t1.at "Row" . to_vector . should_equal [0, -1, -2, -3]
+
         group_builder.specify "should allow mixing grouping with ordering and custom start and step" <|
             vx = ['a', 'b', 'a', 'a', 'a', 'b', 'c', 'c']
             vy = [9, 8, 7, 6, 5, 4, 100, 200]
@@ -165,11 +170,6 @@ add_row_number_specs suite_builder setup =
 
             t5 = t.add_row_number from=(-1)
             t5.at "Row" . to_vector . should_equal [-1, 0, 1]
-
-        group_builder.specify "should count down in the order of the table where its rows tie" <|
-            t = table_builder [["g", [1, 1, 2, 2]]] . sort "g"
-            t1 = t.add_row_number step=-1 |> materialize
-            t1.at "Row" . to_vector . should_equal [0, -1, -2, -3]
 
         group_builder.specify "should allow to assign row numbers separately within each group" <|
             t = table_builder [["X", ['a', 'a', 'a', 'a', 'b', 'b']], ["Y", [40, 30, 20, 40, 20, 10]]]
