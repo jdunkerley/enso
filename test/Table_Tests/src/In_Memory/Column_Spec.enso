@@ -316,6 +316,27 @@ add_specs suite_builder =
             result.to_vector . should_equal (top.zip bottom (/))
             result.to_vector . first . should_equal (Decimal.new "0.3333333333333333333333333333333333")
 
+        group_builder.specify "gives Nothing and a warning for a zero of any type and scale" <|
+            decimals = Column.from_vector "x" [Decimal.new "1.5", Decimal.new "-2", Decimal.new "0.00"]
+            zeros = ["0", "0.0", "0.00", "0E+3"].map (Decimal.new _) + [0, 0.0, -0.0]
+            [(/), (%)].each operation->
+                check result rows =
+                    result.value_type . should_equal Value_Type.Decimal
+                    warning = Problems.expect_only_warning Arithmetic_Error result
+                    warning.message . should_equal "Division by zero (at rows "+rows.to_text+")."
+                zeros.each zero->
+                    by_value = operation decimals zero
+                    by_value.to_vector . should_equal [Nothing, Nothing, Nothing]
+                    check by_value [0, 1, 2]
+                    by_column = operation decimals (Column.from_vector "y" [zero, zero, zero])
+                    by_column.to_vector . should_equal [Nothing, Nothing, Nothing]
+                    check by_column [0, 1, 2]
+                mixed = operation decimals (Column.from_vector "y" (["0.00", "2", "3"].map (Decimal.new _)))
+                mixed.at 0 . should_equal Nothing
+                mixed.at 1 . should_equal (operation (Decimal.new "-2") (Decimal.new "2"))
+                mixed.at 2 . should_equal (Decimal.new 0)
+                check mixed [0]
+
     suite_builder.group "Decimals with infinite numbers" group_builder->
         infinity = Number.positive_infinity
         decimals = Column.from_vector "x" [Decimal.new "1.5", Nothing, Decimal.new "-0.25"]

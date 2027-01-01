@@ -178,7 +178,7 @@ public abstract class BinaryOperator<T> extends BinaryOperationNumeric<T, T> {
         @Override
         BigDecimal doBigDecimal(
             BigDecimal a, BigDecimal b, long ix, MapOperationProblemAggregator problemAggregator) {
-          if (b.equals(BigDecimal.ZERO)) {
+          if (b.signum() == 0) {
             problemAggregator.reportDivisionByZero(ix);
             return null;
           }
@@ -213,7 +213,7 @@ public abstract class BinaryOperator<T> extends BinaryOperationNumeric<T, T> {
         @Override
         BigDecimal doBigDecimal(
             BigDecimal a, BigDecimal b, long ix, MapOperationProblemAggregator problemAggregator) {
-          if (b.equals(BigDecimal.ZERO)) {
+          if (b.signum() == 0) {
             problemAggregator.reportDivisionByZero(ix);
             return null;
           }
