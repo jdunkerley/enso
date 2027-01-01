@@ -909,15 +909,16 @@ type Clashing_Column_Name
        private: true
        ---
        Indicates that a provided column name is clashing with another column name
-       in the `Table.set` operation.
-    Error (provided_name : Text) (clashing_name : Text)
+       in the `Table.set` operation, or that two values of the data are, which
+       `Table.cross_tab` would make columns of (`is_from_data`).
+    Error (provided_name : Text) (clashing_name : Text) (is_from_data : Boolean = False)
 
     ## ---
        private: true
        ---
        Pretty print the clashing column name error.
     to_display_text : Text
-    to_display_text self =
+    to_display_text self = if self.is_from_data then "The values " + self.clashing_name.pretty + " and " + self.provided_name.pretty + " cannot both be names of columns, because the database ignores case in them. Give both the same case or change one of them first, or use `.read`." else
         "The column name [" + self.provided_name.to_display_text + "] is clashing with the column name [" + self.clashing_name.to_display_text + "] - they cannot be distinguished because the backend is not case sensitive, so only one of these can exist within a single table. If you wanted to replace the column, use the exact (case sensitive) name of the column to replace."
 
 type Unexpected_Extra_Columns

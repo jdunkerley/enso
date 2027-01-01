@@ -149,7 +149,11 @@ add_column_name_edge_cases_specs suite_builder setup =
                             t1.at "a" . to_vector . should_equal [4]
                             t1.at "b" . to_vector . should_equal [6]
                         False -> case setup.flagged ..Case_Sensitive_Text_Comparison of
-                            True -> t1.should_fail_with Clashing_Column_Name
+                            True ->
+                                t1.should_fail_with Clashing_Column_Name
+                                text = t1.catch.to_display_text
+                                text . should_contain "The values 'A' and 'a' cannot both be names of columns"
+                                text . should_not_contain "replace"
                             # The database takes the two for one value too.
                             False -> t1.column_count . should_equal 2
 
