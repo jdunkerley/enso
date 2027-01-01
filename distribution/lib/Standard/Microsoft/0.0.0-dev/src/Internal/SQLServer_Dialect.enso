@@ -228,10 +228,17 @@ type SQLServer_Dialect
         is_int ic:Internal_Column =
             typeid = ic.sql_type_reference.get.typeid
             typeid == Java_Types.TINYINT || typeid == Java_Types.SMALLINT || typeid == Java_Types.INTEGER || typeid == Java_Types.BIGINT
+        is_decimal ic:Internal_Column =
+            typeid = ic.sql_type_reference.get.typeid
+            typeid == Java_Types.DECIMAL || typeid == Java_Types.NUMERIC
 
         cast_to = case op_kind of
             "AVG" ->
                 if is_int (args.at 0) then "FLOAT" else Nothing
+            "WEIGHTED_AVERAGE" ->
+                # Also with a floating point value: a `SUM` of `INT` weights is an
+                # `INT` here, and overflows.
+                if is_decimal (args.at 0) || is_decimal (args.at 1) then Nothing else "FLOAT"
             "STDDEV_POP" ->
                 if is_int (args.at 0) then "FLOAT" else Nothing
             "STDDEV_SAMP" ->
@@ -291,7 +298,9 @@ type SQLServer_Dialect
             Aggregate_Column.Standard_Deviation _ _ _ -> True
             Aggregate_Column.Concatenate _ _ _ _ _ _ -> True
             Aggregate_Column.Sum _ _ -> True
+            Aggregate_Column.Product _ _ -> unsupported "Product"
             Aggregate_Column.Average _ _ -> True
+            Aggregate_Column.Weighted_Average _ _ _ -> True
             Aggregate_Column.Median _ _ -> unsupported "Median"
             Aggregate_Column.SQL _ _ _ -> True
             Aggregate_Column.ST_Union _ _ -> unsupported "ST_Union"
@@ -628,7 +637,7 @@ private _is_window_function op -> Boolean =
     ["ROW_NUMBER", "ROW_NUMBER_IN_GROUP", "GROUP_NUMBER", "GROUP_NUMBER_EQUAL_COUNT", "GROUP_NUMBER_EQUAL_SUM", "GROUP_NUMBER_STANDARD_DEVIATION_POPULATION", "GROUP_NUMBER_STANDARD_DEVIATION_SAMPLE", "LEAD", "LAG", "LEAD_CLOSEST", "LAG_CLOSEST"].contains op
 
 private _op_needs_to_materialize_null_checks op -> Boolean =
-    ["FILL_NULL", "COALESCE", "COUNT_IS_NULL", "COUNT_EMPTY", "COUNT_NOT_EMPTY", "COUNT", "SUM", "AVG", "LONGEST", "SHORTEST", "COUNT_DISTINCT", "COUNT_DISTINCT_INCLUDE_NULL", "STDDEV_POP", "STDDEV_SAMP", "CONCAT", "CONCAT_QUOTE_IF_NEEDED", "MIN", "MAX", "RUNTIME_ERROR", "IS_NULL", "ROW_MIN", "ROW_MAX", "IS_IN", "IS_IN_COLUMN"].contains op
+    ["FILL_NULL", "COALESCE", "COUNT_IS_NULL", "COUNT_EMPTY", "COUNT_NOT_EMPTY", "COUNT", "SUM", "AVG", "WEIGHTED_AVERAGE", "LONGEST", "SHORTEST", "COUNT_DISTINCT", "COUNT_DISTINCT_INCLUDE_NULL", "STDDEV_POP", "STDDEV_SAMP", "CONCAT", "CONCAT_QUOTE_IF_NEEDED", "MIN", "MAX", "RUNTIME_ERROR", "IS_NULL", "ROW_MIN", "ROW_MAX", "IS_IN", "IS_IN_COLUMN"].contains op
 
 ## ---
    private: true

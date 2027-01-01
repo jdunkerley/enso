@@ -652,6 +652,11 @@
 - [Selecting a node shows the arguments you most often change: `format` on
   `Data.read`, `Data.read_many` and `File.read`, `name_filter` on `Data.list`
   and `as` on `Table.set`.][940]
+- [`aggregate` and `cross_tab` have two new aggregations][1239].
+  `Weighted_Average` averages a column by the weights in another, and `Product`
+  multiplies the values of a column. Weights that add up to 0 give `Nothing`,
+  with a warning on an in-memory table. Database tables support
+  `Weighted_Average`; only DuckDB can compute a `Product`.
 - [`Date_Time`'s functions are documented with examples you can copy into the
   graph][903]
 - [`Time_Of_Day`'s functions are documented with examples you can copy into the
@@ -766,6 +771,7 @@
 [1258]: https://github.com/jdunkerley/enso/pull/1258
 [1064]: https://github.com/jdunkerley/enso/pull/1064
 [1147]: https://github.com/jdunkerley/enso/pull/1147
+[1239]: https://github.com/jdunkerley/enso/pull/1239
 [1006]: https://github.com/jdunkerley/enso/pull/1006
 [1005]: https://github.com/jdunkerley/enso/pull/1005
 [1272]: https://github.com/jdunkerley/enso/pull/1272

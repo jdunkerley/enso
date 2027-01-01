@@ -114,6 +114,23 @@ add_specs suite_builder =
             prefix = "[SQLServer] "
             data_link_file = Temporary_Data_Link_File.make connection_details
 
+            suite_builder.group "[SQLServer] Averages" group_builder->
+                connection = Database.connect connection_details
+                group_builder.teardown connection.close
+
+                group_builder.specify "should average without dividing or summing as whole numbers" <|
+                    name = "#" + (Name_Generator.random_name "averages")
+                    connection.execute 'CREATE TABLE "'+name+'" ("v" TINYINT, "w" TINYINT, "f" FLOAT, "i" INT)'
+                    connection.execute 'INSERT INTO "'+name+'" VALUES (1, 1, 1.5, 2000000000), (2, 1, 1.5, 2000000000)'
+                    t = connection.query (SQL_Query.Table_Name name)
+                    average = t.aggregate columns=[..Average "v" as="a"] . read
+                    average.at "a" . at 0 . should_equal 1.5
+                    weighted = t.aggregate columns=[..Weighted_Average "v" "w" as="a"] . read
+                    weighted.at "a" . at 0 . should_equal 1.5
+                    ## The weights add up to more than an `INT` holds.
+                    large = t.aggregate columns=[..Weighted_Average "f" "i" as="a"] . read
+                    large.at "a" . at 0 . should_equal 1.5
+
             suite_builder.group "[SQLServer] Sums of whole numbers" group_builder->
                 connection = Database.connect connection_details
                 group_builder.teardown connection.close

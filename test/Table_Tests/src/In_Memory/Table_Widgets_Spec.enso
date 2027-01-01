@@ -231,7 +231,7 @@ add_specs suite_builder =
             widget = widget_of mock_table "aggregate" "columns"
             widget.get "constructor" . should_equal "Vector_Editor"
             widget.get "item_default" . should_equal "..Count"
-            expected = [["..Count", []], ["..Sum", [["column", numeric]]], ["..Average", [["column", numeric]]], ["..Maximum", [["column", any]]], ["..Minimum", [["column", any]]], ["..Count_Distinct", [["columns", Widget.Column_Names]]], ["..First", [["column", any], ["order_by", order_by]]], ["..Last", [["column", any], ["order_by", order_by]]], ["..Count_Not_Nothing", [["column", any]]], ["..Count_Nothing", [["column", any]]], ["..Count_Not_Empty", [["column", textual]]], ["..Count_Empty", [["column", textual]]], ["..Concatenate", [["column", textual], ["separator", make_separator_selector]]], ["..Shortest", [["column", textual]]], ["..Longest", [["column", textual]]], ["..Median", [["column", numeric]]], ["..Percentile", [["column", numeric]]], ["..Mode", [["column", any]]], ["..Standard_Deviation", [["column", numeric]]]]
+            expected = [["..Count", []], ["..Sum", [["column", numeric]]], ["..Product", [["column", numeric]]], ["..Average", [["column", numeric]]], ["..Weighted_Average", [["column", numeric], ["weight", numeric]]], ["..Maximum", [["column", any]]], ["..Minimum", [["column", any]]], ["..Count_Distinct", [["columns", Widget.Column_Names]]], ["..First", [["column", any], ["order_by", order_by]]], ["..Last", [["column", any], ["order_by", order_by]]], ["..Count_Not_Nothing", [["column", any]]], ["..Count_Nothing", [["column", any]]], ["..Count_Not_Empty", [["column", textual]]], ["..Count_Empty", [["column", textual]]], ["..Concatenate", [["column", textual], ["separator", make_separator_selector]]], ["..Shortest", [["column", textual]]], ["..Longest", [["column", textual]]], ["..Median", [["column", numeric]]], ["..Percentile", [["column", numeric]]], ["..Mode", [["column", any]]], ["..Standard_Deviation", [["column", numeric]]]]
             (choice_values widget . map (o-> o.get "label")) . should_equal (expected.map .first)
             expected.each entry->
                 Test.with_clue entry.first+": " <|
@@ -325,7 +325,7 @@ add_specs suite_builder =
             labels widget = widget.values.map .label
             on_plain = labels (Widget_Helpers.make_aggregate_column_selector mock_table)
             ["..ST_Union", "..ST_Intersection", "..ST_Extent"].each l-> on_plain . should_not_contain l
-            on_plain.length . should_equal 19
+            on_plain.length . should_equal 21
 
     suite_builder.group "Widget_Columns.from caches per type, not per name" group_builder->
         group_builder.specify "a table of many types answers each column's own kind and type name" <|

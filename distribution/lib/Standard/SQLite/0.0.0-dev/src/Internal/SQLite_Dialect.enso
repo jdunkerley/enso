@@ -257,8 +257,10 @@ type SQLite_Dialect
        used only to override the type in cases where the default one that the
        database uses is not what we want.
     cast_op_type self (op_kind:Text) (args:(Vector Internal_Column)) (expression:SQL_IR_Expression) =
-        _ = [op_kind, args]
-        expression
+        _ = args
+        # SQLite divides whole numbers as whole numbers.
+        if op_kind != "WEIGHTED_AVERAGE" then expression else
+            SQL_IR_Expression.Operation "CAST" [expression, SQL_IR_Expression.Literal "REAL"]
 
     ## ---
        private: true
@@ -312,7 +314,9 @@ type SQLite_Dialect
         Aggregate_Column.Standard_Deviation _ _ _ -> True
         Aggregate_Column.Concatenate _ _ _ _ _ _ -> True
         Aggregate_Column.Sum _ _ -> True
+        Aggregate_Column.Product _ _ -> unsupported "Product"
         Aggregate_Column.Average _ _ -> True
+        Aggregate_Column.Weighted_Average _ _ _ -> True
         Aggregate_Column.Median _ _ -> unsupported "Median"
         Aggregate_Column.SQL name _ _ -> unsupported ("SQL aggregate " + name)
         Aggregate_Column.ST_Union _ _ -> unsupported "ST_Union"
