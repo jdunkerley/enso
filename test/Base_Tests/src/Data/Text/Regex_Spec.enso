@@ -50,7 +50,14 @@ add_specs suite_builder =
 
     suite_builder.group "Escape" group_builder->
         group_builder.specify "should escape an expression for use as a literal" <|
-            Regex.escape "[a-z\d]+" . should_equal '\\[a-z\\d\\]\\+'
+            Regex.escape "[a-z\d]+" . should_equal '\\[a-z\\\\d\\]\\+'
+
+        group_builder.specify "an escaped text should match exactly itself" <|
+            printable = 32.up_to 127 . to_vector . map code-> Text.from_codepoints [code]
+            texts = printable + [printable.join '', 'a\\.b', 'a\\', '\\\\', '\\d+', '[x]{2}', '(?:a|b)*+?', '^$', '\n\t', '☕é']
+            texts.each text->
+                Regex.compile (Regex.escape text) . matches text . should_be_true
+            Regex.compile (Regex.escape "a.c") . matches "abc" . should_be_false
 
     suite_builder.group "From Glob" group_builder->
         group_builder.specify "should make convert simple glob patterns" <|
@@ -592,7 +599,7 @@ add_specs suite_builder =
         group_builder.specify "should not error" <|
             match = data.pattern.match data.input
             match . should_be_a Match
-            match.to_display_text . should_equal "Match {aa ab abc a bc bcd}"
+            match.to_display_text . should_equal 'Match "aa ab abc a bc bcd" [0, 18)'
 
     suite_builder.group "caching" group_builder->
         group_builder.specify "Replacer cache drops old values" <|

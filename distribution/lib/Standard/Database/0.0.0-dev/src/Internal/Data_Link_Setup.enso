@@ -165,7 +165,7 @@ type DB_Data_Link_Type
                 sql_statement_json = obj.get "sql_statement"
                 if sql_statement_json.is_a Text then DB_Data_Link_Type.SQL_Statement (SQL_Statement.deserialize sql_statement_json) else
                     Error.throw (Illegal_Argument.Error "Invalid JSON inside of data link: expected `sql_statement` field to be a Text containing JSON but got: "+sql_statement_json.to_display_text)
-            if fields == ["name"] then parse_table_with_schema else
+            if fields.contains "name" then parse_table_with_schema else
                 if fields == ["query"] then parse_simple_query else
                     if fields == ["sql_statement"] then parse_serialized_statement else
                         Error.throw (Illegal_Argument.Error "Invalid JSON inside of data link: expected exactly one field: `query` or `sql_statement`, but got: "+obj.to_display_text)

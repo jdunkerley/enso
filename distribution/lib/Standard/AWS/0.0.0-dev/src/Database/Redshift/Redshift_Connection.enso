@@ -449,7 +449,8 @@ type Redshift_Connection
 
                 ## Assuming we managed to create the table, proceed with copy
                 created_table.if_not_error <|
-                    result = self.execute ("COPY " + table_name + " FROM '" + s3_file_path + "'" + " IAM_ROLE '" + iam_role + "'" + " FORMAT AS CSV" + " IGNOREHEADER 1;")
+                    quoted_name = self.dialect.wrap_identifier table_name . build . unsafe_to_raw_sql
+                    result = self.execute ("COPY " + quoted_name + " FROM '" + s3_file_path + "'" + " IAM_ROLE '" + iam_role + "'" + " FORMAT AS CSV" + " IGNOREHEADER 1;")
                     result.if_not_error created_table
 
             s3_file.delete

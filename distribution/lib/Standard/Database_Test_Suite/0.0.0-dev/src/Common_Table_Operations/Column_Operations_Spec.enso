@@ -451,7 +451,9 @@ add_column_operation_specs suite_builder setup =
             a.zip b (x-> y-> if x.is_nothing || y.is_nothing then x == y else x.equals_ignore_case y) . should_equal r_insensitive
 
             t = table_builder [["A", a], ["B", b]]
-            ((t.at "A") == (t.at "B")) . to_vector . should_equal [True, False, False, Nothing, Nothing]
+            # A database's collation may take no account of case.
+            same_a = setup.flagged ..Case_Sensitive_Text_Comparison . not
+            ((t.at "A") == (t.at "B")) . to_vector . should_equal [True, same_a, False, Nothing, Nothing]
             ((t.at "A").equals_ignore_case (t.at "B")) . to_vector . should_equal [True, True, False, Nothing, Nothing]
 
         group_builder.specify "should report a warning if checking equality on floating point columns" <|
@@ -983,13 +985,17 @@ add_column_operation_specs suite_builder setup =
 
                 group_builder.specify "should support is_infinite" <|
                     t = build_sorted_table [["X", [1.5, 3.0, Number.positive_infinity, Number.negative_infinity, Nothing]], ["Y", [1, 2, 3, 4, Nothing]], ["Z", ["1", "2", "3", "4", Nothing]]]
-                    t.at "X" . is_infinite . to_vector . should_equal_ignoring_order [False, False, True, True, Nothing]
+                    # A database with no infinity stores it as a missing value.
+                    infinite = if setup.flagged ..Supports_Infinity then True else Nothing
+                    t.at "X" . is_infinite . to_vector . should_equal_ignoring_order [False, False, infinite, infinite, Nothing]
                     t.at "Y" . is_infinite . to_vector . should_equal_ignoring_order [False, False, False, False, Nothing]
                     t.at "Z" . is_infinite . to_vector . should_fail_with Invalid_Value_Type
 
                 group_builder.specify "should support is_finite" <|
                     t = build_sorted_table [["X", [1.5, 3.0, Number.positive_infinity, Number.negative_infinity, Nothing]], ["Y", [1, 2, 3, 4, Nothing]], ["Z", ["1", "2", "3", "4", Nothing]]]
-                    t.at "X" . is_finite . to_vector . should_equal_ignoring_order [True, True, False, False, Nothing]
+                    # A database with no infinity stores it as a missing value.
+                    not_finite = if setup.flagged ..Supports_Infinity then False else Nothing
+                    t.at "X" . is_finite . to_vector . should_equal_ignoring_order [True, True, not_finite, not_finite, Nothing]
                     t.at "Y" . is_finite . to_vector . should_equal_ignoring_order [True, True, True, True, Nothing]
                     t.at "Z" . is_finite . to_vector . should_fail_with Invalid_Value_Type
 
@@ -1270,19 +1276,23 @@ add_column_operation_specs suite_builder setup =
             with_mixed_columns_if_supported [["s1", ["foobar", "bar", "baz", "BAB", Nothing]], ["s2", ["foo", "ar", "a", "b", Nothing]]] t3->
                 s1 = t3.at "s1"
                 s2 = t3.at "s2"
-                s1.starts_with s2 . to_vector . should_equal [True, False, False, False, Nothing]
+                ## Without a case sensitivity, the database's collation decides: it
+                   may take no account of case.
+                by_default sensitive insensitive =
+                    if setup.flagged ..Case_Sensitive_Text_Comparison then sensitive else insensitive
+                s1.starts_with s2 . to_vector . should_equal (by_default [True, False, False, False, Nothing] [True, False, False, True, Nothing])
                 s1.starts_with s2 Case_Sensitivity.Insensitive . to_vector . should_equal [True, False, False, True, Nothing]
                 s1.starts_with "foo" . to_vector . should_equal [True, False, False, False, Nothing]
-                s1.starts_with "ba" . to_vector . should_equal [False, True, True, False, Nothing]
+                s1.starts_with "ba" . to_vector . should_equal (by_default [False, True, True, False, Nothing] [False, True, True, True, Nothing])
                 s1.starts_with "ba" Case_Sensitivity.Insensitive . to_vector . should_equal [False, True, True, True, Nothing]
 
-                s1.contains s2 . to_vector . should_equal [True, True, True, False, Nothing]
+                s1.contains s2 . to_vector . should_equal (by_default [True, True, True, False, Nothing] [True, True, True, True, Nothing])
                 s1.contains s2 Case_Sensitivity.Insensitive . to_vector . should_equal [True, True, True, True, Nothing]
-                s1.contains "a" . to_vector . should_equal [True, True, True, False, Nothing]
+                s1.contains "a" . to_vector . should_equal (by_default [True, True, True, False, Nothing] [True, True, True, True, Nothing])
                 s1.contains "oo" . to_vector . should_equal [True, False, False, False, Nothing]
                 s1.contains "a" Case_Sensitivity.Insensitive . to_vector . should_equal [True, True, True, True, Nothing]
 
-                s1.ends_with s2 . to_vector . should_equal [False, True, False, False, Nothing]
+                s1.ends_with s2 . to_vector . should_equal (by_default [False, True, False, False, Nothing] [False, True, False, True, Nothing])
                 s1.ends_with s2 Case_Sensitivity.Insensitive . to_vector . should_equal [False, True, False, True, Nothing]
                 s1.ends_with "ar" . to_vector . should_equal [True, True, False, False, Nothing]
                 s1.ends_with "a" . to_vector . should_equal [False, False, False, False, Nothing]

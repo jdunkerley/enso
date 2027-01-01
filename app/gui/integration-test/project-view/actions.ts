@@ -139,3 +139,19 @@ export async function createTableNode(page: Page, content?: string) {
   )
   return node
 }
+
+/** Scroll the graph with the wheel until `target` is about at `y` on the screen. */
+export async function scrollGraphTo(page: Page, target: Locator, y: number) {
+  await page.mouse.move(1000, 1000)
+  await expect
+    .poll(async () => {
+      const box = await target.boundingBox()
+      // Not drawn yet: nothing is known of where it is.
+      if (!box) return Infinity
+      const left = box.y - y
+      if (Math.abs(left) > 10)
+        await page.mouse.wheel(0, Math.sign(left) * Math.min(1000, Math.abs(left)))
+      return Math.abs(left)
+    })
+    .toBeLessThanOrEqual(10)
+}

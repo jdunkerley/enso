@@ -1,7 +1,8 @@
 from Standard.Base import all
 import Standard.Base.Enso_Cloud.Data_Link.Data_Link
+import Standard.Base.Runtime.Context
 
-from Standard.Table import Table, Value_Type, Aggregate_Column, Bits
+from Standard.Table import Table, Value_Type, Aggregate_Column, Bits, expr
 from Standard.Table.Errors import Inexact_Type_Coercion
 
 import Standard.Database.Dialects.Feature.Feature
@@ -13,7 +14,7 @@ from Standard.Microsoft import all
 from Standard.Test import all
 
 import Standard.Database_Test_Suite
-from Standard.Database_Test_Suite import Backend, Known_Issue, Pending, Suite_Part
+from Standard.Database_Test_Suite import Backend, Known_Differences, Known_Issue, Pending, Suite_Part
 import Standard.Database_Test_Suite.Database.Helpers.Name_Generator
 from Standard.Database_Test_Suite.Common_Table_Operations.Util import all
 from Standard.Database_Test_Suite.Util import all
@@ -157,6 +158,152 @@ add_specs suite_builder =
                     grouped = (large_values Nothing).add_group_number (..Equal_Sum "i" 2 order_by="o") "g"
                     grouped.sort "o" . read . at "g" . to_vector . should_equal [0, 1]
 
+            suite_builder.group "[SQLServer] Row order and missing values" group_builder->
+                connection = Database.connect connection_details
+                group_builder.teardown connection.close
+
+                ## A table with no index, whose rows are not stored in the order
+                   of `o`.
+                rows _ =
+                    source = Table.new [["o", [3, 1, 4, 2]], ["k", ["a", Nothing, "a", Nothing]], ["v", [30, 10, 40, 20]]]
+                    source.select_into_database_table connection (Name_Generator.random_name "order") primary_key=Nothing temporary=True
+
+                group_builder.specify "should order numbered and taken rows by the outermost query" <|
+                    sorted = (rows Nothing).sort "o"
+                    ## An `ORDER BY` inside a subquery orders nothing here, so the
+                       last one has to follow the last bracket.
+                    check table =
+                        table.to_sql.prepare.first . split ")" . last . should_contain "ORDER BY"
+                    check sorted.add_row_number
+                    check (sorted.take 3)
+                    check (sorted.drop 1)
+                    check (sorted.take (..By_Index [2, 0]))
+                    sorted.add_row_number . at "v" . to_vector . should_equal [10, 20, 30, 40]
+                    sorted.take 3 . at "v" . to_vector . should_equal [10, 20, 30]
+                    sorted.take (..By_Index [2, 0]) . at "v" . to_vector . should_equal [30, 10]
+                    sorted.get_row 2 . to_vector . should_equal [3, "a", 30]
+
+                group_builder.specify "should upload a Decimal column of unknown precision" <|
+                    source = Table.new [["d", [Decimal.new "1.5"]]]
+                    uploaded = source.select_into_database_table connection (Name_Generator.random_name "decimals") primary_key=Nothing temporary=True
+                    uploaded.at "d" . to_vector . should_equal [Decimal.new "1.5"]
+                    # Its scale comes from its largest number, and there may be none.
+                    empty = (source.take 0).select_into_database_table connection (Name_Generator.random_name "decimals") primary_key=Nothing temporary=True
+                    empty.row_count . should_equal 0
+                    blank = Table.new [["d", [Nothing, Decimal.new "1.5"]]] . take 1
+                    missing = blank.select_into_database_table connection (Name_Generator.random_name "decimals") primary_key=Nothing temporary=True
+                    missing.at "d" . to_vector . should_equal [Nothing]
+
+                group_builder.specify "should number rows whose group key is missing" <|
+                    sorted = (rows Nothing).sort "o"
+                    sorted.add_row_number group_by=["k"] . at "Row" . to_vector . should_equal [0, 1, 0, 1]
+                    groups = sorted.add_group_number (..Unique ["k"]) "g" . at "g" . to_vector
+                    groups.should_not_contain Nothing
+                    groups.distinct.length . should_equal 2
+
+                group_builder.specify "should offset a value into a row where it is missing" <|
+                    descending = (rows Nothing).sort [..Name "o" ..Descending]
+                    descending.offset ["k"] -1 set_mode=..Update . at "k" . to_vector . should_equal [Nothing, "a", "a", Nothing]
+
+            suite_builder.group "[SQLServer] Keys, limits and dry runs" group_builder->
+                connection = Database.connect connection_details
+                group_builder.teardown connection.close
+
+                keyed _ =
+                    source = Table.new [["k", [3, 1, 4, 2]], ["v", [30, 10, 40, 20]]]
+                    source.select_into_database_table connection (Name_Generator.random_name "keyed") primary_key=["k"] temporary=True
+
+                group_builder.specify "should offset a missing comparison as missing, not as False" <|
+                    source = Table.new [["o", [1, 2, 3]], ["a", [1, Nothing, 3]], ["b", [0, 0, 5]]]
+                    t = source.select_into_database_table connection (Name_Generator.random_name "flags") primary_key=Nothing temporary=True
+                    flagged = t.set (expr "[a] > [b]") "c" . sort "o"
+                    flagged.offset ["c"] -1 set_mode=..Update . at "c" . to_vector . should_equal [Nothing, True, Nothing]
+
+                group_builder.specify "should not sort by the key to number groups that need no order" <|
+                    grouped = (keyed Nothing).add_group_number (..Unique ["v"]) "g"
+                    grouped.to_sql.prepare.first . split ")" . last . should_not_contain "ORDER BY"
+
+                group_builder.specify "should pick the rows of a limit by the ordering that numbers them" <|
+                    limited = (keyed Nothing).limit 3
+                    # The limited subquery is ordered, not only the numbering in it.
+                    sql = limited.add_row_number.to_sql.prepare.first
+                    sql.should_contain "ASC) AS "
+                    limited.take (..Last 2) . at "v" . to_vector . should_equal [20, 30]
+
+                group_builder.specify "should create a dry run table of the same name again" <|
+                    name = Name_Generator.random_name "dry-bounded"
+                    structure = [Column_Description.Value "t" (Value_Type.Char 10)]
+                    Context.Output.with_disabled <|
+                        first = connection.create_table name structure temporary=True
+                        second = connection.create_table name structure temporary=True
+                        second.name . should_equal first.name
+                        second.row_count . should_equal 0
+
+                group_builder.specify "should name the column whose text is too long for a key" <|
+                    source = Table.new [["k", ["a" * 451]]]
+                    result = source.select_into_database_table connection (Name_Generator.random_name "long-key") primary_key=["k"] temporary=True
+                    result.should_fail_with SQL_Error
+                    result.catch.to_display_text . should_contain "column 'k'"
+
+            suite_builder.group "[SQLServer] Column operations" group_builder->
+                connection = Database.connect connection_details
+                group_builder.teardown connection.close
+
+                table columns =
+                    source = Table.new columns
+                    source.select_into_database_table connection (Name_Generator.random_name "columns") primary_key=Nothing temporary=True . sort "o"
+
+                group_builder.specify "should not cut a power of a whole number short" <|
+                    t = table [["o", [1]], ["i", [3]], ["e", [2.5]]]
+                    ((t.at "i") ^ (t.at "e")) . to_vector . first . should_equal 15.588457268119896 epsilon=0.000001
+
+                group_builder.specify "should join and trim long text" <|
+                    t = table [["o", [1, 2]], ["s", ["xax", "x"]], ["c", ["x", "x"]]]
+                    ((t.at "s") + (t.at "c")) . to_vector . should_equal ["xaxx", "xx"]
+                    t.at "s" . trim what=(t.at "c") . to_vector . should_equal ["a", ""]
+
+                group_builder.specify "should answer Nothing where a number has no result" <|
+                    t = table [["o", [1, 2, 3]], ["x", [-1.0, 0.0, 4.0]]]
+                    x = t.at "x"
+                    x.sqrt . to_vector . should_equal [Nothing, 0.0, 2.0]
+                    x.ln . to_vector . take 2 . should_equal [Nothing, Nothing]
+                    (x ^ -1) . to_vector . should_equal [-1.0, Nothing, 0.25]
+                    (x ^ 0.5) . to_vector . should_equal [Nothing, 0.0, 2.0]
+                    (x * 1000).exp . to_vector . should_equal [0.0, 1.0, Nothing]
+
+                group_builder.specify "should replace plain text exactly, unless case is ignored" <|
+                    t = table [["o", [1, 2]], ["s", ['Hello hello', 'straße ss']]]
+                    s = t.at "s"
+                    s.text_replace "hello" "bye" . to_vector . should_equal ['Hello bye', 'straße ss']
+                    s.text_replace "ss" "X" . to_vector . should_equal ['Hello hello', 'straße X']
+                    s.text_replace "HELLO" "bye" case_sensitivity=..Insensitive . to_vector . at 0 . should_equal "bye bye"
+                    s.text_replace "HELLO" "bye" case_sensitivity=..Insensitive only_first=True . to_vector . at 0 . should_equal "bye hello"
+                    s.text_replace "l" "_" only_first=True . to_vector . should_equal ['He_lo hello', 'straße ss']
+
+                group_builder.specify "should find a text where it is written, not where it compares as equal" <|
+                    t = table [["o", [1, 2]], ["s", ['straße ss', 'aa  ']]]
+                    s = t.at "s"
+                    s.index_of "ss" . to_vector . should_equal [7, -1]
+                    s.last_index_of "a" . to_vector . should_equal [3, 1]
+                    s.text_length . to_vector . should_equal [9, 4]
+
+                group_builder.specify "should count whole years between dates" <|
+                    t = table [["o", [1]], ["d", [Date.new 2002 12 10]]]
+                    t.at "d" . date_diff (Date.new 2003 1 1) Date_Period.Year . to_vector . should_equal [0]
+
+                group_builder.specify "should round whole numbers to even at a negative place" <|
+                    t = table [["o", [1, 2]], ["x", [25, -25]]]
+                    t.at "x" . round -1 rounding_mode=..Bankers . to_vector . should_equal [20, -20]
+
+                group_builder.specify "should keep the decimals of a cast to Decimal" <|
+                    t = table [["o", [1]], ["f", [0.5]]]
+                    t.at "f" . cast Value_Type.Decimal . to_vector . should_equal [Decimal.new "0.5"]
+
+                group_builder.specify "should keep a missing value missing in is_in and is_nothing" <|
+                    t = table [["o", [1, 2, 3]], ["b", [True, Nothing, False]]]
+                    (t.at "b").not . is_in [True] . to_vector . should_equal [False, Nothing, True]
+                    ((t.at "o") + Nothing) . is_nothing . to_vector . should_equal [True, True, True]
+
             suite_builder.group "[SQLServer] JSON Support" group_builder->
                 json_connection = JSON_Table_Data.setup connection_builder
 
@@ -247,12 +394,14 @@ add_specs suite_builder =
                         data.connection.execute 'DROP TABLE "'+name+'"'
 
 add_sqlserver_specs suite_builder create_connection_fn =
-    # The result keeps the longer fixed length, and casting it does not take the padding off.
-    padded = "SQL Server pads the shorter values where fixed-length text columns are combined"
     extra_pending = Vector.build builder->
-        builder.append (Pending.Value "Filling Missing Values" padded spec="should correctly unify text columns of various fixed lengths")
-        builder.append (Pending.Value " Interactions Between various operations" padded spec="types should be correctly preserved after aggregation after iif")
-    backend = Backend.Value "SQLServer" create_connection_fn known_failures=[Known_Issue.No_Literal_Tables] extra_pending=extra_pending parts=[Suite_Part.Common, Suite_Part.Table_Operations]
+        listed = "SQL Server lists a temporary table under a longer name, and only in `tempdb`"
+        builder.append (Pending.Value "(Upload_Spec) Creating an empty table" listed spec="should include the temporary table in the tables directory")
+        builder.append (Pending.Value "(Upload_Spec) Uploading an in-memory Table" listed spec="should include the temporary table in the tables directory")
+        builder.append (Pending.Value "(Upload_Spec) Output Execution Context for Database operations" listed spec="will not show dry-run tables in the list by default")
+        bounded = "A text column of a primary key is limited to 450 characters, so adding unbounded text to it warns"
+        builder.append (Pending.Value "(Upload_Spec) Creating an empty table" bounded spec="should re-use the same temporary table name across dry runs but re-create it each time")
+    backend = Backend.Value "SQLServer" create_connection_fn known_failures=[Known_Issue.No_Literal_Tables] extra_pending=extra_pending parts=[Suite_Part.Common, Suite_Part.Table_Operations, Suite_Part.Upload, Suite_Part.Transactions, Suite_Part.Comparison] known_differences=(Known_Differences.of "SQL Server")
     Database_Test_Suite.add_specs suite_builder backend
 
 main filter=Nothing =

@@ -2,6 +2,7 @@ from Standard.Base import all
 
 from Standard.Database.Errors import Invariant_Violation, SQL_Error
 
+polyglot java import java.sql.SQLException
 polyglot java import org.sqlite.SQLiteErrorCode
 polyglot java import org.sqlite.SQLiteException
 
@@ -44,7 +45,20 @@ type SQLite_Error_Mapper
     transform_custom_errors error =
         invariant_failure_message = "unable to use function MATCH in the requested context"
         message = error.java_exception.getMessage
-        if message.contains invariant_failure_message . not then error else
+        if message.contains invariant_failure_message . not then _explain_enso_function_error error message else
             query_contains_invariant_check = error.related_query.if_nothing "" . contains "ENSO INVARIANT VIOLATED"
             if query_contains_invariant_check . not then error else
                 Invariant_Violation.Error Nothing error
+
+## ---
+   private: true
+   ---
+   Takes the message of one of Enso's own functions (`SQLiteFunctions` in Java)
+   out of the one SQLite puts around it: "[SQLITE_ERROR] SQL error or missing
+   database (enso_regex_match: `[` is not …)". Other errors stay as they are.
+private _explain_enso_function_error error:SQL_Error message:Text -> SQL_Error =
+    prefix = "[SQLITE_ERROR] SQL error or missing database ("
+    is_ours = message.starts_with prefix+"enso_" || message.starts_with prefix+"regexp: "
+    if is_ours.not then error else
+        explanation = message.drop prefix.length . drop (..Last 1)
+        SQL_Error.Error (SQLException.new explanation) error.related_query

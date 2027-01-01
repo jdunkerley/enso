@@ -15,6 +15,7 @@ import project.Backend.Backend
 import project.Common_Table_Operations
 import project.Common_Table_Operations.Main.Test_Selection
 import project.Common_Table_Operations.Main.Test_Setup
+import project.Comparison.Comparison_Spec
 import project.Database.Common.Common_Spec
 import project.Database.Common.IR_Spec
 import project.Database.Helpers.Name_Generator
@@ -70,6 +71,8 @@ add_specs real_builder backend:Backend -> Test_Setup =
                 IR_Spec.add_specs suite_builder setup prefix setup.default_connection.get
             if runs Suite_Part.Transactions then
                 Transaction_Spec.add_specs suite_builder backend.connect prefix
+            if runs Suite_Part.Comparison then
+                Comparison_Spec.add_specs suite_builder setup backend.known_differences
     report_unmatched real_builder backend entries matched.get
     setup
 
