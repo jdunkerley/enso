@@ -81,6 +81,7 @@ export const colorForMessageType: Record<MessageType, string> = {
       :label="count.text"
       :title="count.title"
       @activate="emit('showWarnings')"
+      @keydown.space.stop
     />
     <SvgIcon v-else class="icon" :name="iconForMessageType[props.type]" />
     <div class="message" v-text="props.message"></div>

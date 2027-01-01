@@ -885,6 +885,7 @@ resizeHandles.onResizeHeight((value) => emit('update:height', value))
         :label="nodeMessage.warningCount.value.text"
         :title="nodeMessage.warningCount.value.title"
         @activate="showWarnings"
+        @keydown.space.stop
       />
       <SvgIcon v-else-if="hiddenMessage" v-bind="hiddenMessage" />
     </div>

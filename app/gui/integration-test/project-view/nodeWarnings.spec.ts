@@ -54,6 +54,13 @@ test('the number opens the Warnings visualization, and one undo gives back the p
     .click()
   await expect(locate.warningsVisualization(page)).toExist()
 
+  // Nor does Space, which hides the visualization elsewhere on the node.
+  await node
+    .locator('.GraphNodeMessage')
+    .getByRole('button', { name: showAll(3) })
+    .press('Space')
+  await expect(locate.warningsVisualization(page)).toExist()
+
   await page.mouse.click(1000, 100)
   await page.keyboard.press('ControlOrMeta+Z')
   await expect(locate.jsonVisualization(page)).toExist()
