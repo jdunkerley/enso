@@ -67,6 +67,14 @@ private add_cross_tab_specs suite_builder setup =
             names 125 . cross_tab [] "N" [..Count, ..Maximum "N"] . column_count . should_equal 250
             names 126 . cross_tab [] "N" [..Count, ..Maximum "N"] . should_fail_with Illegal_Argument
 
+        group_builder.specify "takes an aggregate in the user's own SQL" <|
+            table = setup.table_builder [["G", ["a", "a", "b"]], ["K", ["x", "y", "x"]], ["V", [1, 2, 3]]] . sort "V"
+            pivot = table.cross_tab "G" "K" [..SQL "SUM" ["V"], ..Count]
+            pivot.column_count . should_equal 5
+            pivot.at 1 . to_vector . should_equal [1, 3]
+            pivot.at 3 . to_vector . should_equal [2, Nothing]
+            pivot.at "y Count" . to_vector . should_equal [1, 0]
+
 private add_transpose_specs suite_builder setup =
     suite_builder.group setup.prefix+"Table.transpose in a database" group_builder->
         group_builder.specify "makes text of columns of different types, with a warning" <|
