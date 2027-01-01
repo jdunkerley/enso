@@ -57,6 +57,7 @@ import { Ast } from '@/util/ast'
 import { prefixes } from '@/util/ast/node'
 import { onWindowBlur } from '@/util/autoBlur'
 import type { Opt } from '@/util/data/opt'
+import { methodPointerEquals } from '@/util/methodPointer'
 import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
 import { Ok } from 'enso-common/src/utilities/data/result'
@@ -662,6 +663,12 @@ const isExpanded = computed({
   set: (value) => graph.setNodeDisplayMode(nodeId.value, value ? 'expanded' : 'collapsed'),
 })
 
+/** Whether the graph shown is that of a function other than the project's `main`. */
+const inFunction = computed(() => {
+  const method = graph.currentMethod.pointer
+  return method.ok && !methodPointerEquals(method.value, projectStore.entryPoint)
+})
+
 const actionHandlers = registerHandlers(
   selectBeforeAction({
     'component.enterNode': {
@@ -669,9 +676,11 @@ const actionHandlers = registerHandlers(
       action: () => emit('enterNode'),
     },
     'component.useAsOutput': {
-      // A line of a function frame is returned by dropping its value on the frame's `return`.
+      // Not on `main`, which no one calls. A line of a function frame is returned by dropping its
+      // value on the frame's `return`.
       available: computed(
         () =>
+          inFunction.value &&
           props.node.type === 'component' &&
           !inFrame.value &&
           (props.node.pattern == null || props.node.pattern instanceof Ast.Ident),

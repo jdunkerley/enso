@@ -47,8 +47,8 @@
   parameter through (`item-> item`) and opens it as a frame, ready for
   components to be added. One undo removes both.][1006]
 - [A function's output node can be deleted, after which the function returns
-  `Nothing`, and a component's menu has **Use as output** to make its value the
-  function's result.][1243]
+  `Nothing`. Inside a function (not `main`), a component's menu has **Use as
+  output** to make its value the function's result.][1243]
 - [Components can be added inside an open function frame with the component
   browser, by the same gestures as on the graph: the `+` under a component,
   Enter, or an edge dragged from a component or a parameter to empty space in

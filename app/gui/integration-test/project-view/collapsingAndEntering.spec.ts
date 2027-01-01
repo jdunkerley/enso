@@ -252,6 +252,14 @@ test('Output node', async ({ editorPage }) => {
 test('A component is made the output from its menu', async ({ editorPage }) => {
   const useAsOutput = (node: Locator) => node.getByTestId('action:component.useAsOutput')
   await editorPage
+    // Not offered on `main`.
+    .selectNodes(['final'])
+    .withNode('final', async (node) => {
+      await node.locator('.More').click()
+      await expect(node.getByTestId('action:component.editingComment')).toBeVisible()
+      await expect(useAsOutput(node)).toHaveCount(0)
+    })
+    .press('Escape')
     .mockUserDefinedFunctionInfo('final', 'func1')
     .enterNode('final')
     // Disabled on the component that is the output already.

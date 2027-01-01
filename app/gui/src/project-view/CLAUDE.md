@@ -191,8 +191,9 @@ it was removed.
 The output node is the method’s last line when that is not an assignment. Once
 it is deleted, or the component it names, the method returns `Nothing`
 (`settleMethodResult` in `graph.ts`): never leave a bare expression last, and
-never `_`. `graph.useAsOutput` writes a component’s name as the last line.
-Frames keep their own rule (`deleteNodes`, below). The design is
+never `_`. `graph.useAsOutput` writes a component’s name as the last line; the
+menu offers it only in a function other than the project’s `main`. Frames keep
+their own rule (`deleteNodes`, below). The design is
 `docs/superpowers/specs/2026-12-31-delete-input-output-nodes-design.md`.
 
 ## Function frames

@@ -13,7 +13,8 @@ design for really deleting them.
    safely only matters for inputs, which come later. The recommendation is to
    refuse that input and name the line; the alternative, to rewrite what can be
    and warn.
-4. **"Use as output" is added** to a component's menu.
+4. **"Use as output" is added** to a component's menu, in a function other than
+   `main` (decided after trying it: not on the main workflow).
 
 A and B below are built; C to E wait.
 
@@ -55,8 +56,10 @@ edit, so one undo step. Nothing in the callers is rewritten.
 **Use as output** writes the component's name as the last line, naming the
 component first if it has no name. An output that only names a value gives way;
 one that computes something keeps its computation under a name. It is disabled
-on the component that is the output, and not offered inside a function frame,
-where the value is dropped on `return`.
+on the component that is the output. It is offered only while the graph shown is
+a function other than the project's `main`, and not inside a function frame,
+where the value is dropped on `return`. So in `main` a deleted output comes back
+only by undo or in the code editor.
 
 ## Input node
 
