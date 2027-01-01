@@ -581,10 +581,10 @@ object Dependencies {
   val postgresVersion       = "42.7.13"
   // Not a one-line bump: `lib/java/duckdb-wrapper` replaces `org.duckdb.DuckDBNative`
   // with a copy of this version's source, whose `native` declarations must match the
-  // JNI library in this jar, and the JNI lookups that library makes on load are listed
-  // for Native Image in std-bits/duckdb's `reachability-metadata.json`. Re-derive both
-  // from the new version's sources (`src/jni/refs.cpp`) when this moves.
-  val duckdbVersion              = "1.5.5.1"
+  // JNI library in this jar. Re-derive it from the new version's sources when this
+  // moves, and check the names of the native libraries in `duckdb-wrapper` (build.sbt):
+  // 2.0 renamed the one of macOS, and a name that matches nothing is not an error.
+  val duckdbVersion              = "2.0.1.0"
   val h2Version                  = "2.5.250"
   val jimFsVersion               = "1.3.2"
   val nettyTcNativeBorringSSL    = "2.0.74.Final"
