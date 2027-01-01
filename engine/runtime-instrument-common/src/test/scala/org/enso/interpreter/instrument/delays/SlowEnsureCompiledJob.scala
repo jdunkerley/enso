@@ -8,8 +8,8 @@ import java.io.File
 
 class SlowEnsureCompiledJob(
   files: Iterable[File],
-  isCancellable: Boolean = true
-) extends EnsureCompiledJob(files, isCancellable) {
+  whenCompiled: () => Unit
+) extends EnsureCompiledJob(files, whenCompiled = whenCompiled) {
 
   override def runImpl(implicit ctx: RuntimeContext): CompilationStatus = {
     Thread.sleep(1000)

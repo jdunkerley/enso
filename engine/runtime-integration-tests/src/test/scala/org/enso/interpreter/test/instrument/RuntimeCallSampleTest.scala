@@ -38,11 +38,14 @@ class RuntimeCallSampleTest
     *                   interrupt a running execution only when they do not
     * @param parallelism how many regular jobs run at once; the language
     *                    server allows one per processor
+    * @param delayed whether edits and attaches are held up (Note [Delays That A
+    *                Test Asks For] in HandlerFactoryMock)
     */
   class TestContext(
     packageName: String,
     sequential: Boolean = true,
-    parallelism: Int    = 1
+    parallelism: Int    = 1,
+    delayed: Boolean    = false
   ) extends InstrumentTestContext(packageName) {
 
     val out: ByteArrayOutputStream    = new ByteArrayOutputStream()
@@ -61,6 +64,10 @@ class RuntimeCallSampleTest
         .option(
           RuntimeOptions.INTERPRETER_SEQUENTIAL_COMMAND_EXECUTION,
           sequential.toString
+        )
+        .option(
+          RuntimeOptions.INTERPRETER_RANDOM_DELAYED_COMMAND_EXECUTION,
+          delayed.toString
         )
         .option(RuntimeOptions.JOB_PARALLELISM, parallelism.toString)
         .option(RuntimeOptions.ENABLE_PROJECT_SUGGESTIONS, "false")
@@ -82,8 +89,12 @@ class RuntimeCallSampleTest
 
   override protected def beforeEach(): Unit = startContext(sequential = true)
 
-  private def startContext(sequential: Boolean, parallelism: Int = 1): Unit = {
-    context = new TestContext("Test", sequential, parallelism)
+  private def startContext(
+    sequential: Boolean,
+    parallelism: Int = 1,
+    delayed: Boolean = false
+  ): Unit = {
+    context = new TestContext("Test", sequential, parallelism, delayed)
     context.init()
     val Some(Api.Response(_, Api.InitializedNotification())) = context.receive
   }
@@ -5641,6 +5652,22 @@ class RuntimeCallSampleTest
     }
   }
 
+  /** Runs `send` and waits until the attach it sends has decided whether it
+    * asks for a run.
+    */
+  private def awaitAttachDecides(send: => Unit): Unit = {
+    val decided = new java.util.concurrent.CountDownLatch(1)
+    observing(jobEngineLogger) { message =>
+      if (
+        message.startsWith("Job UpsertVisualizationJob") &&
+        message.contains(" finished in ")
+      ) decided.countDown()
+    } {
+      send
+      decided.await(30, java.util.concurrent.TimeUnit.SECONDS) shouldBe true
+    }
+  }
+
   /** Waits until an attach waits for a compilation to let go of the lock. */
   private def awaitAttachWaitsForCompilation(): Unit = {
     def isWaiting: Boolean =
@@ -5935,7 +5962,8 @@ class RuntimeCallSampleTest
   }
 
   /** Holds an ordinary run in `pause`, sends an attach while it is held, and
-    * lets the run go on once the attach has found the module taken.
+    * lets the run go on once the attach has found the module taken and has
+    * decided whether it asks for a run.
     *
     * @return the visualization, and what was received until it had an outcome
     *         and then nothing came for two seconds
@@ -5963,7 +5991,9 @@ class RuntimeCallSampleTest
       )
       awaitOutput("pause")
       var attached: UUID = null
-      awaitAttachesFindCompilationLockTaken(1) { attached = attach }
+      awaitAttachDecides {
+        awaitAttachesFindCompilationLockTaken(1) { attached = attach }
+      }
       latches("cs-pause").countDown()
       val received = ListBuffer[Api.Response]()
       drainWithOutcomes(contextId, received, attached)
@@ -5971,15 +6001,21 @@ class RuntimeCallSampleTest
     }
 
   // Note [Every Attach Ends In An Outcome Or A Run] in CallSamplesOfRun: the
-  // compilation of the edit waits for the run, and the attach does not
+  // compilation of the edit waits for the run, and the attach does not. With
+  // delays the edit, which is the first, is taken up after the attach.
   for {
-    parallelism <- Seq(1, 8)
-    isSampled   <- Seq(true, false)
+    (parallelism, delayed) <- Seq((1, false), (8, false), (1, true))
+    isSampled              <- Seq(true, false)
   } {
     val frames = if (isSampled) "with" else "without"
-    it should s"run once for an edit made during a run and a visualization of what it adds ($parallelism jobs at once, $frames a frame)" in {
+    val late   = if (delayed) ", the edit is held up" else ""
+    it should s"run once for an edit made during a run and a visualization of what it adds ($parallelism jobs at once, $frames a frame$late)" in {
       context.close()
-      startContext(sequential = false, parallelism = parallelism)
+      startContext(
+        sequential  = false,
+        parallelism = parallelism,
+        delayed     = delayed
+      )
       val program   = pausableProgram
       val contextId = UUID.randomUUID()
       openAndPush(program, contextId)
@@ -6010,6 +6046,69 @@ class RuntimeCallSampleTest
       // the run that was going, and the one of the edit
       executionsIn(received) shouldEqual 2
     }
+  }
+
+  // Note [An Attach Counts On The Run Of A Pending Edit] in CallSamplesOfRun:
+  // the compilation has taken the edit, so the attach asks for a run
+  it should "run once for an edit and a visualization attached while it is compiled" in {
+    context.close()
+    startContext(sequential = false)
+    val program   = pausableProgram
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    furtherRuns(contextId)
+
+    val metadataHeld     = new java.util.concurrent.CountDownLatch(1)
+    val metadataReleased = new java.util.concurrent.CountDownLatch(1)
+    val attachAsks       = new java.util.concurrent.CountDownLatch(1)
+    val received         = ListBuffer[Api.Response]()
+    var attached: UUID   = null
+    try withCompilationHeld() { (awaitHeld, release) =>
+      val (_, idMap) = addToBody(program, "gross + 1", "gross.to_text")
+      awaitHeld()
+      observing(jobEngineLogger) { message =>
+        if (message.startsWith("Submitting job: ExecuteJob"))
+          attachAsks.countDown()
+      } {
+        attached = sendAttach(contextId, program.id("rate"), "x -> x.to_text")
+        attachAsks.await(
+          30,
+          java.util.concurrent.TimeUnit.SECONDS
+        ) shouldBe true
+      }
+      // the nodes' metadata, as the IDE writes it after the edit, keeps the
+      // thread of the edits busy until the run of the attach is over
+      observing("org.enso.interpreter.instrument.command.Command") { message =>
+        if (
+          message.startsWith("Executing command synchronously: EditFileCmd")
+        ) {
+          metadataHeld.countDown()
+          metadataReleased.await(60, java.util.concurrent.TimeUnit.SECONDS)
+          ()
+        }
+      } {
+        context.send(
+          Api.Request(
+            Api.EditFileNotification(
+              context.pkg.mainFile,
+              Seq(),
+              execute = false,
+              idMap   = Some(idMap)
+            )
+          )
+        )
+        metadataHeld.await(
+          30,
+          java.util.concurrent.TimeUnit.SECONDS
+        ) shouldBe true
+        release()
+        receiveUntil(received)(executionsIn(received.toList) > 0)
+        metadataReleased.countDown()
+      }
+      drainWithOutcomes(contextId, received, attached)
+    } finally metadataReleased.countDown()
+    visualizationTexts(received.toList, attached) shouldEqual Seq("2")
+    executionsIn(received.toList) shouldEqual 1
   }
 
   // Note [A Comment Runs Nothing] in EditFileCmd: this edit brings no run. The

@@ -1218,9 +1218,14 @@ private[job] object CallSamplesOfRun {
    * (#1049). An attach of any other deferred visualization did the same.
    *
    * While an edit that is to be executed is pending, its run is still to be
-   * asked for: that happens when its compilation is done, and the compilation
+   * asked for: that happens at the end of its compilation, and the compilation
    * has yet to take the edit. The visualization is registered by then, so that
-   * run evaluates it, and the attach asks for none. Whatever aborts that
+   * run evaluates it, and the attach asks for none. An attach that comes before
+   * the edit is pending has come before it altogether (Note [An Attach Follows
+   * The Edits Before It] in CommandExecutionEngine). One that comes when the
+   * compilation has taken the edit does ask for a run. That one waits for the
+   * compilation, which asks for the run of the edit before it lets any run
+   * start: the two are equal, and one is made. Whatever aborts that
    * compilation (a later edit) or its run (also a step, or a change of the
    * frames) asks for another run. An edit that leaves the program as it is
    * brings none (Note [A Comment Runs Nothing] in EditFileCmd) and does not
