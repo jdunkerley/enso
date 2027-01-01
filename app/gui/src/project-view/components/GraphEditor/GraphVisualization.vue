@@ -311,7 +311,8 @@ import { defineCustomElement } from 'vue'
 // ==========================
 
 let definitionNumber = 0
-if (import.meta.hot) {
+// (Vitest has `hot` without `data`.)
+if (import.meta.hot?.data) {
   import.meta.hot.data.graphVizDefinitionNumber =
     (import.meta.hot.data.graphVizDefinitionNumber ?? 0) + 1
   definitionNumber = import.meta.hot.data.graphVizDefinitionNumber

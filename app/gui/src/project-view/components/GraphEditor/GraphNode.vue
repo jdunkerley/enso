@@ -42,7 +42,7 @@ import RowInputArrows from '@/components/GraphEditor/RowInputArrows.vue'
 import SvgIcon from '@/components/SvgIcon.vue'
 import { useComponentColors } from '@/composables/componentColors'
 import { useClickableDraggable } from '@/composables/dragging'
-import { useEvent, useResizeObserver } from '@/composables/events'
+import { useResizeObserver } from '@/composables/events'
 import { useProgressBackground } from '@/composables/progressBar'
 import { ARGUMENT_ROW_ATTRIBUTE } from '@/providers/argumentRow'
 import type { ActionHandler, DisplayableActionName } from '@/providers/action'
@@ -371,9 +371,8 @@ function useResizeUndoStep() {
     release?.()
     release = resizing ? module.value.undoManager.holdStep() : undefined
   }
-  // A drag that never reports its end (the window loses focus, the node goes) must not hold the
-  // step open: every later edit would join it.
-  useEvent(window, 'blur', () => setResizing(false))
+  // The handles report the end of a drag also when the window loses focus. If they go without doing
+  // so, the step must not stay open: every later edit would join it.
   onUnmounted(() => setResizing(false))
   return setResizing
 }
@@ -790,6 +789,8 @@ resizeHandles.onResizingChange((sides) => setHeightResizing(sides.bottom === tru
     :class="nodeClass"
     :data-node-id="nodeId"
     :data-testid="inFrame ? 'frame-body-node' : undefined"
+    :data-pending="pending || undefined"
+    :data-no-values="frameValuesHidden || undefined"
     :title="unobservedReason"
     :data-not-observed="unobservedReason"
     @pointerdown.stop
