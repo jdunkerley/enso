@@ -1,7 +1,7 @@
 package org.enso.table.util;
 
 import java.util.Arrays;
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.enso.table.data.table.Column;
@@ -23,8 +23,10 @@ public class ColumnMapper {
       throws ColumnNameMismatchException {
     Column[] columns = new Column[columnNames.length];
     Set<String> extras =
-        Arrays.stream(table.getColumns()).map(Column::getName).collect(Collectors.toSet());
-    Set<String> missing = new HashSet<>();
+        Arrays.stream(table.getColumns())
+            .map(Column::getName)
+            .collect(Collectors.toCollection(LinkedHashSet::new));
+    Set<String> missing = new LinkedHashSet<>();
 
     for (int i = 0; i < columnNames.length; i++) {
       String name = columnNames[i];

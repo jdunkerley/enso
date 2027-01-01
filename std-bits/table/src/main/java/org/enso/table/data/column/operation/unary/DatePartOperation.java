@@ -11,6 +11,7 @@ import org.enso.table.data.column.operation.StorageIterators;
 import org.enso.table.data.column.operation.UnaryOperation;
 import org.enso.table.data.column.storage.ColumnStorage;
 import org.enso.table.data.column.storage.type.IntegerType;
+import org.enso.table.data.column.storage.type.NullType;
 import org.enso.table.data.column.storage.type.StorageType;
 import org.enso.table.data.table.problems.MapOperationProblemAggregator;
 
@@ -30,6 +31,10 @@ public class DatePartOperation implements UnaryOperation {
   public static final String WEEK = "week";
   public static final UnaryOperation WEEK_INSTANCE =
       new DatePartOperation(WEEK, IsoFields.WEEK_OF_WEEK_BASED_YEAR, false);
+
+  public static final String YEAR_OF_WEEK = "year_of_week";
+  public static final UnaryOperation YEAR_OF_WEEK_INSTANCE =
+      new DatePartOperation(YEAR_OF_WEEK, IsoFields.WEEK_BASED_YEAR, false);
 
   public static final String DAY = "day";
   public static final UnaryOperation DAY_INSTANCE =
@@ -80,6 +85,10 @@ public class DatePartOperation implements UnaryOperation {
   @Override
   public boolean canApply(ColumnStorage<?> storage) {
     var storageType = StorageType.ofStorage(storage);
+    // A column of missing values only has missing parts.
+    if (storageType instanceof NullType) {
+      return true;
+    }
     return timeField ? storageType.hasTime() : storageType.hasDate();
   }
 

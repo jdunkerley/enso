@@ -1,5 +1,7 @@
 from Standard.Base import all
 
+import project.Column.Column
+
 ## Set of static functions for expression support allowing callback to Enso code.
 type Expression_Statics
     ## Obtains the current date from the system clock.
@@ -21,6 +23,12 @@ type Expression_Statics
     ## Obtains the next date from the system clock.
     tomorrow -> Date =
         Date.today + ..Day
+
+    ## Obtains the day of the week, from 1 for the first day to 7 (`day_of_week` for
+       a column).
+    weekday date (first_day : Day_Of_Week = Day_Of_Week.Sunday) = case date of
+        _ : Column -> date.day_of_week first_day
+        _ -> date.day_of_week.to_integer first_day
 
     ## Creates a regular expression (alternatively use r/expression/)
     regex expression = Regex.compile expression

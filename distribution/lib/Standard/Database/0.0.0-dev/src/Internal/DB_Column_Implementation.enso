@@ -18,7 +18,7 @@ import Standard.Table.Refined_Types.Text_Column.Text_Column
 import Standard.Table.Rows_To_Read.Rows_To_Read
 import Standard.Visualization.SQL_Viz.SQL_Viz
 import Standard.Visualization.Viz_Table.Viz_Table
-from Standard.Table import Auto, Column, Data_Formatter, Previous_Value, Table, Value_Type
+from Standard.Table import Auto, Column, Data_Formatter, Date_Part, Previous_Value, Table, Value_Type
 from Standard.Table.Errors import Inexact_Type_Coercion, Invalid_Value_Type
 from Standard.Table.Internal.Cast_Helpers import check_cast_compatibility
 from Standard.Table.Internal.Column_Type_Helpers import get_underlying_from_column
@@ -441,6 +441,20 @@ type DB_Column_Implementation
         Value_Type_Checks.has_date this_column
         make_unary_op this_column "year"
 
+    quarter (this_column : Column & DB_Column) =
+        Value_Type_Checks.has_date this_column
+        make_unary_op this_column "quarter"
+
+    week_of_year (this_column : Column & DB_Column) =
+        Value_Type_Checks.has_date this_column
+        make_unary_op this_column "week" . rename ((naming_helper this_column).function_name "week_of_year" [this_column])
+
+    year_of_week (this_column : Column & DB_Column) =
+        Value_Type_Checks.has_date this_column
+        # An ISO week is in the year that its Thursday, day 4 of it, is in.
+        thursday = this_column.date_add (this_column.const 4 - this_column.day_of_week Day_Of_Week.Monday) Date_Period.Day
+        thursday.year . rename ((naming_helper this_column).function_name "year_of_week" [this_column])
+
     month (this_column : Column & DB_Column) =
         Value_Type_Checks.has_date this_column
         make_unary_op this_column "month"
@@ -473,7 +487,7 @@ type DB_Column_Implementation
         Value_Type_Checks.has_time this_column
         make_unary_op this_column "second"
 
-    date_part (this_column : Column & DB_Column) (period : Date_Period | Time_Period) =
+    date_part (this_column : Column & DB_Column) (period : Date_Period | Time_Period | Date_Part) =
         Date_Time_Helpers.make_date_part_function this_column period (column->op_name-> make_unary_op column op_name) (naming_helper this_column)
 
     date_diff (this_column : Column & DB_Column) (end : Column | Date | Date_Time | Time_Of_Day) (period : Date_Period | Time_Period) =
