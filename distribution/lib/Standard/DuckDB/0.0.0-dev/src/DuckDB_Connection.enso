@@ -886,7 +886,8 @@ private _handle_existing_file path on_existing_file allow_append:Boolean=False =
             ## DuckDB writes to `path` itself. Meanwhile the original waits next to it, under a name that is not taken.
             was_there = path.exists
             if was_there.not then Project_Data_Folder.ensure_data_folder path
-            original = path.parent / (path.name + ".original." + System.nano_time.to_text)
+            # Only the start of the name, as the whole of a long one could get too long for the file system.
+            original = path.parent / (path.name.take 50 + ".original." + System.nano_time.to_text)
 
             ## If we do not get to the end, `path` has to be as it was. That is done in a destructor, because it also
                runs if the engine interrupts us. It never deletes `path` before the original has been moved away.
@@ -905,9 +906,15 @@ private _handle_existing_file path on_existing_file allow_append:Boolean=False =
                     kept = if was_there.not then Nothing else
                         if on_existing_file==Existing_File_Behavior.Overwrite then original.delete else
                             original.move_to (path.parent / (path.name+".bak")) replace_existing=True
+                    # The caller gets only the error, so nobody else can close the connection to the new database.
+                    if kept.is_error then close_if_connection result
                     kept.if_not_error <|
                         is_finished.put True
                         result
+
+private close_if_connection result = case result of
+    connection : DuckDB_Connection -> connection.close
+    _ -> Nothing
 
 private _additional_files extension = case extension.to_case ..Lower of
     ".tab" ->
