@@ -6,7 +6,7 @@ import Standard.Table.Spatial_Table.Spatial_Table
 import Standard.Table.Spatial_Table.Spatial_Join_Condition
 from Standard.Table.Errors import Swapped_Coordinates
 
-import Standard.Database.DB_Table.DB_Table
+from Standard.Database import all
 import Standard.Database.Dialects.Feature.Feature
 from Standard.Database.Errors import SQL_Error
 
@@ -19,6 +19,10 @@ from project.Common_Table_Operations.Util import run_default_backend
 main filter=Nothing = run_default_backend add_specs filter
 
 values (table : Table) column = table.at column . to_vector
+
+expect_not_spatial result =
+    result.should_fail_with Illegal_Argument
+    result.catch.to_display_text . should_contain "is not of a spatial type"
 
 ## The layers that the map gets.
 map_layers value = Geo_Map.process_to_json_text value . parse_json . get "layers"
@@ -119,7 +123,10 @@ add_specs suite_builder setup = if setup.is_feature_supported Feature.Spatial th
             values (shapes.st_to_wkt "g" "w") "w" . should_equal texts
             kinds = ["MULTIPOINT ((1 2), (3 4))", "MULTILINESTRING ((0 0, 1 1), (2 2, 3 3))", "GEOMETRYCOLLECTION (POINT (1 2), LINESTRING (0 0, 1 1))", "POINT Z (1 2 3)", "POINT EMPTY", "LINESTRING EMPTY"]
             others = build [["n", 1.up_to 7 . to_vector], ["w", kinds]] . st_from_wkt "w" "g" . sort "n" : Spatial_Table
-            values (others.st_to_wkt "g" "back") "back" . should_equal kinds
+            # DuckDB writes the points of a multi-point without brackets, which is
+            # also well-known text.
+            back = values (others.st_to_wkt "g" "back") "back"
+            back.map (w-> w.replace "MULTIPOINT (1 2, 3 4)" "MULTIPOINT ((1 2), (3 4))") . should_equal kinds
             wrong = build [["w", ["POINT (1 2)", "nonsense"]]] . st_from_wkt "w" "g"
             (if wrong.is_error then wrong else (wrong:Table).read).is_error . should_be_true
 
@@ -133,9 +140,11 @@ add_specs suite_builder setup = if setup.is_feature_supported Feature.Spatial th
             (if wrong.is_error then wrong else (wrong:Table).read).is_error . should_be_true
 
         group_builder.specify "a column that is not spatial is an error" <|
-            [shapes.st_area "n", shapes.st_to_wkt "wkt", shapes.st_centroid "wkt", points.st_distance "a" "n"].each r->
-                r.should_fail_with Illegal_Argument
-                r.catch.to_display_text . should_contain "is not of a spatial type"
+            # One at a time: a list with an error in it is that error.
+            expect_not_spatial (shapes.st_area "n")
+            expect_not_spatial (shapes.st_to_wkt "wkt")
+            expect_not_spatial (shapes.st_centroid "wkt")
+            expect_not_spatial (points.st_distance "a" "n")
 
         group_builder.specify "geometry columns are spatial" <|
             points.spatial_columns . map .name . should_equal ["a", "b"]
@@ -155,8 +164,8 @@ add_specs suite_builder setup = if setup.is_feature_supported Feature.Spatial th
     if setup.is_database then suite_builder.group setup.prefix+"Spatial functions that need the database" pending=pending group_builder->
         box = "POLYGON ((0 51, 1 51, 1 52, 0 52, 0 51))"
         box_area = 7725535575.8
-        boxes = build [["n", [1]], ["w", [box]], ["w2", ["POLYGON ((0.5 51, 1.5 51, 1.5 52, 0.5 52, 0.5 51))"]]] . st_from_wkt "w" "g" : Spatial_Table
-        two = boxes.st_from_wkt "w2" "other" : Spatial_Table
+        boxes = build [["n", [1]], ["w", [box]], ["w2", ["POLYGON ((0.5 51, 1.5 51, 1.5 52, 0.5 52, 0.5 51))"]]] . st_from_wkt "w" "g"
+        two = boxes.st_from_wkt "w2" "other"
 
         group_builder.specify "shapes can be united, cut and wrapped" <|
             values (two.st_union ["g", "other"] "u" . st_to_wkt "u" "x") "x" . first . should_contain "1.5 52"
@@ -165,27 +174,27 @@ add_specs suite_builder setup = if setup.is_feature_supported Feature.Spatial th
             expect_numbers (boxes.st_concave_hull "g" "h" . st_area "h" "m2") "m2" [box_area] 1
 
         group_builder.specify "points can be joined to lines and polygons, and shapes united" <|
-            corners = build [["n", [1, 2, 3, 4]], ["lon", [0, 1, 1, 0]], ["lat", [51, 51, 52, 52]]] . st_point "lon" "lat" "p" : Spatial_Table
+            corners = build [["n", [1, 2, 3, 4]], ["lon", [0, 1, 1, 0]], ["lat", [51, 51, 52, 52]]] . st_point "lon" "lat" "p"
             values (corners.st_make_lines "p" "l" order_by=["n"] . st_to_wkt "l" "x") "x" . should_equal ["LINESTRING (0 51, 1 51, 1 52, 0 52)"]
             expect_numbers (corners.st_make_polygons "p" "g" order_by=["n"] . st_area "g" "m2") "m2" [box_area] 1
-            united = (boxes:Table).aggregate [] [..ST_Union "g" "u"] : Spatial_Table
+            united = boxes.aggregate [] [..ST_Union "g" "u"]
             expect_numbers (united.st_area "u" "m2") "m2" [box_area] 1
 
         group_builder.specify "a join takes a spatial condition, alone and in a list" <|
-            inside = build [["id", [1, 2]], ["lon", [0.25, 5]], ["lat", [51.5, 5]]] . st_point "lon" "lat" "p" : Table
+            inside = build [["id", [1, 2]], ["lon", [0.25, 5]], ["lat", [51.5, 5]]] . st_point "lon" "lat" "p"
             [(..Within "p" "g"), [..Within "p" "g"], Spatial_Join_Condition.Within "p" "g", [Spatial_Join_Condition.Within "p" "g"]] . each condition->
-                values (inside.join (boxes:Table) ..Inner condition) "id" . should_equal [1]
-            values ((boxes:Table).join inside ..Inner (..Contains "g" "p")) "id" . should_equal [1]
+                values (inside.join boxes ..Inner condition) "id" . should_equal [1]
+            values (boxes.join inside ..Inner (..Contains "g" "p")) "id" . should_equal [1]
             [..Intersect "g" "p", ..Covers "g" "p", ..Contains_Properly "g" "p"].each condition->
-                values ((boxes:Table).join inside ..Inner condition) "id" . should_equal [1]
-            [..Within "g" "p", ..Touches "p" "g", ..Crosses "p" "g", ..Overlaps "p" "g"].each condition->
-                ((boxes:Table).join inside ..Inner condition) . row_count . should_equal 0
-            values (inside.join (boxes:Table) ..Inner (..Covered_By "p" "g")) "id" . should_equal [1]
+                values (boxes.join inside ..Inner condition) "id" . should_equal [1]
+            [..Within "g" "p", ..Touches "g" "p", ..Crosses "g" "p", ..Overlaps "g" "p"].each condition->
+                (boxes.join inside ..Inner condition) . row_count . should_equal 0
+            values (inside.join boxes ..Inner (..Covered_By "p" "g")) "id" . should_equal [1]
 
         group_builder.specify "geometry columns go into another table, and through a union" <|
-            places = (boxes:Table).select_columns ["g"]
-            copied = places.select_into_database_table (places:DB_Table).connection primary_key=[] temporary=True
+            places = boxes.select_columns ["g"]
+            copied = places.select_into_database_table setup.default_connection.get primary_key=[] temporary=True
             copied.at "g" . value_type . should_equal Value_Type.Geometry
-            values ((copied:Spatial_Table).st_to_wkt "g" "x") "x" . should_equal [box]
+            values (copied.st_to_wkt "g" "x") "x" . should_equal [box]
             (places.union places) . at "g" . value_type . should_equal Value_Type.Geometry
             (places.union places) . row_count . should_equal 2

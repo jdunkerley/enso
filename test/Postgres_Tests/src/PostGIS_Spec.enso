@@ -74,7 +74,8 @@ add_postgis_specs suite_builder details pending =
             table.filter "g" (..Is_In [paris]) . at "id" . to_vector . should_equal [3]
             table.aggregate ["g"] [..Count] . row_count . should_equal 3
             table.distinct ["g"] . row_count . should_equal 3
-            table.join table on="g" . row_count . should_equal 5
+            # The two of London with each other, Paris, and the empty value.
+            table.join table on="g" . row_count . should_equal 6
             table.fill_nothing "g" paris . at "g" . value_type . should_equal Value_Type.Geometry
             (table.at "g" == grid) . should_fail_with Coordinate_System_Mismatch
 
@@ -104,16 +105,21 @@ add_postgis_specs suite_builder details pending =
             r.catch.to_display_text . should_contain "search_path"
             other.close
 
+expect_install result =
+    result.should_fail_with Illegal_State
+    result.catch.to_display_text . should_contain "Install PostGIS"
+    result.catch.to_display_text . should_contain "CREATE EXTENSION postgis"
+
 add_missing_specs suite_builder details pending =
     suite_builder.group "[PostgreSQL] Without PostGIS" pending=pending group_builder->
         connection = Database.connect details
 
         group_builder.specify "the spatial functions say to install it" <|
             table = connection.query (..Raw_SQL "SELECT 1 AS x, 'POINT (1 2)'::text AS w") : Spatial_Table
-            [table.st_point "x" "x", table.st_from_wkt "w", table.st_from_geojson "w"].each r->
-                r.should_fail_with Illegal_State
-                r.catch.to_display_text . should_contain "Install PostGIS"
-                r.catch.to_display_text . should_contain "CREATE EXTENSION postgis"
+            # One at a time: a list with an error in it is that error.
+            expect_install (table.st_point "x" "x")
+            expect_install (table.st_from_wkt "w")
+            expect_install (table.st_from_geojson "w")
 
 main filter=Nothing =
     suite = Test.build suite_builder->

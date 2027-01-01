@@ -74,7 +74,7 @@ value_type given:SQL_Type -> Value_Type | Nothing =
    The type of an operation whose result is one of its geometries, where that
    one is known already. PostgreSQL would answer `geometry`, without the
    coordinate system.
-preserved_type operation:Text arguments:Vector =
+preserved_type operation:Text arguments:Vector|Nothing =
     preserving = ["FIRST", "FIRST_NOT_NULL", "LAST", "LAST_NOT_NULL", "ST_UNION_AGG", "ST_EXTENT_AGG", "FILL_NULL", "IIF"]
     if preserving.contains operation . not then Nothing else
         references = arguments.map (operand-> _known_geometry operand) . filter (!= Nothing)
