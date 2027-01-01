@@ -492,7 +492,9 @@ class EnsureCompiledJob(
     err.reason match {
       case resolverErr: expression.errors.Resolution.ResolverError =>
         resolverErr.explain().isInstanceOf[BindingsMap.ResolutionNotFound.type]
-      case _ => false
+      // A name that a type is no longer asked for, or is newly held by its module.
+      case _: expression.errors.Resolution.OnlyInModule => true
+      case _                                            => false
     }
   }
 

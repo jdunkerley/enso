@@ -340,7 +340,7 @@ type List
              import Standard.Examples
 
              example_filter = Examples.list.filter (< 3)
-             example_filter = Examples.list.filter (..Less than=3)
+             example_filter_2 = Examples.list.filter (..Less than=3)
        ```
     filter : (Filter_Condition | (Any -> Boolean)) -> List Any
     filter self (filter : Filter_Condition | (Any -> Boolean)) =
@@ -379,7 +379,7 @@ type List
        ### Splitting a list into even and odd elements.
 
        ```
-             (Cons 1 (Cons 2 (Cons 3 Nil))).partition (x -> x % 2 == 0) == (Pair (Cons 2 Nil) (Cons 1 (Cons 3 Nil)))
+             (List.Cons 1 (List.Cons 2 (List.Cons 3 List.Nil))).partition (x -> x % 2 == 0) == (Pair.new (List.Cons 2 List.Nil) (List.Cons 1 (List.Cons 3 List.Nil)))
        ```
     partition : (Filter_Condition | (Any -> Boolean)) -> Pair (List Any) (List Any)
     partition self (condition : Filter_Condition | (Any -> Boolean)) =

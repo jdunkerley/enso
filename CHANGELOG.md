@@ -491,6 +491,14 @@
 
 #### Enso Language & Runtime
 
+- [A name that is both a module and its type now means one or the other][1231].
+  After `from project.Mod import Mod`, `Mod` is the type: the module's other
+  types and its submodules can no longer be reached through it (`Mod.Other`,
+  `Mod.Mod`). That is now a compile error that names the import to add. Where
+  the type is only known at run time, such a name is `No_Such_Method`, unless a
+  library or project exports the type under its module's path. After
+  `import project.Mod`, `Mod` is the module, as before. This can break code that
+  relied on the old lookup, such as `Text.Case` where `Text` is the type.
 - [A function's parameters can be named in a type][976]:
   `(function : (index : Integer) -> (item : Any) -> Any)`. The names only
   describe what the function is given: they change no check, and the IDE shows
@@ -631,6 +639,8 @@
   `Date_Period.Week` (`start_of`, `end_of`) and `Date_Column.first_of_week`,
   which started on Monday, and in the date pickers. Pass `Day_Of_Week.Monday`
   for the old results. Week numbers stay ISO 8601 weeks.][1201]
+- [SQL Server tables support `distinct`, row numbers, `take`, `drop` and
+  `get_row`, and temporary tables there are temporary.][1288]
 - [SQL Server tables can be merged and cross joined, and values in them
   replaced. Deleting rows and filters with `and` or `or` work, and sums of whole
   numbers no longer overflow.][1272]
@@ -759,8 +769,10 @@
 [1006]: https://github.com/jdunkerley/enso/pull/1006
 [1005]: https://github.com/jdunkerley/enso/pull/1005
 [1272]: https://github.com/jdunkerley/enso/pull/1272
+[1288]: https://github.com/jdunkerley/enso/pull/1288
 [997]: https://github.com/jdunkerley/enso/pull/997
 [977]: https://github.com/jdunkerley/enso/pull/977
+[1231]: https://github.com/jdunkerley/enso/pull/1231
 [976]: https://github.com/jdunkerley/enso/pull/976
 [1248]: https://github.com/jdunkerley/enso/pull/1248
 [967]: https://github.com/jdunkerley/enso/pull/967

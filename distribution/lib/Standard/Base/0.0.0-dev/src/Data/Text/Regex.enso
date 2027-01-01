@@ -194,7 +194,7 @@ type Regex
              pattern = Regex.compile "cd"
              input = "abcdefcdghij"
              texts = pattern.split input only_first=True
-             texts . should_equal ["ab", "efcdghij"]
+             texts == ["ab", "efcdghij"]
        ```
 
        ### Split on the all instances of the pattern in the input.
@@ -202,7 +202,7 @@ type Regex
             pattern = Regex.compile "a"
             input = "bacadaeaf"
             texts = pattern.split input
-            texts . should_equal ["b", "c", "d", "e", "f"]
+            texts == ["b", "c", "d", "e", "f"]
        ```
 
        ### Returns the original text if there are no matches.
@@ -210,7 +210,7 @@ type Regex
              pattern = Regex.compile "aa"
              input = "abcdefghij"
              texts = pattern.split input
-             texts . should_equal ["abcdefghij"]
+             texts == ["abcdefghij"]
        ```
     split : Text -> Boolean -> Vector Text ! Type_Error
     split self (input : Text) (only_first : Boolean = False) =
@@ -254,7 +254,7 @@ type Regex
        ### Split a text on any white space.
 
        ```
-             Regex.compile '(\S+)(?:\s+|$)' . tokenize 'Hello Big\r\nWide\tWorld\nGoodbye!'
+             Regex.compile "(\S+)(?:\s+|$)" . tokenize 'Hello Big\r\nWide\tWorld\nGoodbye!'
                  == ['Hello','Big','Wide','World','Goodbye!']
        ```
     tokenize : Text -> Vector Text
@@ -322,7 +322,7 @@ type Regex
 
        ```
              pattern = Regex.compile "aa"
-             input = "aa ab aa ac ad aa aa ax"s
+             input = "aa ab aa ac ad aa aa ax"
              match = pattern.replace input "xyz"
              match == "xyz ab xyz ac ad xyz xyz ax"
        ```

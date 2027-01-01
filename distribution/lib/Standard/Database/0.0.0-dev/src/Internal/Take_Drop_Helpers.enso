@@ -45,10 +45,16 @@ take_drop_helper take_drop:Take_Drop table selector:(Index_Sub_Range | Range | I
             row_column_name = table.make_temp_column_name
             table_with_row_number = table.add_row_number name=row_column_name from=0
 
-            subqueries = ranges.map on_problems=No_Wrap.Value range->
-                generate_subquery table_with_row_number:(Table & DB_Table) row_column_name range
-            combined = subqueries.reduce (a-> b-> a.union b)
-            combined.remove_columns row_column_name
+            pick range = generate_subquery table_with_row_number:(Table & DB_Table) row_column_name range
+            if ranges.length == 1 then (pick ranges.first).remove_columns row_column_name else
+                ## A `UNION` has no order, so the rows are sorted again: by the
+                   range that selected them, then as they were numbered.
+                range_column_name = table_with_row_number.make_temp_column_name
+                subqueries = ranges.map_with_index on_problems=No_Wrap.Value index-> range->
+                    (pick range).set index range_column_name set_mode=Set_Mode.Add
+                combined = subqueries.reduce (a-> b-> a.union b)
+                sorted = combined.sort [..Name range_column_name, ..Name row_column_name]
+                sorted.remove_columns [range_column_name, row_column_name]
 
 ## ---
    private: true

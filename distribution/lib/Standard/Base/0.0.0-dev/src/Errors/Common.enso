@@ -267,7 +267,10 @@ type No_Such_Method
           if is_poly then "type " + self.target.to_display_text else
              if is_fn then self.target.to_text else
                 "type " + (Meta.type_of self.target).to_display_text
-        "Method `"+self.method_name+"` of "+target_name+" could not be found."
+        message = "Method `"+self.method_name+"` of "+target_name+" could not be found."
+        case Meta_Helpers.same_named_type_hint_builtin self.target self.method_name of
+            Nothing -> message
+            hint -> message+" "+hint
 
 type No_Such_Field
     ## ---

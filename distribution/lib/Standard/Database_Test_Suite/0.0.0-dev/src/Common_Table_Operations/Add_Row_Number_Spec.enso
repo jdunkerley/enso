@@ -119,6 +119,10 @@ add_row_number_specs suite_builder setup =
             t2.at "Y" . to_vector . should_equal [10, 20, 30, 40]
             t2.at "Row" . to_vector . should_equal [0, 1, 2, 3]
 
+        group_builder.specify "should give tied rows back in the order it numbered them" <|
+            t = table_builder [["g", [2, 1, 2, 1]]] . sort "g"
+            t.add_row_number . at "Row" . to_vector . should_equal [0, 1, 2, 3]
+
         group_builder.specify "Should work correctly after aggregation" <|
             t0 = table_builder [["X", ["a", "b", "a", "c"]], ["Y", [1, 2, 4, 8]]]
             t1 = t0.aggregate ["X"] [Aggregate_Column.Sum "Y"]

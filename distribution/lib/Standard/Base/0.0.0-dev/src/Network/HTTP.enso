@@ -202,8 +202,6 @@ type HTTP
        ### Clear the HTTP response cache.
 
        ```
-             import Standard.Base.Network.HTTP
-
              HTTP.clear_response_cache
        ```
     clear_response_cache : Nothing

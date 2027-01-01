@@ -32,7 +32,7 @@ type Bound
        ```
              import Standard.Base.Data.Interval.Bound
 
-             example_bound_exclusive = Bound.Exclusive 2.
+             example_bound_exclusive = Bound.Exclusive 2
        ```
     Exclusive n
 
@@ -175,7 +175,7 @@ type Interval
        ### Check if the interval from 0 to 0.001 is not empty.
 
        ```
-             import Standard.Base.Data.Interval
+             import Standard.Base.Data.Interval.Interval
 
              example_not_empty = Interval.new 0 0.001 . not_empty
        ```
