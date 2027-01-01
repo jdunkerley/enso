@@ -21,6 +21,17 @@ type Numeric_Column
 
              example_abs = Examples.decimal_column.abs
        ```
+
+       Returns a Column
+
+             | abs([Decimal]) |
+             |----------------|
+             | 2.3            |
+             | 2.1            |
+             | Nothing        |
+             | 10.1           |
+             | 1.0            |
+
     abs self -> Column & Numeric_Column =
         self.operations_implementation.abs self.column
 
@@ -39,6 +50,17 @@ type Numeric_Column
 
              example_signum = Examples.decimal_column.signum
        ```
+
+       Returns a Column
+
+             | signum([Decimal]) |
+             |-------------------|
+             | 1                 |
+             | -1                |
+             | Nothing           |
+             | -1                |
+             | 1                 |
+
     signum self -> Column & Numeric_Column =
         self.operations_implementation.signum self.column
 
@@ -209,11 +231,19 @@ type Numeric_Column
 
        ## Examples
        ### The date-time of a number of seconds
+         It is in UTC, so it is shown with `[UTC]` if the system's time zone is
+         another.
 
        ```
              (Column.from_vector "Time" [1601587200]).from_unix_epoch_seconds
-             # => 2020-10-01 21:20:00Z[UTC]
        ```
+
+       Returns a Column
+
+                | from_unix_epoch_seconds([Time]) |
+                |---------------------------------|
+                | 2020-10-01 21:20:00             |
+
     from_unix_epoch_seconds self -> Column =
         Date_Conversions.from_unix_epoch_seconds self.column
 
@@ -226,11 +256,19 @@ type Numeric_Column
 
        ## Examples
        ### The date-time of a number of milliseconds
+         It is in UTC, so it is shown with `[UTC]` if the system's time zone is
+         another.
 
        ```
              (Column.from_vector "Time" [1601587200000]).from_unix_epoch_milliseconds
-             # => 2020-10-01 21:20:00Z[UTC]
        ```
+
+       Returns a Column
+
+                | from_unix_epoch_milliseconds([Time]) |
+                |--------------------------------------|
+                | 2020-10-01 21:20:00                  |
+
     from_unix_epoch_milliseconds self -> Column =
         Date_Conversions.from_unix_epoch_milliseconds self.column
 
@@ -246,14 +284,29 @@ type Numeric_Column
        1900 in Excel, a day that there was not.
 
        ## Examples
-       ### An integer gives a date, and another number a date-time
+       ### A whole number gives a date
 
        ```
              (Column.from_vector "Number" [45000]).from_excel_date
-             # => 2023-03-15
-             (Column.from_vector "Number" [45000.5]).from_excel_date
-             # => 2023-03-15 12:00:00, in the system's time zone
        ```
+
+       Returns a Column
+
+                | from_excel_date([Number]) |
+                |---------------------------|
+                | 2023-03-15                |
+
+       ### A number with a fraction gives a date-time, in the system's time zone
+
+       ```
+             (Column.from_vector "Number" [45000.5]).from_excel_date
+       ```
+
+       Returns a Column
+
+                | from_excel_date([Number]) |
+                |---------------------------|
+                | 2023-03-15 12:00:00       |
     from_excel_date self -> Column =
         Date_Conversions.from_excel_date self.column
 

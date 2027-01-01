@@ -2,6 +2,8 @@
 
 #### Enso IDE
 
+- [The examples in a component's help say what they return, shown apart from the
+  code, and are copied without it.][1312]
 - [A component that something open moves aside keeps the place you gave it, and
   goes back there when that is closed, in whatever order things were opened,
   moved and closed. Undo and redo around function frames, visualizations and
@@ -655,6 +657,13 @@
   microsecond, with a warning, rather than rounded.][1317]
 - [`REGEXP` works in your own SQL on a SQLite database][1314]:
   `name REGEXP '^A'` finds a regular expression anywhere in the text.
+- [Operations on database tables give the same results as in memory in many
+  cases where they did not: `Column.sort` puts missing values last, a Boolean
+  becomes `True` or `False` as text, special characters in a searched text are
+  taken literally, and the remainder of a negative number is negative. Grouping
+  by a computed column works in every database.][1327]
+- [A date that does not exist, such as `29/02/2023`, is no longer read as the
+  day before: it fails to parse. `Table.to_csv` works.][1327]
 - [A function written in place for `by` of `sort`, or for `Vector.build` or a
   test group, gets parameters named for what they hold, such as `left` and
   `right`.][1246]
@@ -830,6 +839,7 @@
 [1201]: https://github.com/jdunkerley/enso/pull/1201
 [1307]: https://github.com/jdunkerley/enso/pull/1307
 [NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
+[1327]: https://github.com/jdunkerley/enso/pull/1327
 [1290]: https://github.com/jdunkerley/enso/pull/1290
 [1234]: https://github.com/jdunkerley/enso/pull/1234
 [1157]: https://github.com/jdunkerley/enso/pull/1157
@@ -846,6 +856,7 @@
 [1235]: https://github.com/jdunkerley/enso/pull/1235
 [1258]: https://github.com/jdunkerley/enso/pull/1258
 [1064]: https://github.com/jdunkerley/enso/pull/1064
+[1312]: https://github.com/jdunkerley/enso/pull/1312
 [1147]: https://github.com/jdunkerley/enso/pull/1147
 [1239]: https://github.com/jdunkerley/enso/pull/1239
 [1006]: https://github.com/jdunkerley/enso/pull/1006

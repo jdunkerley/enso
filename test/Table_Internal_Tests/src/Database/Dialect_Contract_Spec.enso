@@ -35,8 +35,8 @@ dialects = [Postgres_Dialect.postgres, DuckDB_Dialect.duckdb, SQLite_Dialect.sql
    they end in an internal error (`No_Such_Method`), not in one that says what to
    do. Take a method out of the list when a database has it, or refuses it with
    `Unsupported_Database_Operation`.
-missing_table_methods = ["auto_value_types", "make_constant_column_from_vector", "table_version_hash", "to_csv"]
-missing_column_methods = ["compute", "compute_bulk", "naming_helper", "pretty_implementation", "table_version_hash"]
+missing_table_methods = ["make_constant_column_from_vector", "table_version_hash"]
+missing_column_methods = ["naming_helper", "table_version_hash"]
 
 ## The features that Redshift and Snowflake are known to have. CI has no server of
    theirs, so a new feature is one they do not have, until someone tried it.

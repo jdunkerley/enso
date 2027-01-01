@@ -11,6 +11,11 @@ type Sort_Direction
        ```
              Sort_Direction.Ascending
        ```
+
+       Returns a Sort_Direction
+
+             Sort_Direction.Ascending
+
     Ascending
 
     ## Elements should be sorted in descending order.
@@ -21,6 +26,11 @@ type Sort_Direction
        ```
              Sort_Direction.Descending
        ```
+
+       Returns a Sort_Direction
+
+             Sort_Direction.Descending
+
     Descending
 
     ## ---

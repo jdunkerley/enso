@@ -215,11 +215,23 @@ into the graph as nodes. The docs-site generator checks it for the modules in
 (`src/Data/Time/Date.enso` is the worked example). When you convert another
 module, add it to that list in the same PR.
 
-The `# → value` result lines of those modules' examples are checked by running
-them (`check-examples`, see `docs-site/CLAUDE.md`): write the value's `to_text`
-or `to_display_text`, a `Text` in double quotes. For a value that differs from
-run to run (today's date, the current time), start the line with `e.g.`
-(`# → e.g. 2026-11-15`): the example still runs, but its value is not compared.
+Every example of a function states what it returns, after its code (never in a
+comment of the code), and `check-examples` runs it and compares (see
+`docs-site/CLAUDE.md`, "What an example states"):
+
+````
+```
+      date = Date.new 2020 12 23
+```
+
+Returns a Date
+
+      2020-12-23
+````
+
+`Returns a Date, such as` for a value that differs from run to run;
+`Returns an error` and its message or type; `Prints …` or `Writes …` where there
+is nothing to return. One example, one result.
 
 ## Where to read more
 

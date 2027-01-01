@@ -106,9 +106,8 @@ type Table
              first_column = ["count", [1, 2, 3]]
              second_column = ["is_valid", [True, False, True]]
              Table.new [first_column, second_column]
-
        ```
-       Returns a table like:
+       Returns a Table
 
                 | count | is_valid |
                 |-------|----------|
@@ -160,6 +159,15 @@ type Table
                  row_3 =  [ 3     , True  , 'c'   ]
                  Table.from_rows header [row_1, row_2, row_3]
        ```
+
+       Returns a Table
+
+             | foo | bar   | baz |
+             |-----|-------|-----|
+             | 1   | True  | a   |
+             | 2   | False | b   |
+             | 3   | True  | c   |
+
     @header (Widget.Vector_Editor item_editor=Widget.Text_Input item_default='"Column"')
     from_rows header:Vector rows:Vector -> Table & In_Memory_Table & Any =
         # The error of a row is wrapped once, with the row's index.
@@ -375,7 +383,6 @@ type Table
        ```
             table1 = Table.new [['Name', ['John', 'Paul']], ['Age', [25, 35]]]
             column1 = table1.get 'Name'
-
        ```
        Returns a Column
 
@@ -389,7 +396,6 @@ type Table
        ```
             table1 = Table.new [['Name', ['John', 'Paul']], ['Age', [25, 35]]]
             column1 = table1.get -1
-
        ```
        Returns a Column
 
@@ -427,7 +433,6 @@ type Table
        ```
             table1 = Table.new [['Name', ['John', 'Paul']], ['Age', [25, 35]]]
             column1 = table1.get 'Name'
-
        ```
        Returns a Column
 
@@ -441,7 +446,6 @@ type Table
        ```
             table1 = Table.new [['Name', ['John', 'Paul']], ['Age', [25, 35]]]
             column1 = table1.get -1
-
        ```
        Returns a Column
 
@@ -476,6 +480,11 @@ type Table
 
              example_at = Examples.inventory_table.get_value "item_name" 4
        ```
+
+       Returns a Text
+
+             "Tomato and Egg Sandwich"
+
     @selector (Widget.Column_Name)
     @index (t-> Widget.Numeric_Input minimum=0 maximum=t.row_count-1)
     @if_missing (make_any_selector add_text=True add_regex=True add_number=True add_boolean=True add_named_pattern=True add_date=True add_time=True add_date_time=True add_nothing=True)
@@ -588,7 +597,6 @@ type Table
        ```
              table = Table.from_rows ["bar","foo","buzz","bizz"] [["John", "25","abc","123"]]
              output = table.select_columns ["bar", "foo"]
-
        ```
        Returns a Table
 
@@ -601,7 +609,6 @@ type Table
        ```
              table = Table.from_rows ["bar","foo","buzz","bizz"] [["John", "25","abc","123"]]
              output = table.select_columns ["foo", "bar"] reorder=True
-
        ```
        Returns a Table
 
@@ -614,7 +621,6 @@ type Table
        ```
              table = Table.from_rows ["bar","foo","buzz","bizz"] [["John", "25","abc","123"]]
              output = table.select_columns [regex "b.+"]
-
        ```
        Returns a Table
 
@@ -627,7 +633,6 @@ type Table
        ```
              table = Table.from_rows ["bar","foo","buzz","bizz"] [["John", 25,"abc",123]]
              output = table.select_columns [-1, 0, 1] reorder=True
-
        ```
        Returns a Table
 
@@ -640,7 +645,6 @@ type Table
        ```
              table = Table.from_rows ["bar","foo","buzz","bizz"] [["John", 25,"abc",123]]
              output = table.select_columns [..By_Type ..Integer]
-
        ```
        Returns a Table
 
@@ -724,7 +728,6 @@ type Table
        ```
              table = Table.from_rows ["bar","foo","buzz","bizz"] [["John", "25","abc","123"]]
              output = table.remove_columns ["bar", "foo"]
-
        ```
        Returns a Table
 
@@ -737,7 +740,6 @@ type Table
        ```
              table = Table.from_rows ["bar","foo","buzz","bizz"] [["John", "25","abc","123"]]
              output = table.remove_columns [regex "b.+"]
-
        ```
        Returns a Table
 
@@ -750,7 +752,6 @@ type Table
        ```
              table = Table.from_rows ["bar","foo","buzz","bizz"] [["John", 25,"abc",123]]
              output = table.remove_columns [-1, 0, 1]
-
        ```
        Returns a Table
 
@@ -763,7 +764,6 @@ type Table
        ```
              table = Table.from_rows ["bar","foo","buzz","bizz"] [["John", 25,"abc",123]]
              output = table.remove_columns [..By_Type ..Integer]
-
        ```
        Returns a Table
 
@@ -944,7 +944,6 @@ type Table
        ```
              table = Table.from_rows ["bar","foo","buzz","bizz"] [["John", "25","abc","123"]]
              output = table.reorder_columns ["foo"] position=..After_Other_Columns
-
        ```
        Returns a Table
 
@@ -957,7 +956,6 @@ type Table
        ```
              table = Table.from_rows ["bar","foo","buzz","bizz"] [["John", "25","abc","123"]]
              output = table.reorder_columns ["bizz", "foo"]
-
        ```
        Returns a Table
 
@@ -970,7 +968,6 @@ type Table
        ```
              table = Table.from_rows ["bar","foo","buzz","bizz"] [["John", "25","abc","123"]]
              output = table.reorder_columns [(regex "f.+"), (regex "ba.*")] case_sensitivity=..Insensitive
-
        ```
        Returns a Table
 
@@ -983,7 +980,6 @@ type Table
        ```
              table = Table.from_rows ["bar","foo","buzz","bizz"] [["John", "25","abc","123"]]
              output = table.reorder_columns [1, 0] position=..Before_Other_Columns
-
        ```
        Returns a Table
 
@@ -996,7 +992,6 @@ type Table
        ```
              table = Table.from_rows ["bar","foo","buzz","bizz"] [["John", "25","abc","123"]]
              output = table.reorder_columns [0] position=..After_Other_Columns
-
        ```
        Returns a Table
 
@@ -1033,7 +1028,6 @@ type Table
        ```
              table = Table.from_rows ["bar","foo","buzz","bizz"] [["John", "25","abc","123"]]
              output = table.sort_columns
-
        ```
        Returns a Table
 
@@ -1046,7 +1040,6 @@ type Table
        ```
              table = Table.from_rows ["Bar","foo","buzz","Bizz"] [["John", "25","abc","123"]]
              output = table.sort_columns text_ordering=(..Case_Insensitive sort_digits_as_numbers=True)
-
        ```
        Returns a Table
 
@@ -1059,7 +1052,6 @@ type Table
        ```
              table = Table.from_rows ["bar","foo","buzz","bizz"] [["John", "25","abc","123"]]
              output = table.sort_columns ..Descending
-
        ```
        Returns a Table
 
@@ -1107,7 +1099,6 @@ type Table
        ```
              table = Table.from_rows ["Alpha", "Beta"] [["John", "25"]]
              output = table.rename_columns [Pair.Value "Alpha" "Delta"]
-
        ```
        Returns a Table
 
@@ -1120,7 +1111,6 @@ type Table
        ```
              table = Table.from_rows ["Alpha", "Beta"] [["John", "25"]]
              output = table.rename_columns [Pair.Value -1 "LastColumn"]
-
        ```
        Returns a Table
 
@@ -1133,7 +1123,6 @@ type Table
        ```
              table = Table.from_rows ["Alpha", "Age", "State"] [["John", 25, "NY"], ["Paul", 35, "CA"]]
              output = table.rename_columns [Pair.Value "Alpha" "Beta", Pair.Value -1 "LastColumn"]
-
        ```
        Returns a Table
 
@@ -1147,7 +1136,6 @@ type Table
        ```
              table = Table.from_rows ["Alpha", "Age", "State"] [["John", 25, "NY"], ["Paul", 35, "CA"]]
              output = table.rename_columns ["FirstColumn", "SecondColumn"]
-
        ```
        Returns a Table
 
@@ -1161,7 +1149,6 @@ type Table
        ```
               table = Table.from_rows ["Alpha", "Age", "State"] [["John", 25, "NY"], ["Paul", 35, "CA"]]
               output = table.rename_columns [Pair.Value (regex "(.+)") "prefix:$1"]
-
        ```
        Returns a Table
 
@@ -1175,7 +1162,6 @@ type Table
        ```
              table = Table.from_rows ["name=Alpha", "name=Beta", "name=Gamma"] [["John", "25", "abc"]]
              output = table.rename_columns [Pair.Value (regex "name=(.*)") "key:$1"]
-
        ```
        Returns a Table
 
@@ -1506,7 +1492,6 @@ type Table
        ```
              table = Table.from_rows ["Name","Location"] [["John", "Massachusetts"],["Paul","London"]]
              distinct = table.distinct ["Name"]
-
        ```
        Returns a Table
 
@@ -2237,8 +2222,15 @@ type Table
        ```
              table = Table.new [["aaa", [1, 2]], ["bbb", [[30, 31], [40, 41]]]]
              expanded = table.expand_to_rows "bbb"
-             # => Table.new [["aaa", [1, 1, 2, 2]], ["bbb", [30, 31, 40, 41]]]
        ```
+       Returns a Table
+
+                | aaa | bbb |
+                |-----|-----|
+                | 1   | 30  |
+                | 1   | 31  |
+                | 2   | 40  |
+                | 2   | 41  |
     @column (Widget.Column_Name)
     expand_to_rows self (column : Text | Integer = Missing_Argument.throw "column") at_least_one_row:Boolean=False -> Table & Any ! Type_Error | No_Such_Column | Index_Out_Of_Bounds = _profile_time_execution "Table.expand_to_rows" <|
         self.implementation.expand_to_rows self.underlying column at_least_one_row
@@ -2313,7 +2305,6 @@ type Table
        ```
              table1 = Table.new [['Name', ['John', 'Paul', 'Ringo']], ['Age', [25, 35, 40]]]
              filter1 = table1.filter 'Age' (..Between 30 39)
-
        ```
        Returns a Table
 
@@ -2431,11 +2422,15 @@ type Table
              table.take (..First 10)
        ```
 
+       Returns a Table
+
        ### Take rows from the top of the table as long as their values sum to 10.
 
        ```
              table.take (While row-> row.to_vector.compute Statistic.Sum == 10)
        ```
+
+       Returns a Table
 
        ## Remarks
 
@@ -2480,11 +2475,15 @@ type Table
              table.drop (..First 10)
        ```
 
+       Returns a Table
+
        ### Drop rows from the top of the table as long as their values sum to 10.
 
        ```
              table.drop (While row-> row.to_vector.compute Statistic.Sum == 10)
        ```
+
+       Returns a Table
 
        ## Remarks
 
@@ -2580,54 +2579,25 @@ type Table
        ### Assign group numbers based on unique values of the first two columns.
 
        ```
-            # table:
-            #    x | y | z
-            #   ---+---+---
-            #    1 | 0 | 2
-            #    0 | 1 | 0
-            #    1 | 2 | 0
-            #    0 | 1 | 1
-            #    1 | 0 | 1
-            #    1 | 2 | 1
             table = Table.new [['x', [1, 0, 1, 0, 1, 1]], ['y', [0, 1, 2, 1, 0, 2]], ['z', [2, 0, 0, 1, 1, 1]]]
             table2 = table.add_group_number (..Unique on=['x', 'y']) "g"
             table2.at 'g' . to_vector
-            # => [0, 1, 2, 1, 0, 2]
-            # table2:
-            #    x | y | z | g
-            #   ---+---+---+---
-            #    1 | 0 | 2 | 0
-            #    0 | 1 | 0 | 1
-            #    1 | 2 | 0 | 2
-            #    0 | 1 | 1 | 1
-            #    1 | 0 | 1 | 0
-            #    1 | 2 | 1 | 2
-
        ```
+
+       Returns a Vector
+
+             [0, 1, 2, 1, 0, 2]
 
        ### Divide rows into three groups.
        ```
-            # table:
-            #    x | y
-            #   ---+---
-            #    1 | 5
-            #    2 | 4
-            #    3 | 3
-            #    4 | 2
-            #    5 | 1
             table = Table.new [['x', [1, 2, 3, 4, 5]], ['y', [5, 4, 3, 2, 1]]]
             table2 = table.add_group_number (..Equal_Count 3) "g"
             table2.at 'g' . to_vector
-            # => [0, 0, 1, 1, 2]
-            # table2:
-            #    x | y | g
-            #   ---+---+---
-            #    1 | 5 | 0
-            #    2 | 4 | 0
-            #    3 | 3 | 1
-            #    4 | 2 | 1
-            #    5 | 1 | 2
        ```
+
+       Returns a Vector
+
+             [0, 0, 1, 1, 2]
 
        ## Errors
         - If the columns specified in `group_by` or `order_by` are not present in
@@ -2727,6 +2697,20 @@ type Table
                  table.set double_inventory as="total_stock"
                  table.set (expr "2 * [total_stock]") as="total_stock_expr"
        ```
+
+       Returns a Table
+
+             | item_id | item_name                  | price   | total_stock | sold_stock | total_stock_expr |
+             |---------|----------------------------|---------|-------------|------------|------------------|
+             | 001     | Pavlova Cake (Whole)       | 10.5    | 10          | 7          | 20               |
+             | 002     | Gruyere (Wheel)            | 50.0    | 3           | 1          | 6                |
+             | 003     | Strawberries (Punnett)     | 4.5     | 50          | 47         | 100              |
+             | 004     | Tomatoes (Whole)           | 0.5     | 100         | 32         | 200              |
+             | 005     | Tomato and Egg Sandwich    | 1.75    | 20          | 7          | 40               |
+             | 006     | Lobster Thermidor          | 15.5    | 10          | 9          | 20               |
+             | 007     | Syrniki                    | 1.99    | 25          | 11         | 50               |
+             | 008     | Bacon and Sausage Sandwich | 1.75    | 15          | 12         | 30               |
+             | Nothing | Nothing                    | Nothing | Nothing     | Nothing    | Nothing          |
 
        ## Errors
         - If the column name is already present and `set_mode` is `Add`, a
@@ -2887,10 +2871,14 @@ type Table
        ### Get a vector containing the columns in the table.
 
        ```
-             import Standard.Examples
-
-             example_columns = Examples.inventory_table.columns
+             table = Table.new [["Name", ["Alice", "Bob"]], ["Age", [30, 25]]]
+             example_columns = table.columns . map .name
        ```
+
+       Returns a Vector
+
+             ["Name", "Age"]
+
     columns self -> Vector =
         self.implementation.columns self.underlying
 
@@ -3197,29 +3185,18 @@ type Table
 
        ```
              table = Table.new [['x', [1, 2, 3, 4]], ['y', ['a', 'b', 'c', 'd']], ['z', ['e', 'f', 'g', 'h']]]
-             #      | x | y | z
-             #   ---+---+---+---
-             #    0 | 1 | a | e
-             #    1 | 2 | b | f
-             #    2 | 3 | c | g
-             #    3 | 4 | d | h
-
              lookup_table = Table.new [['x', [1, 2, 3, 4]], ['new_x', [10, 20, 30, 40]]]
-             #      | old_x | new_x
-             #   ---+-------+-------
-             #    0 | 1     | 10
-             #    1 | 2     | 20
-             #    2 | 3     | 30
-             #    3 | 4     | 40
-
-             result = table.replace lookup_table 'x'
-             #      | x  | y | z
-             #   ---+----+---+---
-             #    0 | 10 | a | e
-             #    1 | 20 | b | f
-             #    2 | 30 | c | g
-             #    3 | 40 | d | h
+             table.replace lookup_table 'x'
        ```
+
+       Returns a Table
+
+             | x   | y   | z   |
+             |-----|-----|-----|
+             | 10  | a   | e   |
+             | 20  | b   | f   |
+             | 30  | c   | g   |
+             | 40  | d   | h   |
 
        ## Errors
         - If this table or the lookup table is lacking any of the columns
@@ -3428,6 +3405,11 @@ type Table
 
              example_row_count = Examples.inventory_table.row_count
        ```
+
+       Returns an Integer
+
+             9
+
     row_count self -> Integer =
         self.implementation.row_count self.underlying
 
@@ -3462,6 +3444,17 @@ type Table
 
              example_info = Examples.inventory_table.column_info
        ```
+
+       Returns a Table
+
+             | Column      | Items Count | Value Type                                 | # Nothing | # Distinct | Minimum                    | Maximum          | # Empty | # Untrimmed | # Non-Trivial Whitespace |
+             |-------------|-------------|--------------------------------------------|-----------|------------|----------------------------|------------------|---------|-------------|--------------------------|
+             | item_id     | 8           | Char (variable length, max_size=unlimited) | 1         | 8          | 001                        | 008              | 0       | 0           | 0                        |
+             | item_name   | 8           | Char (variable length, max_size=unlimited) | 1         | 8          | Bacon and Sausage Sandwich | Tomatoes (Whole) | 0       | 0           | 0                        |
+             | price       | 8           | Float (64 bits)                            | 1         | 7          | 0.5                        | 50.0             | Nothing | Nothing     | Nothing                  |
+             | total_stock | 8           | Integer (64 bits)                          | 1         | 7          | 3                          | 100              | Nothing | Nothing     | Nothing                  |
+             | sold_stock  | 8           | Integer (64 bits)                          | 1         | 7          | 1                          | 47               | Nothing | Nothing     | Nothing                  |
+
     column_info self -> Table & Any =
         self.implementation.column_info self.underlying
 
@@ -3492,26 +3485,21 @@ type Table
           reporting them as warnings by default.
 
        ## Examples
-       ### Transpose Operation
-
-         Input Table `table`:
+       ### Turn the columns other than `Id` into rows.
 
        ```
-            Id | Name    | Country
-           ----|---------|---------
-            A  | Example | France
-            B  | Another | Germany
+             table = Table.new [["Id", ["A", "B"]], ["Name", ["Example", "Another"]], ["Country", ["France", "Germany"]]]
+             table.transpose ["Id"] "Attribute" "Value"
        ```
-         Result `table.transpose ['Id'] 'Attribute' 'Value'`:
 
-       ```
-            Id | Attribute | Value
-           ----|-----------|---------
-            A  | Name      | Example
-            A  | Country   | France
-            B  | Name      | Another
-            B  | Country   | Germany
-       ```
+       Returns a Table
+
+             | Id  | Attribute | Value   |
+             |-----|-----------|---------|
+             | A   | Name      | Example |
+             | A   | Country   | France  |
+             | B   | Name      | Another |
+             | B   | Country   | Germany |
 
        ## Errors
         - If there are no columns in the output table, a `No_Output_Columns` is
@@ -3558,23 +3546,18 @@ type Table
           reporting them as warnings by default.
 
        ## Examples
-       ### Cross Tab Operation
-
-         Input Table `table`:
+       ### Turn the values of column `B` into columns.
 
        ```
-            Id | B       | C
-           ----|---------|---------
-            A  | Name    | Example
-            A  | Country | France
+             table = Table.new [["Id", ["A", "A"]], ["B", ["Name", "Country"]], ["C", ["Example", "France"]]]
+             table.cross_tab ["Id"] "B" (Aggregate_Column.First "C")
        ```
-         Result `table.cross_tab ['Id'] 'B' (Aggregate_Column.First 'C')`:
 
-       ```
-            Id | Name    | Country
-           ----|---------|---------
-            A  | Example | France
-       ```
+       Returns a Table
+
+             | Id  | Name    | Country |
+             |-----|---------|---------|
+             | A   | Example | France  |
 
        ## Errors
         - If a column in `group_by` or `name_column` is not in the input table, a
@@ -3625,6 +3608,21 @@ type Table
 
              example_reverse = Examples.inventory_table.reverse
        ```
+
+       Returns a Table
+
+             | item_id | item_name                  | price   | total_stock | sold_stock |
+             |---------|----------------------------|---------|-------------|------------|
+             | Nothing | Nothing                    | Nothing | Nothing     | Nothing    |
+             | 008     | Bacon and Sausage Sandwich | 1.75    | 15          | 12         |
+             | 007     | Syrniki                    | 1.99    | 25          | 11         |
+             | 006     | Lobster Thermidor          | 15.5    | 10          | 9          |
+             | 005     | Tomato and Egg Sandwich    | 1.75    | 20          | 7          |
+             | 004     | Tomatoes (Whole)           | 0.5     | 100         | 32         |
+             | 003     | Strawberries (Punnett)     | 4.5     | 50          | 47         |
+             | 002     | Gruyere (Wheel)            | 50.0    | 3           | 1          |
+             | 001     | Pavlova Cake (Whole)       | 10.5    | 10          | 7          |
+
     reverse self -> Table & Any =
         self.implementation.reverse self.underlying
 
@@ -3684,6 +3682,8 @@ type Table
              example_to_csv = Examples.inventory_table.write (enso_project.data / "example_csv_output.csv") (..Delimited delimiter="," headers=False)
        ```
 
+       Writes the table to `example_csv_output.csv` in the project's data folder.
+
        ### Write a table to an XLSX file.
 
        ```
@@ -3692,6 +3692,8 @@ type Table
 
              example_to_xlsx = Examples.inventory_table.write (enso_project.data / "example_xlsx_output.xlsx") (..Sheet "MySheetName")
        ```
+
+       Writes the table to `example_xlsx_output.xlsx` in the project's data folder.
 
        ## Remarks
 
@@ -3750,6 +3752,9 @@ type Table
        ```
              fill_nothing = table.fill_nothing ["col0", "col1"] 20.5
        ```
+
+       Returns a Table
+
     @columns (Widget.Column_Names regex=True by_type=True)
     @default make_fill_nothing_default_widget
     fill_nothing self (columns : Table_Selector = Missing_Argument.throw "columns") (default : Column | Column_Ref | Expression | Previous_Value | Any = Missing_Argument.throw "default") error_on_missing_columns:Boolean=True -> Table & Any = _profile_time_execution "Table.fill_nothing" <|
@@ -3783,6 +3788,9 @@ type Table
        ```
              fill_empty = table.fill_empty ["col0", "col1"] "hello"
        ```
+
+       Returns a Table
+
     @columns (Widget.Column_Names kinds=[Column_Kind.Textual] regex=True by_type=True)
     @default (self-> Widget_Helpers.make_fill_default_value_selector self value_types=Value_Type.Char add_nothing=True)
     fill_empty self (columns : Table_Selector = Missing_Argument.throw "columns") (default : Column | Column_Ref | Expression | Previous_Value | Any = Missing_Argument.throw "default") error_on_missing_columns:Boolean=True -> Table & Any = _profile_time_execution "Table.fill_empty" <|
@@ -3826,17 +3834,24 @@ type Table
              table.text_replace ["Input"] "-" "_"
        ```
 
+       Returns a Table
+
        ### Remove leading and trailing spaces from cells.
 
        ```
              table.text_replace ["Input"] "^\s*(.*?)\s*$".to_regex "$1"
        ```
 
+       Returns a Table
+
        ### Replace texts in quotes with parentheses.
 
        ```
              table.text_replace ["Input"] '"(.*?)"'.to_regex '($1)'
        ```
+
+       Returns a Table
+
     @columns (Widget.Column_Names kinds=[Column_Kind.Textual] regex=True by_type=True)
     @term (table-> Widget_Helpers.make_column_ref_by_name_selector table add_regex=True add_text=True add_named_pattern=True kinds=[Column_Kind.Textual])
     @new_text (table-> Widget_Helpers.make_column_ref_by_name_selector table add_text=True kinds=[Column_Kind.Textual])

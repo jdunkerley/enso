@@ -1,0 +1,367 @@
+from Standard.Base import all
+
+from Standard.Table import all
+from Standard.Table.Errors import all
+
+import Standard.Database.Dialects.Feature.Feature
+import Standard.Database.Internal.Replace_Params.Replace_Params
+from Standard.Database.Errors import Unsupported_Database_Operation
+
+from Standard.Test import all
+
+from project.Common_Table_Operations.Util import build_sorted_table, run_default_backend
+
+type Lazy_Ref
+    Value ~get
+
+main filter=Nothing = run_default_backend add_specs filter
+
+## Cases where a database once gave another result than the in-memory table,
+   without a message. The expected values are those of the in-memory table.
+add_specs suite_builder setup =
+    if setup.is_feature_supported Feature.Column_Operations then
+        add_text_specs suite_builder setup
+        add_number_specs suite_builder setup
+        add_date_specs suite_builder setup
+        add_table_specs suite_builder setup
+        add_error_specs suite_builder setup
+
+private add_text_specs suite_builder setup =
+    prefix = setup.prefix
+    column values = build_sorted_table setup [["X", values]] . at "X"
+
+    suite_builder.group prefix+"(Same_As_In_Memory) text that looks like a pattern" group_builder->
+        special = ["a*b", "a?b", "a[b]", "a%b", "a_b", "axb", "a\b", "*", "[ab", "%", "_"]
+        needles = ["a*", "a?", "a[", "a%", "a_", "*", "?", "[", "[a", "%", "_", "]", "[b]", "*b", "?b", "%b", "_b", "\b", "\", ""]
+        data = Lazy_Ref.Value (column special)
+
+        group_builder.specify "starts_with and ends_with should take it literally" <|
+            needles.each needle-> Test.with_clue "(needle="+needle.pretty+") " <|
+                data.get.starts_with needle . to_vector . should_equal (special.map (_.starts_with needle))
+                data.get.ends_with needle . to_vector . should_equal (special.map (_.ends_with needle))
+
+        group_builder.specify "starts_with and ends_with should take it literally, ignoring case or not" <|
+            [Case_Sensitivity.Sensitive, Case_Sensitivity.Insensitive].each case_sensitivity-> Test.with_clue case_sensitivity.to_text+" " <|
+                ["A*", "a[", "%B", "_b", "[B]"].each needle-> Test.with_clue "(needle="+needle.pretty+") " <|
+                    data.get.starts_with needle case_sensitivity . to_vector . should_equal (special.map (_.starts_with needle case_sensitivity))
+                    data.get.ends_with needle case_sensitivity . to_vector . should_equal (special.map (_.ends_with needle case_sensitivity))
+
+        group_builder.specify "starts_with and ends_with should take it literally from a column, and give Nothing for Nothing" <|
+            t = build_sorted_table setup [["X", ["a*b", "axb", "50%", "505", Nothing, "a"]], ["Y", ["a*", "a*", "%", "%", "a", Nothing]]]
+            (t.at "X").starts_with (t.at "Y") . to_vector . should_equal [True, False, False, False, Nothing, Nothing]
+            (t.at "X").ends_with (t.at "Y") . to_vector . should_equal [False, False, True, False, Nothing, Nothing]
+
+        group_builder.specify "like should know only % and _" <|
+            texts = ["foo", "f*o", "f[o]o", "f?o", "fxo", "fo", "f[o", "f]o"]
+            texts_column = column texts
+            check pattern expected = Test.with_clue "(pattern="+pattern.pretty+") " <|
+                texts_column.like pattern . to_vector . should_equal (texts.map expected.contains)
+            check "f*o" ["f*o"]
+            check "f?o" ["f?o"]
+            check "f[o]o" ["f[o]o"]
+            check "f[%" ["f[o]o", "f[o"]
+            check "f]_" ["f]o"]
+            check "f_o" ["foo", "f*o", "f?o", "fxo", "f[o", "f]o"]
+            check "%" texts
+            check "*" []
+
+        if setup.flagged ..Case_Sensitive_Text_Comparison then
+            group_builder.specify "like should tell capitals from small letters" <|
+                c = column ["foo1", "FOO2", "Foo3", Nothing]
+                c.like "foo%" . to_vector . should_equal [True, False, False, Nothing]
+                c.like "FOO_" . to_vector . should_equal [False, True, False, Nothing]
+                c.like "F%3" . to_vector . should_equal [False, False, True, Nothing]
+
+        if setup.flagged ..Supports_Regex_Match then
+            group_builder.specify "regex_match should match the whole text with each alternative" <|
+                texts = ["a", "c", "axx", "xxc", "ac", "b"]
+                column texts . regex_match "a|c" . to_vector . should_equal [True, True, False, False, False, False]
+                column texts . regex_match "a|xx?c" . to_vector . should_equal [True, False, False, True, False, False]
+                column texts . regex_match "(a|c)+" . to_vector . should_equal [True, True, False, False, True, False]
+
+            group_builder.specify "regex_match should know word boundaries" <|
+                texts = ["one two", "onetwo", "one-two"]
+                column texts . regex_match ".*\btwo" . to_vector . should_equal [True, False, True]
+                column texts . regex_match "one\Btwo" . to_vector . should_equal [False, True, False]
+
+    suite_builder.group prefix+"(Same_As_In_Memory) text_replace" group_builder->
+        supports input_type case_sensitivity only_first =
+            params = setup.test_selection.supported_replace_params
+            params.is_nothing || (params.contains (Replace_Params.Value input_type case_sensitivity only_first))
+        used case_sensitivity = if case_sensitivity == Case_Sensitivity.Default then Case_Sensitivity.Sensitive else case_sensitivity
+        each_combination input_type action =
+            [Case_Sensitivity.Default, Case_Sensitivity.Sensitive, Case_Sensitivity.Insensitive].each case_sensitivity->
+                [False, True].each only_first->
+                    if supports input_type case_sensitivity only_first then Test.with_clue "("+case_sensitivity.to_text+", only_first="+only_first.to_text+") " <|
+                        action case_sensitivity only_first
+
+        group_builder.specify "should find text with capitals and special characters" <|
+            values = ["xFoo foo FOO", "a.b axb A.B", "$1 $1", "((", "%_%", "none"]
+            values_column = column values
+            each_combination Text case_sensitivity-> only_first->
+                ["foo", "FOO", "Foo", "a.b", "$1", "(", "%"].each term-> Test.with_clue "(term="+term.pretty+") " <|
+                    expected = values.map (_.replace term "new" (used case_sensitivity) only_first)
+                    values_column.text_replace term "new" case_sensitivity only_first . to_vector . should_equal expected
+
+        group_builder.specify "should put a new text with special characters in as it is" <|
+            values_column = column ["foo Foo foo", "bar"]
+            each_combination Text case_sensitivity-> only_first->
+                ["\1", "\\", "$1", "$0", "a.b(c)[d]", "&", "\0", "x\"].each new_text-> Test.with_clue "(new_text="+new_text.pretty+") " <|
+                    expected = ["foo Foo foo", "bar"].map (_.replace "foo" new_text (used case_sensitivity) only_first)
+                    values_column.text_replace "foo" new_text case_sensitivity only_first . to_vector . should_equal expected
+
+        group_builder.specify "should put special characters from columns in as they are" <|
+            texts =     ["foo Foo foo", "a.b axb", "(x) (X)", "x",  "1 1"]
+            terms =     ["foo",         "a.b",     "(x)",     "y",  "1"]
+            new_texts = ["a.b(c)",      "\1$1",    "[\]",     "z",  "\\"]
+            t = build_sorted_table setup [["X", texts], ["T", terms], ["N", new_texts]]
+            each_combination Column case_sensitivity-> only_first->
+                expected = texts.zip (terms.zip new_texts) text-> pair->
+                    text.replace pair.first pair.second (used case_sensitivity) only_first
+                (t.at "X").text_replace (t.at "T") (t.at "N") case_sensitivity only_first . to_vector . should_equal expected
+
+        if supports Regex Case_Sensitivity.Default False then
+            group_builder.specify "should put the groups of a pattern in for $1" <|
+                c = column ["john smith", "mary ann jones", "x"]
+                c.text_replace (regex "(\w+) (\w+)") "$2, $1" . to_vector . should_equal ["smith, john", "ann, mary jones", "x"]
+                c.text_replace (regex "(\w)(\w+)") "$1" only_first=True . to_vector . should_equal ["j smith", "m ann jones", "x"]
+
+            group_builder.specify "should know word boundaries in a pattern" <|
+                column ["one two", "twos two"] . text_replace (regex "\btwo\b") "2" . to_vector . should_equal ["one 2", "twos 2"]
+
+    suite_builder.group prefix+"(Same_As_In_Memory) positions in text" group_builder->
+        group_builder.specify "index_of should be one operand of a calculation" <|
+            c = column ["abc", "xxabc", "none"]
+            (c.index_of "abc" * 2).to_vector . should_equal [0, 4, -2]
+            (c.const 10 - c.index_of "abc").to_vector . should_equal [10, 8, 11]
+            (c.index_of "abc" == 2).to_vector . should_equal [False, True, False]
+
+        group_builder.specify "index_of should give -1 for a text that is not there, also when ignoring case" <|
+            c = column ["ABC", "xxabc", "none", Nothing]
+            c.index_of "abc" ..Insensitive . to_vector . should_equal [0, 2, -1, Nothing]
+            if setup.is_operation_supported "LAST_INDEX_OF" then
+                c.last_index_of "abc" ..Insensitive . to_vector . should_equal [0, 2, -1, Nothing]
+
+        group_builder.specify "text_mid should start at 0 for a negative start, and give empty text for a negative length" <|
+            c = column ["abcdef", "ab", Nothing]
+            c.text_mid -2 3 . to_vector . should_equal ["abc", "ab", Nothing]
+            c.text_mid -2 . to_vector . should_equal ["abcdef", "ab", Nothing]
+            c.text_mid 2 -1 . to_vector . should_equal ["", "", Nothing]
+            c.text_mid 1 3 . to_vector . should_equal ["bcd", "b", Nothing]
+            c.text_mid 4 3 . to_vector . should_equal ["ef", "", Nothing]
+            t = build_sorted_table setup [["X", ["abcdef", "abcdef", "abcdef", "abcdef"]], ["S", [-2, 2, 2, Nothing]], ["L", [3, -1, 2, 1]]]
+            (t.at "X").text_mid (t.at "S") (t.at "L") . to_vector . should_equal ["abc", "", "cd", Nothing]
+
+        group_builder.specify "a position or a length of Nothing should give Nothing" <|
+            c = column ["abcdef", "ab"]
+            c.text_mid Nothing 3 . to_vector . should_equal [Nothing, Nothing]
+            c.text_mid 1 Nothing . to_vector . should_equal [Nothing, Nothing]
+            c.text_left Nothing . to_vector . should_equal [Nothing, Nothing]
+            c.text_right Nothing . to_vector . should_equal [Nothing, Nothing]
+
+    suite_builder.group prefix+"(Same_As_In_Memory) smallest and largest text" group_builder->
+        group_builder.specify "min and max should skip an empty value" <|
+            c = column ["b", Nothing, "d"]
+            c.min "c" . to_vector . should_equal ["b", "c", "c"]
+            c.max "c" . to_vector . should_equal ["c", "c", "d"]
+            t = build_sorted_table setup [["X", ["b", Nothing, "d", Nothing]], ["Y", ["a", "e", Nothing, Nothing]]]
+            (t.at "X").min (t.at "Y") . to_vector . should_equal ["a", "e", "d", Nothing]
+            (t.at "X").max [t.at "Y", "c"] . to_vector . should_equal ["c", "e", "d", "c"]
+
+private add_number_specs suite_builder setup =
+    prefix = setup.prefix
+    column values = build_sorted_table setup [["X", values]] . at "X"
+    decimals values = values.map v-> if v.is_nothing then Nothing else Decimal.new v
+
+    suite_builder.group prefix+"(Same_As_In_Memory) numbers" group_builder->
+        group_builder.specify "the remainder should have the sign of the number that is divided" <|
+            c = column [-7.5, 7.5, -7.5, 7.5, 6.0, -6.0, Nothing]
+            (c % 2).to_vector . should_equal [-1.5, 1.5, -1.5, 1.5, 0.0, 0.0, Nothing]
+            (c % -2.0).to_vector . should_equal [-1.5, 1.5, -1.5, 1.5, 0.0, 0.0, Nothing]
+            (column [-7, 7, -8] % 2.5).to_vector . should_equal [-2.0, 2.0, -0.5]
+            t = build_sorted_table setup [["X", [-7.5, 7.5]], ["Y", [2, -2]]]
+            (t.at "X" % t.at "Y").to_vector . should_equal [-1.5, 1.5]
+
+        if setup.flagged ..Supports_Infinity && setup.flagged ..Supports_Separate_NaN then
+            group_builder.specify "the remainder of a division by infinity should be the number itself" <|
+                (column [-7.5, 7.5] % Number.positive_infinity).to_vector . should_equal [-7.5, 7.5]
+
+        if setup.flagged ..Supports_Decimal_Type then
+            group_builder.specify "the remainder of decimals should have the sign of the number that is divided" <|
+                c = column (decimals ["-7.5", "7.5", "-7.123456789"])
+                (c % (Decimal.new "2")).to_vector . should_equal (decimals ["-1.5", "1.5", "-1.123456789"])
+
+            group_builder.specify "dividing decimals should not cut them off" <|
+                check x y expected = Test.with_clue x+" / "+y+" " <|
+                    t = build_sorted_table setup [["X", decimals [x]], ["Y", decimals [y]]]
+                    (t.at "X" / t.at "Y").to_vector.first . to_float . should_equal expected epsilon=0.000001
+                    (t.at "X" / (Decimal.new y)).to_vector.first . to_float . should_equal expected epsilon=0.000001
+                check "1.23456789" "1" 1.23456789
+                check "1.23" "0.0004" 3075
+                check "1" "3" 0.33333333
+                check "-10.5" "0.25" -42
+                check "123456789012.5" "1000" 123456789.0125
+
+        group_builder.specify "round should round a half away from zero, without a warning" <|
+            r = column [0.5, 1.5, 2.5, -0.5, -2.5, 2.4999, Nothing] . round
+            r.to_vector . should_equal [1, 2, 3, -1, -3, 2, Nothing]
+            Problems.assume_no_problems r
+            Problems.assume_no_problems (column [0.25, 1.75] . round 1)
+
+        group_builder.specify "a power of whole numbers should not be cut off" <|
+            (column [2, 10, 3] ^ -1).to_vector . map (x-> x.to_float.round 4) . should_equal [0.5, 0.1, 0.3333]
+
+        group_builder.specify "casting a float to an integer should cut it off" <|
+            c = column [-7.5, 2.5, 3.9, -0.9, 8.0, Nothing] . cast Value_Type.Integer
+            c.to_vector . should_equal [-7, 2, 3, 0, 8, Nothing]
+
+        group_builder.specify "min and max should skip an empty value" <|
+            c = column [1, Nothing, 5]
+            c.min 3 . to_vector . should_equal [1, 3, 3]
+            c.max [3, 4] . to_vector . should_equal [4, 4, 5]
+            t = build_sorted_table setup [["X", [1, Nothing, 5, Nothing]], ["Y", [0, 2, Nothing, Nothing]], ["Z", [Nothing, 1, 9, Nothing]]]
+            (t.at "X").min [t.at "Y", t.at "Z"] . to_vector . should_equal [0, 1, 5, Nothing]
+            (t.at "X").max [t.at "Y", t.at "Z"] . to_vector . should_equal [1, 2, 9, Nothing]
+
+    suite_builder.group prefix+"(Same_As_In_Memory) conversions" group_builder->
+        group_builder.specify "a Boolean should become True and False as text" <|
+            column [True, False, Nothing] . cast Value_Type.Char . to_vector . should_equal ["True", "False", Nothing]
+
+private add_date_specs suite_builder setup =
+    prefix = setup.prefix
+    pending = if setup.flagged ..Date_Time then Nothing else "Date/Time operations are not supported by this backend."
+    suite_builder.group prefix+"(Same_As_In_Memory) dates" pending=pending group_builder->
+        group_builder.specify "date_diff should count only whole weeks and quarters" <|
+            start = Date.new 2024 1 1
+            ends = [Date.new 2024 1 8, Date.new 2024 1 12, Date.new 2024 1 14, Date.new 2024 6 1, Date.new 2024 7 1, Date.new 2023 12 21, Date.new 2023 8 1]
+            t = build_sorted_table setup [["A", ends.map (_-> start)], ["B", ends]]
+            (t.at "A").date_diff (t.at "B") Date_Period.Week . to_vector . should_equal [1, 1, 1, 21, 26, -1, -21]
+            (t.at "A").date_diff (t.at "B") Date_Period.Quarter . to_vector . should_equal [0, 0, 0, 1, 2, 0, -1]
+
+        group_builder.specify "date_diff should count only whole months and years, also from the end of a month" <|
+            starts = [Date.new 2024 1 31, Date.new 2024 1 31, Date.new 2024 2 29, Date.new 2024 2 29, Date.new 2024 2 29, Date.new 2024 3 31, Date.new 2024 1 15]
+            ends =   [Date.new 2024 2 29, Date.new 2024 3 31, Date.new 2024 1 31, Date.new 2024 1 29, Date.new 2025 2 28, Date.new 2024 2 29, Date.new 2023 12 20]
+            t = build_sorted_table setup [["A", starts], ["B", ends]]
+            (t.at "A").date_diff (t.at "B") Date_Period.Month . to_vector . should_equal [0, 2, 0, -1, 11, -1, 0]
+            (t.at "A").date_diff (t.at "B") Date_Period.Year . to_vector . should_equal [0, 0, 0, 0, 0, 0, 0]
+
+        group_builder.specify "date_diff should count the whole months between moments" <|
+            zone = Time_Zone.system
+            start = Date_Time.new 2024 1 15 12 0 0 zone=zone
+            ends = [Date_Time.new 2024 2 15 11 59 59 zone=zone, Date_Time.new 2024 2 15 12 0 0 zone=zone, Date_Time.new 2023 12 15 12 0 1 zone=zone, Date_Time.new 2023 12 15 12 0 0 zone=zone, Date_Time.new 2025 1 15 13 0 0 zone=zone]
+            t = build_sorted_table setup [["A", ends.map (_-> start)], ["B", ends]]
+            (t.at "A").date_diff (t.at "B") Date_Period.Month . to_vector . should_equal [0, 1, 0, -1, 12]
+            (t.at "A").date_diff (t.at "B") Date_Period.Year . to_vector . should_equal [0, 0, 0, 0, 1]
+
+private add_table_specs suite_builder setup =
+    prefix = setup.prefix
+
+    suite_builder.group prefix+"(Same_As_In_Memory) grouping by a computed column" group_builder->
+        table = Lazy_Ref.Value <| setup.table_builder [["V", [1, 2, 3, 4, 3]], ["T", ["ab", "ac", "bb", "bc", "bd"]], ["F", [1.16, 1.24, 2.5, 2.46, 2.5]]]
+        counts t key = t.aggregate [key] [..Count "n", ..Sum "V" "s"] . sort key . rows . map .to_vector
+
+        group_builder.specify "should work with a constant in it" <|
+            t = table.get
+            counts (t.set ((t.at "V" > 2).iif "big" "small") as="k") "k" . should_equal [["big", 3, 10], ["small", 2, 3]]
+            counts (t.set (t.at "T" . text_left 1) as="k") "k" . should_equal [["a", 2, 3], ["b", 3, 10]]
+            counts (t.set (expr "[V] % 2") as="k") "k" . should_equal [[0, 2, 6], [1, 3, 7]]
+            counts (t.set (t.at "F" . round 1) as="k") "k" . should_equal [[1.2, 2, 3], [2.5, 3, 10]]
+            counts (t.set "x" as="k") "k" . should_equal [["x", 5, 13]]
+
+        group_builder.specify "should work for a filtered and sorted table and for several keys" <|
+            t = table.get
+            t2 = t.set ((t.at "V" > 2).iif "big" "small") as="k" . set (t.at "T" . text_right 1) as="l" . filter "V" (..Less 4) . sort "V"
+            r = t2.aggregate ["k", "l"] [..Count "n"] . sort ["k", "l"]
+            r.rows.map .to_vector . should_equal [["big", "b", 1], ["big", "d", 1], ["small", "b", 1], ["small", "c", 1]]
+
+        group_builder.specify "should work without aggregates, and with one of the computed column itself" <|
+            t = table.get
+            t2 = t.set (t.at "V" + 1) as="k"
+            t2.aggregate ["k"] [] . sort "k" . at "k" . to_vector . should_equal [2, 3, 4, 5]
+            t2.aggregate ["k"] [..Maximum "k" "m"] . sort "k" . at "m" . to_vector . should_equal [2, 3, 4, 5]
+
+        group_builder.specify "should work for an expression given as the key" <|
+            t = table.get
+            r = t.aggregate [expr "[V] % 2"] [..Sum "V" "s", ..Count "n"]
+            r.column_names . should_equal ["[V] % 2", "s", "n"]
+            r.sort 0 . rows . map .to_vector . should_equal [[0, 6, 2], [1, 7, 3]]
+
+            r2 = t.aggregate ["T", expr "left([T], 1)", expr "round([F], 1)"] [..Maximum (expr "[V] * 10") "m", ..Maximum "V" "v"]
+            r2.sort "T" . rows . map .to_vector . should_equal [["ab", "a", 1.2, 10, 1], ["ac", "a", 1.2, 20, 2], ["bb", "b", 2.5, 30, 3], ["bc", "b", 2.5, 40, 4], ["bd", "b", 2.5, 30, 3]]
+
+            # An expression without a constant, and on a sorted and filtered table.
+            r3 = t.filter "V" (..Less 4) . sort "V" . aggregate [expr "[V] + [V]"] [..Count "n"]
+            r3.sort 0 . rows . map .to_vector . should_equal [[2, 1], [4, 1], [6, 2]]
+
+        group_builder.specify "should work for an expression whose name is that of a column" <|
+            t = table.get
+            # The column of that name has other values.
+            t2 = t.set (t.at "V" * 100) as="[V] % 2"
+            r = t2.aggregate [expr "[V] % 2"] [..Sum "[V] % 2" "s", ..Sum "V" "v"]
+            r.column_names . should_equal ["[V] % 2", "s", "v"]
+            r.sort 0 . rows . map .to_vector . should_equal [[0, 600, 6], [1, 700, 7]]
+
+        group_builder.specify "should work for an aggregate that is ordered" <|
+            if setup.is_aggregate_supported (Aggregate_Column.First "T" ignore_nothing=False order_by="V") then
+                r = table.get.aggregate [expr "[V] % 2"] [..First "T" "f" ignore_nothing=False order_by="V"]
+                r.sort 0 . at "f" . to_vector . should_equal ["ac", "ab"]
+
+    suite_builder.group prefix+"(Same_As_In_Memory) sorting a column" group_builder->
+        group_builder.specify "should put missing values last, in either direction" <|
+            c = setup.table_builder [["X", [3, Nothing, 1, 2]]] . at "X"
+            c.sort . to_vector . should_equal [1, 2, 3, Nothing]
+            c.sort ..Descending . to_vector . should_equal [3, 2, 1, Nothing]
+
+        group_builder.specify "should put missing values first if asked to" <|
+            c = setup.table_builder [["X", [3, Nothing, 1, 2]]] . at "X"
+            c.sort missing_last=False . to_vector . should_equal [Nothing, 1, 2, 3]
+            c.sort ..Descending missing_last=False . to_vector . should_equal [Nothing, 3, 2, 1]
+
+        group_builder.specify "should keep them last when only some rows are taken" <|
+            c = setup.table_builder [["X", ["b", Nothing, "a"]]] . at "X"
+            c.sort . take 2 . to_vector . should_equal ["a", "b"]
+
+    suite_builder.group prefix+"(Same_As_In_Memory) aggregates" group_builder->
+        booleans = Lazy_Ref.Value <| setup.table_builder [["G", [1, 1, 2, 2, 3]], ["B", [True, False, True, Nothing, Nothing]]]
+        group_builder.specify "the smallest and the largest Boolean" <|
+            r = booleans.get.aggregate ["G"] [..Minimum "B" "min", ..Maximum "B" "max"] . sort "G"
+            r.at "min" . to_vector . should_equal [False, True, Nothing]
+            r.at "max" . to_vector . should_equal [True, True, Nothing]
+
+        group_builder.specify "Concatenate should make a long text" <|
+            texts = 0.up_to 300 . map _->("x".repeat 50)
+            r = setup.table_builder [["X", texts]] . aggregate [] [..Concatenate "X" "c" separator=","]
+            r.at "c" . to_vector . first . length . should_equal 300*50+299
+
+        group_builder.specify "a single column to group by, without a list" <|
+            t = setup.table_builder [["G", [1, 1, 2]], ["X", [3, 1, 2]]]
+            t.add_row_number name="n" group_by="G" order_by="X" . sort "X" . at "n" . to_vector . should_equal [0, 0, 1]
+
+        group_builder.specify "groups of equal sums of a column with a missing value" <|
+            t = setup.table_builder [["O", [1, 2, 3, 4]], ["X", [1, Nothing, 1, 2]]]
+            t.add_group_number (..Equal_Sum "X" 2 order_by="O") "n" . sort "O" . at "n" . to_vector . should_equal [0, 0, 0, 1]
+
+private add_error_specs suite_builder setup =
+    prefix = setup.prefix
+    data = Lazy_Ref.Value <| setup.table_builder [["X", [1, 2, 3]], ["T", ["a", "b", "c"]], ["J", ['{"a": 1}', '[]', '2']]]
+
+    if setup.is_database then suite_builder.group prefix+"(Same_As_In_Memory) operations a database does not have" group_builder->
+        unsupported name ~action =
+            group_builder.specify name+" should say so" <| action . should_fail_with Unsupported_Database_Operation
+
+        unsupported "Column.compute" <| data.get.at "X" . compute Statistic.Sum
+        unsupported "Column.compute_bulk" <| data.get.at "X" . compute_bulk [Statistic.Sum]
+        unsupported "Column.running" <| data.get.at "X" . running Statistic.Sum
+        unsupported "Column.last" <| data.get.at "X" . last
+        unsupported "Column.reverse_rows" <| data.get.at "X" . reverse_rows
+        unsupported "Column.slice" <| data.get.at "X" . slice 0 2
+        unsupported "Column.duplicate_count" <| data.get.at "X" . duplicate_count
+        unsupported "Column.randbetween" <| data.get.at "X" . randbetween 10
+        unsupported "Column.parse_json" <| data.get.at "J" . parse_json
+        unsupported "Column.to_case with a locale" <| data.get.at "T" . to_case Case.Upper (Locale.new "tr")
+        unsupported "Table.reverse" <| data.get.reverse
+        unsupported "Table.slice" <| data.get.slice 0 2
+        unsupported "Table.to_csv" <| data.get.to_csv
+        unsupported "Table.running" <| data.get.running Statistic.Sum "X"
+        if setup.is_operation_supported "CUSTOM_SQL" . not then
+            unsupported "a column from a SQL function" <| data.get.set (..SQL "abs" [..Name "X"]) as="Y"

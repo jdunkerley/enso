@@ -1,0 +1,58 @@
+from Standard.Base import all
+import Standard.Base.Data.Vector.No_Wrap
+
+import project.SQL.SQL_Builder
+from project.Errors import Unsupported_Database_Operation
+
+## ---
+   private: true
+   ---
+   A text that is the same for every row is changed before it is written into
+   the query; the database changes one of a column.
+map_text value:SQL_Builder (change_text : Text -> Text) (change_sql : SQL_Builder -> SQL_Builder) -> SQL_Builder =
+    if value.is_constant.not then change_sql value else
+        constant = value.extract_constant
+        if constant.is_a Text then SQL_Builder.interpolation (change_text constant) else value
+
+## ---
+   private: true
+   ---
+   A new text for a `REGEXP_REPLACE` in which `\1` is a group: it comes out as
+   it is when its backslashes are doubled.
+escape_backslashes replacement:SQL_Builder -> SQL_Builder =
+    map_text replacement (_.replace "\" "\\") sql->
+        SQL_Builder.code "replace(" ++ sql ++ ", '\', '\\')"
+
+## ---
+   private: true
+   ---
+   A new text that names groups of the pattern as Enso does (`$1`, `$<name>`,
+   `$&` for the whole match, `$$` for a `$`), with `\1` instead. In a text from
+   a column, only `$1` to `$9` are known.
+
+   ## Arguments
+    - `whole_match`: how the database writes the whole match.
+    - `pattern`: the pattern whose groups they are.
+    - `replacement`: the new text.
+translate_groups whole_match:Text pattern:Regex replacement:SQL_Builder -> SQL_Builder =
+    reference = "\$(([0-9]+)|(\$)|(&)|(<([^>]+)>))"
+    group_of match = case match.text.take 2 of
+        "$&" -> 0
+        "$<" -> pattern.lookup_group (match.text 6)
+        _ -> pattern.lookup_group (Integer.parse (match.text 2))
+    translate_reference match = if match.text == "$$" then "$" else
+        number = group_of match
+        if number == 0 then whole_match else
+            if number <= 9 then "\" + number.to_text else
+                Error.throw (Unsupported_Database_Operation.Error "`text_replace` with more than nine groups")
+
+    constant = if replacement.is_constant then replacement.extract_constant else Nothing
+    case constant of
+        _ : Text ->
+            escaped = constant.replace "\" "\\"
+            references = escaped.find_all reference . map on_problems=No_Wrap.Value translate_reference
+            references.if_not_error <|
+                between = escaped.split reference use_regex=True
+                SQL_Builder.interpolation (between.zip references+[""] (+) . join "")
+        _ ->
+            SQL_Builder.code "regexp_replace(" ++ escape_backslashes replacement ++ ", '[$]([1-9])', '\\\1', 'g')"
