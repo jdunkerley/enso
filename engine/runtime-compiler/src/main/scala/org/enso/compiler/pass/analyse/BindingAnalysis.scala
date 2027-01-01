@@ -56,12 +56,15 @@ case object BindingAnalysis extends IRPass {
     ir: Module,
     moduleContext: ModuleContext
   ): Module = {
-    val definedSumTypes = ir.bindings.collect { case sumType: Definition.Type =>
-      val isBuiltinType = sumType
-        .getMetadata(ModuleAnnotations, classOf[ModuleAnnotations.Metadata])
-        .exists(_.annotations.exists(_.name == "@Builtin_Type"))
-      BindingsMap.Type.fromIr(sumType, isBuiltinType, ir.isPrivate)
-    }
+    val definedSumTypes = ir.bindings
+      .collect { case sumType: Definition.Type =>
+        val isBuiltinType = sumType
+          .getMetadata(ModuleAnnotations, classOf[ModuleAnnotations.Metadata])
+          .exists(_.annotations.exists(_.name == "@Builtin_Type"))
+        BindingsMap.Type.fromIr(sumType, isBuiltinType, ir.isPrivate)
+      }
+      // a type defined again is an error that OverloadsResolution reports
+      .distinctBy(_.name)
     val importedPolyglot = ir.imports.collect { case poly: imports.Polyglot =>
       BindingsMap.PolyglotSymbol(poly.getVisibleName)
     }

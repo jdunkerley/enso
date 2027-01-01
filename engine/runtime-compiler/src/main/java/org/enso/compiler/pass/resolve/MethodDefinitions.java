@@ -14,6 +14,7 @@ import org.enso.compiler.core.ir.Module;
 import org.enso.compiler.core.ir.Name;
 import org.enso.compiler.core.ir.expression.errors.Conversion;
 import org.enso.compiler.core.ir.expression.errors.Conversion.UnsupportedSourceType;
+import org.enso.compiler.core.ir.expression.errors.Redefined;
 import org.enso.compiler.core.ir.module.scope.definition.Method;
 import org.enso.compiler.data.BindingsMap;
 import org.enso.compiler.data.BindingsMap.Resolution;
@@ -193,9 +194,8 @@ public final class MethodDefinitions implements MiniPassFactory {
 
     private static Expression addTypeAscriptionToSelfParameter(Function.Lambda lambda) {
       if (lambda.arguments().isEmpty()) {
-        throw new CompilerError(
-            "MethodDefinitions pass: expected at least one argument (self) in the method, but got"
-                + " none.");
+        // a method called `main` gets no `self` (GenerateMethodBodies)
+        return lambda;
       }
       var firstArg = lambda.arguments().head();
       if (firstArg instanceof DefinitionArgument.Specified selfArg
@@ -204,10 +204,21 @@ public final class MethodDefinitions implements MiniPassFactory {
         var newSelfArg = selfArg.copyWithAscribedType(Option.apply(selfType));
         return lambdaWithNewSelfArg(lambda, newSelfArg);
       } else {
-        throw new CompilerError(
-            "MethodDefinitions pass: expected the first argument to be `self`, but got "
-                + firstArg);
+        return lambda.copyWithBody(
+            Redefined.SelfArg.createFromLocation(misplacedSelf(lambda).identifiedLocation()));
       }
+    }
+
+    /** The {@code self} that is not the first argument, or the first argument if there is none. */
+    private static DefinitionArgument misplacedSelf(Function.Lambda lambda) {
+      for (Expression next = lambda; next instanceof Function.Lambda inner; next = inner.body()) {
+        for (var arg : CollectionConverters.asJava(inner.arguments())) {
+          if (arg.name() instanceof Name.Self) {
+            return arg;
+          }
+        }
+      }
+      return lambda.arguments().head();
     }
 
     private static Function.Lambda lambdaWithNewSelfArg(
