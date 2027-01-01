@@ -639,26 +639,6 @@ export const EXAMPLE_EXCEPTIONS: readonly ExampleException[] = [
     fails: 'The name `people` could not be found.',
   },
   {
-    example: 'Standard.Test.Frame_Hider.hide (private) 1',
-    reason: 'is a sketch with `...`, not code',
-    fails: 'The name `Frame_Hider` could not be found.',
-  },
-  {
-    example: 'Standard.Test.Frame_Hider.unhide (private) 1',
-    reason: 'is a sketch with `...`, not code',
-    fails: 'translateExpression.',
-  },
-  {
-    example: 'Standard.Test.Frame_Hider.unhide_1 (private) 1',
-    reason: 'is a sketch with `...`, not code',
-    fails: 'translateExpression.',
-  },
-  {
-    example: 'Standard.Test.Frame_Hider.unhide_2 (private) 1',
-    reason: 'is a sketch with `...`, not code',
-    fails: 'translateExpression.',
-  },
-  {
     example: 'Standard.XML.XML.from_stream (private) 1',
     reason: 'reads an `input_stream` the reader has',
     fails: 'The name `input_stream` could not be found.',
