@@ -66,8 +66,17 @@ pivot = (Table.new [['Id', ['A','A']], ['B', ['Name','Country']], ['C', ['Ada','
 - **They are equal or not, but have no order**: `has_ordering` is False, and
   `resolve_order_by` and `Maximum`/`Minimum` refuse them (DuckDB would sort them
   by their bytes).
-- Nothing here calculates with them. Writing WKT and GeoJSON is here, reading
-  text is not.
+- **Nothing here calculates with them.** The `st_*` functions are here
+  (`Spatial_Table.enso`, and the three that make geometries on `Table`), and
+  their calculations in memory in `Standard.Geo`, found through the service
+  `Spatial_Engine_SPI` (`src/Spatial_Engine.enso`) without an import. What needs
+  no calculation is here: points from two columns (`PointStorage`, which copies
+  no numbers), and writing WKT and GeoJSON.
+- An in-memory table is a `Spatial_Table` too if it has a column of geometries
+  (`Table_Refinements`), so only such a table offers all the `st_*` functions.
+- **One meaning for both engines**: `Spatial_Spec` in
+  `Standard.Database_Test_Suite` runs the same calls in memory and on DuckDB.
+  Add a function there first.
 
 ## Things to avoid in generated code
 

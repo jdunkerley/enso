@@ -22,6 +22,8 @@ Each subdir mirrors a standard-library module name.
   and the Apache POI libraries.
 - `yxdb/` — `Standard.YXDB`. `YXDBReader` (`org.enso.yxdb`) and the `yxdb-java`
   library.
+- `geo/` — `Standard.Geo`. The calculations of the `st_*` functions in memory
+  (`org.enso.geo`), with the JTS and GeographicLib libraries.
 - `sqlite/` — `Standard.SQLite`. Enso's own functions for SQL
   (`org.enso.sqlite`), and the `sqlite-jdbc` driver with its native library.
 - `aws/`, `google/`, `microsoft/`, `snowflake/`, `tableau/`, `duckdb/`, `saas/`

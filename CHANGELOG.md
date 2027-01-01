@@ -680,6 +680,11 @@
   and joined, written to CSV as text, and loaded into DuckDB again.
   `Geometry.point` makes one. Two coordinate systems in one column or join are
   an error.][NNNN]
+- [Spatial functions work on tables in memory, without a database or a network:
+  `st_point` makes points from two columns, and `st_distance`, `st_area`,
+  `st_perimeter` and `st_length` measure over the surface of the earth, in the
+  unit you choose. `st_length` now measures a line; use `st_distance` for two
+  points.][MMMM]
 - [DuckDB is version 2.0. It opens database files made before, but DuckDB 1.5
   and older cannot open files it creates. SQL you write yourself may need a
   change: a lambda is now `lambda x: x + 1`, `~` finds a part of a text, and `%`
@@ -846,6 +851,7 @@
 [1319]: https://github.com/jdunkerley/enso/pull/1319
 [1308]: https://github.com/jdunkerley/enso/pull/1308
 [NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
+[MMMM]: https://github.com/jdunkerley/enso/pull/MMMM
 [997]: https://github.com/jdunkerley/enso/pull/997
 [977]: https://github.com/jdunkerley/enso/pull/977
 [1171]: https://github.com/jdunkerley/enso/pull/1171
