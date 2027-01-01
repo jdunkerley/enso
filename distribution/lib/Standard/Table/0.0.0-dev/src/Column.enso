@@ -1767,25 +1767,22 @@ type Column
        ### Parse dates in a column in the format `yyyy-MM-dd` (the default format).
 
        ```
-             import Standard.Examples
-
-             example_contains = Examples.text_column_1.parse ..Date
+             dates = Column.from_vector "dates" ["2020-12-23", "2021-01-05"]
+             parsed = dates.parse ..Date
        ```
 
        ### Parse dates in a column in the format `dd/MM/yyyy`
 
        ```
-             import Standard.Examples
-
-             example_contains = Examples.text_column_1.parse ..Date 'dd/MM/yyyy'
+             dates = Column.from_vector "dates" ["23/12/2020", "05/01/2021"]
+             parsed = dates.parse ..Date 'dd/MM/yyyy'
        ```
 
        ### Parse a Yes/No column into a boolean column.
 
        ```
-             import Standard.Examples
-
-             example_contains = Examples.text_column_1.parse ..Boolean 'Yes|No'
+             answers = Column.from_vector "answers" ["Yes", "No", "Yes"]
+             parsed = answers.parse ..Boolean 'Yes|No'
        ```
 
        ## Errors

@@ -1158,7 +1158,7 @@ type Table
 
        ```
               table = Table.from_rows ["Alpha", "Age", "State"] [["John", 25, "NY"], ["Paul", 35, "CA"]]
-              output = table.rename_columns [Pair.Value (regex "(.*)") "prefix:$1"]
+              output = table.rename_columns [Pair.Value (regex "(.+)") "prefix:$1"]
 
        ```
        Returns a Table
