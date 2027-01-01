@@ -41,6 +41,8 @@
   value, or the connection, you gave it.][1222]
 - [A type name that does not fit in a visualization's toolbar is no longer cut
   short: it is hidden, and shown when the pointer is over its place.][1225]
+- [The column chosen for the X axis of a scatter plot, and the Y axis label, are
+  saved with the project and are there when it is opened again.][1305]
 - ["Write All" and a component's "Write" now write what the graph shows, also
   when pressed right after a change. Before, they could write the result from
   before the change. If the last changes cannot reach the engine, nothing is
@@ -847,6 +849,7 @@
 [1308]: https://github.com/jdunkerley/enso/pull/1308
 [997]: https://github.com/jdunkerley/enso/pull/997
 [977]: https://github.com/jdunkerley/enso/pull/977
+[1305]: https://github.com/jdunkerley/enso/pull/1305
 [1171]: https://github.com/jdunkerley/enso/pull/1171
 [1231]: https://github.com/jdunkerley/enso/pull/1231
 [976]: https://github.com/jdunkerley/enso/pull/976

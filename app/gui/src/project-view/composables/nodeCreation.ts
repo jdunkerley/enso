@@ -69,6 +69,8 @@ export interface NodeCreationOptions<Placement extends PlacementStrategy = Place
   type?: Typename | undefined
   documentation?: string | undefined
   metadata?: Ast.NodeMetadataFields | undefined
+  /** What was chosen in the visualizations of the node this one is a copy of. */
+  visualizationSettings?: Ast.VisualizationSettings | undefined
   requiredImports?: RequiredImport[] | undefined
 }
 
@@ -440,6 +442,7 @@ export function useNodeCreation(
           const ident = names[index]!
           const { position, ...metadata } = options.metadata!
           rhs.setNodeMetadata(metadata)
+          Ast.setVisualizationSettings(rhs, options.visualizationSettings ?? {})
           createdAt.push([rhs, position!])
           const { documentation } = options
           const statement = Ast.Assignment.new(ident, rhs, { edit, documentation })
