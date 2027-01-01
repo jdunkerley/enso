@@ -646,6 +646,9 @@
 
 #### Enso Standard Library
 
+- [Uploading to PostgreSQL is much faster: `select_into_database_table`,
+  `update_rows` and the new `bulk_load` use `COPY`. Times are now cut to the
+  microsecond, with a warning, rather than rounded.][NNNN]
 - [A function written in place for `by` of `sort`, or for `Vector.build` or a
   test group, gets parameters named for what they hold, such as `left` and
   `right`.][1246]
@@ -802,6 +805,7 @@
   respectively). Strava's `stats` function keeps its own `statistics` tag, which
   now has a real bar-chart icon rather than falling back to the logo too.
 
+[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
 [1246]: https://github.com/jdunkerley/enso/pull/1246
 [1211]: https://github.com/jdunkerley/enso/pull/1211
 [1201]: https://github.com/jdunkerley/enso/pull/1201
