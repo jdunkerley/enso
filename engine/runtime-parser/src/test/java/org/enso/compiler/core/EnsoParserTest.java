@@ -1747,6 +1747,12 @@ public class EnsoParserTest {
     }
   }
 
+  /** A node prints its warnings, so a warning must not hold and print its node. */
+  @Test
+  public void toStringOfAnExpressionWithAWarning() {
+    assertThat(compile("main = 1+2 * 3").toString(), containsString("syntaxMessage="));
+  }
+
   @Test
   public void spaceAfterATextWithASplice() {
     // the rest of the file used to be dropped
