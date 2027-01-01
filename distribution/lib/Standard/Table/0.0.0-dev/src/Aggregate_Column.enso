@@ -118,8 +118,17 @@ type Aggregate_Column
        ### Multiply the growth factors of each group.
 
        ```
+             table = Table.new [["year", [2022, 2022, 2023]], ["growth", [2.0, 3.0, 4.0]]]
              table.aggregate ["year"] [..Product "growth"]
        ```
+
+       Returns a Table
+
+                | year | Product growth |
+                |------|----------------|
+                | 2022 | 6.0            |
+                | 2023 | 4.0            |
+
     Product (column:Text|Integer|Any=0) (as:Text="") # Any needed because of 6866
 
     ## ---
@@ -158,8 +167,17 @@ type Aggregate_Column
        ### The average price of each product, weighted by the quantity sold.
 
        ```
+             table = Table.new [["product", ["Tea", "Tea", "Cake"]], ["price", [2.0, 3.0, 5.0]], ["quantity", [1, 3, 2]]]
              table.aggregate ["product"] [..Weighted_Average "price" "quantity"]
        ```
+
+       Returns a Table
+
+                | product | Weighted Average price |
+                |---------|------------------------|
+                | Tea     | 2.75                   |
+                | Cake    | 5.0                    |
+
     Weighted_Average (column:Text|Integer|Any=0) (weight:Text|Integer|Any=(Missing_Argument.throw "weight")) (as:Text="") # Any needed because of 6866
 
     ## ---

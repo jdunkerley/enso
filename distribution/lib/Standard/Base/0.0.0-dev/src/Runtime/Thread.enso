@@ -18,6 +18,8 @@ import project.Internal.Runtime_Helpers
    ### Die on thread interrupts.
 
    ```
+         import Standard.Base.Runtime.Thread
+
          Thread.with_interrupt_handler (1 + 1) <| IO.println "I died!"
    ```
 with_interrupt_handler : Any -> Any -> Any

@@ -40,6 +40,7 @@ from Standard.Database.Internal.Base_Generator import lift_binary_op
 from Standard.Database.Internal.IR.Operation_Metadata import Date_Period_Metadata, Safe_Cast_Metadata
 from Standard.Database.Internal.JDBC_Connection import JDBC_Connection
 
+polyglot java import com.ibm.icu.util.TimeZone as ICU_Time_Zone
 polyglot java import java.sql.Types as Java_Types
 
 ## ---
@@ -170,11 +171,14 @@ type SQLServer_Dialect
     make_cast self column mapping target_type infer_result_type_from_database_callback =
         source_type = mapping.sql_type_to_value_type column.sql_type_reference.get
         target_value_type = mapping.sql_type_to_value_type target_type
-        # Boolean to String casts need special handling:
-        transformed_expression = case source_type.is_boolean && target_value_type.is_text of
-            True ->
-                SQL_IR_Expression.Operation "IIF" [Internals_Access.column_expression column, SQL_IR_Expression.Literal "'True'", SQL_IR_Expression.Literal "'False'"]
-            False -> Internals_Access.column_expression column
+        expression = Internals_Access.column_expression column
+        is_local_time = source_type.is_date || source_type == (Value_Type.Date_Time False)
+        transformed_expression =
+            # Boolean to String casts need special handling:
+            if source_type.is_boolean && target_value_type.is_text then SQL_IR_Expression.Operation "IIF" [expression, SQL_IR_Expression.Literal "'True'", SQL_IR_Expression.Literal "'False'"] else
+                if source_type.is_floating_point && target_value_type.is_text then SQL_IR_Expression.Operation "FLOAT_TO_TEXT" [expression] else
+                    if is_local_time && target_value_type == (Value_Type.Date_Time True) then SQL_IR_Expression.Operation "AT_LOCAL_TIME" [expression] else
+                        expression
         target_type_sql_text = mapping.sql_type_to_text target_type
         new_expression = SQL_IR_Expression.Operation "CAST" [transformed_expression, SQL_IR_Expression.Literal target_type_sql_text]
         new_sql_type_reference = infer_result_type_from_database_callback new_expression
@@ -257,7 +261,10 @@ type SQLServer_Dialect
        Add an extra cast to adjust the output type of aggregate operations.
        Some DBs do CAST(SUM(x) AS FLOAT) others do SUM(CAST(x AS FLOAT)).
     cast_aggregate_columns self op_kind:Text columns:(Vector Internal_Column) =
-        SQL_IR_Expression.Operation op_kind (columns.map c->(self.cast_op_type op_kind columns (Internals_Access.column_expression c)))
+        cast expression type_name = SQL_IR_Expression.Operation "CAST" [expression, SQL_IR_Expression.Literal type_name]
+        # There is no `MIN` or `MAX` of a `BIT`.
+        is_bit = ["MIN", "MAX"].contains op_kind && [Java_Types.BIT, Java_Types.BOOLEAN].contains columns.first.sql_type_reference.get.typeid
+        if is_bit then cast (SQL_IR_Expression.Operation op_kind [cast (Internals_Access.column_expression columns.first) "TINYINT"]) "BIT" else SQL_IR_Expression.Operation op_kind (columns.map c->(self.cast_op_type op_kind columns (Internals_Access.column_expression c)))
 
     ## ---
        private: true
@@ -648,7 +655,7 @@ make_dialect_operations =
     cases = [["LOWER", Base_Generator.make_function "LOWER"], ["UPPER", Base_Generator.make_function "UPPER"]]
     text = [starts_with, contains, ends_with, like, agg_shortest, agg_longest, make_case_sensitive, ["REPLACE", replace], left, right, ["SUBSTR", _make_mid], index_of, last_index_of, _make_reverse, _make_pad "PAD_LEFT", _make_pad "PAD_RIGHT"]+concat_ops+cases+trim_ops
     counts = [agg_count_is_null, agg_count_empty, agg_count_not_empty, ["COUNT_DISTINCT", agg_count_distinct], ["COUNT_DISTINCT_INCLUDE_NULL", agg_count_distinct_include_null]]
-    arith_extensions = [floating_point_div, mod_op, decimal_div, decimal_mod, ["ROW_MIN", _make_row_extreme "LEAST"], ["ROW_MAX", _make_row_extreme "GREATEST"]]
+    arith_extensions = [floating_point_div, integer_mod, mod_op, decimal_div, decimal_mod, ["ROW_MIN", _make_row_extreme "LEAST"], ["ROW_MAX", _make_row_extreme "GREATEST"]]
     numbers = [power, ["ADD_TEXT", Base_Generator.make_binary_op "+"], ["ROUND", _make_round], truncate, ["CEIL", Base_Generator.make_function "CEILING"], ["LN", _where "LOG" "> 0"], ["LOG10", _where "LOG10" "> 0"], ["SQRT", _where "SQRT" ">= 0"], ["EXP", _where "EXP" "<= 709.78"], ["ASIN", _where "ASIN" "BETWEEN -1 AND 1"], ["ACOS", _where "ACOS" "BETWEEN -1 AND 1"], sinh, cosh, tanh, is_finite, is_inf]
     bool = [bool_or]
 
@@ -657,7 +664,7 @@ make_dialect_operations =
     stats = [stddev_pop, stddev_samp]
     date_ops = [["year", Base_Generator.make_function "year"], make_datepart "quarter", ["month", Base_Generator.make_function "month"], make_datepart "week" "iso_week", ["day", Base_Generator.make_function "day"], make_datepart "hour", make_datepart "minute", make_datepart "day_of_year" "dayofyear", make_day_of_week, make_datepart "second", make_datepart "millisecond", make_extract_microsecond, ["date_add", make_date_add], ["date_diff", make_date_diff], ["date_trunc_to_day", make_date_trunc_to_day], ["first_of_month", make_first_of_month], ["end_of_month", make_end_of_month]]
     special_overrides = [is_empty, ["IIF", _make_iif], ["IS_IN", _make_is_in], length]
-    other = [["RUNTIME_ERROR", make_runtime_error_op], ["SAFE_CAST", _safe_cast], ["ROW_NUMBER_IN_GROUP", _make_row_number_in_group]]
+    other = [["RUNTIME_ERROR", make_runtime_error_op], ["SAFE_CAST", _safe_cast], ["FLOAT_TO_TEXT", _float_to_text], ["AT_LOCAL_TIME", arguments-> _at_local_time (SQL_Builder.code "CAST(" ++ arguments.first ++ " AS DATETIME2)")], ["ROW_NUMBER_IN_GROUP", _make_row_number_in_group]]
     windows = [["LEAD", _make_lead_lag "LEAD"], ["LAG", _make_lead_lag "LAG"], ["LEAD_CLOSEST", _make_lead_lag_closest_value "LEAD"], ["LAG_CLOSEST", _make_lead_lag_closest_value "LAG"], ["GROUP_NUMBER_STANDARD_DEVIATION_POPULATION", make_group_number_standard_deviation "STDEVP"], ["GROUP_NUMBER_STANDARD_DEVIATION_SAMPLE", make_group_number_standard_deviation "STDEV"]]
     my_mappings = text + counts + arith_extensions + numbers + bool + stats + date_ops + special_overrides + other + windows
     Base_Generator.base_dialect_operations . extend_with my_mappings
@@ -789,7 +796,8 @@ agg_longest = Base_Generator.lift_unary_op "LONGEST" arg->
    ---
 concat_ops =
     make_raw_concat_expr expr separator =
-        SQL_Builder.code "string_agg(" ++ expr ++ ", " ++ separator ++ ")"
+        # The result has the type of the text, and only that of a `MAX` type may be longer than 8,000 bytes.
+        SQL_Builder.code "string_agg(CAST(" ++ expr ++ " AS NVARCHAR(MAX)), " ++ separator ++ ")"
     concat = Base_Generator.make_concat make_raw_concat_expr make_contains_expr append_char="+"
     [["CONCAT", concat (has_quote=False)], ["CONCAT_QUOTE_IF_NEEDED", concat (has_quote=True)]]
 
@@ -850,8 +858,12 @@ is_empty = Base_Generator.lift_unary_op "IS_EMPTY" arg->
    private: true
    ---
 starts_with = Base_Generator.lift_binary_op "STARTS_WITH" str-> sub->
-    res = str ++ " LIKE (" ++ sub ++ "+'%')"
-    res.paren
+    SQL_Builder.code "(" ++ str ++ " LIKE (" ++ _literal_in_like sub ++ " + '%'))"
+
+## A text in which the wildcards of `LIKE` stand for themselves.
+private _literal_in_like text =
+    ["[", "%", "_"].fold text sql-> character->
+        SQL_Builder.code "REPLACE(" ++ sql ++ (", '"+character+"', '["+character+"]')")
 
 ## ---
    private: true
@@ -864,8 +876,7 @@ like = Base_Generator.lift_binary_op "LIKE" str-> sub->
    private: true
    ---
 ends_with = Base_Generator.lift_binary_op "ENDS_WITH" str-> sub->
-    res = str ++ " LIKE ('%'+" ++ sub ++ ")"
-    res.paren
+    SQL_Builder.code "(" ++ str ++ " LIKE ('%' + " ++ _literal_in_like sub ++ "))"
 
 ## ---
    private: true
@@ -963,12 +974,12 @@ private _make_mid arguments:Vector -> SQL_Builder =
             str = arguments.at 0
             start = arguments.at 1
             # The byte length is at least the number of characters that are left.
-            _in_database_collation (SQL_Builder.code "substring(" ++ _supplementary str ++ ", " ++ start ++ ", DATALENGTH(" ++ str ++ "))")
+            _in_database_collation (SQL_Builder.code "substring(" ++ _supplementary str ++ ", CAST(" ++ start ++ " AS INT), DATALENGTH(" ++ str ++ "))")
         3 ->
             str = arguments.at 0
             start = arguments.at 1
             length = arguments.at 2
-            _in_database_collation (SQL_Builder.code "substring(" ++ _supplementary str ++ ", " ++ start ++ ", " ++ length ++ ")")
+            _in_database_collation (SQL_Builder.code "substring(" ++ _supplementary str ++ ", CAST(" ++ start ++ " AS INT), CAST(" ++ length ++ " AS INT))")
         _ -> Error.throw (Illegal_Argument.Error "SUBSTRING requires 2 or 3 arguments.")
 
 ## ---
@@ -1077,25 +1088,36 @@ bool_not = Base_Generator.lift_unary_op "NOT" arg->
    private: true
    ---
 floating_point_div = Base_Generator.lift_binary_op "/" x-> y->
-    SQL_Builder.code "(CAST(" ++ x ++ " AS double precision) / CAST(" ++ y ++ " AS double precision))"
+    # A division by zero would fail the query: there is no infinity or NaN.
+    SQL_Builder.code "(CAST(" ++ x ++ " AS double precision) / NULLIF(CAST(" ++ y ++ " AS double precision), 0))"
 
 ## ---
    private: true
    ---
 mod_op = Base_Generator.lift_binary_op "MOD" x-> y->
-    (x ++ " - FLOOR(CAST(" ++ x ++ " AS double precision) / CAST(" ++ y ++ " AS double precision)) * " ++ y).paren
+    # The last argument of `ROUND` cuts the quotient off, so the remainder has the sign of `x`, as in memory.
+    (x ++ " - ROUND(CAST(" ++ x ++ " AS double precision) / NULLIF(CAST(" ++ y ++ " AS double precision), 0), 0, 1) * " ++ y).paren
+
+## ---
+   private: true
+   ---
+integer_mod = Base_Generator.lift_binary_op "%" x-> y->
+    SQL_Builder.code "(" ++ x ++ " % NULLIF(" ++ y ++ ", 0))"
 
 ## ---
    private: true
    ---
 decimal_div = Base_Generator.lift_binary_op "DECIMAL_DIV" x-> y->
-    SQL_Builder.code "(CAST(" ++ x ++ " AS decimal(38,12)) / CAST(" ++ y ++ " AS decimal(38,12)))"
+    ## Without a cast: the fewer digits the types of both allow before the point,
+       the more places the quotient keeps. Of `decimal(38,12)` numbers it keeps
+       only 6, the least there can be.
+    SQL_Builder.code "(" ++ x ++ " / NULLIF(" ++ y ++ ", 0))"
 
 ## ---
    private: true
    ---
 decimal_mod = Base_Generator.lift_binary_op "DECIMAL_MOD" x-> y->
-    (x ++ " - FLOOR(CAST(" ++ x ++ " AS decimal(38,12)) / CAST(" ++ y ++ " AS decimal(38,12))) * " ++ y).paren
+    SQL_Builder.code "(" ++ x ++ " % NULLIF(" ++ y ++ ", 0))"
 
 ## ---
    private: true
@@ -1207,9 +1229,9 @@ make_date_diff arguments (metadata : Date_Period_Metadata) =
             ## SQLServer's DATEDIFF does not take the day of the month into account when
                calculating the month or quarter difference between two dates. To match the 
                in-memory version we have to do some extra calculations.
-            Date_Period.Year    -> ((_make_month_datediff start end) ++ " / 12").paren
-            Date_Period.Month   -> _make_month_datediff start end
-            Date_Period.Quarter -> ((_make_month_datediff start end) ++ " / 3").paren
+            Date_Period.Year    -> ((_make_month_datediff start end metadata) ++ " / 12").paren
+            Date_Period.Month   -> _make_month_datediff start end metadata
+            Date_Period.Quarter -> ((_make_month_datediff start end metadata) ++ " / 3").paren
             Date_Period.Week _  -> _make_whole_periods start end "604800000000"
             Date_Period.Day     -> _make_whole_periods start end "86400000000"
             Time_Period.Hour    -> _make_whole_periods start end "3600000000"
@@ -1223,7 +1245,17 @@ make_date_diff arguments (metadata : Date_Period_Metadata) =
 private _make_whole_periods start end microseconds:Text -> SQL_Builder =
     SQL_Builder.code "(DATEDIFF_BIG(microsecond, " ++ start ++ ", " ++ end ++ ") / CAST(" ++ microseconds ++ " AS BIGINT))"
 
-private _make_month_datediff start end -> SQL_Builder =
+private _make_month_datediff start end metadata:Date_Period_Metadata -> SQL_Builder =
+    if metadata.input_value_type == Value_Type.Date then _make_month_datediff_of_dates start end else
+        ## The last day of a moment counts only once its time of day is reached.
+        date moment = SQL_Builder.code "CAST(" ++ moment ++ " AS DATE)"
+        time moment = SQL_Builder.code "CAST(" ++ moment ++ " AS TIME)"
+        not_reached = date end ++ " > " ++ date start ++ " AND " ++ time end ++ " < " ++ time start
+        not_reached_back = date end ++ " < " ++ date start ++ " AND " ++ time end ++ " > " ++ time start
+        last_day = SQL_Builder.code "DATEADD(day, CASE WHEN " ++ not_reached ++ " THEN -1 WHEN " ++ not_reached_back ++ " THEN 1 ELSE 0 END, " ++ date end ++ ")"
+        _make_month_datediff_of_dates (date start) last_day
+
+private _make_month_datediff_of_dates start end -> SQL_Builder =
     sqlserver_month_diff = SQL_Builder.code "DATEDIFF(month, " ++ start ++ ", " ++  end ++ ")"
     day_of_month_diff = SQL_Builder.code "DAY(" ++ start ++ ") - DAY(" ++ end ++ ")"
     adjustment_amount = SQL_Builder.code "IIF(SIGN(" ++ sqlserver_month_diff ++ ")!=SIGN(" ++ day_of_month_diff ++ "), 0, SIGN(" ++ day_of_month_diff ++ "))"
@@ -1310,10 +1342,33 @@ private _safe_cast arguments:Vector metadata:Safe_Cast_Metadata -> SQL_Builder =
                     SQL_Builder.code "CASE WHEN " ++ part 20 places+1 ++ (" LIKE '."+(digits places)+"' THEN STUFF(") ++ text ++ (", 28, "+(places-7).to_text+", '') ELSE ") ++ shorter ++ " END"
                 with_time = [text ++ (" LIKE '"+date+"[T ]"+minutes+"%'"), part 12 50 ++ " NOT LIKE '%[^0-9:.Z+-]%'"]
                 # The `T` stands between spaces, as it needs seconds after it.
-                only_where [SQL_Builder.code "(" ++ text ++ (" LIKE '"+date+"' OR (") ++ SQL_Builder.join " AND " with_time ++ "))"] (try_convert (SQL_Builder.code "STUFF(" ++ shortened ++ " + ' ', 11, 1, ' ')"))
+                moment = SQL_Builder.code "STUFF(" ++ shortened ++ " + ' ', 11, 1, ' ')"
+                converted = if target == (Value_Type.Date_Time False) then try_convert moment else
+                    has_zone = SQL_Builder.code "(" ++ text ++ " LIKE '%Z' OR " ++ text ++ (" LIKE '%[+-]"+minutes+"')")
+                    local_time = _at_local_time (SQL_Builder.code "TRY_CONVERT(DATETIME2, " ++ moment ++ ")")
+                    SQL_Builder.code "CASE WHEN " ++ has_zone ++ " THEN " ++ try_convert moment ++ " ELSE " ++ local_time ++ " END"
+                only_where [SQL_Builder.code "(" ++ text ++ (" LIKE '"+date+"' OR (") ++ SQL_Builder.join " AND " with_time ++ "))"] converted
             _ ->
                 has_places = target.is_integer.not && target != Value_Type.Byte
                 _if_number text has_places (try_convert (SQL_Builder.code "REPLACE(REPLACE(REPLACE(" ++ text ++ ", ',', ''), '(', '-'), ')', '')"))
+
+## A time without a zone is one of this computer, as in memory, and as the other
+   databases take it. SQL Server itself takes it for UTC.
+private _at_local_time moment:SQL_Builder -> SQL_Builder =
+    zone = Time_Zone.system.zone_id
+    # It knows the time zones by their names in Windows, on Linux too.
+    windows_name = ICU_Time_Zone.getWindowsID zone
+    if windows_name.is_nothing.not then SQL_Builder.code "(" ++ moment ++ (" AT TIME ZONE '"+windows_name+"')") else
+        # A zone with no such name, as one that is only an offset, such as `+02:00`.
+        seconds = ICU_Time_Zone.getTimeZone zone . getRawOffset . div 1000
+        SQL_Builder.code "TODATETIMEOFFSET(" ++ moment ++ (", "+(seconds.div 60).to_text+")")
+
+## A plain cast keeps six digits: of 123456.789 it makes 123457, and of a million
+   `1e+006`. In such cases this writes all digits, which takes longer.
+private _float_to_text arguments:Vector -> SQL_Builder =
+    value = arguments.first
+    short = SQL_Builder.code "CAST(" ++ value ++ " AS NVARCHAR(40))"
+    SQL_Builder.code "CASE WHEN CAST(" ++ short ++ " AS FLOAT) = " ++ value ++ " AND " ++ short ++ " NOT LIKE '%e%' THEN " ++ short ++ " ELSE FORMAT(" ++ value ++ ", 'R', 'en-US') END"
 
 ## Each digit becomes a 0 here. A `;` marks the end of every group of digits, so
    that each `,000;` after the first is a good one and can go; what then is left

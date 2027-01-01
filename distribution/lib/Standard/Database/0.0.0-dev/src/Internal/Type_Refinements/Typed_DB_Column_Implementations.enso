@@ -2,7 +2,6 @@ private
 
 from Standard.Base import all
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
-import Standard.Base.Errors.Unimplemented.Unimplemented
 
 import Standard.Table.Column.Column
 import Standard.Table.Column.Rest_Of_String
@@ -10,7 +9,8 @@ import Standard.Table.Internal.Value_Type_Checks
 
 import project.DB_Column.DB_Column
 import project.Internal.Helpers
-import project.Errors.Unsupported_Database_Operation
+import project.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
+from project.Errors import Integrity_Error, Unsupported_Database_Operation
 from project.Internal.DB_Column_Implementation import DB_Column_Implementation, make_binary_op, make_op, make_text_case_op, make_unary_op, naming_helper
 
 type DB_Numeric_Column_Implementation
@@ -26,7 +26,7 @@ type DB_Numeric_Column_Implementation
 
     randbetween (column : Column & DB_Column) limit seed =
         _ = [column, limit, seed]
-        Unimplemented.throw "randbetween is not implemented for database backends."
+        Error.throw (Unsupported_Database_Operation.Error "`randbetween`")
 
     sin (column : Column & DB_Column) =
         Value_Type_Checks.is_numeric column
@@ -98,15 +98,14 @@ type DB_Text_Column_Implementation
         DB_Column_Implementation.text_replace column old new ..Sensitive False
 
     to_case column case_option:Case=..Lower locale:Locale=Locale.default =
-        if locale != Locale.default then
-            Unimplemented.throw "Locale-specific to_case is not supported by database backends."
-        new_name = (naming_helper column).function_name "to_case" [column, case_option.to_text]
-        cased_column = case case_option of
-            Case.Upper -> DB_Text_Column_Implementation.upper column
-            Case.Lower -> DB_Text_Column_Implementation.lower column
-            Case.Proper -> DB_Text_Column_Implementation.proper column
-            Case.Title -> DB_Text_Column_Implementation.proper column
-        cased_column . rename new_name
+        if locale != Locale.default then Error.throw (Unsupported_Database_Operation.Error "`to_case` with a locale") else
+            new_name = (naming_helper column).function_name "to_case" [column, case_option.to_text]
+            cased_column = case case_option of
+                Case.Upper -> DB_Text_Column_Implementation.upper column
+                Case.Lower -> DB_Text_Column_Implementation.lower column
+                Case.Proper -> DB_Text_Column_Implementation.proper column
+                Case.Title -> DB_Text_Column_Implementation.proper column
+            cased_column . rename new_name
 
     length column =
         Value_Type_Checks.is_text column
@@ -138,30 +137,32 @@ type DB_Text_Column_Implementation
         new_name = (naming_helper column).function_name "reverse" [column]
         make_unary_op column "REVERSE" new_name
 
-    left (this_column : Column & DB_Column) n:Column|Integer =
+    left (this_column : Column & DB_Column) n:Column|Integer|Nothing =
         Value_Type_Checks.is_text this_column
-        Helpers.is_specific_integer_type this_column n
-        n2 = n.max 0
+        _check_integer_or_nothing this_column n
+        n2 = _at_least_zero this_column n
         new_name = (naming_helper this_column).function_name "left" [this_column, n]
         make_binary_op this_column "LEFT" n2 new_name
 
-    right (this_column : Column & DB_Column) n:Column|Integer =
+    right (this_column : Column & DB_Column) n:Column|Integer|Nothing =
         Value_Type_Checks.is_text this_column
-        Helpers.is_specific_integer_type this_column n
-        n2 = n.max 0
+        _check_integer_or_nothing this_column n
+        n2 = _at_least_zero this_column n
         new_name = (naming_helper this_column).function_name "right" [this_column, n]
         make_binary_op this_column "RIGHT" n2 new_name
 
     mid (this_column : Column & DB_Column) (start : Column | Any) (length : Column | Any) =
-        Helpers.is_specific_integer_type this_column start
+        _check_integer_or_nothing this_column start
+        # The first character is at 1 in SQL.
+        position = SQL_IR_Expression.Operation "ADD_NUMBER" [_at_least_zero this_column start, SQL_IR_Expression.Literal "1"]
         case length of
             _ : Rest_Of_String ->
                 new_name = (naming_helper this_column).function_name "mid" [this_column, start]
-                make_op this_column "SUBSTR" [start + 1] new_name
+                make_op this_column "SUBSTR" [position] new_name
             _ ->
-                Helpers.is_specific_integer_type this_column length
+                _check_integer_or_nothing this_column length
                 new_name = (naming_helper this_column).function_name "mid" [this_column, start, length]
-                make_op this_column "SUBSTR" [start + 1, length] new_name
+                make_op this_column "SUBSTR" [position, _at_least_zero this_column length] new_name
 
     index_of column other case_sensitivity = 
         Value_Type_Checks.is_text column
@@ -193,7 +194,7 @@ type DB_Text_Column_Implementation
 
     parse_json column on_problems =
         _ = [column, on_problems]
-        Unimplemented.throw "parse_json is not implemented for database backends."
+        Error.throw (Unsupported_Database_Operation.Error "`parse_json`")
 
 type DB_Date_Column_Implementation
     first_of_month column =
@@ -226,6 +227,19 @@ type DB_Date_Time_Column_Implementation
     set_time_zone column time_zone =
         _ = [column, time_zone]
         Error.throw (Unsupported_Database_Operation.Error "set_time_zone is not supported by database backends.")
+
+private _check_integer_or_nothing this_column n =
+    if Nothing != n then Helpers.is_specific_integer_type this_column n
+
+## A position or a length as the in-memory table takes it: 0 for a negative one.
+   `Nothing` stays `Nothing`, which `max` would make 0.
+private _at_least_zero (this_column : Column & DB_Column) n -> SQL_IR_Expression = case n of
+    Nothing -> SQL_IR_Expression.Literal "CAST(NULL AS INTEGER)"
+    column : Column -> if Helpers.check_integrity this_column column . not then Error.throw (Integrity_Error.Error "Column "+column.name) else
+        expression = (column:DB_Column).expression
+        zero = SQL_IR_Expression.Literal "0"
+        SQL_IR_Expression.Operation "CASE" [SQL_IR_Expression.Operation "<" [expression, zero], zero, expression]
+    _ -> SQL_IR_Expression.Constant (n.max 0)
 
 private _check_scalar_pad_text with_pad =
     case with_pad of

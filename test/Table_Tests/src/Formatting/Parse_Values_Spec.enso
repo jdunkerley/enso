@@ -90,6 +90,14 @@ add_specs suite_builder =
             t8.at "dates" . value_type . should_equal Value_Type.Date
             t8.at "dates" . to_vector . should_equal [Date.new 2022 5 7, Date.new 2001 1 1, Date.new 2010 12 31]
 
+        group_builder.specify "should not read a date that does not exist as the day before" <|
+            t = Table.new [["ds", ["28/02/2023", "29/02/2023", "29/02/2024", "31/04/2024"]]]
+            parsed = t.parse ["ds"] Value_Type.Date format="dd/MM/yyyy"
+            parsed.at "ds" . to_vector . should_equal [Date.new 2023 2 28, Nothing, Date.new 2024 2 29, Nothing]
+            Problems.expect_only_warning Invalid_Format parsed
+            times = Table.new [["t", ["29/02/2023 10:00", "28/02/2023 10:00"]]] . parse ["t"] Value_Type.Date_Time format="dd/MM/yyyy HH:mm"
+            times.at "t" . to_vector . map (x-> if x.is_nothing then Nothing else x.date) . should_equal [Nothing, Date.new 2023 2 28]
+
         group_builder.specify "can parse a date to a datetime" <|
             t1 = Table.new [["dates", ["2022-05-07", "2000-01-01", "2010-12-31"]]]
             t2 = t1.parse type=Value_Type.Date_Time

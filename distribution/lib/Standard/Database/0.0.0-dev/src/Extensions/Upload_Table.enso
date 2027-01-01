@@ -162,8 +162,9 @@ Table.update_rows self (source_table : Table = Missing_Argument.throw "source_ta
 
    ```
          students.delete_rows graduated_students key_columns=["student_id"]
-
    ```
+
+   Returns an Integer
 
    ## Errors
     - If the provided primary key columns are not present in the source or target
