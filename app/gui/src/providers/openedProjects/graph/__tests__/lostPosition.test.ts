@@ -48,7 +48,8 @@ const HOST = rangeOf(`f x->
         y = x
         y`)
 const START: Record<Name, { x: number; y: number; h?: number }> = {
-  a: { x: 0, y: 0, h: 70 },
+  // (A height of less than a line: it makes no room for itself.)
+  a: { x: 0, y: 0, h: 20 },
   b: { x: 0, y: 100 },
   c: { x: 0, y: 200 },
 }
@@ -144,14 +145,14 @@ async function losePosition() {
 test('a node that loses its saved position stays where it was, with its height', async () => {
   const { node } = await losePosition()
   expect(node('a')!.position).toEqual(new Vec2(300, 0))
-  expect(node('a')!.height).toBe(70)
+  expect(node('a')!.height).toBe(20)
 })
 
 test('the next layout edit saves the lost place, and its undo does not move the node', async () => {
   const { node, saved, moveHere, undo } = await losePosition()
   moveHere('c', 0, 400)
   await nextTick()
-  expect(saved('a')).toEqual({ x: 300, y: 0, h: 70 })
+  expect(saved('a')).toEqual({ x: 300, y: 0, h: 20 })
   undo.undo()
   await nextTick()
   expect(saved('c')).toEqual(START.c)
@@ -183,13 +184,13 @@ test.each<[string, (clients: Awaited<ReturnType<typeof losePosition>>) => unknow
   const clients = await losePosition()
   await edit(clients)
   await nextTick()
-  expect(clients.saved('a')).toEqual({ x: 300, y: 0, h: 70 })
+  expect(clients.saved('a')).toEqual({ x: 300, y: 0, h: 20 })
 })
 
 test('a move of the node itself keeps its height', async () => {
   const { saved, moveHere } = await losePosition()
   moveHere('a', 50, 50)
-  expect(saved('a')).toEqual({ x: 50, y: 50, h: 70 })
+  expect(saved('a')).toEqual({ x: 50, y: 50, h: 20 })
 })
 
 test.each(['moved', 'dragged'])(
@@ -211,10 +212,10 @@ test.each(['moved', 'dragged'])(
       undo.undo()
       await nextTick()
       expect(node('a')!.position).toEqual(new Vec2(300, 0))
-      expect(node('a')!.height).toBe(70)
+      expect(node('a')!.height).toBe(20)
       undo.redo()
       await nextTick()
-      expect(saved('a')).toEqual({ x: 50, y: 50, h: 70 })
+      expect(saved('a')).toEqual({ x: 50, y: 50, h: 20 })
       expect(node('a')!.position).toEqual(new Vec2(50, 50))
     }
   },
@@ -247,14 +248,14 @@ test('the client that did not undo keeps the place, but does not save it: the ot
   undoThere.redo()
   receive()
   await nextTick()
-  expect(saved('a')).toEqual({ x: 600, y: 0, h: 70 })
+  expect(saved('a')).toEqual({ x: 600, y: 0, h: 20 })
   expect(saved('c')).toEqual({ x: 0, y: 400 })
   // Lost again, and moved here: that saves it, with its height.
   undoThere.undo()
   receive()
   await nextTick()
   moveHere('a', 50, 50)
-  expect(saved('a')).toEqual({ x: 50, y: 50, h: 70 })
+  expect(saved('a')).toEqual({ x: 50, y: 50, h: 20 })
 })
 
 test('undoing the first placing of a node saves no place for it', async () => {
@@ -301,7 +302,7 @@ test('a node that is new to the graph again is where it was, not placed as a new
   await nextTick()
   expect(saved('a')).toBeUndefined()
   expect(node('a')!.position).toEqual(new Vec2(300, 0))
-  expect(node('a')!.height).toBe(70)
+  expect(node('a')!.height).toBe(20)
 })
 
 test('a redo brings back the move or nothing, never the next edit as well', async () => {
@@ -367,13 +368,13 @@ test('with the undo of this version the position before the move is back, and th
   expect(store.db.lastPlaces.lost(nodeId('a'))).toBeUndefined()
   undo.redo()
   await nextTick()
-  expect(saved('a')).toEqual({ x: 300, y: 0, h: 70 })
+  expect(saved('a')).toEqual({ x: 300, y: 0, h: 20 })
   // The one whose value did not stay takes nothing away.
   send()
   undoThere.undo()
   receive()
   await nextTick()
-  expect(saved('a')).toEqual({ x: 300, y: 0, h: 70 })
+  expect(saved('a')).toEqual({ x: 300, y: 0, h: 20 })
 })
 
 test.each([

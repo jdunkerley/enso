@@ -154,14 +154,17 @@ export function setupHomes(
       const position = metadata(name)!.get('position')!
       const extent = frame?.open ? store.frameExtent(nodeId(name)) : undefined
       const rows = store.drawsInRows(nodeId(name)) && name === 'b' ? rowsSize.b : undefined
-      const box = nodeBox(Vec2.Zero, rows ?? ROW, vis, extent)
+      const height = rows ? 0 : (position.h ?? 0)
+      const tall = height > ROW.y ? new Vec2(ROW.x, height) : undefined
+      // (A host with an open frame has its height in the extent of the frame.)
+      const box = nodeBox(Vec2.Zero, rows ?? (extent ? ROW : (tall ?? ROW)), vis, extent)
       return {
         id: nodeId(name) as string,
         home: { x: position.x, y: position.y },
         contacts: position.contacts,
         bare: ROW,
         size: { x: box.right, y: box.bottom },
-        open: vis?.visible === true || extent != null || rows != null,
+        open: vis?.visible === true || extent != null || rows != null || tall != null,
       }
     })
     const { places } = derivePushes(nodes)
