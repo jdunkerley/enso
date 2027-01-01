@@ -1602,6 +1602,8 @@ final class TreeToIr {
     };
   }
 
+  private static final Syntax.Reason NOT_A_TYPE = new Syntax.UnsupportedSyntax("Expected type");
+
   Expression translateType(Tree tree) {
     return switch (tree) {
       case null -> null;
