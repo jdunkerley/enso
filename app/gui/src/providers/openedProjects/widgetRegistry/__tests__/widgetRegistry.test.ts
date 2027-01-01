@@ -70,7 +70,6 @@ describe('WidgetRegistry', () => {
       },
       appKind: ApplicationKind.Prefix,
       argId: undefined,
-      callInfo: undefined,
     },
   }
 

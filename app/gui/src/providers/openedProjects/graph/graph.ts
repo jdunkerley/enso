@@ -4,11 +4,6 @@ import {
   lanesWidth,
   savedOpen,
 } from '$/providers/openedProjects/graph/argumentRows'
-import {
-  createDisplacement,
-  type GraphChange,
-  type NodeChange,
-} from '$/providers/openedProjects/graph/displacement'
 import { parameterFilledBy } from '$/providers/openedProjects/graph/frameCall'
 import {
   insertFrameStatements,
@@ -20,7 +15,6 @@ import {
   BODY_MIN_X,
   BODY_ROW_HEIGHT,
 } from '$/providers/openedProjects/graph/frameLayout'
-import { useFrameRelayout } from '$/providers/openedProjects/graph/frameRelayout'
 import {
   clampFrameSize,
   frameOfReturnPort,
@@ -38,22 +32,20 @@ import {
   inScope,
   nodeIdFromOuterAst,
   sameBlock,
+  type Node,
   type NodeBlock,
   type NodeId,
 } from '$/providers/openedProjects/graph/graphDatabase'
 import { drawnPort } from '$/providers/openedProjects/graph/hiddenItems'
 import {
+  ARRIVAL_MS,
   useNodePlaces,
   type CachedSizes,
   type PlacesChange,
   type PlacesEdit,
   type PlacesNode,
 } from '$/providers/openedProjects/graph/nodePlaces'
-import {
-  ARRIVAL_MS,
-  useRowsRelayout,
-  useSizesWithoutSelection,
-} from '$/providers/openedProjects/graph/rowsRelayout'
+import { useSizesWithoutSelection } from '$/providers/openedProjects/graph/sizesWithoutSelection'
 import { useStaleFrameMetadata } from '$/providers/openedProjects/graph/staleFrameMetadata'
 import {
   useUnconnectedEdges,
@@ -135,7 +127,7 @@ const VIS_METADATA_DEFAULTS: VisualizationMetadata = {
  * `Just item`) that no later parameter binds again (in `x-> x->` that is the second `x`); `Nothing`
  * when no parameter can be named.
  */
-function passThroughResult(inputs: readonly FrameInput[]): string {
+function passThroughResult(inputs: readonly Pick<FrameInput, 'pattern' | 'source'>[]): string {
   for (const [i, input] of inputs.entries()) {
     const name = parameterName(input)
     if (name != null && !inputs.slice(i + 1).some((later) => bindsName(later.pattern, name)))
@@ -148,7 +140,7 @@ function passThroughResult(inputs: readonly FrameInput[]): string {
  * The name a parameter binds when its pattern is a plain name, suspended (`~item`) or not. A type
  * or constructor identifier (`Just`, `État`) is a constructor to match, which binds nothing.
  */
-function parameterName(input: FrameInput): string | undefined {
+function parameterName(input: Pick<FrameInput, 'source'>): string | undefined {
   const name = input.source instanceof Ast.Ident ? input.source.code() : undefined
   return name != null && !Ast.isTypeOrConsIdentifier(name) ? name : undefined
 }
@@ -242,12 +234,6 @@ export function createGraphStore(
   suggestionDb: SuggestionDbStore,
   projectNames: ProjectNameStore,
   module: ModuleStore,
-  /**
-   * `savesHomes`: a saved position is a node's home, and what pushes it is worked out and not saved
-   * (`nodePlaces.ts`). Off in tests of the old way only, which goes with step 10 of
-   * `docs/superpowers/plans/2026-12-30-pushed-nodes-are-derived.md`.
-   */
-  { savesHomes = true }: { savesHomes?: boolean } = {},
 ) {
   const { run: cleanup, register: onCleanup } =
     useCallbackRegistry<Parameters<(key: NodeId) => void>>()
@@ -493,6 +479,7 @@ export function createGraphStore(
   function deleteNodes(ids: Iterable<NodeId>) {
     return module.edit(async (edit) => {
       const deletedNodes = new Set<NodeId>()
+      let resultRemoved = false
       for (const id of ids) {
         const node = db.nodeIdToNode.get(id)
         if (!node) continue
@@ -502,9 +489,11 @@ export function createGraphStore(
           const nodeId = getPortPrimaryInstance(usage)?.nodeId
           // Skip ports on already deleted nodes.
           if (nodeId && deletedNodes.has(nodeId)) continue
-          // The line of a frame that returns the deleted value by its name goes with it: the
-          // function then returns nothing, as when a returned node is deleted.
-          if (deleteReturnedName(usage, edit)) continue
+          // The line that returns the deleted value by its name goes with it: the function then
+          // returns nothing, as when a returned node is deleted.
+          const returned = deleteReturnedName(usage, node, edit)
+          if (returned === 'method') resultRemoved = true
+          if (returned) continue
 
           // A use with no editing widget (inside a closed function frame's lambda, drawn as a
           // summary) is blanked directly, as a widget would.
@@ -520,24 +509,41 @@ export function createGraphStore(
         deletedNodes.add(id)
         cleanup(id)
       }
-      afterDeletingNodes(deletedNodes, edit)
+      afterDeletingNodes(deletedNodes, edit, resultRemoved)
       return Ok()
     })
   }
 
   /**
-   * If `usage` is the last line of an open frame's function, a bare name that returns one of the
-   * function's values (a line drawn as no node, see `FrameResult`), delete that line in `edit`.
+   * If `usage`, a use of the value of `deleted`, is a line that returns it by its name, delete
+   * that line in `edit`: the last line of an open frame's function (drawn as no node, see
+   * `FrameResult`), or of the method `deleted` is a line of (its output node). Left in place, the
+   * use would be blanked to `_`, and the function would return a function.
    */
-  function deleteReturnedName(usage: AstId, edit: MutableModule): boolean {
+  function deleteReturnedName(
+    usage: AstId,
+    deleted: Node,
+    edit: MutableModule,
+  ): 'frame' | 'method' | undefined {
     const host = db.getExpressionNodeId(usage)
     const result = host != null ? db.getOpenNodeFrame(host)?.result : undefined
-    if (result?.kind !== 'name') return false
-    const line = edit.tryGet(usage)?.parent()
-    if (line?.id !== result.line.id || !(line instanceof Ast.MutableExpressionStatement))
-      return false
+    if (result?.kind === 'name') {
+      const line = edit.tryGet(usage)?.parent()
+      if (line?.id === result.line.id && line instanceof Ast.MutableExpressionStatement) {
+        Ast.deleteFromParentBlock(line)
+        return 'frame'
+      }
+    }
+    if (deleted.frameHost != null) return
+    let name = edit.tryGet(usage)
+    while (name?.parent() instanceof Ast.MutableGroup) name = name.mutableParent()
+    const line = name?.parent()
+    if (!(line instanceof Ast.MutableExpressionStatement)) return
+    const body = line.parent()
+    if (!(body instanceof Ast.MutableBodyBlock) || body.id !== deleted.outerAst.parent()?.id) return
+    if ([...body.statements()].at(-1)?.id !== line.id) return
     Ast.deleteFromParentBlock(line)
-    return true
+    return 'method'
   }
 
   /**
@@ -546,7 +552,11 @@ export function createGraphStore(
    * starts from; a line that is no node, a local function's definition, is code too), and the nodes
    * the deleted ones were pushing return.
    */
-  function afterDeletingNodes(deleted: ReadonlySet<NodeId>, edit: MutableModule) {
+  function afterDeletingNodes(
+    deleted: ReadonlySet<NodeId>,
+    edit: MutableModule,
+    resultRemoved = false,
+  ) {
     // The frames lines were deleted from, with their lambdas as they were before the edit.
     const editedFrames = new Map<NodeId, FunctionFrame>()
     for (const id of deleted) {
@@ -568,7 +578,45 @@ export function createGraphStore(
       const lhs = innermost.lhs?.code()
       if (lhs != null) innermost.syncToCode(`${lhs}-> ${passThroughResult(frame.inputs)}`)
     }
+    settleMethodResult(deleted, resultRemoved, edit)
     editLayout({ removed: deleted, edit })
+  }
+
+  /**
+   * What a method returns after lines of it were deleted. Once its result is deleted (the name it
+   * returns, or its output node) it returns `Nothing`: a bare expression left last would become
+   * the result by itself, so it is given a name. A body with no code left is given `Nothing`;
+   * `main`, the program, may be left with none when it had no result to delete.
+   */
+  function settleMethodResult(
+    deleted: ReadonlySet<NodeId>,
+    resultRemoved: boolean,
+    edit: MutableModule,
+  ) {
+    const ofMethod = (id: NodeId) => db.nodeIdToNode.get(id)?.frameHost == null
+    if (!resultRemoved && ![...deleted].some(ofMethod)) return
+    const current = getExecutedMethodAst(edit)
+    if (!current.ok) return
+    const method = edit.getVersion(current.value)
+    const body = method.bodyAsBlock()
+    const last = [...body.statements()].at(-1)
+    if (last == null) {
+      if (!resultRemoved && method.name.code() === 'main') return
+      const nothing = Ast.Ident.new(edit, 'Nothing' as Identifier)
+      body.push(nothing)
+      module.addDetectedImports(edit, nothing)
+    } else if (resultRemoved && last instanceof Ast.MutableExpressionStatement) {
+      nameLine(last, edit)
+    }
+  }
+
+  /** Give the line `statement`, which has no name, a new one, where it stands. */
+  function nameLine(statement: Ast.MutableExpressionStatement, edit: MutableModule): Identifier {
+    const name = newNameFor(asNodeId(statement.expression.externalId))
+    const documentation = statement.mutableDocumentationText().toString() || undefined
+    const expression = statement.expression.take()
+    statement.replace(Ast.Assignment.new(name, expression, { edit, documentation }))
+    return name
   }
 
   /**
@@ -628,34 +676,17 @@ export function createGraphStore(
   }
 
   /**
-   * Set nodes' positions, displacing nothing (only {@link editLayout} lays out). The
-   * lines of a frame given together are one move of that frame (see {@link setBodyNodePlaces}).
+   * Put lines of frames somewhere in the scene, displacing nothing (only {@link editLayout} lays out).
+   * The lines of a frame given together are one move of that frame (see {@link setBodyNodePlaces}).
    * Call it at most once per frame per transaction, for the same reason as `editLayout`.
    */
-  function writeNodePositions(moves: Iterable<readonly [NodeId, Vec2]>, edit?: MutableModule) {
+  function writeBodyNodePositions(moves: Iterable<readonly [NodeId, Vec2]>, edit?: MutableModule) {
     const byFrame = new Map<NodeId, Map<NodeId, Vec2>>()
     for (const [nodeId, position] of moves) {
       const host = db.nodeIdToNode.get(nodeId)?.frameHost
-      if (host != null) {
-        map.setIfUndefined(byFrame, host, () => new Map()).set(nodeId, position)
-        continue
-      }
-      const metadata = module.mutableNodeMetadata(db.idFromExternal(nodeId), edit)
-      if (!metadata) continue
-      const oldPos = metadata.get('position')
-      const newPos = scenePosition(position, oldPos ?? db.lastPlaces.lost(nodeId))
-      if (!positionEquals(oldPos, newPos)) metadata.set('position', newPos)
+      if (host != null) map.setIfUndefined(byFrame, host, () => new Map()).set(nodeId, position)
     }
     for (const [host, positions] of byFrame) setBodyNodePlaces(host, positions, edit)
-  }
-
-  /**
-   * A saved position in the scene, with the saved height of `saved`. A node that is put where it is
-   * (the one that the others are aligned with) keeps all of `saved`, its contacts too.
-   */
-  function scenePosition(position: Vec2, saved: NodePositionMetadata | undefined) {
-    if (saved && !saved.inFrame && saved.x === position.x && saved.y === position.y) return saved
-    return normalizePosition({ ...position.xy(), h: saved?.h })
   }
 
   /** A saved place in a frame (marked as one), with the saved height of `saved`. */
@@ -878,8 +909,6 @@ export function createGraphStore(
 
   /** A frame is being opened: its layout is being made (it is not among the open frames yet). */
   let openingFrame: NodeId | undefined
-  /** The nodes in rows (or just put on one line) that are being laid out for their size. */
-  let layingOutRows: ReadonlyMap<NodeId, unknown> | undefined
   function setNodesDragged(ids: Iterable<NodeId>) {
     draggedNodes.clear()
     for (const id of ids) draggedNodes.add(id)
@@ -906,220 +935,16 @@ export function createGraphStore(
   /** How long after its rows are opened or closed a node may take to be drawn. */
   const ROWS_DRAWN_MS = 500
 
-  /** What differs between the two ways to keep nodes clear of what is open: see {@link layoutRules}. */
-  interface LayoutRules {
-    /**
-     * {@link editLayout} inside a batch that is open already. `resizedTo` has the new places of
-     * `changed` nodes, which are not moved by hand: they go on pushing.
-     */
-    editIn(change: LayoutEdit, resizedTo?: ReadonlyMap<NodeId, Vec2>): void
-    /** A frame is about to be created on the node in `edit`, or an open one to get this size. */
-    beforeFrameCreated(id: NodeId, edit: MutableModule): void
-    beforeFrameResized(id: NodeId, size: { width: number; height: number } | undefined): void
-    /** Rows of these nodes are about to be opened or closed; `inRows`: whether they are in rows then. */
-    beforeRowsChanged(ids: readonly NodeId[], inRows: boolean): void
-    /** The user is about to give a node another height. */
-    beforeHeightChanged(id: NodeId): void
-    /** The batch of an edit has ended: the nodes are drawn where it leaves them. */
-    edited(): void
-    moduleUpdated(update: Ast.ModuleUpdate): void
-    /** The place in the scene by which a drag notices that something else moved the node. */
-    savedPlaceOf(id: NodeId): Vec2 | undefined
-    /** The positions to save for nodes that are placed automatically. */
-    firstPositions(places: ReadonlyMap<NodeId, Vec2>): ReadonlyMap<NodeId, NodePositionMetadata>
-    /** Whether the layout can be edited: see `useNodePlaces`' `isReady`. */
-    isReady: Readonly<Ref<boolean>>
-    /** The sizes to save of each node ({@link setNodeCachedAppearances}); `undefined`: none now. */
-    sizesToCache: Readonly<Ref<ReadonlyMap<NodeId, CachedSizes> | undefined>>
-    /**
-     * Whether these are to be saved: the method has run since it was opened, or the user has edited the
-     * layout. Until then nodes grow as the engine answers, and a project only opened must not change.
-     */
-    canSaveSizes: Readonly<Ref<boolean>>
-    /** Whether the sizes that the picture depends on are known, measured or saved. */
-    areSizesKnown: Readonly<Ref<boolean>>
-    frameRelayout: Pick<ReturnType<typeof useFrameRelayout>, 'expectLayout'>
-    rowsRelayout: Pick<ReturnType<typeof useRowsRelayout>, 'begin' | 'record'>
-  }
-
-  /** Every push is saved, in the edit that causes it or, for a size measured later, on its own. */
-  function savedPushes(): LayoutRules {
-    const displacement = createDisplacement({
-      nodes: function* () {
-        for (const [id, node] of db.nodeIdToNode.entries()) {
-          // A node in a frame is laid out by its frame, which is part of its host's box.
-          if (node.frameHost != null) continue
-          yield {
-            id,
-            // Not where a drag draws it: a layout during the drag would save that.
-            position: db.placeOf(id) ?? node.position,
-            vis: node.vis,
-            // The size the layout last gave the frame: its measured size may have changed since.
-            frame: frameRelayout.laidOutSize(id),
-            // A node being dragged is kept off by a frame or by rows that grow; with none involved it
-            // is pushed as any node is.
-            fixed:
-              node.type === 'input' ||
-              (draggedNodes.has(id) &&
-                (frames.openFrames.value.size > 0 ||
-                  openingFrame != null ||
-                  layingOutRows != null)),
-          }
-        }
-      },
-      bareSize: (id) => {
-        const laidOut = rowsRelayout.laidOutSize(id)
-        const size = laidOut ?? bareSizeOf(id)
-        // Laid out for its rows, but not yet for any size of them: it grows from one line.
-        return laidOut == null && size && drawsInRows(id) && layingOutRows?.has(id) ?
-            new Vec2(size.x, BODY_ROW_HEIGHT)
-          : size
-      },
-      readDisplaced: (id, edit) =>
-        module.mutableNodeMetadata(db.idFromExternal(id), edit)?.get('displaced'),
-      write: (id, { position, displaced }, edit) => {
-        writeNodePositions([[id, position]], edit)
-        module.mutableNodeMetadata(db.idFromExternal(id), edit)?.set('displaced', displaced)
-      },
-    })
-
-    function editIn(
-      { changed, moved, created, createdIn, createdElsewhere, removed, edit }: LayoutEdit,
-      resizedTo?: ReadonlyMap<NodeId, Vec2>,
-    ) {
-      saveLostPlaces(edit, removed)
-      // A line of a frame is part of its host's box: the displacement does not see it, and a frame that
-      // grows is laid out by `frameRelayout`.
-      const isOutside = (id: NodeId) => !isFrameBodyNode(id)
-      layOut(
-        {
-          changed: changed && new Map([...changed].filter(([id]) => isOutside(id))),
-          moved: moved && new Map([...moved].filter(([id]) => isOutside(id))),
-          removed: removed && new Set([...removed].filter(isOutside)),
-        },
-        edit,
-      )
-      const places = moved ?? resizedTo
-      if (places) writeNodePositions(places, edit)
-      // As for a moved line, the first place saved in a frame saves those of its other lines too.
-      if (createdIn != null) saveFramePlaces(createdIn, new Map(), edit)
-      for (const [ast, position] of [...(created ?? []), ...(createdElsewhere ?? [])])
-        ast.mutableNodeMetadata().set('position', position)
-    }
-
-    /** Lay out around nodes about to change, recording the frame sizes the layout was given. */
-    function layOut(change: GraphChange, edit?: MutableModule) {
-      const { changed = new Map(), moved = new Map(), removed = new Set() } = change
-      if (changed.size === 0 && moved.size === 0 && removed.size === 0) return
-      displacement.layOut(change, edit)
-      for (const [id, update] of changed)
-        if ('frame' in update) frameRelayout.record(id, update.frame)
-    }
-
-    // A frame that changes size by itself (measured, a widget growing, a line added) makes room as
-    // one opened does. The layout follows from the measurements: it is not a step to undo.
-    const frameRelayout = useFrameRelayout({
-      openHosts: () => frames.openFrames.value.keys(),
-      isMeasured: frames.isMeasured,
-      frameSize: (hostId) => frames.frameSize(hostId),
-      layOut: (sizes) =>
-        module.batchEdits(
-          () => layOut({ changed: new Map(Array.from(sizes, ([id, frame]) => [id, { frame }])) }),
-          'local:derivedMetadata',
-        ),
-    })
-
-    /** The nodes in rows that are laid out by themselves (one in a frame is part of its frame). */
-    function* openNodes(): Generator<NodeId> {
-      // Most nodes are closed: nothing else of them is read, so that a change of it says nothing here.
-      for (const [id, node] of db.nodeIdToNode.entries())
-        if (drawsInRows(id) && node.frameHost == null && node.position.isFinite()) yield id
-    }
-
-    /**
-     * Lay out around nodes for their size in rows, or on one line (`undefined`: by something that
-     * brought its own layout). Returns whether that moved anything.
-     */
-    function layOutRows(sizes: ReadonlyMap<NodeId, Vec2 | undefined>): boolean {
-      layingOutRows = sizes
-      try {
-        const moved = displacement.layOut({
-          changed: new Map(
-            Array.from(sizes, ([id, size]) => {
-              const bare = size ?? bareSizeOf(id)
-              return [id, bare ? { bare } : {}]
-            }),
-          ),
-          // With a layout of its own already there, a node pushes nothing new.
-          pushes: [...sizes.values()].some((size) => size != null),
-        })
-        for (const [id, size] of sizes) rowsRelayout.record(id, drawsInRows(id) ? size : undefined)
-        return moved
-      } finally {
-        layingOutRows = undefined
-      }
-    }
-
-    // An open node makes room as an open frame does, for all of its own size: see `useRowsRelayout`.
-    const rowsRelayout = useRowsRelayout({
-      openNodes,
-      isOpen: (id) => (db.nodeIdToNode.has(id) ? drawsInRows(id) : undefined),
-      measuredSize: (id) =>
-        nodeState.nodeMeasuredInRows.get(id) === drawsInRows(id) ?
-          nodeState.nodeBareSizes.get(id)
-        : undefined,
-      isSettled: (id) => {
-        const expression = db.nodeIdToNode.get(id)?.innerExpr
-        const info = expression && db.getExpressionInfo(expression.externalId)
-        return info != null && (info.methodCall != null || info.payload.type !== 'Pending')
-      },
-      isSoleSelected: (id) => nodeState.nodeDetailedView.get(id),
-      layOut(sizes, how) {
-        let moved = false
-        module.batchEdits(
-          () => (moved = layOutRows(sizes)),
-          how === 'action' ? 'local:userAction' : 'local:derivedMetadata',
-        )
-        return moved
-      },
-      holdStep: () => module.undoManager.holdStep(),
-    })
-
-    return {
-      editIn,
-      beforeFrameCreated: (_, edit) => saveLostPlaces(edit),
-      beforeFrameResized: () => saveLostPlaces(),
-      beforeRowsChanged: () => saveLostPlaces(),
-      beforeHeightChanged: () => saveLostPlaces(),
-      edited() {},
-      moduleUpdated(update) {
-        // An undo or redo has no origin of ours (nor does what the server changes, which is as good).
-        if (update.origin == null) rowsRelayout.restored()
-        else if (isLocalUserActionOrigin(update.origin))
-          rowsRelayout.edited(nodesEditedIn(openNodes(), update.nodesAdded, update.nodesUpdated))
-      },
-      savedPlaceOf: (id) => db.placeOf(id),
-      firstPositions: (places) => new Map(Array.from(places, ([id, place]) => [id, place.xy()])),
-      isReady: ref(true),
-      sizesToCache: shallowRef(),
-      canSaveSizes: ref(false),
-      areSizesKnown: ref(true),
-      frameRelayout,
-      rowsRelayout,
-    }
-  }
-
   /** A frame without what is not saved of it: see {@link FrameChange}. */
   const SETTLED: FrameChange = { withoutDrafts: true, withoutSelection: true }
 
-  const nodesEditedBy = (...changed: Iterable<AstId>[]) =>
-    nodesEditedIn(db.nodeIdToNode.keys(), ...changed)
-
-  /** Those of the nodes `ids` whose line holds one of the `changed` ASTs. */
-  function nodesEditedIn(ids: Iterable<NodeId>, ...changed: Iterable<AstId>[]): Set<NodeId> {
-    const lines = new Map(Array.from(ids, (id) => [db.nodeIdToNode.get(id)!.outerAst.id, id]))
+  /** The nodes whose line holds one of the `changed` ASTs. */
+  function nodesEditedBy(...changed: Iterable<AstId>[]): Set<NodeId> {
     const edited = new Set<NodeId>()
-    if (lines.size === 0) return edited
+    if (db.nodeIdToNode.size === 0) return edited
+    const lines = new Map(
+      Array.from(db.nodeIdToNode.entries(), ([id, node]) => [node.outerAst.id, id]),
+    )
     for (const id of changed.flatMap((ids) => [...ids])) {
       let ast = module.ast?.tryGet(id)
       while (ast && !lines.has(ast.id)) ast = ast.parent()
@@ -1156,7 +981,7 @@ export function createGraphStore(
   }
 
   /**
-   * The sizes that nodes are laid out with by {@link derivedPushes}: on one line, and in rows. Those of
+   * The sizes that nodes are laid out with: on one line, and in rows. Those of
    * now, without what only selecting the node adds, and those it last had the other way.
    */
   function useRowSizes() {
@@ -1165,7 +990,6 @@ export function createGraphStore(
         isOpen: (id) => nodeState.nodeMeasuredInRows.get(id) === rows,
         measuredSize: (id) => nodeState.nodeBareSizes.get(id),
         isSoleSelected: (id) => nodeState.nodeDetailedView.get(id),
-        unselectedCounts: true,
       })
     const [onLine, inRows] = [measuredIn(false), measuredIn(true)]
     /** Also of nodes that are gone: they may come back. */
@@ -1211,9 +1035,11 @@ export function createGraphStore(
     }
   }
 
-  /** The user's edits save homes; the pushes follow from them on each client (`nodePlaces.ts`). */
-  function derivedPushes(): LayoutRules {
-    db.savesHomes = true
+  /**
+   * Keeps nodes clear of what is open. The user's edits save homes; the pushes follow from them on
+   * each client (`nodePlaces.ts`).
+   */
+  function useLayoutRules() {
     // Before the first layout, which reads it.
     const sizes = useRowSizes()
     unselectedSizeOf = sizes.unselectedSize
@@ -1247,6 +1073,7 @@ export function createGraphStore(
           home,
           displaced: home && !home.home ? node.rootExpr.nodeMetadata.get('displaced') : undefined,
           bare,
+          height: isInRows(id) ? undefined : node.height,
           rows,
           vis,
           frame: frame && frames.frameExtent(id, undefined, SETTLED),
@@ -1261,7 +1088,7 @@ export function createGraphStore(
           cached: isMeasured ? undefined : node.cachedAppearance,
           fixed: node.type === 'input',
           savedSize: JSON.stringify([
-            [vis?.visible, vis?.width, vis?.height, argumentRows],
+            [vis?.visible, vis?.width, vis?.height, argumentRows, node.height],
             ...(frame ? [frameSize, lines] : []),
           ]),
         }
@@ -1357,7 +1184,11 @@ export function createGraphStore(
     }
 
     return {
-      editIn(change, resizedTo) {
+      /**
+       * {@link editLayout} inside a batch that is open already. `resizedTo` has the new places of
+       * `changed` nodes, which are not moved by hand: they go on pushing.
+       */
+      editIn(change: LayoutEdit, resizedTo?: ReadonlyMap<NodeId, Vec2>) {
         const { changed, moved, created, createdIn, createdElsewhere, removed, leaving, edit } =
           change
         hasEdited.value = true
@@ -1395,7 +1226,7 @@ export function createGraphStore(
           edit,
         )
         const lines = [...(moved ?? []), ...(resizedTo ?? [])].filter((move) => !isOutside(move))
-        if (lines.length > 0) writeNodePositions(lines, edit)
+        writeBodyNodePositions(lines, edit)
         // As for a moved line, the first place saved in a frame saves those of its other lines too.
         if (createdIn != null) saveFramePlaces(createdIn, new Map(), edit)
         for (const [ast, position] of created ?? []) {
@@ -1415,25 +1246,31 @@ export function createGraphStore(
         })
         writeHomes(new Map(drawn), edit)
       },
-      beforeFrameCreated(id, edit) {
+      /** A frame is about to be created on the node in `edit`. */
+      beforeFrameCreated(id: NodeId, edit: MutableModule) {
         hasEdited.value = true
         saveLostPlaces(edit)
         // Its size is not known before the function is in the graph: only that it is open.
         saveHomes({ changed: new Map([[id, { frame: Vec2.Zero }]]) }, edit)
       },
-      beforeFrameResized(id, userSize) {
+      /** An open frame is about to get this size from the user. */
+      beforeFrameResized(id: NodeId, userSize: { width: number; height: number } | undefined) {
         hasEdited.value = true
         saveLostPlaces()
         const frame = frames.frameExtent(id, undefined, { ...SETTLED, userSize })
         saveHomes({ changed: new Map([[id, { frame }]]) })
       },
-      beforeHeightChanged(id) {
+      /** The user is about to give a node another height. */
+      beforeHeightChanged(id: NodeId, height: number | undefined) {
         hasEdited.value = true
         saveLostPlaces()
-        const node = db.nodeIdToNode.get(id)?.frameHost ?? id
-        saveHomes({ changed: new Map([[node, { resizes: true }]]) })
+        // A taller line of a frame makes its host larger, by how much is known once it is drawn.
+        const host = db.nodeIdToNode.get(id)?.frameHost
+        const change = host != null || isInRows(id) ? { resizes: true } : { height, resizes: true }
+        saveHomes({ changed: new Map([[host ?? id, change]]) })
       },
-      beforeRowsChanged(ids, inRows) {
+      /** Rows of these nodes are about to be opened or closed; `inRows`: whether they are in rows then. */
+      beforeRowsChanged(ids: readonly NodeId[], inRows: boolean) {
         hasEdited.value = true
         saveLostPlaces()
         // How large they will be is not known before they are drawn; on one line, it is. (So a node that
@@ -1446,8 +1283,9 @@ export function createGraphStore(
         }
         saveHomes({ changed })
       },
+      /** The batch of an edit has ended: the nodes are drawn where it leaves them. */
       edited: () => places.derive(),
-      moduleUpdated(update) {
+      moduleUpdated(update: Ast.ModuleUpdate) {
         const { origin, metadataUpdated, widgetMetadataUpdated } = update
         if (origin != null && isLocalUserActionOrigin(origin)) {
           const edited = nodesEditedBy(update.nodesAdded, update.nodesUpdated)
@@ -1461,11 +1299,13 @@ export function createGraphStore(
         if (toggled.length > 0 || widgetMetadataUpdated.size > 0)
           for (const id of nodesEditedBy(toggled, widgetMetadataUpdated)) sizes.rowsChanged(id)
       },
-      savedPlaceOf(id) {
+      /** The place in the scene by which a drag notices that something else moved the node. */
+      savedPlaceOf(id: NodeId): Vec2 | undefined {
         const home = db.nodeIdToNode.get(id)?.home
         return home && Vec2.FromXY(home)
       },
-      firstPositions(moved) {
+      /** The positions to save for nodes that are placed automatically. */
+      firstPositions(moved: ReadonlyMap<NodeId, Vec2>): ReadonlyMap<NodeId, NodePositionMetadata> {
         const homes = places.edit({ moved })
         // Only their own: no other node is moved off the undo stack.
         return new Map(
@@ -1476,24 +1316,26 @@ export function createGraphStore(
           }),
         )
       },
+      /** Whether the layout can be edited: see `useNodePlaces`' `isReady`. */
       isReady: places.isReady,
+      /** The sizes to save of each node ({@link setNodeCachedAppearances}); `undefined`: none now. */
       sizesToCache: places.sizes,
+      /**
+       * Whether these are to be saved: the method has run since it was opened, or the user has edited the
+       * layout. Until then nodes grow as the engine answers, and a project only opened must not change.
+       */
       canSaveSizes,
+      /** Whether the sizes that the picture depends on are known, measured or saved. */
       areSizesKnown: computed(() => {
         const method = methodAst.value
         return method.ok && nodesOfMethod.value === method.value.id && places.areSizesKnown.value
       }),
-      // A frame that is measured, or grows, makes room by that: there is nothing to lay out.
-      frameRelayout: { expectLayout() {} },
-      // Likewise rows.
-      rowsRelayout: { begin() {}, record() {} },
     }
   }
 
-  /** {@link bareSizeOf} without what only selecting the node adds, where that matters: `derivedPushes`. */
+  /** {@link bareSizeOf} without what only selecting the node adds, where that matters: {@link useLayoutRules}. */
   let unselectedSizeOf = bareSizeOf
-  const layoutRules: LayoutRules = savesHomes ? derivedPushes() : savedPushes()
-  const { frameRelayout, rowsRelayout } = layoutRules
+  const layoutRules = useLayoutRules()
 
   /**
    * A node's measured size without its visualization. While it is measured in rows only, though it is
@@ -1607,16 +1449,11 @@ export function createGraphStore(
 
   /**
    * Do `write`, which changes the rows of these nodes, as one undo step that takes in the room they
-   * then make (see `useRowsRelayout`). `inRows` is whether they are in rows afterwards.
+   * then make. `inRows` is whether they are in rows afterwards.
    */
   function changingRows(nodeIds: readonly NodeId[], inRows: boolean, write: () => void) {
     const release = module.undoManager.holdStep()
     try {
-      // A line of a frame changes the size of its frame, which makes the room.
-      rowsRelayout.begin(
-        nodeIds.filter((id) => !isFrameBodyNode(id)),
-        inRows,
-      )
       module.batchEdits(() => {
         layoutRules.beforeRowsChanged(nodeIds, inRows)
         write()
@@ -1627,7 +1464,9 @@ export function createGraphStore(
     }
   }
 
-  function setNodeHeight(nodeId: NodeId, height: number | undefined) {
+  function setNodeHeight(nodeId: NodeId, to: number | undefined) {
+    // Whole pixels, as the file keeps it.
+    const height = to == null ? undefined : Math.round(to)
     const positionOf = (metadata: Ast.MutableNodeMetadata) =>
       metadata.get('position') ?? db.lastPlaces.lost(nodeId)
     setNodeMetadata(
@@ -1640,7 +1479,7 @@ export function createGraphStore(
       },
       (metadata) =>
         module.batchEdits(() => {
-          layoutRules.beforeHeightChanged(nodeId)
+          layoutRules.beforeHeightChanged(nodeId, height)
           const pos = positionOf(metadata)
           if (pos && pos.h !== height)
             metadata.set('position', normalizePosition({ ...pos, h: height }))
@@ -1795,26 +1634,16 @@ export function createGraphStore(
     // Two keys: the open flag is a step of the undo stack, the call is not (a step through the calls
     // must not stand between the opening and its undo, nor conflict with another client's opening).
     if (openChanges || node.frame == null) {
-      // Closed, its rows are drawn again, and make room.
-      if (openChanges && !frame.open && node.argumentRows) rowsRelayout.begin([nodeId], true)
       module.batchEdits(() => {
         if (openChanges) {
-          let size: Vec2 | undefined
+          // The frame hangs from one line: a node in rows is put on it.
           if (frame.open) openingFrame = nodeId
           try {
-            size = frame.open ? frames.frameSize(nodeId) : undefined
-            // The frame hangs from one line: a node in rows is put on it.
-            const bare = frame.open && node.argumentRows ? bareSizeOf(nodeId) : undefined
-            layoutRules.editIn({
-              changed: new Map([[nodeId, { frame: size, ...(bare ? { bare } : {}) }]]),
-            })
+            const size = frame.open ? frames.frameSize(nodeId) : undefined
+            layoutRules.editIn({ changed: new Map([[nodeId, { frame: size }]]) })
           } finally {
             openingFrame = undefined
           }
-          if (frame.open) rowsRelayout.record(nodeId, undefined)
-          // No size yet (the host is not placed): lay the frame out once it can be sized, rather
-          // than take that first size for the layout of a project just loaded.
-          if (frame.open && size == null) frameRelayout.expectLayout(nodeId)
         }
         module.mutableNodeMetadata(db.idFromExternal(nodeId))?.set('frame', { open: frame.open })
       })
@@ -1830,8 +1659,7 @@ export function createGraphStore(
   /**
    * Create a node's function: `write` writes the lambda into an argument of the node's call, and
    * the node's frame is marked open in the same edit, so one undo removes the lambda and the frame.
-   * The frame cannot be sized before the lambda is in the graph: its first measured size is laid
-   * out as an opening, pushing the nodes in its way.
+   * The frame cannot be sized before the lambda is in the graph: it makes room once it is measured.
    *
    * Writing an argument usually replaces the node's root expression (the call becomes the
    * function of a new application, which takes a copy of the root's metadata). So the mark is set
@@ -1849,7 +1677,7 @@ export function createGraphStore(
     // A body line holds no frame of its own (no nesting yet): see `setNodeFrame`.
     if (!node || node.frameHost != null) return Err('This node cannot hold a function frame.')
     const line = node.outerAst
-    const result = module.edit((edit) => {
+    return module.edit((edit) => {
       layoutRules.beforeFrameCreated(nodeId, edit)
       module.mutableNodeMetadata(db.idFromExternal(nodeId), edit)?.set('frame', { open: true })
       const mark = (result: UpdateResult): UpdateResult => {
@@ -1863,11 +1691,6 @@ export function createGraphStore(
       const result = write(edit)
       return result instanceof Promise ? result.then(mark) : mark(result)
     })
-    const written = (result: UpdateResult) => {
-      if (result.ok) frameRelayout.expectLayout(nodeId)
-      return result
-    }
-    return result instanceof Promise ? result.then(written) : written(result)
   }
 
   /**
@@ -2806,8 +2629,21 @@ export interface ConnectedEdge {
   target: PortId
 }
 
+/** What an edit of the layout sets on a node. An absent key leaves that part as it is. */
+interface NodeChange {
+  vis?: VisualizationMetadata | undefined
+  position?: Vec2
+  /** The size of the node's function frame: opened (a size) or closed (`undefined`). */
+  frame?: Vec2 | undefined
+}
+
 /** What one edit does to the layout: see `editLayout`. */
-export interface LayoutEdit extends Pick<GraphChange, 'changed' | 'moved' | 'removed'> {
+export interface LayoutEdit {
+  /** Nodes that are opened, closed or resized. */
+  changed?: ReadonlyMap<NodeId, NodeChange> | undefined
+  /** Nodes that the user moved by hand, with their new places. */
+  moved?: ReadonlyMap<NodeId, Vec2> | undefined
+  removed?: ReadonlySet<NodeId> | undefined
   /** Nodes that exist only in `edit`, with the positions to save: they push nothing yet. */
   created?: Iterable<readonly [Ast.MutableAst, NodePositionMetadata]> | undefined
   /** The host of the open frame that the new nodes are lines of (see `newBodyNodePlaces`). */

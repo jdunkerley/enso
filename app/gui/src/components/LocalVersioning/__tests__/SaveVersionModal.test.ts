@@ -7,6 +7,7 @@ import {
 import SaveVersionModal from '$/components/LocalVersioning/SaveVersionModal.vue'
 import ModalHost from '$/components/ModalHost/ModalHost.vue'
 import { createModalsStore } from '$/providers/modals'
+import { fill } from '$/utils/testing/fill'
 import userEvent from '@testing-library/user-event'
 import { flushPromises } from '@vue/test-utils'
 import { describe, expect, test, vi } from 'vitest'
@@ -31,7 +32,9 @@ describe('SaveVersionModal', () => {
     store.open(SaveVersionModal, { onSave })
     await flushPromises()
     await vi.waitFor(() => expect(document.activeElement).toBe(comment()))
-    await userEvent.type(comment(), 'Cleaned the dates{Enter}')
+    const user = userEvent.setup()
+    await fill(user, comment(), 'Cleaned the dates')
+    await user.keyboard('{Enter}')
     expect(onSave).toHaveBeenCalledWith('Cleaned the dates')
     await vi.waitFor(() => expect(store.stack.value).toHaveLength(0))
   })

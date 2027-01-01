@@ -354,6 +354,8 @@ export function usePointer(
   >()
 
   const dragging = computed(() => dragState.value != null)
+  /** The last event of the drag in progress. */
+  let lastEvent: PointerEvent | undefined
 
   function doStop(e: PointerEvent, eventType: PointerEventType = 'stop') {
     if (dragState.value?.trackedPointer !== e.pointerId) return
@@ -365,10 +367,17 @@ export function usePointer(
     }
 
     dragState.value = undefined
+    lastEvent = undefined
+  }
+
+  /** End the drag in progress, if any, as if the button were released where the pointer was last seen. */
+  function finish() {
+    if (lastEvent) doStop(lastEvent)
   }
 
   function doMove(e: PointerEvent) {
     if (dragState.value?.trackedPointer !== e.pointerId) return
+    lastEvent = e
     const { initialGrabPos, lastPos } = dragState.value
 
     if (handler(computePosition(e, initialGrabPos, lastPos), e, 'move') !== false) {
@@ -401,6 +410,7 @@ export function usePointer(
         lastPos,
         trackedElement,
       }
+      lastEvent = e
       if (handler(computePosition(e, initialGrabPos, lastPos), e, 'start') !== false) {
         e.stopImmediatePropagation()
       }
@@ -426,6 +436,7 @@ export function usePointer(
   return proxyRefs({
     events,
     dragging,
+    finish,
   })
 }
 

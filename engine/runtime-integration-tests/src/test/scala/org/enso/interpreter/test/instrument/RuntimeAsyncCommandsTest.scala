@@ -1071,16 +1071,7 @@ class RuntimeAsyncCommandsTest
   private def encounter(contextId: UUID, idMap: model.IdMap, parsed: Boolean)(
     release: => Unit
   ): Encounter = {
-    context.send(
-      Api.Request(
-        Api.EditFileNotification(
-          context.pkg.mainFile,
-          Seq(),
-          execute = false,
-          idMap   = Some(idMap)
-        )
-      )
-    )
+    sendMetadata(idMap)
     val jobStopped      = new CountDownLatch(1)
     val released        = new CountDownLatch(1)
     val guestParsed     = new CountDownLatch(1)
@@ -1202,6 +1193,35 @@ class RuntimeAsyncCommandsTest
     received.clear()
     context.out.awaitStart() shouldBe true
     (contents, model.IdMap(Vector(model.Span(at, at + "1 + 1".length) -> id)))
+  }
+
+  /** Sends the metadata of the nodes, as the IDE does after an edit, and waits
+    * until its compilation is in the queue. Edits and recomputes are handled on
+    * different threads, so a recompute sent right after it could overtake it.
+    * The new execution would then be before the compilation in the queue, and
+    * keep the one job thread while the guest thread is held.
+    */
+  private def sendMetadata(idMap: model.IdMap): Unit = {
+    val submitted = new CountDownLatch(1)
+    observing("org.enso.interpreter.instrument.execution.JobExecutionEngine") {
+      message =>
+        if (
+          message.startsWith("Submitting job: ") &&
+          message.contains("EnsureCompiledJob")
+        ) submitted.countDown()
+    } {
+      context.send(
+        Api.Request(
+          Api.EditFileNotification(
+            context.pkg.mainFile,
+            Seq(),
+            execute = false,
+            idMap   = Some(idMap)
+          )
+        )
+      )
+      submitted.await(30, TimeUnit.SECONDS) shouldBe true
+    }
   }
 
   /** Asks for a new execution, which aborts the one there is. */
@@ -1428,16 +1448,21 @@ class RuntimeAsyncCommandsTest
         }
       } {
         // other text for the module, and an execution that no
-        // EnsureCompiledJob goes ahead of: it compiles the module itself
+        // EnsureCompiledJob goes ahead of: it compiles the module itself. The
+        // request for the execution could overtake the text
+        val openId = UUID.randomUUID()
         context.send(
           Api.Request(
-            UUID.randomUUID(),
+            openId,
             Api.OpenFileRequest(
               context.pkg.mainFile,
               contents.replace("x + 1", "x + 2")
             )
           )
         )
+        receiveUntil(
+          _ == Api.Response(Some(openId), Api.OpenFileResponse)
+        ) shouldBe true
         context.send(
           Api.Request(
             UUID.randomUUID(),
@@ -1449,16 +1474,7 @@ class RuntimeAsyncCommandsTest
         )
         guestStopped.await(30, TimeUnit.SECONDS) shouldBe true
         // the metadata of the nodes, and the abort
-        context.send(
-          Api.Request(
-            Api.EditFileNotification(
-              context.pkg.mainFile,
-              Seq(),
-              execute = false,
-              idMap   = Some(idMap)
-            )
-          )
-        )
+        sendMetadata(idMap)
         recompute(contextId)
         // the abort has come: the job waits on for the compilation, or has let
         // go of the lock and another one compiles

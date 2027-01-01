@@ -1596,11 +1596,15 @@ type Column
        icon: datetime
        ---
        Gets the weekday as a number (1 - 7) from the date stored in the column.
-       Monday is 1, Tuesday is 2, ..., Sunday is 7.
+       Sunday is 1, Monday is 2, ..., Saturday is 7, as in Excel.
        Applies only to columns that hold the `Date` or `Date_Time` types.
        Returns a column of `Integer` type.
-    day_of_week self -> Column & Any ! Invalid_Value_Type =
-        self.implementation.day_of_week self
+
+       ## Arguments
+        - `first_day`: The day that is 1. Defaults to Sunday. With
+          `Day_Of_Week.Monday`, Monday is 1 and Sunday is 7.
+    day_of_week self (first_day : Day_Of_Week = Day_Of_Week.Sunday) -> Column & Any ! Invalid_Value_Type =
+        self.implementation.day_of_week self first_day
 
     ## ---
        group: Standard.Base.DateTime
@@ -2414,7 +2418,7 @@ type Column
                  my_compare a b = Ordering.compare a.abs b.abs
                  Examples.decimal_column.sort by=my_compare
        ```
-    sort self order:Sort_Direction=..Ascending missing_last:Boolean=True (by : (Any -> Any -> Ordering) | Nothing = Nothing) -> Column & Any =
+    sort self order:Sort_Direction=..Ascending missing_last:Boolean=True (by : ((left : Any) -> (right : Any) -> Ordering) | Nothing = Nothing) -> Column & Any =
         self.implementation.sort self order missing_last by
 
     ## ---

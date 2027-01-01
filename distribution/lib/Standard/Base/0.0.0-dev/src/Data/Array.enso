@@ -165,7 +165,7 @@ type Array
        It takes equal advantage of ascending and descending runs in the array,
        making it much simpler to merge two or more sorted arrays: simply
        concatenate them and sort.
-    sort : Sort_Direction -> ((item : Any) -> Any)|Nothing -> (Any -> Any -> (Ordering|Nothing))|Nothing -> Problem_Behavior -> Vector Any ! Incomparable_Values
+    sort : Sort_Direction -> ((item : Any) -> Any)|Nothing -> ((left : Any) -> (right : Any) -> (Ordering|Nothing))|Nothing -> Problem_Behavior -> Vector Any ! Incomparable_Values
     sort self (order : Sort_Direction = ..Ascending) on=Nothing by=Nothing on_problems:Problem_Behavior=..Ignore =
         Array_Like_Helpers.sort self order on by on_problems
 

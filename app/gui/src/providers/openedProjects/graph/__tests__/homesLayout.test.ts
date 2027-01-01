@@ -1,19 +1,20 @@
 /* eslint-disable camelcase -- tool argument names are snake_case on the wire */
 /**
- * @file The graph store with saved positions as homes (`savesHomes`): what is drawn, what is saved and
- * when, old methods, and two clients. The tests of today's layout that read a pushed place from the
- * metadata have their twins here.
+ * @file The graph store with saved positions as homes: what is drawn, what is saved and
+ * when, old methods, and two clients.
  */
 import {
   HOMES_NODES,
   ROW,
+  savedPictureOf,
   setupHomes,
   type HomesCtx,
   type HomesNode,
   type Positions,
 } from '$/providers/openedProjects/graph/__tests__/homesHarness'
+import { OLD_FRAME } from '$/providers/openedProjects/graph/__tests__/oldMethods'
 import { asNodeId } from '$/providers/openedProjects/graph/graphDatabase'
-import { ARRIVAL_MS } from '$/providers/openedProjects/graph/rowsRelayout'
+import { ARRIVAL_MS } from '$/providers/openedProjects/graph/nodePlaces'
 import { collapseNodes } from '@/components/GraphEditor/collapseNodes'
 import { nodesToClipboardData } from '@/components/GraphEditor/graphClipboard'
 import { createSelectionAlignmentHandlers } from '@/components/GraphEditor/selectionAlignment'
@@ -401,7 +402,7 @@ describe('edits by hand', () => {
       module as never,
       store,
       ref(undefined) as never,
-      undefined,
+      null,
       () => {},
     )
     await ctx.step(() =>
@@ -520,29 +521,20 @@ describe('edits by hand', () => {
 
 describe('a method saved with the places where nodes were drawn', () => {
   const TALL = new Vec2(160, 240)
-  /** As today's layout saves it: the frame of `a` open, `b` and `n` pushed, `c` put beside it. */
-  async function savedByToday() {
-    const today = await setup(
-      { a: { x: 0, y: 0 }, b: { x: 0, y: 100 }, n: { x: 0, y: 170 } },
-      { savesHomes: false },
-    )
-    today.bodySize.a = TALL
-    await today.toggle('a', true)
-    expect(today.metadata('b')!.get('displaced')).toBeDefined()
-    // Beside the frame, nearer than what is open keeps.
-    const { right } = today.store.openFrames.get(today.nodeId('a'))!.layout.rect
-    await today.move({ c: new Vec2(Math.ceil(right) + 8, 20) })
-    return today
+  async function oldMethod() {
+    const old = await setup({}, { old: OLD_FRAME })
+    old.bodySize.a = TALL
+    return old
   }
-  function openedFrom(today: HomesCtx) {
-    const ctx = setupHomes({}, { from: today.module.doc })
+  function openedFrom(old: HomesCtx) {
+    const ctx = setupHomes({}, { from: old.module.doc })
     onTestFinished(() => ctx.scope.stop())
     ctx.bodySize.a = TALL
     return ctx
   }
 
   test('a copy of a node has the place where it is drawn', async () => {
-    const ctx = openedFrom(await savedByToday())
+    const ctx = openedFrom(await oldMethod())
     await ctx.settle()
     // It has run, and its nodes have their sizes: what grows now pushes.
     ctx.endRun()
@@ -556,23 +548,23 @@ describe('a method saved with the places where nodes were drawn', () => {
   })
 
   test('looks as it was saved, and nothing is written before an edit', async () => {
-    const today = await savedByToday()
-    const ctx = openedFrom(today)
-    expect(ctx.picture()).toEqual(today.picture())
+    const old = await oldMethod()
+    const ctx = openedFrom(old)
+    expect(ctx.picture()).toEqual(savedPictureOf(OLD_FRAME))
     await ctx.settle()
     await pause(ctx)
-    expect(ctx.picture()).toEqual(today.picture())
-    expect(ctx.saved()).toEqual(today.saved())
+    expect(ctx.picture()).toEqual(savedPictureOf(OLD_FRAME))
+    expect(ctx.saved()).toEqual(old.saved())
   })
 
   test.each([true, false])(
     'the first edit gives every node its home in one step (all measured: %s)',
     async (measured) => {
-      const today = await savedByToday()
-      const ctx = openedFrom(today)
+      const old = await oldMethod()
+      const ctx = openedFrom(old)
       await ctx.settle(measured)
       const [before, saved] = [ctx.picture(), ctx.saved()]
-      expect(before).toEqual(today.picture())
+      expect(before).toEqual(savedPictureOf(OLD_FRAME))
       await ctx.move({ m: new Vec2(3000, 40) })
       if (measured) expect({ ...ctx.picture(), m: undefined }).toEqual({ ...before, m: undefined })
       for (const name of HOMES_NODES) {
@@ -594,7 +586,7 @@ describe('a method saved with the places where nodes were drawn', () => {
   )
 
   test('the first edit can be a frame created with `+`', async () => {
-    const ctx = openedFrom(await savedByToday())
+    const ctx = openedFrom(await oldMethod())
     await ctx.settle()
     const before = ctx.picture()
     await ctx.step(() => ctx.store.createNodeFrame(ctx.nodeId('m'), () => Ok(undefined)))
@@ -604,7 +596,7 @@ describe('a method saved with the places where nodes were drawn', () => {
   })
 
   test('the first edit can be a function written into a pushed node, whose root it replaces', async () => {
-    const ctx = openedFrom(await savedByToday())
+    const ctx = openedFrom(await oldMethod())
     await ctx.settle()
     const before = ctx.picture()
     const { id } = ctx.node('b')!.rootExpr
@@ -627,7 +619,7 @@ describe('a method saved with the places where nodes were drawn', () => {
   })
 
   test('the first edit can open something on a node that is not measured', async () => {
-    const ctx = openedFrom(await savedByToday())
+    const ctx = openedFrom(await oldMethod())
     await ctx.settle()
     ctx.store.nodeBareSizes.delete(ctx.nodeId('m'))
     await ctx.settle()
@@ -645,7 +637,7 @@ describe('a method saved with the places where nodes were drawn', () => {
   })
 
   test('the layout is ready once the lines of the open frame are measured', async () => {
-    const ctx = openedFrom(await savedByToday())
+    const ctx = openedFrom(await oldMethod())
     await ctx.settle(false)
     expect(ctx.store.isLayoutReady).toBe(false)
     await ctx.settle()
@@ -653,10 +645,10 @@ describe('a method saved with the places where nodes were drawn', () => {
   })
 
   test('converted by another client, or an old version restored', async () => {
-    const today = await savedByToday()
-    const ctx = openedFrom(today)
+    const old = await oldMethod()
+    const ctx = openedFrom(old)
     await ctx.settle()
-    const old = { b: { ...position(ctx, 'b')! }, displaced: ctx.metadata('b')!.get('displaced') }
+    const before = { b: { ...position(ctx, 'b')! }, displaced: ctx.metadata('b')!.get('displaced') }
     const pushed = y(ctx, 'b')
     for (const name of HOMES_NODES) {
       const { x, y } = name === 'b' ? { x: 0, y: 90 } : position(ctx, name)!
@@ -668,8 +660,8 @@ describe('a method saved with the places where nodes were drawn', () => {
     expect(position(ctx, 'b')).toEqual(home(0, 90))
     expect(y(ctx, 'b')).toBeGreaterThanOrEqual(bottomOf(ctx, 'a'))
     await ctx.remotely('b', (metadata) => {
-      metadata.set('position', old.b)
-      metadata.set('displaced', old.displaced as never)
+      metadata.set('position', before.b)
+      metadata.set('displaced', before.displaced as never)
     })
     // Half converted: `b` is where it was saved, the others at home.
     expect(y(ctx, 'b')).toBe(pushed)
@@ -875,30 +867,4 @@ test('a contact of a node that is not there, or with itself, goes with the next 
   expect(position(ctx, 'b')).toEqual(home(0, 100))
   expect(asNodeId(other)).toBe(other)
   await nextTick()
-})
-
-test('with the option off nothing new is saved, and pushes are saved as ever', async () => {
-  const ctx = await setup(
-    { a: { x: 0, y: 0 }, b: { x: 0, y: 100 }, n: { x: 0, y: 170 } },
-    { savesHomes: false },
-  )
-  await ctx.toggle('a', true)
-  await ctx.show('b', true)
-  await ctx.move({ n: new Vec2(20, bottomOf(ctx, 'a') + 8), a: new Vec2(0, 20) })
-  await ctx.toggle('a', false)
-  const line = 'q = 1\n    m\n'
-  ctx.module.edit((edit) => {
-    edit.syncToCode(ctx.module.source.text.replace('m\n', line))
-    return Ok()
-  })
-  await ctx.settle()
-  const typed = ctx.store.db.getIdentDefiningNode('q')!
-  ctx.store.updateNodeRect(typed, new Rect(Vec2.Infinity, ROW))
-  await ctx.settle()
-  const saved = [...ctx.store.db.nodeIdToNode.values()].map((node) =>
-    JSON.stringify(node.rootExpr.serializeMetadata()),
-  )
-  expect(saved.join()).toContain('"position"')
-  expect(saved.join()).not.toMatch(/"home":true|"contacts"|"earlier"/)
-  expect(ctx.store.isLayoutReady).toBe(true)
 })

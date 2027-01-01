@@ -9,6 +9,7 @@ import {
   usePrimitiveTestEnvironment,
 } from '$/components/__tests__/mountWithProviders'
 import { useText } from '$/providers/text'
+import { fill } from '$/utils/testing/fill'
 import userEvent from '@testing-library/user-event'
 import { flushPromises } from '@vue/test-utils'
 import type { SecretId } from 'enso-common/src/services/Backend'
@@ -42,9 +43,10 @@ describe('UpsertSecretModal', () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(name))
 
     const user = userEvent.setup()
-    await user.keyboard('my-secret')
+    await user.paste('my-secret')
     await user.tab()
-    await user.keyboard('hunter2{Enter}')
+    await user.paste('hunter2')
+    await user.keyboard('{Enter}')
     await flushPromises()
     expect(onCreate).toHaveBeenCalledExactlyOnceWith('my-secret', 'hunter2')
     // It leaves the stack once its exit animation has ended (none in jsdom).
@@ -57,7 +59,7 @@ describe('UpsertSecretModal', () => {
     expect(dialog()?.querySelector('h2')?.textContent).toBe(getText('editSecret'))
     expect(input(getText('secretNamePlaceholder'))).toBeNull()
     const value = input(getText('secretValueHidden'))!
-    await userEvent.setup().type(value, 'new-value')
+    await fill(userEvent.setup(), value, 'new-value')
     await userEvent.setup().click(button(getText('update'))!)
     await flushPromises()
     expect(onCreate).toHaveBeenCalledExactlyOnceWith('api-key', 'new-value')
