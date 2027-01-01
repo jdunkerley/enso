@@ -39,6 +39,11 @@ export interface VisualizationConfig {
    */
   readonly canExecuteExpression: boolean
   /**
+   * How many runs of the project have finished without a Stop: after one, what a Stop left
+   * unanswered can be asked for again.
+   */
+  readonly finishedRuns: number
+  /**
    * Evaluate an expression on the visualized node. It gives up after `timeoutMs` (5 s when
    * omitted); `null` waits for the engine's answer however long it takes.
    */

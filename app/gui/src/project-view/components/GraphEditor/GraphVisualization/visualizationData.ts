@@ -467,6 +467,8 @@ export function useVisualizationData({
     status,
     isVisualizationShown,
     refreshing: waitingForData,
+    /** See {@link VisualizationConfig.finishedRuns}. */
+    finishedRuns: computed(() => projectStore.runs?.finishedRuns ?? 0),
     /** Whether the data shown is from before a Stop. */
     fromBeforeStop: computed(() => !vueError.value && dataBeforeStop.value != null),
     preprocessorArguments: computed(() => visPreprocessor.value.positionalArgumentsExpressions),

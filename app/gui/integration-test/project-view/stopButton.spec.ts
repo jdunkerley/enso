@@ -50,10 +50,7 @@ test('Write All is Stop while a run is on, and Stopping… until it has ended', 
   await expect(button).toHaveAccessibleName('Write All')
 })
 
-test('a stopped component says so, and Run computes it without writing', async ({
-  editorPage,
-  page,
-}) => {
+test('a stopped component says so, and Run computes it', async ({ editorPage, page }) => {
   await editorPage
   const node = locate.graphNodeByBinding(page, 'final')
   mockRunReport('started')
@@ -65,7 +62,7 @@ test('a stopped component says so, and Run computes it without writing', async (
   await expect(message).toHaveText(/^Stopped\s*Run$/)
   const recomputes = () => mockRequestLog.filter((m) => m === 'executionContext/recompute').length
   const before = recomputes()
-  await message.getByRole('button', { name: 'Run the stopped components, writing nothing' }).click()
+  await message.getByRole('button', { name: 'Run the stopped components' }).click()
   await expect.poll(recomputes).toBe(before + 1)
 
   // An update of it ends its being stopped.

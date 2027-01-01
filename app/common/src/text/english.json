@@ -759,6 +759,7 @@
   "widgetQueryError": "No widget: $0",
   "widgetQueryUnavailable": "Choices unavailable: $0 has an error.",
   "widgetQueryLoading": "Loading choices…",
+  "widgetQueryStopped": "Stopped. Run to load the choices.",
   "libraryDownloadFailed": "$0 $1 (download failed: $2)",
   "libraryLocalMissing": "$0 (no local copy)",
   "libraryLoadingError": "$0 $1 (could not be loaded: $2)",

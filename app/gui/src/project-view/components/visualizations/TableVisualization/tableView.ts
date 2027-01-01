@@ -6,6 +6,7 @@
  */
 /* eslint-disable camelcase */
 // The schema spells the wire format's snake_case field names (`row_count`, `value_type`, …).
+import { isStopMessage } from '$/providers/openedProjects/project/stoppedEvaluation'
 import { Ast } from '@/util/ast'
 import type { Pattern } from '@/util/ast/match'
 import { svgUseHref } from '@/util/icons'
@@ -512,6 +513,9 @@ export function tableViewFlags(data: unknown): TableViewFlags {
   }
 }
 
+/** What is said of rows that a Stop left unloaded: it is no error. */
+export const STOPPED_ROWS_MESSAGE = 'Stopped before these rows were loaded.'
+
 /**
  * What to tell the user when a page of rows could not be fetched: the reason the evaluation failed
  * with (a node in a function frame's body gets the engine's refusal at once, see `frameExecute`),
@@ -519,6 +523,7 @@ export function tableViewFlags(data: unknown): TableViewFlags {
  */
 export function pageFailureMessage(error: { payload: unknown }): string {
   const { payload } = error
+  if (isStopMessage(payload)) return STOPPED_ROWS_MESSAGE
   return `The rows could not be loaded: ${typeof payload === 'string' ? payload : String(payload)}`
 }
 

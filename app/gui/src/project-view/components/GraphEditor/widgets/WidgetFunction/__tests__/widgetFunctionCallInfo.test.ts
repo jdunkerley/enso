@@ -428,6 +428,7 @@ function setUpResolverQuery(
   Ast.visitRecursive(statement.expression, (ast) => void codes.set(ast.externalId, ast.code()))
   const queries: (() => Opt<NodeVisualizationConfiguration>)[] = []
   const data = [shallowRef<Result<unknown> | null>(null), shallowRef<Result<unknown> | null>(null)]
+  const runs = reactive<{ phase: 'idle' | 'running' }>({ phase: 'idle' })
   const scope = effectScope()
   const info = scope.run(() =>
     useWidgetFunctionCallInfo(
@@ -457,6 +458,7 @@ function setUpResolverQuery(
         },
         moduleProjectPath: projectNames.parseProjectPathRaw('local.Project.Main'),
         assetId: 'project-id' as ProjectId,
+        runs,
       },
       projectNames,
       [],
@@ -487,6 +489,7 @@ function setUpResolverQuery(
   return {
     info,
     scope,
+    runs,
     nodeQuery,
     searchQuery,
     sentUuids,
@@ -689,6 +692,36 @@ describe('notes and the time-box', () => {
     q.answer({ arguments: [['on', { widget: textInput, resolver: onResolver }]] })
     expect(q.param('on')).toMatchObject({ kind: 'Text_Input' })
     expect(q.note('on')).toBeUndefined()
+  })
+
+  test('a first query that a Stop ended says so, and is loading again in the next run', () => {
+    const q = setUpResolverQuery('val1.join val2 val3 val4', join)
+    q.fail(EXECUTION_STOPPED_MESSAGE)
+    expect(q.note('on')).toEqual({ kind: 'stopped' })
+    vi.advanceTimersByTime(RESOLVER_TIME_BOX_MS)
+    expect(q.note('on')).toEqual({ kind: 'stopped' })
+    q.runs.phase = 'running'
+    expect(q.note('on')).toEqual({ kind: 'loading' })
+    // Stopped again: the engine's answer is the same one.
+    q.runs.phase = 'idle'
+    expect(q.note('on')).toEqual({ kind: 'stopped' })
+    q.answer({ arguments: [['on', { widget: textInput, resolver: onResolver }]] })
+    expect(q.note('on')).toBeUndefined()
+    expect(q.param('on')).toMatchObject({ kind: 'Text_Input' })
+  })
+
+  test('choices that had loaded stay when a Stop ends the next query', async () => {
+    const q = setUpResolverQuery('val1.join val2 val3 val4', join)
+    q.answer({ arguments: [['on', { widget: textInput, resolver: onResolver }]] })
+    q.recompute('right')
+    void q.nodeQuery()
+    await nextTick()
+    q.fail(EXECUTION_STOPPED_MESSAGE)
+    vi.advanceTimersByTime(RESOLVER_TIME_BOX_MS)
+    expect(q.param('on')).toMatchObject({ kind: 'Text_Input' })
+    expect(q.note('on')).toBeUndefined()
+    q.runs.phase = 'running'
+    expect(q.param('on')).toMatchObject({ kind: 'Text_Input' })
   })
 
   test('a re-query keeps the previous widget for 2 s, then shows the loading fallback', async () => {

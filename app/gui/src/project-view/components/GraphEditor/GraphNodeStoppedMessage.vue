@@ -21,7 +21,7 @@ const emit = defineEmits<{ start: [] }>()
       :label="action"
       :title="
         action === 'Run' ?
-          'Run the stopped components, writing nothing'
+          'Run the stopped components'
         : 'Write: run this component with its outputs'
       "
       @activate="emit('start')"

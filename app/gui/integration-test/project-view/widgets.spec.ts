@@ -2,8 +2,11 @@ import type EditorPageActions from 'integration-test/actions/EditorPageActions'
 import { expect, test, type Locator, type Page } from 'integration-test/base'
 import type { MockLocalApi } from 'integration-test/mock/localApi'
 import {
+  answerVisualization,
   clearMockWidgetConfigurations,
+  failVisualization,
   lastWidgetQueryArguments,
+  mockRunReport,
   restoreMockMainFile,
   restoreMockWidgetConfigurations,
   setMockMainFile,
@@ -14,6 +17,7 @@ import {
   widgetQueryCount,
   type MockWidgetQuery,
 } from 'integration-test/mock/lsHandler'
+import { EXECUTION_STOPPED_MESSAGE } from 'ydoc-shared/languageServerTypes'
 import * as actions from './actions'
 import { mockExpressionUpdate, mockMethodCallInfo } from './expressionUpdates'
 import * as locate from './locate'
@@ -3982,6 +3986,37 @@ test.describe('Resolvers', () => {
     await expect(loading).toHaveAttribute('aria-label', 'Loading choices…')
     await expect(loading).toBeHidden({ timeout: 5000 })
     await expect(argument(node, 'on').locator('.WidgetSelection')).toHaveCount(1)
+  })
+
+  test('a query that a Stop ended says Stopped, and loads again in the next run', async ({
+    editorPage,
+    page,
+  }) => {
+    // Never answered by itself within the test.
+    setMockResolverAnswer('.join_like', joinAnswer(), 60_000)
+    const node = await joinNode(editorPage, page)
+    const on = argument(node, 'on')
+    await expect(on.getByTestId('widget-query-note-loading')).toBeVisible()
+
+    mockRunReport('started')
+    failVisualization('.join_like', EXECUTION_STOPPED_MESSAGE)
+    mockRunReport({ wasStopped: true })
+    const stopped = on.getByTestId('widget-query-note-stopped')
+    await expect(stopped).toHaveAttribute('aria-label', 'Stopped. Run to load the choices.')
+    await expect(on.getByTestId('widget-query-note-loading')).toHaveCount(0)
+
+    mockRunReport('started')
+    await expect(on.getByTestId('widget-query-note-loading')).toBeVisible()
+    answerVisualization(
+      '.join_like',
+      () => ({
+        arguments: [['on', { widget: choice('col_1'), resolver: onResolver }]],
+      }),
+      'all',
+    )
+    mockRunReport({ wasStopped: false })
+    await expect(on.locator('.WidgetSelection')).toHaveCount(1)
+    await expect(on.getByTestId('widget-query-note-loading')).toHaveCount(0)
   })
 
   test('a table-name dropdown searches as you type', async ({ editorPage, page }) => {

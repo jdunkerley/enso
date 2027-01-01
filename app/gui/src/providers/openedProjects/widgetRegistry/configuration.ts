@@ -434,7 +434,9 @@ const unavailableSchema = z.object({ dependency: z.string(), message: z.string()
  * `RESOLVER_TIME_BOX_MS`.
  */
 export type WidgetQueryNote =
-  { kind: 'unavailable'; dependency: string; message: string } | { kind: 'loading' }
+  | { kind: 'unavailable'; dependency: string; message: string }
+  | { kind: 'loading' }
+  | { kind: 'stopped' }
 
 const argumentResultSchema = z.union([
   z.object({

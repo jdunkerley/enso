@@ -34,6 +34,7 @@ export function createRunModel(
   let liveAsked = false
   let runWrites = false
   const stoppedRunWrote = ref(false)
+  const finishedRuns = ref(0)
 
   const phase = computed<RunPhase>(() => {
     if (stopping.value) return 'stopping'
@@ -46,6 +47,8 @@ export function createRunModel(
     stops,
     /** Whether the run that was last stopped could write. */
     stoppedRunWrote,
+    /** How many runs have ended without a Stop: what a Stop left unanswered can be asked again. */
+    finishedRuns,
     /**
      * A run is about to be asked for; `writes`: with outputs. Returns what to call once it was
      * asked for, or given up.
@@ -77,7 +80,7 @@ export function createRunModel(
       if (wasStopped) {
         stoppedRunWrote.value = runWrites
         liveAsked = false
-      }
+      } else finishedRuns.value++
       runWrites = false
     },
     /** Stop everything that runs or waits. */

@@ -812,7 +812,9 @@ the Stop" (`useVisualizationData` holds the last data per visualization and
 sampled call, since a stopped frame line asks for nothing); with none it reads
 "Stopped", never a spinner. An evaluation or widget query that a Stop ended
 (`endedByStop`, `openedProjects/project/stoppedEvaluation.ts`) is no failure:
-nothing may record it as one, so that it is asked again.
+nothing may record it as one, so that it is asked again. A table's rows that it
+left unloaded are said to be just that (`STOPPED_ROWS_MESSAGE`), and asked for
+again on scrolling and when a run finishes (`config.finishedRuns`).
 
 ## Reactivity rules
 

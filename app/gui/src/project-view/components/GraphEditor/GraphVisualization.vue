@@ -90,6 +90,7 @@ const {
   isVisualizationShown,
   refreshing,
   fromBeforeStop,
+  finishedRuns,
   preprocessorArguments,
   updatePreprocessor,
   allVisualizations,
@@ -298,6 +299,7 @@ const visParams: VisualizationHostParams = proxyRefs({
   preprocessorArguments,
   canExecuteExpression,
   executeExpression,
+  finishedRuns,
 })
 </script>
 

@@ -144,3 +144,14 @@ describe('whether the stopped run could write', () => {
     expect(stopped(runs)).toBe(true)
   })
 })
+
+test('a run that finishes is counted, one that a Stop ends is not', () => {
+  const { runs } = model()
+  runs.engineStarted(false)
+  runs.engineEnded({ wasStopped: false })
+  expect(runs.finishedRuns).toBe(1)
+  runs.engineStarted(false)
+  runs.stop()
+  runs.engineEnded({ wasStopped: true })
+  expect(runs.finishedRuns).toBe(1)
+})

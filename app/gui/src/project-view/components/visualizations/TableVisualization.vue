@@ -1,4 +1,5 @@
 <script lang="ts">
+import { endedByStop } from '$/providers/openedProjects/project/stoppedEvaluation'
 import AgGridTableView, { commonContextMenuActions } from '@/components/shared/AgGridTableView.vue'
 
 import {
@@ -51,6 +52,7 @@ import {
   getSvgTemplate,
   INDEX_FIELD_NAME,
   pageFailureMessage,
+  STOPPED_ROWS_MESSAGE,
   rowsFromPage,
   tableViewFlags,
   viewLink,
@@ -352,7 +354,7 @@ function createServer() {
         // hid whatever actually went wrong.
         if (response == null) return { success: false, data: [] }
         if (!response.ok) {
-          response.error.log('Error loading filterValues for column')
+          if (!endedByStop(response)) response.error.log('Error loading filterValues for column')
           return { success: false, data: [] }
         }
         return {
@@ -410,7 +412,7 @@ function createServer() {
         // the real failure.
         if (response == null) return { ok: false, reason: 'The rows could not be loaded.' }
         if (!response.ok) {
-          response.error.log('Error loading rows for table')
+          if (!endedByStop(response)) response.error.log('Error loading rows for table')
           return { ok: false, reason: pageFailureMessage(response.error) }
         }
         const page = rowsFromPage(columnDefs.value, response.value)
@@ -472,6 +474,16 @@ function createDatasource() {
     rowCount: () => rowCount.value,
   })
 }
+
+// A Stop left pages unloaded: a run that finishes is asked for them again.
+watch(
+  () => config.finishedRuns,
+  () => {
+    if (pageFailure.value !== STOPPED_ROWS_MESSAGE) return
+    if (!datasource.value || !config.canExecuteExpression) return
+    datasource.value.retryInView(0, Number.MAX_SAFE_INTEGER)
+  },
+)
 
 /** Scrolling to rows that could not be loaded, or within them, asks for them again. */
 function retryPages({ api }: BodyScrollEndEvent) {
@@ -659,7 +671,12 @@ config.setToolbar(
     </template>
     <!-- TODO[ao]: Suspence in theory is not needed here (the entire visualization is inside
      suspense), but for some reason it causes reactivity loop - see https://github.com/enso-org/enso/issues/10782 -->
-    <div v-if="pageFailure" class="pageFailure" role="alert" v-text="pageFailure"></div>
+    <div
+      v-if="pageFailure"
+      class="pageFailure"
+      :role="pageFailure === STOPPED_ROWS_MESSAGE ? 'status' : 'alert'"
+      v-text="pageFailure"
+    ></div>
     <Suspense>
       <AgGridTableView
         ref="grid"
