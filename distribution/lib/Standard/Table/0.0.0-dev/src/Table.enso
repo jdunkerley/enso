@@ -4089,7 +4089,7 @@ type Table
        ```
     @longitude (Widget.Column_Name kinds=[Column_Kind.Numeric] expression=True)
     @latitude (Widget.Column_Name kinds=[Column_Kind.Numeric] expression=True)
-    st_point self (longitude : Column | Expression | Text | Integer = Missing_Argument.throw "longitude") (latitude : Column | Expression | Text | Integer = Missing_Argument.throw "latitude") as:Text="" coordinate_system:Integer=4326 -> Table =
+    st_point self (longitude : Column | Expression | Text | Integer = Missing_Argument.throw "longitude") (latitude : Column | Expression | Text | Integer = Missing_Argument.throw "latitude") as:Text="" coordinate_system:Integer=4326 -> Table & Any =
         (self:Spatial_Table).st_point longitude latitude as coordinate_system
 
     ## ---
@@ -4108,7 +4108,7 @@ type Table
         - `coordinate_system`: The EPSG number of the coordinate system of the
           text, if it is not longitude and latitude.
     @column (Widget.Column_Name kinds=[Column_Kind.Textual] expression=True)
-    st_from_wkt self (column : Column | Expression | Text | Integer = Missing_Argument.throw "column") as:Text="" coordinate_system:Integer=4326 -> Table =
+    st_from_wkt self (column : Column | Expression | Text | Integer = Missing_Argument.throw "column") as:Text="" coordinate_system:Integer=4326 -> Table & Any =
         (self:Spatial_Table).st_from_wkt column as coordinate_system
 
     ## ---
@@ -4126,7 +4126,7 @@ type Table
         - `coordinate_system`: The EPSG number of the coordinate system of the
           text, if it is not longitude and latitude.
     @column (Widget.Column_Name kinds=[Column_Kind.Textual] expression=True)
-    st_from_geojson self (column : Column | Expression | Text | Integer = Missing_Argument.throw "column") as:Text="" coordinate_system:Integer=4326 -> Table =
+    st_from_geojson self (column : Column | Expression | Text | Integer = Missing_Argument.throw "column") as:Text="" coordinate_system:Integer=4326 -> Table & Any =
         (self:Spatial_Table).st_from_geojson column as coordinate_system
 
     ## ---

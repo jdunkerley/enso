@@ -110,7 +110,8 @@ add_specs suite_builder setup = if setup.is_feature_supported Feature.Spatial th
             values (shapes.st_to_wkt "g" "w") "w" . should_equal texts
             kinds = ["MULTIPOINT ((1 2), (3 4))", "MULTILINESTRING ((0 0, 1 1), (2 2, 3 3))", "GEOMETRYCOLLECTION (POINT (1 2), LINESTRING (0 0, 1 1))", "POINT Z (1 2 3)", "POINT EMPTY", "LINESTRING EMPTY"]
             others = build [["n", 1.up_to 7 . to_vector], ["w", kinds]] . st_from_wkt "w" "g" . sort "n" : Spatial_Table
-            values (others.st_to_wkt "g" "back") "back" . should_equal kinds
+            # Not `st_to_wkt`: databases write the points of a MULTIPOINT without their own brackets.
+            values others "g" . map .to_wkt . should_equal kinds
             wrong = build [["w", ["POINT (1 2)", "nonsense"]]] . st_from_wkt "w" "g"
             (if wrong.is_error then wrong else (wrong:Table).read).is_error . should_be_true
 
@@ -124,6 +125,7 @@ add_specs suite_builder setup = if setup.is_feature_supported Feature.Spatial th
             (if wrong.is_error then wrong else (wrong:Table).read).is_error . should_be_true
 
         group_builder.specify "a column that is not spatial is an error" <|
-            [shapes.st_area "n", shapes.st_to_wkt "wkt", shapes.st_centroid "wkt", points.st_distance "a" "n"].each r->
+            [(_-> shapes.st_area "n"), (_-> shapes.st_to_wkt "wkt"), (_-> shapes.st_centroid "wkt"), (_-> points.st_distance "a" "n")].each call->
+                r = call Nothing
                 r.should_fail_with Illegal_Argument
                 r.catch.to_display_text . should_contain "is not of a spatial type"

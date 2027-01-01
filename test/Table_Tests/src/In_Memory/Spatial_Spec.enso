@@ -59,8 +59,8 @@ add_specs suite_builder = suite_builder.group "Spatial functions in memory" grou
 
     group_builder.specify "what does not work in memory yet says so" <|
         points = cities.st_point "lon" "lat" as="place"
-        [points.st_union ["place"], points.st_intersection ["place"], points.st_convex_hull "place", points.st_concave_hull "place", points.st_make_lines "place", points.st_make_polygons "place"].each result->
-            expect_message result "does not work on a table in memory yet. Load the table into DuckDB"
+        [(_.st_union ["place"]), (_.st_intersection ["place"]), (_.st_convex_hull "place"), (_.st_concave_hull "place"), (_.st_make_lines "place"), (_.st_make_polygons "place")].each call->
+            expect_message (call points) "does not work on a table in memory yet. Load the table into DuckDB"
 
 main filter=Nothing =
     suite = Test.build suite_builder->
