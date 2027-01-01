@@ -680,9 +680,6 @@
   `-` offer each time period and `Duration.new` for a custom amount, `start_of`
   and `end_of` write `..Hour`, `to_date_time` has a time zone dropdown, and
   `nanosecond` a checkbox.][829]
-- [SQL Server tables support column operations, such as text functions,
-  rounding, date parts, `is_in` and `replace`. Powers, year differences and
-  casts to `Decimal` give the right values there.][NNNN]
 - [`Duration`'s functions are documented with examples you can copy into the
   graph, every argument has a typed widget, and `Duration.new` and the `of_`
   functions show their arguments][905]
@@ -724,6 +721,9 @@
   and `Generic_JDBC` connections to their URLs, need
   `from Standard.Postgres import all` or `from Standard.SQLite import all` added
   by hand.
+- [SQL Server tables support column operations, such as text functions,
+  rounding, date parts, `is_in` and `replace`. Powers, year differences and
+  casts to `Decimal` give the right values there.][NNNN]
 - [XML is now its own library, `Standard.XML`][521]: `XML_Document`,
   `XML_Element`, `XML_Error`, `XML_Format` and `Table.to_xml` are no longer part
   of `Standard.Base` and `Standard.Table`. `Data.read` and `Data.fetch` of XML
@@ -780,7 +780,6 @@
 [1247]: https://github.com/jdunkerley/enso/pull/1247
 [1212]: https://github.com/jdunkerley/enso/pull/1212
 [1012]: https://github.com/jdunkerley/enso/pull/1012
-[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
 [1256]: https://github.com/jdunkerley/enso/pull/1256
 [1145]: https://github.com/jdunkerley/enso/pull/1145
 [1126]: https://github.com/jdunkerley/enso/pull/1126
@@ -955,6 +954,7 @@
 [481]: https://github.com/jdunkerley/enso/pull/481
 [492]: https://github.com/jdunkerley/enso/pull/492
 [521]: https://github.com/jdunkerley/enso/pull/521
+[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
 
 # Enso 2026.1
 
