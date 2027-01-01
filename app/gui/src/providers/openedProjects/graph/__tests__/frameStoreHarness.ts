@@ -34,14 +34,6 @@ const pointer: MethodPointer = {
   name: 'main' as Identifier,
 }
 
-/**
- * Today's file, yesterday's layout: pushes are saved, as they were before a saved position was a
- * node's home. The app does not use it any more; it goes with step 10 of
- * `docs/superpowers/plans/2026-12-30-pushed-nodes-are-derived.md`. Its tests have twins in
- * `homes*.test.ts`.
- */
-export const SAVED_PUSHES = { savesHomes: false }
-
 /** The saved position without its mark as a home (`home: true`), to compare the place. */
 export function withoutMark<T extends { home?: unknown }>(position: T | undefined) {
   if (!position) return undefined
@@ -67,7 +59,6 @@ export function setupFrameStore<T extends Record<string, SourceRange>>(
    * directly on the parsed module and the store is not told of module updates.
    */
   live = false,
-  options?: Parameters<typeof createGraphStore>[4],
   /** With `live`, the document of another client: this one starts from what it holds. */
   from?: Y.Doc,
   /** With `live`: undo as an older version does, which loses a position that two clients wrote. */
@@ -127,13 +118,7 @@ export function setupFrameStore<T extends Record<string, SourceRange>>(
   }
   const suggestionDb = { entries: new SuggestionDb(), groups: [], loaded: true }
   const store = scope.run(() =>
-    createGraphStore(
-      proj as never,
-      suggestionDb as never,
-      mockProjectNameStore(),
-      module as never,
-      options,
-    ),
+    createGraphStore(proj as never, suggestionDb as never, mockProjectNameStore(), module as never),
   )!
   // Vitest keeps every mock, with what it was called with, and that leads to the store. Long random runs
   // have no room for all of theirs.

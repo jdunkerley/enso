@@ -26,6 +26,11 @@ import type { VisualizationMetadata } from 'ydoc-shared/yjsModel'
 
 /** How long a node must be measured smaller before those that it pushed come back. */
 export const SHRINK_SETTLE_MS = 500
+/**
+ * How long after its first measurement a node may still get the rest of its rows and widgets, as the
+ * engine answers for it: until then it is where the graph stands.
+ */
+export const ARRIVAL_MS = 5000
 
 /** A node of the method, as it is saved and measured now. */
 export interface PlacesNode {

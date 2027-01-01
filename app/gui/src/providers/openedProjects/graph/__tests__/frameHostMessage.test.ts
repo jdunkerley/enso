@@ -1,14 +1,11 @@
 /** @file A host's message hangs below its open frame, and a message appearing lays out. */
-import {
-  SAVED_PUSHES,
-  setupFrameStore,
-} from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
+import { setupFrameStore } from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
 import {
   HOST_MESSAGE_GAP,
   NODE_MESSAGE_GAP,
   NODE_MESSAGE_HEIGHT,
 } from '$/providers/openedProjects/graph/frameLayout'
-import { FRAME_SHRINK_SETTLE_MS } from '$/providers/openedProjects/graph/frameRelayout'
+import { SHRINK_SETTLE_MS } from '$/providers/openedProjects/graph/nodePlaces'
 import { assert } from '@/util/assert'
 import { Vec2 } from '@/util/data/vec2'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
@@ -45,46 +42,30 @@ function setup(afterY: number) {
     spans,
     'host',
     { open: true, call: 1 },
-    undefined,
-    false,
-    SAVED_PUSHES,
+    (mod, id) => {
+      const place = (name: 'host' | 'after', y: number) =>
+        mod.get(id(name)).mutableNodeMetadata().set('position', { x: 0, y, home: true })
+      place('host', 100)
+      place('after', afterY)
+    },
+    true,
   )
   const { store, nodeId } = ctx
-  const place = (name: 'host' | 'after', y: number) => {
-    const node = store.db.nodeIdToNode.get(nodeId(name))
-    assert(node != null)
-    node.position = new Vec2(0, y)
+  for (const name of ['host', 'after', 'grossExpr', 'roundExpr'] as const)
     store.nodeBareSizes.set(nodeId(name), new Vec2(160, 32))
-  }
-  place('host', 100)
-  place('after', afterY)
-  store.nodeBareSizes.set(nodeId('grossExpr'), new Vec2(160, 32))
-  store.nodeBareSizes.set(nodeId('roundExpr'), new Vec2(160, 32))
   store.setFrameInputPlace(nodeId('host'), 0, { x: 40, width: 48 })
   const frame = () => store.openFrames.get(nodeId('host'))!
   const frameBottom = () => store.openFrames.get(nodeId('host'))!.layout.rect.bottom
-  const savedY = (name: keyof typeof spans) => {
-    const id = store.db.idFromExternal(nodeId(name))
-    assert(id != null)
-    return ctx.mod.get(id).nodeMetadata.get('position')?.y
-  }
-  /** Let the watchers run, and the node database see the positions the layout wrote. */
-  const settle = async () => {
-    await nextTick()
-    const y = savedY('after')
-    const node = store.db.nodeIdToNode.get(nodeId('after'))
-    if (y != null && node) node.position = new Vec2(node.position.x, y)
-    await nextTick()
-  }
-  return { ...ctx, frame, frameBottom, savedY, settle }
+  const y = (name: keyof typeof spans) => store.db.nodeIdToNode.get(nodeId(name))!.position.y
+  return { ...ctx, frame, frameBottom, y }
 }
 
 beforeEach(() => void vi.useFakeTimers())
 afterEach(() => void vi.useRealTimers())
 
 test("the host's message hangs below the frame, which stays attached to the node", async () => {
-  const { store, nodeId, frame, settle } = setup(900)
-  await settle()
+  const { store, nodeId, frame } = setup(900)
+  await nextTick()
   const before = frame().layout
   // Attached: the frame's top edge is the node's (at y 100).
   expect(before.rect.top).toBe(100)
@@ -98,35 +79,35 @@ test("the host's message hangs below the frame, which stays attached to the node
 })
 
 test('a message appearing lays out the nodes below; it disappearing releases them', async () => {
-  const { store, nodeId, frame, frameBottom, savedY, settle } = setup(404)
-  await settle()
+  const { store, nodeId, frame, frameBottom, y } = setup(430)
+  await nextTick()
   // The frame fits above the node below, by less than the message: nothing moves.
   const bottom = frameBottom()
-  const room = 404 - bottom
+  const room = 430 - bottom
   expect(room).toBeGreaterThan(0)
   expect(room).toBeLessThan(HOST_MESSAGE_GAP + NODE_MESSAGE_HEIGHT + 32)
-  expect(savedY('after')).toBeUndefined()
+  expect(y('after')).toBe(430)
   store.nodeHasMessage.add(nodeId('host'))
-  await settle()
+  await nextTick()
   expect(frameBottom()).toBe(bottom)
   // Pushed clear of the message under the frame.
-  expect(savedY('after')).toBeGreaterThan(frame().layout.bottom)
+  expect(y('after')).toBeGreaterThan(frame().layout.bottom)
   store.nodeHasMessage.delete(nodeId('host'))
-  await settle()
-  await vi.advanceTimersByTimeAsync(FRAME_SHRINK_SETTLE_MS + 50)
-  await settle()
-  expect(savedY('after')).toBe(404)
+  await nextTick()
+  await vi.advanceTimersByTimeAsync(SHRINK_SETTLE_MS + 50)
+  await nextTick()
+  expect(y('after')).toBe(430)
 })
 
 test('the message of a body node is inside the frame, and the nodes below are pushed', async () => {
-  const { store, nodeId, frame, frameBottom, savedY, settle } = setup(404)
-  await settle()
+  const { store, nodeId, frame, frameBottom, y } = setup(430)
+  await nextTick()
   const bottom = frameBottom()
   const right = frame().layout.rect.right
-  expect(savedY('after')).toBeUndefined()
+  expect(y('after')).toBe(430)
   store.nodeHasMessage.add(nodeId('grossExpr'))
   store.nodeMessageWidths.set(nodeId('grossExpr'), 700)
-  await settle()
+  await nextTick()
   const layout = frame().layout
   const gross = layout.body[0]!
   expect(layout.rect.bottom).toBeGreaterThanOrEqual(
@@ -137,7 +118,7 @@ test('the message of a body node is inside the frame, and the nodes below are pu
   expect(layout.rect.right).toBeGreaterThan(right)
   // The second line starts below the message of the first, and the node below is pushed clear.
   expect(layout.body[1]!.y).toBeGreaterThan(gross.y + 32 + NODE_MESSAGE_GAP + NODE_MESSAGE_HEIGHT)
-  expect(savedY('after')).toBeGreaterThan(frameBottom())
+  expect(y('after')).toBeGreaterThan(frameBottom())
 })
 
 test('a host message wider than its frame is part of the extent the layout keeps clear', () => {

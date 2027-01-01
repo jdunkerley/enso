@@ -1,5 +1,6 @@
-/** @file A graph whose saved positions are homes (`savesHomes`), with two hosts of frames, for tests. */
+/** @file A graph whose saved positions are homes, with two hosts of frames, for tests. */
 import { setupFrameStore } from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
+import type { OldMethod } from '$/providers/openedProjects/graph/__tests__/oldMethods'
 import { nodeBox } from '$/providers/openedProjects/graph/nodeBox'
 import { derivePushes } from '@/components/GraphEditor/nodePushes'
 import { assert } from '@/util/assert'
@@ -44,15 +45,33 @@ export const ROW = new Vec2(160, 32)
 /** `null`: a node that is not placed yet. */
 export type Positions = Partial<Record<HomesNode, NodePositionMetadata | null>>
 
-/** The nodes not in `positions` are far away. With `savesHomes` false, today's layout. */
+function writeOld(old: OldMethod, nodeOf: (name: HomesNode) => Ast.MutableAst) {
+  const idOf = (name: string) => nodeOf(name as HomesNode).externalId
+  for (const name of HOMES_NODES) {
+    const { displaced, ...fields } = old[name]
+    const metadata = nodeOf(name).mutableNodeMetadata()
+    for (const [key, value] of Object.entries(fields)) metadata.set(key as never, value as never)
+    if (!displaced) continue
+    const { home, at, by, under } = displaced
+    metadata.set('displaced', {
+      ...{ home, at, by: by.map((pusher) => ({ ...pusher, id: idOf(pusher.id) })) },
+      ...(under ? { under: under.map(idOf) } : {}),
+    })
+  }
+}
+/** Where the nodes of a method were drawn when it was saved, as `picture()` has it. */
+export const savedPictureOf = (old: OldMethod) =>
+  Object.fromEntries(HOMES_NODES.map((name) => [name, Vec2.FromXY(old[name].position)]))
+
+/** The nodes not in `positions` are far away. With `old`, the method is as an older version saved it. */
 export function setupHomes(
   positions: Positions,
   {
-    savesHomes = true,
+    old,
     from,
     losesPositions,
     hasRun,
-  }: { savesHomes?: boolean; from?: Y.Doc; losesPositions?: boolean; hasRun?: boolean } = {},
+  }: { old?: OldMethod; from?: Y.Doc; losesPositions?: boolean; hasRun?: boolean } = {},
 ) {
   const placeOf = (name: HomesNode, index: number) =>
     name in positions ? positions[name] : { x: 5000 + 1000 * index, y: 0 }
@@ -67,9 +86,9 @@ export function setupHomes(
           .get(id(name))
           .mutableNodeMetadata()
           .set('position', placeOf(name, i) ?? undefined)
+      if (old) writeOld(old, (name) => mod.get(id(name)))
     },
     true,
-    { savesHomes },
     from,
     losesPositions,
     hasRun,
