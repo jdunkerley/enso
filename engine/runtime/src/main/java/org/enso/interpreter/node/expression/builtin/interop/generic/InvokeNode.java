@@ -12,7 +12,6 @@ import com.oracle.truffle.api.profiles.BranchProfile;
 import org.enso.interpreter.Constants;
 import org.enso.interpreter.dsl.BuiltinMethod;
 import org.enso.interpreter.node.expression.builtin.text.util.ExpectStringNode;
-import org.enso.interpreter.runtime.EnsoContext;
 import org.enso.interpreter.runtime.data.vector.ArrayLikeCoerceToArrayNode;
 
 @BuiltinMethod(
@@ -37,15 +36,18 @@ public abstract class InvokeNode extends Node {
       Object name,
       Object arguments,
       @Cached("build()") ArrayLikeCoerceToArrayNode coerce) {
+    var member = expectStringNode.execute(name);
     try {
-      return library.invokeMember(
-          target, expectStringNode.execute(name), coerce.execute(arguments));
-    } catch (UnsupportedMessageException
-        | ArityException
-        | UnsupportedTypeException
-        | UnknownIdentifierException e) {
+      return library.invokeMember(target, member, coerce.execute(arguments));
+    } catch (UnsupportedMessageException | UnknownIdentifierException e) {
       err.enter();
-      throw EnsoContext.get(this).raiseAssertionPanic(this, null, e);
+      throw InteropPanics.noSuchMethod(this, target, member);
+    } catch (ArityException e) {
+      err.enter();
+      throw InteropPanics.arity(this, e);
+    } catch (UnsupportedTypeException e) {
+      err.enter();
+      throw InteropPanics.unsupportedArguments(this, e);
     }
   }
 }
