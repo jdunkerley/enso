@@ -4,7 +4,6 @@ from Standard.Base import all
 import project.Column.Column
 import project.Internal.Column_Naming_Helper.Column_Naming_Helper
 import project.Internal.Date_Conversions
-import project.Value_Type.Value_Type
 
 ## A column that contains Date values.
 type Date_Time_Column
@@ -16,9 +15,16 @@ type Date_Time_Column
        ---
        Gets the time of day of each date-time, as its clock shows it, without the
        date and the time zone. (`Column.truncate` gives the date.)
+
+       ## Examples
+       ### The time of day of a date-time
+
+       ```
+             (Column.from_vector "When" [Date_Time.new 2023 3 15 9 30]).time_of_day
+             # => 09:30:00
+       ```
     time_of_day self -> Column & Any =
-        new_name = Column_Naming_Helper.in_memory.function_name "time_of_day" [self.column]
-        (self.column:Column).cast Value_Type.Time . rename new_name
+        Date_Conversions.time_of_day self.column
 
     ## ---
        group: DateTime
@@ -54,6 +60,14 @@ type Date_Time_Column
        ---
        The number of whole seconds from the start of the Unix epoch, 1 January 1970
        UTC, to each date-time. It is negative before the epoch.
+
+       ## Examples
+       ### The seconds of the first minute after the epoch
+
+       ```
+             (Column.from_vector "When" [Date_Time.new 1970 1 1 0 1 zone=Time_Zone.utc]).to_unix_epoch_seconds
+             # => 60
+       ```
     to_unix_epoch_seconds self -> Column =
         Date_Conversions.to_unix_epoch_seconds self.column
 
@@ -63,5 +77,13 @@ type Date_Time_Column
        ---
        The number of whole milliseconds from the start of the Unix epoch, 1 January
        1970 UTC, to each date-time. It is negative before the epoch.
+
+       ## Examples
+       ### The milliseconds of the first minute after the epoch
+
+       ```
+             (Column.from_vector "When" [Date_Time.new 1970 1 1 0 1 zone=Time_Zone.utc]).to_unix_epoch_milliseconds
+             # => 60000
+       ```
     to_unix_epoch_milliseconds self -> Column =
         Date_Conversions.to_unix_epoch_milliseconds self.column

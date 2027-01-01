@@ -3,9 +3,11 @@ private
 from Standard.Base import all
 
 import project.Column.Column
+import project.In_Memory_Column.In_Memory_Column
 import project.Internal.Column_Naming_Helper.Column_Naming_Helper
 import project.Internal.Value_Type_Checks
 import project.Value_Type.Value_Type
+from project.Internal.In_Memory_Column_Implementation import _apply_binary_map
 
 ## ---
    private: true
@@ -32,16 +34,23 @@ from_unix_epoch_milliseconds (column : Column & Any) -> Column & Any =
     seconds = _to_integer ((column - millis) / 1000)
     _from_seconds seconds . date_add millis Time_Period.Millisecond . rename (_name "from_unix_epoch_milliseconds" column)
 
+time_of_day (column : Column & Any) -> Column & Any =
+    Value_Type_Checks.is_date_time column
+    column.cast Value_Type.Time . rename (_name "time_of_day" column)
+
 to_excel_date (column : Column & Any) -> Column & Any =
     Value_Type_Checks.has_date column
-    is_date = column.inferred_precise_value_type == Value_Type.Date
-    date = if is_date then _as_operand column else column.truncate
+    value_type = column.inferred_precise_value_type
+    result = if value_type == Value_Type.Null then column.cast Value_Type.Integer else _excel_number column value_type.is_date_time
+    result.rename (_name "to_excel_date" column)
+
+private _excel_number (column : Column & Any) has_time:Boolean =
+    date = if has_time then column.truncate else _as_operand column
     days = column.const excel_epoch . date_diff date Date_Period.Day
     # Excel has a 29 February 1900, number 60, and no dates before 1900.
     number = (date < (Date.new 1900 3 1)).iif (days - 1) days
     whole = (date < (Date.new 1900 1 1)).iif Nothing number
-    result = if is_date then whole else whole + _millis_of_day column / millis_per_day
-    result.rename (_name "to_excel_date" column)
+    if has_time then whole + _millis_of_day column / millis_per_day else whole
 
 from_excel_date (column : Column & Any) -> Column & Any =
     Value_Type_Checks.is_numeric column
@@ -51,10 +60,7 @@ from_excel_date (column : Column & Any) -> Column & Any =
     date = column.const excel_epoch . date_add (((number < 1) || (number == 60)).iif Nothing days) Date_Period.Day
     result = if is_date then date else
         millis = _to_integer ((column - number) * millis_per_day + 0.5).floor
-        time = date.cast Value_Type.Date_Time . date_add millis Time_Period.Millisecond
-        # On a day on which the clocks change, that much time after midnight is another time of day.
-        missing = millis - _millis_of_day time
-        time.date_add (((millis == 0) || (missing > millis_per_day.div 2)).iif 0 missing) Time_Period.Millisecond
+        _at_millis_of_day date millis
     result.rename (_name "from_excel_date" column)
 
 ## ---
@@ -80,6 +86,28 @@ private _to_integer (column : Column & Any) =
    column that is known as one of its database, too, which the argument of an
    operation must be.
 private _as_operand (column : Column & Any) = column.rename column.name
+
+## ---
+   private: true
+   ---
+   The date-time that is so many milliseconds into each date by the clock, also on
+   a day on which the clocks change. (A time that they skip is as much later.)
+private _at_millis_of_day (date : Column & Any) (millis : Column & Any) = case date of
+    _ : In_Memory_Column ->
+        at_millis day millis_of_day =
+            # Rounded up to the next midnight.
+            if millis_of_day == millis_per_day then (day + Date_Period.Day).to_date_time else
+                day.to_date_time (Time_Of_Day.new + Duration.new milliseconds=millis_of_day)
+        _apply_binary_map date at_millis millis date.name expected_result_type=Value_Type.Date_Time
+    _ ->
+        midnight = date.cast Value_Type.Date_Time
+        time = midnight.date_add millis Time_Period.Millisecond
+        ## A database adds elapsed time, which is another time of day after a change of the clocks. The
+           difference is some hours at most, earlier or later: anything else is across a midnight.
+           (`time` is in the SQL once for each use, so it is used as little as can be.)
+        half_day = millis_per_day.div 2
+        difference = (millis - _millis_of_day time + 3 * half_day) % millis_per_day - half_day
+        time.date_add difference Time_Period.Millisecond . max midnight
 
 private _name function:Text (column : Column & Any) = Column_Naming_Helper.in_memory.function_name function [column]
 

@@ -474,10 +474,11 @@ make_dialect_operations =
     stddev_samp = ["STDDEV_SAMP", Base_Generator.make_function "stddev_samp"]
     stats = [agg_median, agg_mode, agg_percentile, stddev_pop, stddev_samp]
     date_ops =
-        trivial = ["year", "quarter", "month", "week", "day", "hour", "minute", "second"]
+        trivial = ["year", "quarter", "month", "day", "hour", "minute", "second"]
             . map name-> [name, Base_Generator.make_function name]
         fractional = [extract_just_milliseconds, extract_just_microseconds, extract_just_nanoseconds]
-        other = [["day_of_year", Base_Generator.make_function "DAYOFYEAR"], ["day_of_week", Base_Generator.make_function "DAYOFWEEKISO"]]
+        # `WEEK` would follow the settings of the session.
+        other = [["week", Base_Generator.make_function "WEEKISO"], ["day_of_year", Base_Generator.make_function "DAYOFYEAR"], ["day_of_week", Base_Generator.make_function "DAYOFWEEKISO"]]
         operations = [["date_add", make_date_add], ["date_diff", make_date_diff], ["date_trunc_to_day", make_date_trunc_to_day]]
         month = [["first_of_month", make_first_of_month], ["end_of_month", make_end_of_month]]
         trivial + fractional + other + operations + month

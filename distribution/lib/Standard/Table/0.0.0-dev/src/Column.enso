@@ -1567,6 +1567,14 @@ type Column
        Gets the quarter as a number (1-4) from the date stored in the column.
        Applies only to columns that hold the `Date` or `Date_Time` types.
        Returns a column of `Integer` type.
+
+       ## Examples
+       ### The quarter of a date
+
+       ```
+             (Column.from_vector "Day" [Date.new 2023 8 15]).quarter
+             # => 3
+       ```
     quarter self -> Column & Any ! Invalid_Value_Type =
         self.implementation.quarter self
 
@@ -1612,6 +1620,14 @@ type Column
        the year. Its year is `year_of_week`: 1 January 2021 is in week 53 of 2020.
        Applies only to columns that hold the `Date` or `Date_Time` types.
        Returns a column of `Integer` type.
+
+       ## Examples
+       ### The week of the first day of a year
+
+       ```
+             (Column.from_vector "Day" [Date.new 2021 1 1]).week_of_year
+             # => 53
+       ```
     week_of_year self -> Column & Any ! Invalid_Value_Type =
         self.implementation.week_of_year self
 
@@ -1625,6 +1641,14 @@ type Column
        and at the end of a year: 1 January 2021 is in week 53 of 2020.
        Applies only to columns that hold the `Date` or `Date_Time` types.
        Returns a column of `Integer` type.
+
+       ## Examples
+       ### The year of the week of the first day of a year
+
+       ```
+             (Column.from_vector "Day" [Date.new 2021 1 1]).year_of_week
+             # => 2020
+       ```
     year_of_week self -> Column & Any ! Invalid_Value_Type =
         self.implementation.year_of_week self
 
@@ -1697,6 +1721,14 @@ type Column
        A `Date` column gives integers. A `Date_Time` column gives decimals, the
        fraction being the time of day, to the millisecond.
        There is no number for a date before 1900.
+
+       ## Examples
+       ### The number of noon on 15 March 2023
+
+       ```
+             (Column.from_vector "When" [Date_Time.new 2023 3 15 12]).to_excel_date
+             # => 45000.5
+       ```
     to_excel_date self -> Column & Any ! Invalid_Value_Type =
         Date_Conversions.to_excel_date self
 

@@ -10,10 +10,10 @@ import project.Column_Ref.Column_Ref
 import project.Date_Part.Date_Part
 import project.Expression.Expression
 import project.In_Memory_Table.In_Memory_Table
+import project.Internal.Date_Conversions
 import project.Internal.Table_Ref.Table_Ref
 import project.Internal.Value_Type_Checks
 import project.Internal.Widget_Helpers
-import project.Refined_Types.Date_Time_Column.Date_Time_Column
 import project.Refined_Types.Numeric_Column.Numeric_Column
 import project.Value_Type.Value_Type
 from project.Internal.Filter_Condition_Helpers import make_filter_column
@@ -401,9 +401,7 @@ type Date_Operation
             Date_Operation.Part period -> column.date_part period
             Date_Operation.Diff end period -> column.date_diff (table.resolve end) period
             Date_Operation.Truncate -> column.truncate
-            Date_Operation.Time_Of_Day ->
-                Value_Type_Checks.is_date_time column
-                (column:Date_Time_Column).time_of_day
+            Date_Operation.Time_Of_Day -> Date_Conversions.time_of_day column
             Date_Operation.Year -> column.year
             Date_Operation.Quarter -> column.quarter
             Date_Operation.Month -> column.month

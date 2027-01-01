@@ -1,5 +1,6 @@
 from Standard.Base import all
 import Standard.Base.Errors.Common.No_Such_Method
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 
 from Standard.Table import all
 from Standard.Table.Errors import all
@@ -96,6 +97,12 @@ add_date_columns_specs suite_builder setup =
                     s.work_days_until (table.at "N") . should_fail_with Invalid_Value_Type
                     s.add_work_days (table.at "E") . should_fail_with Invalid_Value_Type
                     s.add_work_days 1 (table.at "N") . should_fail_with Invalid_Value_Type
+
+        if setup.is_database then group_builder.specify "a database column of holidays for a column in memory is an error, not cut off" <|
+            column = Column.from_vector "S" [Date.new 2021 1 4]
+            holidays = date_table . get . at "X"
+            column.work_days_until (Date.new 2021 1 8) holidays . should_fail_with Illegal_Argument
+            column.add_work_days 1 holidays . should_fail_with Illegal_Argument
 
         group_builder.specify "first_of_week agrees with Date.start_of on every day of the week" <|
             # Sunday 2022-09-11 to Saturday 2022-09-17.

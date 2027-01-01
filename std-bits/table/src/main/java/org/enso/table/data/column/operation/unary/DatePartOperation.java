@@ -11,6 +11,7 @@ import org.enso.table.data.column.operation.StorageIterators;
 import org.enso.table.data.column.operation.UnaryOperation;
 import org.enso.table.data.column.storage.ColumnStorage;
 import org.enso.table.data.column.storage.type.IntegerType;
+import org.enso.table.data.column.storage.type.NullType;
 import org.enso.table.data.column.storage.type.StorageType;
 import org.enso.table.data.table.problems.MapOperationProblemAggregator;
 
@@ -84,6 +85,10 @@ public class DatePartOperation implements UnaryOperation {
   @Override
   public boolean canApply(ColumnStorage<?> storage) {
     var storageType = StorageType.ofStorage(storage);
+    // A column of missing values only has missing parts.
+    if (storageType instanceof NullType) {
+      return true;
+    }
     return timeField ? storageType.hasTime() : storageType.hasDate();
   }
 

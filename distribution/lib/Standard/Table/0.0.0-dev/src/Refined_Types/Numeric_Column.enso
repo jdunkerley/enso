@@ -206,6 +206,14 @@ type Numeric_Column
        ---
        The date-time of each number of seconds since the start of the Unix epoch,
        1 January 1970 UTC. The column must hold integers.
+
+       ## Examples
+       ### The date-time of a number of seconds
+
+       ```
+             (Column.from_vector "Time" [1601587200]).from_unix_epoch_seconds
+             # => 2020-10-01 21:20:00Z[UTC]
+       ```
     from_unix_epoch_seconds self -> Column =
         Date_Conversions.from_unix_epoch_seconds self.column
 
@@ -215,6 +223,14 @@ type Numeric_Column
        ---
        The date-time of each number of milliseconds since the start of the Unix
        epoch, 1 January 1970 UTC. The column must hold integers.
+
+       ## Examples
+       ### The date-time of a number of milliseconds
+
+       ```
+             (Column.from_vector "Time" [1601587200000]).from_unix_epoch_milliseconds
+             # => 2020-10-01 21:20:00Z[UTC]
+       ```
     from_unix_epoch_milliseconds self -> Column =
         Date_Conversions.from_unix_epoch_milliseconds self.column
 
@@ -228,6 +244,16 @@ type Numeric_Column
        fraction being the time of day, to the millisecond.
        There is no date for a number below 1, and none for 60, which is 29 February
        1900 in Excel, a day that there was not.
+
+       ## Examples
+       ### An integer gives a date, and another number a date-time
+
+       ```
+             (Column.from_vector "Number" [45000]).from_excel_date
+             # => 2023-03-15
+             (Column.from_vector "Number" [45000.5]).from_excel_date
+             # => 2023-03-15 12:00:00, in the system's time zone
+       ```
     from_excel_date self -> Column =
         Date_Conversions.from_excel_date self.column
 

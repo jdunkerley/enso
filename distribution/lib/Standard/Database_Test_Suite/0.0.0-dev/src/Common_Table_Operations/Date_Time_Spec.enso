@@ -296,6 +296,26 @@ add_specs suite_builder setup =
             r.to_vector . should_equal [Time_Of_Day.new 23 59 59 millisecond=567, Time_Of_Day.new, Time_Of_Day.new 12, Nothing]
             t.evaluate_expression "time_of_day([D])" . should_fail_with Expression_Error
 
+        group_builder.specify "should convert Excel's date numbers near midnight on the days on which the clocks change" <|
+            # In the EU, on 31 March and 27 October 2024; in Egypt, where midnight itself is skipped, on 26 April.
+            times = [31, 27].zip [3, 10] day-> month-> [0, 3, 12, 22, 23].map hour-> Date_Time.new 2024 month day hour 30
+            more = [Date_Time.new 2024 4 25 23 30, Date_Time.new 2024 4 26 1 30, Date_Time.new 2024 4 26 23 30]
+            all_times = times.flatten + more
+            t = table_builder [["A", all_times], ["X", 0.up_to all_times.length . to_vector]] . sort "X"
+            # Compared as the database gives them back: DuckDB's driver reads some of them an hour off in Egypt.
+            t.evaluate_expression "from_excel_date(to_excel_date([A]))" . to_vector . should_equal_tz_agnostic (t.at "A" . to_vector)
+
+        group_builder.specify "gives missing parts for a column of missing values only" <|
+            if setup.is_database.not then
+                t = Table.new [["A", [Nothing, Nothing]]]
+                a = t.at "A"
+                [a.year, a.quarter, a.week_of_year, a.year_of_week, a.day_of_week, a.hour, a.to_excel_date].each c->
+                    Test.with_clue c.name+": " <|
+                        c.to_vector . should_equal [Nothing, Nothing]
+                [..Quarter, ..Week_Of_Year, ..Year_Of_Week, ..Day_Of_Week, ..Time_Of_Day].each operation->
+                    r = t.set (..Simple_Expr (..Name "A") (..Date operation)) "R" . at "R"
+                    r.to_vector . should_equal [Nothing, Nothing]
+
         group_builder.specify "should allow to get various date_part of Date_Time" <|
             a = data.datetimes.at "A"
             a.date_part Date_Period.Quarter . to_vector . should_equal [4, 1, 1, Nothing, 2]

@@ -1,6 +1,7 @@
 private
 
 from Standard.Base import all
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 import Standard.Base.Errors.Illegal_State.Illegal_State
 
 import project.Column.Column
@@ -271,9 +272,10 @@ type In_Memory_Date_Column_Implementation
         _apply_binary_map column (date-> count-> date.add_work_days count dates) days new_name expected_result_type=Value_Type.Date
 
 private _holiday_dates holidays = case holidays of
-    column : Column ->
+    column : In_Memory_Column ->
         Value_Type_Checks.is_date column
-        column.to_vector.filter (..Not_Nothing) . distinct
+        (column:Column).to_vector.filter (..Not_Nothing) . distinct
+    _ : Column -> Error.throw (Illegal_Argument.Error "The holidays are a column of a database. Use `.read` to get it into memory first.")
     _ -> holidays
 
 type In_Memory_Date_Time_Column_Implementation
