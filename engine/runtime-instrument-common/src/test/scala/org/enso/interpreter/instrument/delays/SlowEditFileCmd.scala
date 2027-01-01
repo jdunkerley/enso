@@ -24,7 +24,8 @@ class SlowEditFileCmd(request: Api.EditFileNotification, delay: Boolean)
     super.executeSynchronously(ctx, ec)
   }
 
-  override protected def compileJob(): EnsureCompiledJob = {
-    new SlowEnsureCompiledJob(Seq(request.path))
-  }
+  override protected def compileJob(
+    whenCompiled: () => Unit
+  ): EnsureCompiledJob =
+    new SlowEnsureCompiledJob(Seq(request.path), whenCompiled)
 }
