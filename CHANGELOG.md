@@ -51,10 +51,11 @@
   components to be added. One undo removes both.][1006]
 - [Long lists are easier to read and edit: on one line a list shows its first
   three items and how many more there are, and its arrow opens all of them below
-  it, one to a line, to drag, change, remove and add. In a node whose arguments
-  are in rows, a list opens the same way inside the node: its first 200 items,
-  each of which takes a connection of its own, and below them the way to the
-  others.][1171]
+  it, one to a line, to drag, change, remove and add. Drag the right edge of the
+  node to make it wider, and the line shows as many items as fit. In a node
+  whose arguments are in rows, a list opens the same way inside the node, with
+  up to 16 items, and each item takes a connection of its own. The count of the
+  items that are not shown, such as `… +9`, opens them.][1171]
 - [A function's output node can be deleted, after which the function returns
   `Nothing`. Inside a function (not `main`), a component's menu has **Use as
   output** to make its value the function's result.][1243]
@@ -111,7 +112,8 @@
   arguments get their own input.][917]
 - [Paste many values into a list at once: "Paste" below its items, or `Ctrl+V`
   while the list has the focus, adds each line, cell or comma-separated value of
-  the clipboard as an item.][1172]
+  the clipboard as an item. Items that are added and have no room in the node
+  are shown right away in the pop-up of the list.][1172]
 - [Date, time and number pickers and other widgets now come from the argument's
   type in the standard library, so they also appear inside nested calls and for
   optional arguments such as `Integer | Nothing`.][912]
