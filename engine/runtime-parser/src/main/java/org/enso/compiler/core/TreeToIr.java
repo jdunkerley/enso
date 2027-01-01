@@ -77,6 +77,7 @@ final class TreeToIr {
   static final TreeToIr MODULE = new TreeToIr();
   static final String SKIP_MACRO_IDENTIFIER = "SKIP";
   static final String FREEZE_MACRO_IDENTIFIER = "FREEZE";
+  private static final Syntax.Reason NOT_A_TYPE = new Syntax.UnsupportedSyntax("Expected type");
   private static final String MISSING_CONDITION = "Missing condition";
   private static final String MISSING_THEN_BRANCH = "Missing then branch";
 
@@ -447,14 +448,7 @@ final class TreeToIr {
         yield translateTypeBodyExpression(statement.getExpression(), appendTo);
       }
 
-      case Tree.AnnotatedBuiltin anno -> {
-        var ir =
-            new Name.BuiltinAnnotation(
-                "@" + anno.getAnnotation().codeRepr(), getIdentifiedLocation(anno), meta());
-        var annotation = translateBuiltinAnnotation(ir, anno.getExpression(), nil());
-        yield join(annotation, appendTo);
-      }
-
+      // also `@Name`, as no builtin annotation has a meaning inside a type
       default -> {
         var ir = translateSyntaxError(inputAst, UnexpectedDeclarationInType.INSTANCE);
         yield join(ir, appendTo);
@@ -1689,7 +1683,9 @@ final class TreeToIr {
       case Tree.Wildcard wild ->
           Name.Blank.builder().location(getIdentifiedLocation(wild.getToken())).build();
       case Tree.TypeAnnotated anno -> translateTypeAnnotatedToOperator(anno);
-      default -> translateSyntaxError(tree, new Syntax.UnsupportedSyntax("translateType"));
+      // the parser says what is wrong, such as "Expected type" where there is none
+      case Tree.Invalid invalid -> translateSyntaxError(invalid, UnexpectedExpression.INSTANCE);
+      default -> translateSyntaxError(tree, NOT_A_TYPE);
     };
   }
 
