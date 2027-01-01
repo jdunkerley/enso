@@ -622,7 +622,12 @@ type DB_Table_Implementation
 
                 problem_builder_for_matching.attach_problems_before on_problems <| problem_builder_for_unification.attach_problems_before on_problems <|
                     if merged_columns.is_empty then problem_builder_for_unification.raise_no_output_columns_with_cause else
-                        queries = all_tables.map_with_index i-> t->
+                        queries = all_tables.map_with_index i-> table->
+                            ## A member of a `UNION` may not be ordered, and a limit on it
+                               would apply to the whole union or be a syntax error. So a
+                               member with a limit is a subquery, and any other drops its
+                               order, which the union would not keep.
+                            t = if table.context.limit.is_nothing then table.updated_context (table.context.set_orders []) else table.as_subquery
                             columns_to_select = merged_columns.map description->
                                 column_set  = description.at 0
                                 sql_type    = description.at 1
