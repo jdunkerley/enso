@@ -24,7 +24,11 @@ result = t.read
 ## Layout
 
 - `src/SQLite.enso` — `SQLite.In_Memory`, `SQLite.From_File`.
-- `src/SQLite_Connection.enso` — connection type.
+- `src/SQLite_Connection.enso` — connection type. `create` registers Enso's own
+  SQL functions (`enso_upper`, `enso_to_integer`, …, and `regexp` for the
+  operator `REGEXP`) on every connection; they are Java, listed in
+  `std-bits/sqlite/CLAUDE.md`. SQL that uses them runs only through Enso, so
+  they must never be written into a file (a view, an index).
 - `src/SQLite_Format.enso` — file format.
 - `src/Internal/` — dialect, type mapping, error mapper, entity naming and the
   SPI registrations (`SQLite_Services`).

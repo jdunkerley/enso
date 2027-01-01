@@ -22,6 +22,19 @@ type DuckDB
         - 'location': The file path to the DuckDB database file.
         - 'schema': The schema to use within the database. Default is 'main'.
         - 'read_only': Whether to open the database in read-only mode. Default is false.
+
+       ## Remarks
+
+       ### Files and versions of DuckDB
+       A new file has the format of DuckDB 2.0, which tools with an older DuckDB
+       cannot open. A file that an older version made keeps its format, so they
+       can still open it. To make a new file that DuckDB 1.5 can open, connect
+       with the option `storage_compatibility_version`:
+
+       ```
+       options = Connection_Options.Value [["storage_compatibility_version", "v1.5.0"]]
+       connection = Database.connect (DuckDB.From_File file) options
+       ```
     From_File (location : File = (Missing_Argument.throw "location")) (schema : Text = "") (read_only : Boolean = False)
 
     ## Connect to a DuckDB In Memory.
