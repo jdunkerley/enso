@@ -21,7 +21,7 @@ public final class EnsoObjectWrapper implements Comparable<EnsoObjectWrapper> {
       return textFoldingStrategy.fold(s);
     }
 
-    Object numeric = foldNumeric(value);
+    Object numeric = NumericConverter.canonical(value);
     if (numeric != null) {
       return numeric;
     }
@@ -37,36 +37,6 @@ public final class EnsoObjectWrapper implements Comparable<EnsoObjectWrapper> {
     }
 
     return new EnsoObjectWrapper(value);
-  }
-
-  /**
-   * If the value is a numeric type, this method coerces it in such a way to ensure consistency with
-   * Enso.
-   *
-   * <p>Integer types are coerced to {@code Long} and floating point values are coerced to {@code
-   * Double} unless they represent a whole integer in which case they are also coerced to {@code
-   * Long}, to ensure the Enso property that {@code 2 == 2.0}.
-   *
-   * <p>Returns {@code null} if the value was not a numeric value.
-   */
-  private static Object foldNumeric(Object value) {
-    if (value instanceof Long) {
-      return value;
-    } else if (value instanceof Integer i) {
-      return i.longValue();
-    } else if (value instanceof Byte b) {
-      return b.longValue();
-    } else if (value instanceof Float f && f % 1 == 0) {
-      return f.longValue();
-    } else if (value instanceof Double d && d % 1 == 0) {
-      return d.longValue();
-    } else if (value instanceof Float f) {
-      return f.doubleValue();
-    } else if (value instanceof Double d) {
-      return d;
-    }
-
-    return null;
   }
 
   private final Object value;

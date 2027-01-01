@@ -6,6 +6,7 @@ import Standard.Table.Internal.Problem_Builder.Problem_Builder
 
 from Standard.Database import all
 import Standard.Database.Internal.Internals_Access
+import Standard.Database.Internal.IR.SQL_IR_Statement.SQL_IR_Statement
 from Standard.SQLite import all
 
 from Standard.AWS import Redshift_Details, AWS_Credential
@@ -153,9 +154,18 @@ add_distinct_specs suite_builder =
             result = distinct ((rows Nothing).sort "A" . select_columns ["B"])
             result.read . at "B" . to_vector . sort . should_equal ["x", "y"]
 
+add_bulk_load_statement_specs suite_builder =
+    suite_builder.group "[Redshift] The statements of bulk_load, without a server" group_builder->
+        ## `TRUNCATE` commits at once in Redshift, so a load that then failed
+           would leave the table empty.
+        group_builder.specify "empties a table with DELETE, which a rollback undoes" <|
+            statement = Redshift_Dialect.redshift.generate_sql (SQL_IR_Statement.Truncate_Table "t")
+            statement.prepare . should_equal ['DELETE FROM "t"', []]
+
 add_specs suite_builder =
     add_credentials_specs suite_builder
     add_distinct_specs suite_builder
+    add_bulk_load_statement_specs suite_builder
 
     db_host_port = Environment.get "ENSO_REDSHIFT_URI"
     connection_details = if db_host_port.is_nothing then connect_via_json_config else

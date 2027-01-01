@@ -1,115 +1,97 @@
 package org.enso.interpreter.instrument.execution;
 
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.enso.compiler.core.IR;
 import org.enso.interpreter.runtime.Module;
 
+/** What the client knows of each module's suggestions, and what it still has to be told. */
 public final class ModuleIndexing {
 
-  /**
-   * State of indexing encapsulating for a given IR
+  /* Note [An Analysis Goes From What Was Sent To What Is There]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * After each compilation an `AnalyzeModuleJob` in the background tells the client how the
+   * suggestions of the module have changed. Edits come faster than the analyses, so several can
+   * be waiting. Each used to carry the two versions it was to compare, the one before its edit and
+   * the one after, and was thrown away if another analysis had come first. The changes of that edit
+   * were then never sent: the documentation or signature of a function stayed the old one in the
+   * component browser (#1167).
    *
-   * @param isIndexed true, if IR has been already indexed. False otherwise
-   * @param ir IR of a module that has been/needs to be indexed
+   * So an analysis carries no versions. It compares the version that was sent last with the one
+   * compiled last, whatever lies between, and does nothing if they are the same: then an analysis
+   * before it has already sent its edit.
    */
-  public record IndexState(boolean isIndexed, IR ir) {
-    private IndexState toIndexed() {
-      assert !isIndexed;
-      return new IndexState(true, ir);
-    }
 
-    private IndexState withIr(IR ir) {
-      assert isIndexed;
-      return new IndexState(true, ir);
-    }
+  /**
+   * A compiled version of a module.
+   *
+   * @param ir what the compiler made
+   * @param source the text it was made from
+   */
+  public record Version(IR ir, CharSequence source) {}
 
-    @Override
-    public String toString() {
-      return "IndexState(" + isIndexed + ", " + ir.getClass() + ")";
-    }
-  }
+  /**
+   * The changes the client is to be told of.
+   *
+   * @param sent the version it knows, or {@code null}
+   * @param compiled the version of now
+   */
+  public record Changes(Version sent, Version compiled) {}
 
-  private final ConcurrentMap<Module, IndexState> modules;
+  private final ConcurrentMap<Module, Changes> modules = new ConcurrentHashMap<>();
 
-  private ModuleIndexing() {
-    this.modules = new ConcurrentHashMap<>();
-  }
+  private ModuleIndexing() {}
 
   public static ModuleIndexing createInstance() {
     return new ModuleIndexing();
   }
 
-  /**
-   * Finds `IndexState` corresponding to the module.
-   *
-   * @return IndexState corresponding to `module`, or null if it doesn't exist.
-   */
-  public IndexState find(Module module) {
-    return modules.get(module);
-  }
-
-  /**
-   * Get index state for a module or assigns a new one.
-   *
-   * @param module module for which lookup is performed
-   * @param ir IR for which index is calculated, if new
-   * @return index state assigned to the module, or a new one if absent
-   */
-  public IndexState getOrCreateFresh(Module module, IR ir) {
-    return modules.computeIfAbsent(module, m -> new IndexState(false, ir));
-  }
-
-  /**
-   * Attempts to update the index state for a module. If the provided state does not match the one
-   * currently assigned to the module, no update is performed.
-   *
-   * @param state reference index state to be updated
-   * @return true if the operation of updating the state was successful, false if the reference
-   *     state was not up-to-date.
-   */
-  public boolean markAsIndexed(Module module, IndexState state) {
-    AtomicBoolean updated = new AtomicBoolean(false);
+  /** Notes that a module has been compiled. */
+  public void moduleCompiled(Module module, IR ir, CharSequence source) {
+    var compiled = new Version(ir, source);
     modules.compute(
-        module,
-        (k, v) -> {
-          if (v == state) {
-            updated.set(true);
-            return state.toIndexed();
-          } else {
-            return v;
-          }
-        });
-    return updated.get();
+        module, (key, known) -> new Changes(known == null ? null : known.sent(), compiled));
+  }
+
+  /** Notes a module of a library, which does not change once it is known. */
+  public void libraryModuleFound(Module module, IR ir, CharSequence source) {
+    modules.computeIfAbsent(module, key -> new Changes(null, new Version(ir, source)));
   }
 
   /**
-   * Attempts to update the index state for a module with a given IR. If the provided state does not
-   * match the one currently assigned to the module, no update is performed.
+   * Finds what the client is still to be told of a module.
    *
-   * @param state reference index state to be updated
-   * @param ir IR for which the index has been calculated
-   * @return true if the operation of updating the state was successful, false if the reference
-   *     state was not up-to-date.
+   * @return the changes, or empty if it knows the module as it is
    */
-  public boolean updateState(Module module, IndexState state, IR ir) {
-    AtomicBoolean updated = new AtomicBoolean(false);
-    modules.compute(
-        module,
-        (k, v) -> {
-          if (v == state) {
-            updated.set(true);
-            return state.withIr(ir);
-          } else {
-            return v;
-          }
-        });
-    return updated.get();
+  public Optional<Changes> findChanges(Module module) {
+    return Optional.ofNullable(modules.get(module))
+        .filter(changes -> changes.sent() != changes.compiled());
   }
 
-  /** Clear index state for a provided module. */
+  /**
+   * Notes that the client is told of changes. If it was told of others meanwhile, nothing is noted,
+   * and these must not be sent.
+   *
+   * @return whether they can be sent
+   */
+  public boolean markAsSent(Module module, Changes changes) {
+    var isNoted = new AtomicBoolean(false);
+    modules.computeIfPresent(
+        module,
+        (key, known) -> {
+          if (known.sent() != changes.sent()) {
+            return known;
+          }
+          isNoted.set(true);
+          return new Changes(changes.compiled(), known.compiled());
+        });
+    return isNoted.get();
+  }
+
+  /** Forgets what the client knows of a module. */
   public void markIndexAsDirty(Module module) {
-    modules.compute(module, (k, v) -> null);
+    modules.remove(module);
   }
 }

@@ -8,6 +8,7 @@ import { useModals } from '$/providers/modals'
 import { useText } from '$/providers/text'
 import SCHEMA from '$/utils/datalinkSchema.json' with { type: 'json' }
 import { constantValueOfSchema } from '$/utils/jsonSchema'
+import { fill } from '$/utils/testing/fill'
 import { mountWithProviders } from '$/utils/testing/mountWithProviders'
 import userEvent from '@testing-library/user-event'
 import { flushPromises } from '@vue/test-utils'
@@ -126,7 +127,7 @@ describe('DatalinkInput', () => {
 
   test('typing a valid URI clears the error', async () => {
     const { value } = await mountEditor()
-    await userEvent.setup().type(placeholder(getText('enterText'))[0]!, 's3://bucket/key')
+    await fill(userEvent.setup(), placeholder(getText('enterText'))[0]!, 's3://bucket/key')
     expect(value.value).toMatchObject({ uri: 's3://bucket/key' })
     expect(element().textContent).not.toContain('Must start with "s3://".')
   })
@@ -142,7 +143,7 @@ describe('DatalinkInput', () => {
     const port = element().querySelector<HTMLInputElement>('input[type="number"]')!
     expect(port.value).toBe('5432')
     await userEvent.setup().clear(port)
-    await userEvent.setup().type(port, '6543')
+    await fill(userEvent.setup(), port, '6543')
     expect(value.value).toMatchObject({ port: 6543 })
   })
 
@@ -202,8 +203,8 @@ describe('DatalinkInput', () => {
     const dialogInput = (text: string) =>
       document.querySelector<HTMLInputElement>(`[role="dialog"] input[placeholder="${text}"]`)
     await vi.waitFor(() => expect(dialogInput(getText('secretNamePlaceholder'))).not.toBeNull())
-    await user.type(dialogInput(getText('secretNamePlaceholder'))!, 'fresh')
-    await user.type(dialogInput(getText('secretValuePlaceholder'))!, 'v')
+    await fill(user, dialogInput(getText('secretNamePlaceholder'))!, 'fresh')
+    await fill(user, dialogInput(getText('secretValuePlaceholder'))!, 'v')
     await user.click(
       [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find(
         (b) => b.textContent.trim() === getText('create'),

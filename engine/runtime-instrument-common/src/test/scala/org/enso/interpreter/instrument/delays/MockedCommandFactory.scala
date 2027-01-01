@@ -1,6 +1,12 @@
-package org.enso.interpreter.instrument.command
+package org.enso.interpreter.instrument.delays
+
+import org.enso.interpreter.instrument.command.{Command, CommandFactory}
 import org.enso.polyglot.runtime.Runtime.Api
 
+/** Holds up every other edit and every other attach of a visualization, the
+  * first of each included (Note [Delays That A Test Asks For] in
+  * HandlerFactoryMock).
+  */
 class MockedCommandFactory extends CommandFactory {
 
   private var editRequestCounter         = 0

@@ -144,6 +144,27 @@ public final class ImportExport extends ErrorImportExportGen {
     }
   }
 
+  /**
+   * Used for the path of a symbol through a module that only re-exports it.
+   *
+   * @param symbolName the symbol
+   * @param moduleName the module that re-exports it
+   * @param definedAs the qualified name of what it is
+   */
+  public record ExportOfReexport(String symbolName, String moduleName, String definedAs)
+      implements Reason {
+    @Override
+    public String message(Function<IdentifiedLocation, String> source) {
+      return "Cannot export `"
+          + symbolName
+          + "` from `"
+          + moduleName
+          + "`, which only re-exports it. Export it from where it is defined: `"
+          + definedAs
+          + "`.";
+    }
+  }
+
   public record IllegalImportFromMethod(String moduleName, String methodName) implements Reason {
     @Override
     public String message(Function<IdentifiedLocation, String> source) {

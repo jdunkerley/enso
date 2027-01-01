@@ -9,6 +9,8 @@ import org.enso.compiler.core.ir.expression.Application;
 import org.enso.compiler.core.ir.expression.Case;
 import org.enso.compiler.core.ir.expression.Foreign;
 import org.enso.compiler.core.ir.expression.Operator;
+import org.enso.compiler.core.ir.expression.warnings.Shadowed;
+import org.enso.compiler.core.ir.expression.warnings.Unreachable;
 import org.enso.compiler.core.ir.expression.warnings.Unused;
 import org.enso.compiler.core.ir.module.scope.Definition;
 import org.enso.compiler.core.ir.module.scope.Export;
@@ -75,6 +77,17 @@ import scala.collection.immutable.Seq;
 @Persistable(clazz = Warning.NonPrivateBuiltinMethod.class, id = 795)
 @Persistable(clazz = Warning.ArgumentDisplay.class, id = 797)
 @Persistable(clazz = Warning.ResolverSignature.class, id = 798)
+@Persistable(clazz = Warning.DiscardedValue.class, id = 799)
+@Persistable(clazz = Warning.Syntax.class, id = 800)
+@Persistable(clazz = Warning.UnusedImport.class, id = 801)
+@Persistable(clazz = Warning.UnusedSymbolsFromImport.class, id = 802)
+@Persistable(clazz = Warning.WrongSelfParameterPos.class, id = 803)
+@Persistable(clazz = Warning.WrongTco.class, id = 804)
+@Persistable(clazz = Shadowed.FunctionParam.class, id = 805)
+@Persistable(clazz = Shadowed.PatternBinding.class, id = 806)
+@Persistable(clazz = Shadowed.SyntheticModule.class, id = 807)
+@Persistable(clazz = Shadowed.TypeInModuleNameConflicts.class, id = 808)
+@Persistable(clazz = Unreachable.Branches.class, id = 809)
 // TypeSignatures keeps an ascription that ends a block as a type check (#495)
 @Persistable(clazz = Type.Ascription.class, id = 796)
 @Persistable(clazz = Operator.Binary.class, id = 790)
