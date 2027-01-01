@@ -7,8 +7,20 @@ import { partition } from '@/util/data/array'
 import { getComputedFont, getTextWidthByFont } from '@/util/measurement'
 import { defineKeybinds } from '@/util/visualizationBuiltins'
 import { computed, ref, watch, watchEffect, watchPostEffect } from 'vue'
-import { brushFilterPattern, rowPattern } from './ScatterplotVisualization/scatterNodes'
+import { fittingLabels, tickCount } from './ScatterplotVisualization/axisTicks'
+import {
+  brushFilterPattern,
+  rowPattern,
+  type SeriesRange,
+} from './ScatterplotVisualization/scatterNodes'
 import { seriesColors, seriesEntries } from './ScatterplotVisualization/scatterSeries'
+import {
+  inOneZone,
+  temporalBounds,
+  temporalDate,
+  temporalRange,
+  type TemporalValue,
+} from './ScatterplotVisualization/scatterTemporal'
 import type { ToolbarItem } from './toolbar'
 import { findAction, parseVizActions, plainActionToolbar } from './vizActions'
 
@@ -74,7 +86,7 @@ interface Focus {
 }
 
 interface Point {
-  x: number | DateObj | Date
+  x: number | TemporalValue | Date
   y: number
   label?: string
   color?: string
@@ -82,6 +94,8 @@ interface Point {
   size?: number
   series?: string
   row_number: number
+  /** A date or time x as Enso sent it, which the node of a selection is written from. */
+  temporal?: TemporalValue
 }
 
 interface PointsConfiguration {
@@ -109,15 +123,6 @@ interface Color {
   green: number
   blue: number
 }
-
-interface DateObj {
-  day?: number
-  month?: number
-  year?: number
-  hour?: number
-  minute?: number
-  second?: number
-}
 </script>
 
 <script setup lang="ts">
@@ -136,6 +141,11 @@ const rowAction = computed(() => findAction(vizActions.value, 'open_row'))
 const LEGEND_LABEL_FONT_SIZE_PX = '10px'
 const POINT_LABEL_PADDING_X_PX = 7
 const POINT_LABEL_PADDING_Y_PX = 2
+// The font d3 gives an axis' tick labels.
+const TICK_FONT = '10px sans-serif'
+// How far from its axis d3 puts a tick label, and the room the y axis' title takes at the edge.
+const TICK_LABEL_OFFSET_PX = 9
+const Y_TITLE_ROOM_PX = 18
 const ANIMATION_DURATION_MS = 400
 const VISIBLE_POINTS = 'visible'
 const ACCENT_COLOR: Color = { red: 78, green: 165, blue: 253 }
@@ -156,17 +166,6 @@ const SHAPE_TO_SYMBOL: Record<string, d3.SymbolType> = {
   triangle: d3.symbolTriangle,
 }
 
-const createDateTime = (x: DateObj) => {
-  const dateTime = new Date()
-  if (x.day != null) dateTime.setDate(x.day)
-  if (x.month != null) dateTime.setMonth(x.month - 1)
-  if (x.year != null) dateTime.setFullYear(x.year)
-  if (x.hour != null) dateTime.setHours(x.hour)
-  if (x.minute != null) dateTime.setMinutes(x.minute)
-  if (x.second != null) dateTime.setSeconds(x.second)
-  return dateTime
-}
-
 const data = computed<Data>(() => {
   let rawData = props.data
   const unfilteredData =
@@ -184,7 +183,10 @@ const data = computed<Data>(() => {
   if (isTimeSeries) {
     data = unfilteredData
       .filter((point) => typeof point.y === 'number' && !Number.isNaN(point.y))
-      .map((point) => ({ ...point, x: createDateTime(point.x as DateObj) }))
+      .map((point) => {
+        const temporal = point.x as TemporalValue
+        return { ...point, x: temporalDate(temporal), temporal }
+      })
   } else {
     data = unfilteredData.filter(
       (point) =>
@@ -246,7 +248,8 @@ const d3Zoom = computed(() => d3.select(zoomNode.value))
 const d3Brush = computed(() => d3.select(brushNode.value))
 const d3Legend = computed(() => d3.select(legendNode.value))
 
-const bounds = ref<[number, number, number, number]>()
+/** `[xMin, xMax, yMin, yMax]`, as Enso takes them; dates and times are Enso code. */
+const bounds = ref<[number | string, number | string, number, number]>()
 const brushExtent = ref<d3.BrushSelection>()
 const limit = ref(DEFAULT_LIMIT)
 const focus = ref<Focus>()
@@ -274,7 +277,7 @@ const xScaleTime = computed(() => d3.scaleTime().domain(xDomain.value).range([0,
 const symbol: d3.Symbol<unknown, Point> = d3.symbol()
 
 const animationDuration = computed(() => (shouldAnimate.value ? ANIMATION_DURATION_MS : 0))
-const margin = computed(() => {
+const baseMargin = computed(() => {
   const xLabel = data.value.axis.x.label
   const yLabel = data.value.axis.y.label
   if (xLabel == null && yLabel === null) {
@@ -290,8 +293,20 @@ const margin = computed(() => {
 const width = computed(() => config.size.x)
 const height = computed(() => config.size.y)
 
+const boxHeight = computed(() =>
+  Math.max(0, height.value - baseMargin.value.top - baseMargin.value.bottom),
+)
+/** `baseMargin`, widened on the left for y labels too long for it. */
+const margin = computed(() => {
+  const format = yScale.value.tickFormat(yTicks.value)
+  const widest = yScale.value
+    .ticks(yTicks.value)
+    .reduce((w, tick) => Math.max(w, getTextWidthByFont(format(tick), TICK_FONT)), 0)
+  const needed = widest + TICK_LABEL_OFFSET_PX + (data.value.axis.y.label ? Y_TITLE_ROOM_PX : 2)
+  const left = Math.max(baseMargin.value.left, Math.min(Math.ceil(needed), width.value / 2))
+  return { ...baseMargin.value, left }
+})
 const boxWidth = computed(() => Math.max(0, width.value - margin.value.left - margin.value.right))
-const boxHeight = computed(() => Math.max(0, height.value - margin.value.top - margin.value.bottom))
 const xTicks = computed(() => {
   switch (data.value.x_value_type) {
     case 'Time':
@@ -347,7 +362,13 @@ const isUsingIndexForX = computed(() => data.value.axis.x.label === 'index')
 
 watchEffect(() => {
   const boundsExpression =
-    bounds.value != null ? Ast.Vector.tryBuild(bounds.value, tryNumberToEnso) : undefined
+    bounds.value != null ?
+      Ast.Vector.tryBuild(bounds.value, (bound, module) =>
+        typeof bound === 'number' ?
+          tryNumberToEnso(bound, module)
+        : Ast.parseExpression(bound, module),
+      )
+    : undefined
   config.setPreprocessor(
     'Standard.Visualization.Scatter_Plot',
     'process_to_json_text',
@@ -583,15 +604,37 @@ watchEffect(() => {
 
 // === Update x axis ===
 
+/** The x axis: as many ticks as have room for their labels, which none overlaps or leaves the plot. */
+function xAxis<D extends Date | d3.NumberValue>(
+  scale: d3.AxisScale<D> & { ticks(count: number): D[] },
+  formatFor: (count: number) => (value: D) => string,
+) {
+  const positions = (count: number) => scale.ticks(count).map((tick) => scale(tick)!)
+  const widths = (count: number) => {
+    const ticks = scale.ticks(count)
+    const format = formatFor(count)
+    return (i: number) => getTextWidthByFont(format(ticks[i]!), TICK_FONT)
+  }
+  const count = tickCount(xTicks.value, positions, widths)
+  const format = formatFor(count)
+  const labelled = fittingLabels(positions(count), widths(count), [
+    -margin.value.left,
+    boxWidth.value + margin.value.right,
+  ])
+  return d3
+    .axisBottom<D>(scale)
+    .tickValues(scale.ticks(count))
+    .tickFormat((tick, i) => (labelled.has(i) ? format(tick) : ''))
+}
+
 watchPostEffect(() => {
-  const xCallVal =
-    data.value.isTimeSeries ?
-      d3
-        .axisBottom<Date>(xScaleTime.value)
-        .ticks(xTicks.value)
-        .tickFormat(d3.timeFormat(xTickFormat.value))
-    : d3.axisBottom(xScale.value).ticks(xTicks.value)
-  return d3XAxis.value.transition().duration(animationDuration.value).call(xCallVal)
+  const axis = d3XAxis.value.transition().duration(animationDuration.value)
+  if (data.value.isTimeSeries) {
+    axis.call(xAxis<Date>(xScaleTime.value, () => d3.timeFormat(xTickFormat.value)))
+  } else {
+    const scale = xScale.value
+    axis.call(xAxis<d3.NumberValue>(scale, (count) => scale.tickFormat(count)))
+  }
 })
 
 // === Update y axis ===
@@ -622,35 +665,72 @@ function getPlotData(data: Data): Point[] {
 
 const errorMessage = computed(() => data.value.error_message)
 
-/** The points drawn inside the brush's rectangle; `undefined` with no selection. */
-const selectedPoints = computed(() => {
+/** The keys under which a row holds the values of its series. */
+const seriesKeys = computed(() =>
+  data.value.is_multi_series ? Object.keys(data.value.axis).filter((key) => key != 'x') : ['y'],
+)
+
+const seriesValue = (row: Point, key: string): unknown => row[key as keyof Point]
+
+/**
+ * The rows with a point drawn inside the brush's rectangle, in any series; `undefined` with no
+ * selection.
+ */
+const selectedRows = computed(() => {
   if (brushExtent.value == null) return undefined
   const [[left, top], [right, bottom]] = brushExtent.value as [[number, number], [number, number]]
   const xScale_ = data.value.isTimeSeries ? xScaleTime.value : xScale.value
-  return getPlotData(data.value).filter((point) => {
-    const x = xScale_(Number(point.x))
-    const y = yScale.value(point.y)
-    return x >= left && x <= right && y >= top && y <= bottom
+  return data.value.data.filter((row) => {
+    const x = xScale_(Number(row.x))
+    if (!(x >= left && x <= right)) return false
+    return seriesKeys.value.some((key) => {
+      const value = seriesValue(row, key)
+      if (typeof value !== 'number') return false
+      const y = yScale.value(value)
+      return y >= top && y <= bottom
+    })
   })
+})
+
+/**
+ * The range of each series over `rows`. A series with a value missing in them has none: the range
+ * would drop that row.
+ */
+function seriesRanges(rows: Point[]): SeriesRange[] {
+  const axis = data.value.axis
+  return seriesKeys.value.flatMap((key) => {
+    const values = rows.map((row) => seriesValue(row, key))
+    if (!values.every((value): value is number => Number.isFinite(value))) return []
+    const column = axis[key as keyof AxesConfiguration].label
+    return [[column, Math.min(...values), Math.max(...values)] as const]
+  })
+}
+
+/**
+ * The x bounds and the series' ranges of the node of the selected rows, or of all the rows shown
+ * with no selection; `undefined` when there are none to write.
+ */
+const filterBounds = computed(() => {
+  const rows = selectedRows.value ?? data.value.data
+  if (rows.length === 0) return undefined
+  const series = seriesRanges(rows)
+  if (!data.value.isTimeSeries) {
+    const xItems = rows.map((d) => d.x as number)
+    return { x: [Math.min(...xItems), Math.max(...xItems)] as const, series }
+  }
+  const code = temporalBounds(rows.flatMap((d) => d.temporal ?? []))
+  if (code == null) return undefined
+  const [min, max] = code.map(
+    (text) => (module: Ast.MutableModule) => Ast.parseExpression(text, module)!,
+  )
+  return { x: [min!, max!] as const, series }
 })
 
 const createNewFilterNode = () => {
   const action = brushAction.value
-  if (action == null) return
-  const seriesLabels = Object.keys(data.value.axis)
-    .filter((s) => s != 'x')
-    .map((s) => data.value.axis[s as keyof AxesConfiguration].label)
-  const xColName = data.value.axis.x.label
-  // With no selection, all the points shown.
-  const points = selectedPoints.value ?? getPlotData(data.value)
-  const xItems = points.map((d) => d.x as number)
-  const minX = Math.min(...xItems)
-  const maxX = Math.max(...xItems)
-  // A series' value that is no number is not drawn, and bounds nothing.
-  const yItems = points.map((d) => d.y).filter((y) => Number.isFinite(y))
-  const minY = Math.min(...yItems)
-  const maxY = Math.max(...yItems)
-  const pattern = brushFilterPattern(action, seriesLabels, xColName, minX, maxX, minY, maxY)
+  const bounds_ = filterBounds.value
+  if (action == null || bounds_ == null) return
+  const pattern = brushFilterPattern(action, data.value.axis.x.label, bounds_.x, bounds_.series)
   if (pattern) config.createNodes({ content: pattern, commit: true })
 }
 
@@ -660,7 +740,7 @@ function createNode(rowNumber: number) {
   if (pattern) config.createNodes({ content: pattern, commit: true })
 }
 
-function formatXPoint(x: Date | number | DateObj) {
+function formatXPoint(x: Date | number | TemporalValue) {
   if (data.value.isTimeSeries && x instanceof Date) {
     switch (data.value.x_value_type) {
       case 'Time':
@@ -806,15 +886,22 @@ useEvent(document, 'contextmenu', endBrushing)
 useEvent(document, 'scroll', endBrushing)
 
 /**
+ * A rectangle's edges are wall clocks, which for date-times of more than one zone are not in their
+ * order in time: there is no zoom then.
+ */
+const canZoom = computed(() => inOneZone(data.value.data.flatMap((point) => point.temporal ?? [])))
+
+/**
  * Zoom into the selected area of the plot.
  *
  * Based on https://www.d3-graph-gallery.com/graph/interactivity_brush.html
  * Section "Brushing for zooming".
  */
 function zoomToSelected(override?: boolean) {
+  const shouldZoomToSelected = override ?? isBrushing.value
+  if (shouldZoomToSelected && !canZoom.value) return
   shouldAnimate.value = true
   focus.value = undefined
-  const shouldZoomToSelected = override ?? isBrushing.value
   if (!shouldZoomToSelected) {
     shouldAnimate.value = true
     focus.value = undefined
@@ -842,7 +929,10 @@ function zoomToSelected(override?: boolean) {
     const xMax = xScale_.invert(xMaxRaw)
     const yMin = yScale_.invert(yMinRaw)
     const yMax = yScale_.invert(yMaxRaw)
-    bounds.value = [xMin, yMin, xMax, yMax]
+    const temporal = data.value.data[0]?.temporal
+    const [from, to] =
+      temporal ? temporalRange(Number(xMin), Number(xMax), temporal) : [Number(xMin), Number(xMax)]
+    bounds.value = [from, to, yMin, yMax]
     xDomain.value = [xMin, xMax]
     yDomain.value = [yMin, yMax]
   }
@@ -893,7 +983,7 @@ function useScatterplotVizToolbar() {
     {
       icon: 'zoom',
       title: 'Zoom to Selected',
-      disabled: () => brushExtent.value == null,
+      disabled: () => brushExtent.value == null || !canZoom.value,
       onClick: zoomToSelected,
     },
     {
@@ -906,8 +996,9 @@ function useScatterplotVizToolbar() {
         {
           icon: 'add_to_graph_editor',
           title: 'Create component of selected points',
-          // A selection that holds no point has no bounds to filter by.
-          disabled: () => !createNewFilterNodeEnabled.value || selectedPoints.value?.length === 0,
+          // Also with nothing to bound the filter by: an empty selection, or date-times in more
+          // than one zone.
+          disabled: () => !createNewFilterNodeEnabled.value || filterBounds.value == null,
           onClick: createNewFilterNode,
         } satisfies ToolbarItem,
       ]

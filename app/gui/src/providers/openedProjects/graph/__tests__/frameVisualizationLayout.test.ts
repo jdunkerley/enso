@@ -3,6 +3,7 @@
  * the host's own visualization is attached under its frame.
  */
 import {
+  SAVED_PUSHES,
   answeredFrameSample,
   callSampleEntry,
   setupFrameStore,
@@ -42,7 +43,15 @@ const spans = {
 
 /** The graph with the frame open, every node placed and measured. */
 function setup(open = true) {
-  const ctx = setupFrameStore(CODE, spans, 'host', { open, call: 1 })
+  const ctx = setupFrameStore(
+    CODE,
+    spans,
+    'host',
+    { open, call: 1 },
+    undefined,
+    false,
+    SAVED_PUSHES,
+  )
   const { store, nodeId } = ctx
   const place = (name: keyof typeof spans, y: number) => {
     const node = store.db.nodeIdToNode.get(nodeId(name))

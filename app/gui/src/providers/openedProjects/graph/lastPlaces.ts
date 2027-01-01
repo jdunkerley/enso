@@ -2,7 +2,8 @@
  * @file The last saved position of each node of a method, for a node whose position is removed.
  *
  * When two clients write a node's position at the same moment and one of them undoes,
- * `Y.UndoManager` deletes its own value and cannot restore the one before it. The node then stays
+ * `Y.UndoManager` deletes its own value and cannot restore the one before it. Ours can
+ * (`NodesUndoManager`), but not that of an older version that edits the project too. The node then stays
  * where it was. Nothing is written by the undo: a write off the undo stack would make later undo or
  * redo steps of that position do nothing (#1003). The next layout edit of the user who undid saves
  * the place (`saveLostPlaces` in `graph.ts`). Other clients only draw the node there: their edit

@@ -24,7 +24,9 @@ class ReentrantLocking extends Locking {
   /** Lower than contextLocks. Higher than anything else. */
   private val compilationLock = new ReentrantReadWriteLock(true)
 
-  /** The highest lock. Always obtain first. Guarded by contextMapLock. */
+  /** The highest lock, but for the run lock that is part of it. Always obtain
+    * first. Guarded by contextMapLock.
+    */
   private var contextLocks = Map.empty[UUID, ContextLock]
 
   /** Guards contextLocks */
@@ -40,7 +42,11 @@ class ReentrantLocking extends Locking {
         contextLocks(contextId)
       } else {
         val lock =
-          new ContextLockImpl(new ReentrantReadWriteLock(true), contextId)
+          new ContextLockImpl(
+            new ReentrantReadWriteLock(true),
+            new ReentrantLock(true),
+            contextId
+          )
         contextLocks += (contextId -> lock)
         lock
       }
@@ -123,7 +129,10 @@ class ReentrantLocking extends Locking {
     }
   }
 
-  private def acquireReadCompilationLock(where: Class[_]): Long = {
+  private def acquireReadCompilationLock(
+    where: Class[_],
+    aheadOfWaiting: Boolean
+  ): Long = {
     // CloseFileCmd does:
     //   ctx.locking.acquireReadCompilationLock()
     //   ctx.locking.acquireFileLock(request.path)
@@ -136,16 +145,46 @@ class ReentrantLocking extends Locking {
       pendingEditsLock,
       s"Cannot acquire compilation read lock when having pending edits lock [${where.getSimpleName}]"
     )
-    logLockAcquisition(compilationLock.readLock(), "read compilation", where)
+    val lock = compilationLock.readLock()
+    if (aheadOfWaiting) {
+      val start = System.currentTimeMillis()
+      // without a time limit, `tryLock` does not queue
+      while (!lock.tryLock()) Thread.sleep(1)
+      val now = System.currentTimeMillis()
+      logger.trace(
+        "Waited [{}] {}ms for the read compilation",
+        where.getSimpleName,
+        now - start
+      )
+      now
+    } else logLockAcquisition(lock, "read compilation", where)
   }
 
   private def releaseReadCompilationLock(): Unit =
     compilationLock.readLock().unlock()
 
-  def withReadCompilationLock[T](where: Class[_], callable: Callable[T]): T = {
+  /** @inheritdoc */
+  override def withReadCompilationLock[T](
+    where: Class[_],
+    callable: Callable[T]
+  ): T =
+    withReadCompilationLock(where, aheadOfWaiting = false, callable)
+
+  /** @inheritdoc */
+  override def withReadCompilationLockAheadOfWaiting[T](
+    where: Class[_],
+    callable: Callable[T]
+  ): T =
+    withReadCompilationLock(where, aheadOfWaiting = true, callable)
+
+  private def withReadCompilationLock[T](
+    where: Class[_],
+    aheadOfWaiting: Boolean,
+    callable: Callable[T]
+  ): T = {
     var lockTimestamp: Long = 0
     try {
-      lockTimestamp = acquireReadCompilationLock(where)
+      lockTimestamp = acquireReadCompilationLock(where, aheadOfWaiting)
       callable.call()
     } catch {
       case _: InterruptedException =>
@@ -276,6 +315,37 @@ class ReentrantLocking extends Locking {
           "Kept write context lock [{}] for {}ms",
           where.getSimpleName,
           System.currentTimeMillis - contextLockTimestamp
+        )
+      }
+    }
+  }
+
+  /** @inheritdoc */
+  override def withRunLock[T](
+    lock: ContextLock,
+    where: Class[_],
+    callable: Callable[T]
+  ): T = {
+    assertNoContextLock(s"Cannot acquire run lock [${where.getSimpleName}]")
+    val runLock             = lock.asInstanceOf[ContextLockImpl].run
+    var lockTimestamp: Long = 0
+    try {
+      lockTimestamp = logLockAcquisition(runLock, "run lock", where)
+      callable.call()
+    } catch {
+      case _: InterruptedException =>
+        logger.debug(
+          "Failed [{}] to acquire lock: interrupted",
+          where.getSimpleName
+        )
+        null.asInstanceOf[T]
+    } finally {
+      if (lockTimestamp != 0) {
+        runLock.unlock()
+        logger.trace(
+          "Kept run lock [{}] for {}ms",
+          where.getSimpleName,
+          System.currentTimeMillis - lockTimestamp
         )
       }
     }
@@ -421,8 +491,16 @@ class ReentrantLocking extends Locking {
     getContextLock(contextId)
   }
 
-  private case class ContextLockImpl(lock: ReentrantReadWriteLock, uuid: UUID)
-      extends ContextLock
+  /** @param lock the lock of the context
+    * @param run held by the execution of the context that runs; obtained before
+    *            any other lock
+    * @param uuid the context
+    */
+  private case class ContextLockImpl(
+    lock: ReentrantReadWriteLock,
+    run: ReentrantLock,
+    uuid: UUID
+  ) extends ContextLock
 
   override def tryWithReadCompilationLock(
     where: Class[_],

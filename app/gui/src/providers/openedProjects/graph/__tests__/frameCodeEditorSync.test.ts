@@ -212,5 +212,6 @@ test('a host whose whole statement is replaced in one selection keeps its node a
   expect(host().id).toBe(id)
   expect(host().node.frame).toEqual({ open: true, call: 1 })
   expect(store.openFrames.has(id)).toBe(true)
-  expect(host().node.rootExpr.nodeMetadata.get('position')).toEqual({ x: 0, y: 100 })
+  // (Something is open, so the edit saves the homes of the nodes: this one is at home.)
+  expect(host().node.rootExpr.nodeMetadata.get('position')).toEqual({ x: 0, y: 100, home: true })
 })

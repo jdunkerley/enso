@@ -1,5 +1,8 @@
 /** @file A host's message hangs below its open frame, and a message appearing lays out. */
-import { setupFrameStore } from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
+import {
+  SAVED_PUSHES,
+  setupFrameStore,
+} from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
 import {
   HOST_MESSAGE_GAP,
   NODE_MESSAGE_GAP,
@@ -37,7 +40,15 @@ const spans = {
 } satisfies Record<string, SourceRange>
 
 function setup(afterY: number) {
-  const ctx = setupFrameStore(CODE, spans, 'host', { open: true, call: 1 })
+  const ctx = setupFrameStore(
+    CODE,
+    spans,
+    'host',
+    { open: true, call: 1 },
+    undefined,
+    false,
+    SAVED_PUSHES,
+  )
   const { store, nodeId } = ctx
   const place = (name: 'host' | 'after', y: number) => {
     const node = store.db.nodeIdToNode.get(nodeId(name))

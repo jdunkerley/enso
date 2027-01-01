@@ -1,5 +1,8 @@
 /** @file What a write of a node's place does to the other parts of its saved position. */
-import { setupFrameStore } from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
+import {
+  SAVED_PUSHES,
+  setupFrameStore,
+} from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
 import { Vec2 } from '@/util/data/vec2'
 import { expect, test } from 'vitest'
 import { SourceRange } from 'ydoc-shared/util/data/text'
@@ -33,6 +36,8 @@ test('a node that is put where it is keeps its contacts and its earlier home; a 
       mod.get(id('a')).mutableNodeMetadata().set('position', saved(0))
       mod.get(id('b')).mutableNodeMetadata().set('position', saved(300))
     },
+    false,
+    SAVED_PUSHES,
   )
   // Align left: the node that the other is aligned with is given its own place.
   store.setNodePositions([

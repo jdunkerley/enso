@@ -2176,6 +2176,10 @@ type Table
        ---
        Expand a column of objects to a new set of columns.
 
+       A new column whose values have no common type is converted to text, with
+       a warning, as `union` does. It stays `Mixed` if any of its values is not
+       a simple one, such as a file, a nested object or a custom type.
+
        ## Arguments
         - `columns`: The column(s) to expand.
         - `fields`: The set fields to expand. If `Nothing` then all fields are
@@ -2212,8 +2216,11 @@ type Table
        - `Column` Some aggregates, like dictionaries will expand into two columns
          - one for key and one for the value.
        If a value is not an aggregate, or has no defined way of being expanded,
-       it is left as a single row containing that value unchanged.
-       In in-memory tables, it is permitted to mix values of different types.
+       it is left as a single row containing that value.
+
+       An expanded column whose values have no common type is converted to text,
+       with a warning, as `union` does. It stays `Mixed` if any of its values is
+       not a simple one, such as a file, a nested object or a custom type.
 
        ## Arguments
         - `column`: The column to expand.

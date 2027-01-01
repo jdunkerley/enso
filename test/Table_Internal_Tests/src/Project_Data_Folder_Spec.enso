@@ -1,0 +1,35 @@
+from Standard.Base import all
+import Standard.Base.Runtime.Context
+
+from Standard.Table import Table
+
+from Standard.Test import all
+
+## `Table.write` into the `data` folder of a project that has none. This test
+   project has no such folder, and each case removes the one it made.
+add_specs suite_builder =
+    suite_builder.group "Table.write into enso_project.data, when the project has no data folder" group_builder->
+        data = enso_project.data
+        table = Table.new [["x", [1, 2]]]
+
+        ## The assertion comes first, so a `data` folder that was already there
+           is never removed.
+        without_data_folder ~action =
+            data.exists . should_be_false
+            Panic.with_finalizer (data.delete_if_exists recursive=True) action
+
+        group_builder.specify "creates it" <|
+            without_data_folder <|
+                table.write (data / "t.csv") . should_succeed
+                (data / "t.csv").read . at "x" . to_vector . should_equal [1, 2]
+
+        group_builder.specify "does not create it in a dry run" <|
+            without_data_folder <|
+                Context.Output.with_disabled <|
+                    table.write (data / "dry.csv") . should_succeed
+                data.exists . should_be_false
+
+main filter=Nothing =
+    suite = Test.build suite_builder->
+        add_specs suite_builder
+    suite.run_with_filter filter
