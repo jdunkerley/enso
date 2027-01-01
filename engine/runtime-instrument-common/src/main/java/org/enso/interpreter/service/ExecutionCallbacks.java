@@ -39,7 +39,7 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
   private final MethodCallsCache methodCallsCache;
   private final UpdatesSynchronizationState syncState;
   private final Map<UUID, FunctionCallInfo> calls = new HashMap<>();
-  private final ExpressionExecutionState expressionExecutionState;
+  private final ExpressionExecutionState.Run expressionExecutionState;
   private final ProgressTimingCollector progressTimingCollector;
   private final Consumer<ExpressionValue> onCachedCallback;
   private final Consumer<ExpressionValue> onComputedCallback;
@@ -69,7 +69,7 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
       RuntimeCache.Mutable cache,
       MethodCallsCache methodCallsCache,
       UpdatesSynchronizationState syncState,
-      ExpressionExecutionState expressionExecutionState,
+      ExpressionExecutionState.Run expressionExecutionState,
       ProgressTimingCollector progressTimingCollector,
       Consumer<ExpressionValue> onCachedCallback,
       Consumer<ExpressionValue> onComputedCallback,
