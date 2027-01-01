@@ -863,6 +863,7 @@ export class GraphDb {
           : (savedPosition ?? Vec2.Infinity),
         home: frameHost == null && savedPosition ? pos : undefined,
         height: pos?.h,
+        width: pos?.w,
         vis: nodeMeta.get('visualization'),
         colorOverride: nodeMeta.get('colorOverride'),
         isExpanded: (nodeMeta.get('displayMode') ?? 'expanded') === 'expanded',
@@ -1123,11 +1124,12 @@ export class GraphDb {
         // again by itself, that would be saved, and the redo could not bring its own place back.
         else if (!newPos && !this.lastPlaces.lost(nodeId)) node.home = undefined
       }
-      // The height is saved in the position: with no position (an undo of the first resize of a line
-      // in a frame, which saved both), there is no saved height either. A node of the method that
+      // The size is saved in the position: with no position (an undo of the first resize of a line
+      // in a frame, which saved both), there is no saved size either. A node of the method that
       // lost its position keeps both (`lastPlaces.ts`).
-      const height = (newPos ?? this.lastPlaces.lost(nodeId))?.h
+      const { h: height, w: width } = newPos ?? this.lastPlaces.lost(nodeId) ?? {}
       if (height !== node.height) node.height = height
+      if (width !== node.width) node.width = width
     }
     if (changes.has('frameSize') && node.frameHost == null) {
       const size = copyFrameSize(changes.get('frameSize'))
@@ -1286,6 +1288,7 @@ export class GraphDb {
       position: Vec2.Zero,
       home: undefined,
       height: undefined,
+      width: undefined,
       vis: undefined,
       prefixes: { enableRecording: undefined },
       primaryApplication: { function: null, accessChain: null, selfArgument: null },
@@ -1595,7 +1598,10 @@ export interface NodeDataFromMetadata {
    * own: the frame stacks it (see {@link bodyPositionFromMetadata}).
    */
   framePosition: Vec2 | undefined
+  /** The height the user gave it. */
   height: number | undefined
+  /** The width the user gave it: it is as wide as it needs, when that is more. */
+  width: number | undefined
   vis: Opt<VisualizationMetadata>
   colorOverride: Opt<string>
   isExpanded: boolean

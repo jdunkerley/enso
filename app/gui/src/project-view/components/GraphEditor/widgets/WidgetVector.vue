@@ -4,6 +4,7 @@ import {
   holderOf,
   inRows,
   ITEMS_ON_ONE_LINE,
+  itemsDrawn,
   MAX_ITEM_ROWS,
   savedOpen,
 } from '$/providers/openedProjects/graph/argumentRows'
@@ -36,6 +37,7 @@ import {
   removeItem,
 } from '@/components/GraphEditor/widgets/WidgetVector/listItems'
 import { isNodeClick } from '@/bindings'
+import { widthsOfList } from '@/components/GraphEditor/widgets/WidgetVector/lineWidths'
 import { isListPaste } from '@/components/GraphEditor/widgets/WidgetVector/listPaste'
 import { listContent, pastedItems } from '@/components/GraphEditor/widgets/WidgetVector/pasteItems'
 import DraggableList from '@/components/widgets/DraggableList.vue'
@@ -48,6 +50,8 @@ import {
   useArrowFocus,
   useRowsLayout,
 } from '@/providers/argumentRow'
+import { injectLineRoom } from '@/providers/lineRoom'
+import { injectListPopup } from '@/providers/listPopup'
 import { usePopoverRoot } from '@/providers/popoverRoot'
 import type { PortId } from '@/providers/portInfo'
 import { injectWidgetTree } from '@/providers/widgetTree'
@@ -57,12 +61,14 @@ import { useToast } from '@/util/toast'
 import {
   computed,
   nextTick,
+  ref,
   shallowRef,
   toRef,
   toValue,
   useTemplateRef,
   watch,
   watchEffect,
+  type ComponentPublicInstance,
   type WatchSource,
 } from 'vue'
 import { isAstId, MutableModule } from 'ydoc-shared/ast'
@@ -140,11 +146,13 @@ const addKindImports = useKindImports()
 
 function handleAddItem() {
   if (props.input.editHandler?.addItem()) return
+  const last = value.value.length
   doEdit((ast, edit) => {
     // The kind's imports, as switching to that kind in the picker adds them.
     addKindImports(edit, defaultItemKind.value)
     insertItems(ast, [defaultItem.value])
   })
+  void showAdded(last)
 }
 
 const pasteToast = useToast.error()
@@ -160,7 +168,9 @@ async function handlePaste() {
     const items = Ast.parseExpression(`[${pasted.value.join(', ')}]`)
     if (!(items instanceof Ast.MutableVector) || items.length !== pasted.value.length)
       throw new Error('The pasted items are not a list.')
+    const first = value.value.length
     doEdit((ast) => insertItems(ast, [...items.values()] as Ast.Owned<Ast.MutableExpression>[]))
+    void showAdded(first, first + pasted.value.length - 1)
   } catch (error) {
     console.error('Pasting into a list failed.', error)
     pasteToast.show('Pasting failed, and the list was not changed.')
@@ -188,6 +198,16 @@ function handleDropInsert(index: number, payload: string) {
   const expr = Ast.deserializeExpression(payload)
   if (!expr) return
   doEdit((ast) => insertItems(ast, [expr], index))
+  void showAdded(index)
+}
+
+/** What was added and is not drawn is shown in the pop-up. (It follows what is added in it by itself.) */
+async function showAdded(first: number, last = first) {
+  await nextTick()
+  await lineRoom?.settled()
+  const isDrawn = last < value.value.length - hiddenCount.value
+  if (popup.value || isDrawn || last >= value.value.length) return
+  openPopup(countButton.value?.element ?? root.value, first)
 }
 
 const value = computed({
@@ -342,11 +362,36 @@ const hasPopup = computed(
     nodeId.value != null &&
     graph.value.db.nodeIdToNode.has(nodeId.value),
 )
+/** How many items there is room for on one line: more, when the user made the node wider. */
+const lineLimit = ref(ITEMS_ON_ONE_LINE)
 /** The items drawn on one line: with nowhere to show the others, all of them. */
 const shown = computed(() =>
-  hasPopup.value ? value.value.slice(0, ITEMS_ON_ONE_LINE) : value.value,
+  hasPopup.value ?
+    value.value.slice(0, itemsDrawn(value.value.length, lineLimit.value))
+  : value.value,
 )
-const hiddenCount = computed(() => value.value.length - shown.value.length)
+const shownInRows = computed(() => itemsDrawn(value.value.length, MAX_ITEM_ROWS))
+const hiddenCount = computed(
+  () => value.value.length - (rows.value ? shownInRows.value : shown.value.length),
+)
+const countButton = useTemplateRef<InstanceType<typeof HiddenItems>>('countButton')
+
+// What a pop-up draws is not on the line of the node.
+const lineRoom = injectListPopup(true) ? undefined : injectLineRoom(true)
+const line = useTemplateRef<ComponentPublicInstance>('line')
+const lineElement = () => line.value?.$el as HTMLElement | undefined
+const itemIds = computed(() => value.value.map(({ id }) => id))
+const lineList = {
+  ids: () => itemIds.value,
+  keyOf: (index: number) => `${itemIds.value[index]} ${value.value[index]?.code()}`,
+  limit: lineLimit,
+  measure: () => widthsOfList(lineElement(), countButton.value?.element),
+  element: lineElement,
+}
+watchEffect((onCleanup) => {
+  if (lineRoom && hasPopup.value && !rows.value && value.value.length > 0)
+    onCleanup(lineRoom.add(lineList))
+})
 
 /** The arrow opens rows in the node where there is a place for them, and the pop-up elsewhere. */
 const opensInNode = computed(
@@ -389,14 +434,21 @@ function pressArrow() {
   else openPopup(root.value)
 }
 
-/** The pop-up, while it is open: what it hangs from, and the item it opened at. */
-const popup = shallowRef<{ anchor: HTMLElement; startAt: number; byKeyboard: boolean }>()
+/**
+ * The pop-up, while it is open: what it hangs from, the item it opened at, and the control of the list
+ * that had the keyboard focus.
+ */
+const popup = shallowRef<{
+  anchor: HTMLElement
+  startAt: number
+  openedFrom: HTMLElement | undefined
+}>()
 const popupComponent = useTemplateRef('popupComponent')
 // Its items are in rows now, or on one line (another client, or an undo, did it).
 watch(rows, () => popupComponent.value?.end())
 // The count it hangs from is gone with the last item that was not drawn.
 watch(
-  () => value.value.length,
+  [() => value.value.length, hiddenCount],
   () => {
     if (popup.value?.anchor.isConnected === false && root.value)
       popup.value = { ...popup.value, anchor: root.value }
@@ -405,18 +457,25 @@ watch(
 )
 function openPopup(anchor: HTMLElement | null, startAt = 0) {
   if (!anchor) return
-  const byKeyboard = anchor.contains(document.activeElement)
-  popup.value = { anchor, startAt, byKeyboard }
+  const { activeElement } = document
+  const isInList = root.value?.contains(activeElement) && activeElement instanceof HTMLElement
+  popup.value = { anchor, startAt, openedFrom: isInList ? activeElement : undefined }
+}
+/** The count opens the pop-up at the first item that is not drawn, also where the arrow opens rows. */
+function pressCount(button: HTMLElement) {
+  if (popup.value) popupComponent.value?.dismiss()
+  else openPopup(button, value.value.length - hiddenCount.value)
 }
 /** `dismissed`: from the keyboard or with the arrow, not by a press or an action elsewhere. */
 function closePopup(dismissed: boolean) {
   const closed = popup.value
   popup.value = undefined
-  if (!dismissed || !closed?.byKeyboard) return
-  // Back to what opened it: the count, or the arrow.
+  if (!dismissed || !closed?.openedFrom) return
+  // Back to what opened it: the count, "Add item" or "Paste", or the arrow.
+  const { openedFrom } = closed
   void nextTick(() => {
-    if (closed.anchor !== root.value && closed.anchor.isConnected)
-      closed.anchor.focus({ preventScroll: true })
+    const isArrow = openedFrom.dataset.testid === 'toggle-list'
+    if (openedFrom.isConnected && !isArrow) openedFrom.focus({ preventScroll: true })
     else arrowFocus.focusArrow()
   })
 }
@@ -492,11 +551,12 @@ const DEFAULT_ITEM = computed(() => Ast.Wildcard.new())
           <HiddenItems
             v-if="hidden > 0 && list"
             key="hidden"
+            ref="countButton"
             asRow
             :list="list.id"
             :count="hidden"
             :updateCallback="props.updateCallback"
-            @open="(button) => openPopup(button, MAX_ITEM_ROWS)"
+            @open="pressCount"
           />
         </template>
       </ListRows>
@@ -504,10 +564,12 @@ const DEFAULT_ITEM = computed(() => Ast.Wildcard.new())
     <template v-else>
       <span class="token widgetSingleLine widgetApplyPadding">[</span>
       <DraggableList
+        ref="line"
         :items="shown"
         axis="x"
         :showHandles="tree.showDetails"
         :keepHandlesRoom="argumentRow?.row.value != null"
+        :handlesOver="lineRoom?.hasWidth.value ?? false"
         :noDragging="popup != null"
         :itemAttributes="itemAttributes"
         :ignoresClick="isNodeClick"
@@ -531,9 +593,11 @@ const DEFAULT_ITEM = computed(() => Ast.Wildcard.new())
           <HiddenItems
             v-if="hiddenCount > 0 && list"
             key="hidden"
+            ref="countButton"
             :list="list.id"
             :count="hiddenCount"
             :updateCallback="props.updateCallback"
+            @open="pressCount"
           />
         </template>
       </DraggableList>

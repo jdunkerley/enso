@@ -558,8 +558,9 @@ head on the first line and each argument as a row: the name, then `.value`.
 
 ## Lists
 
-`WidgetVector` draws a list on one line (cut after three items), in rows, or in
-a pop-up below it (see `project-view/CLAUDE.md`, "Arguments in rows", "Lists").
+`WidgetVector` draws a list on one line (cut after three items, or after as many
+as fit on a node made wider), in rows, or in a pop-up below it (see
+`project-view/CLAUDE.md`, "Arguments in rows", "Lists").
 
 - **What is edited in the pop-up is a part of its interaction**, also in a
   widget that has no parent handler (`WidgetEditHandler` finds the pop-up's).
@@ -577,8 +578,8 @@ a pop-up below it (see `project-view/CLAUDE.md`, "Arguments in rows", "Lists").
   (`APART_FROM_NODE_ATTRIBUTE`): `isNodeClick` is false in it.
 - A new item of a list of unknown type is like the others, a text or a number
   (`itemLikeOthers`), since `_` cannot be typed into.
-- It draws `MAX_ITEM_ROWS` items at most, from `start` on, with "Show 200
-  before" and "more". `ListRows.vue` takes and emits indexes of the whole list.
+- It draws `POPUP_PAGE` items at a time, from `start` on, with "Show 200 before"
+  and "more". `ListRows.vue` takes and emits indexes of the whole list.
 - **An edge over a list** is for the item it is over (`data-port-area`, on all
   of the item's line) or for none (`data-refuses-edges`, on the list): dropped
   on a bracket, the count or a button it would replace the whole list. An empty

@@ -191,8 +191,8 @@ export function copiedNodeMetadata<
   const copy = { ...metadata }
   delete copy.displaced
   if (copy.position) {
-    const { x, y, h } = copy.position
-    copy.position = normalizePosition({ x, y, h })
+    const { x, y, h, w } = copy.position
+    copy.position = normalizePosition({ x, y, h, w })
   }
   return copy
 }
@@ -222,7 +222,8 @@ function withDrawnPosition<T extends { position?: NodePositionMetadata | undefin
   if (node.frameHost == null && !metadata.position) return metadata
   if (!node.position.isFinite()) return metadata
   // A scene position: not marked as a place in a frame.
-  const position = normalizePosition({ ...node.position.xy(), h: metadata.position?.h })
+  const { h, w } = metadata.position ?? {}
+  const position = normalizePosition({ ...node.position.xy(), h, w })
   return { ...metadata, position }
 }
 

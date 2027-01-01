@@ -103,7 +103,8 @@ design is
   says in which direction it pushes; its whole size, with what is open on it, is
   what others are kept clear of. A height given by hand (`position.h`, also in
   the file) is part of what is open: the node's line is then `BODY_ROW_HEIGHT`,
-  whatever is measured.
+  whatever is measured. So is a width given by hand (`position.w`, see
+  "Arguments in rows", "A node made wider").
 - **A smaller size waits 500 ms** when only a measurement made it so; whatever
   is saved of the size (`PlacesNode.savedSize`), and a change of rows, is used
   at once. What only selecting a node adds to its width is not laid out
@@ -780,10 +781,32 @@ node's menu, `Mod+Alt+E`), and a list its items. The design is
 - **Lists** (`WidgetVector`). A list is in rows by the same rule (`inRows`,
   `holderOf`), but one of two items or more is open without a saved choice, and
   an empty one never is. A list that is the whole node opens with the node's own
-  state. On one line it draws `ITEMS_ON_ONE_LINE` items and `HiddenItems.vue`
-  (`… +9`), in rows at most `MAX_ITEM_ROWS`; nothing is created for the others.
-  Where a list has no place for rows, its arrow opens `ListPopup.vue`, with the
-  same `ListRows.vue`.
+  state. On one line it draws `ITEMS_ON_ONE_LINE` items, in rows
+  `MAX_ITEM_ROWS`, and then `HiddenItems.vue` (`… +9`), a button that opens
+  `ListPopup.vue` at the first of the others; nothing is created for those. Ask
+  `itemsDrawn` how many of a list are drawn: **never all but one**. Where a list
+  has no place for rows, its arrow opens the pop-up too, which has the same
+  `ListRows.vue`. What is added, pasted or dropped where it is not drawn opens
+  the pop-up at it (`showAdded`).
+- **A node made wider.** The right edge of a node can be dragged where that
+  shows more (`lineRoom.canShowMore`: a list on its line that is cut), and where
+  it was before. The width is saved as `position.w`, beside the height and under
+  the same rules (`setNodeWidth`, one undo step for a drag, kept in copies);
+  dragged to the width of its line or less, it is removed. A node is as wide as
+  it needs where that is more, and an open visualization may make it wider. In
+  rows, and with a function frame open, the width does not apply, and stays
+  saved. An older version of the IDE opens the file, and drops the width when it
+  saves it.
+  - `providers/lineRoom.ts` decides how many items each list draws: it adds and
+    takes away items and measures the node, all before the browser paints. The
+    first list on the line gets the room first. What only selecting the node
+    adds to its line takes no item away.
+  - On such a node the handle and the remove button of an item are drawn over
+    the separators beside it, while the pointer or the focus is on it
+    (`DraggableList`'s `handlesOver`): they would take a third of the width.
+  - For the layout the added width is open on the node, and its line (`bare`) is
+    what it would be without (`graph.nodeFittedWidths`), or what is beside it
+    would be pushed down instead of right.
 - **Edges into items that are not drawn** end at the count: ask
   `graph.getDrawnPort(port)` (`hiddenItems.ts`) for where an edge is drawn, and
   keep the port itself for what it connects. What is drawn in a pop-up

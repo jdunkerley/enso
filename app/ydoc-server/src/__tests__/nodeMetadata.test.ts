@@ -593,4 +593,21 @@ describe('the parts of a home', () => {
       expect(node.nodeMetadata.get('position')).toEqual({ x, y })
     }
   })
+
+  test('so is the width, after the height', () => {
+    const { file, position } = reload({ x, y, w: 480 })
+    expect(JSON.stringify(file.position)).toBe('{"vector":[1,-2],"w":480}')
+    expect(position).toEqual({ x, y, w: 480 })
+    const both = reload({ ...HOME, h: 150, w: 480.4 })
+    expect(Object.keys(both.file.position).slice(-2)).toEqual(['h', 'w'])
+    expect(both.position).toEqual({ ...HOME, h: 150, w: 480 })
+    for (const w of [0, -3, 1.5, 20001, 'wide']) {
+      const node = expression()
+      applyNodeMetadataFromFile(
+        node.mutableNodeMetadata(),
+        parseIde({ node: { [NODE_A]: { position: { vector: [1, -2], h: 90, w } } } }).node[NODE_A]!,
+      )
+      expect(node.nodeMetadata.get('position')).toEqual({ x, y, h: 90 })
+    }
+  })
 })

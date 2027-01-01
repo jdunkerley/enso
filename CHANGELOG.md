@@ -48,12 +48,15 @@
   components to be added. One undo removes both.][1006]
 - [Long lists are easier to read and edit: on one line a list shows its first
   three items and how many more there are, and its arrow opens all of them below
-  it, one to a line, to drag, change, remove and add. In a node whose arguments
-  are in rows, a list opens the same way inside the node, and each item takes a
-  connection of its own.][1171]
+  it, one to a line, to drag, change, remove and add. Drag the right edge of the
+  node to make it wider, and the line shows as many items as fit. In a node
+  whose arguments are in rows, a list opens the same way inside the node, with
+  up to 16 items, and each item takes a connection of its own. The count of the
+  items that are not shown, such as `… +9`, opens them.][1171]
 - [Paste many values into a list at once: "Paste" below its items, or `Ctrl+V`
   while the list has the focus, adds each line, cell or comma-separated value of
-  the clipboard as an item.][1172]
+  the clipboard as an item. Items that are added and have no room in the node
+  are shown right away in the pop-up of the list.][1172]
 - [Components can be added inside an open function frame with the component
   browser, by the same gestures as on the graph: the `+` under a component,
   Enter, or an edge dragged from a component or a parameter to empty space in
