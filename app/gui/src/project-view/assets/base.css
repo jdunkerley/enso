@@ -64,6 +64,8 @@
   --docs-code-block-bg: #292d3e;
   --docs-code-block-text: #bfc7d5;
   --docs-code-block-padding: 12px;
+  /** The bar beside what an example returns. */
+  --docs-result-border: #6c8ebf;
   /** Tables: Infima's, with half its cell padding. */
   --docs-table-border: #dadde1;
   --docs-table-stripe: rgb(0 0 0 / 0.03);

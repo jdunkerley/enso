@@ -57,8 +57,11 @@ from Standard.Base import all
    ### Wrap the body of a test utility to hide its stack frames.
 
    ```
-       Any.should_equal self that = Frame_Hider.hide <| ...
-       Error.throw ("Not equal at " + Frame_Hider.get_top_stack_frame)
+       import Standard.Test.Frame_Hider
+
+       should_be_even x = Frame_Hider.hide <|
+           if x % 2 == 0 then Nothing else Error.throw ("Not even at " + Frame_Hider.get_top_stack_frame)
+       should_be_even 2
    ```
 hide ~action =
     action
@@ -73,8 +76,11 @@ hide ~action =
    ### Wrap a callback invocation to unhide its stack frames
 
    ```
-       test_utility test_predicate x = ...
-       Frame_Hider.unhide (test_predicate x)
+       import Standard.Test.Frame_Hider
+
+       test_utility test_predicate x = Frame_Hider.hide <|
+           Frame_Hider.unhide (test_predicate x)
+       test_utility (x-> x > 0) 1
    ```
 unhide ~action =
     action
@@ -90,8 +96,11 @@ unhide ~action =
    ### Wrap a callback invocation to unhide its stack frames.
 
    ```
-       test_utility test_predicate x = ...
-       Frame_Hider.unhide_1 test_predicate x
+       import Standard.Test.Frame_Hider
+
+       test_utility test_predicate x = Frame_Hider.hide <|
+           Frame_Hider.unhide_1 test_predicate x
+       test_utility (x-> x > 0) 1
    ```
 unhide_1 f x =
     f x
@@ -107,8 +116,11 @@ unhide_1 f x =
    ### Wrap a callback invocation to unhide its stack frames.
 
    ```
-       test_utility test_predicate x y = ...
-       Frame_Hider.unhide_2 test_predicate x y
+       import Standard.Test.Frame_Hider
+
+       test_utility test_predicate x y = Frame_Hider.hide <|
+           Frame_Hider.unhide_2 test_predicate x y
+       test_utility (x-> y-> x > y) 2 1
    ```
 unhide_2 f x y =
     f x y

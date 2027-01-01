@@ -47,6 +47,11 @@ type Exit_Code
 
              example_to_number = Exit_Code.Success.to_number
        ```
+
+       Returns an Integer
+
+             0
+
     to_number : Integer
     to_number self = case self of
         Exit_Code.Success -> 0
