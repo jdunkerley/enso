@@ -405,3 +405,16 @@ test('an unreadable method is an error', async () => {
   })
   expect(result).toEqual({ ok: false, error: 'No method.' })
 })
+
+test('a node whose warnings reached the engine’s limit says there may be more', async () => {
+  const f = makeDeps()
+  setPayload(f, 'a', {
+    type: 'Value',
+    warnings: { count: 100, value: 'w', reachedMaxCount: true },
+  })
+  setPayload(f, 'b', { type: 'Value', warnings: { count: 2, value: 'w', reachedMaxCount: false } })
+  const { nodes } = parse(await getProblems(f.deps))
+  expect(nodes[0]).toMatchObject({ warnings: 100 })
+  expect(nodes[0]).toHaveProperty('warnings_truncated', true)
+  expect(nodes[1]).not.toHaveProperty('warnings_truncated')
+})

@@ -23,6 +23,21 @@ public class Decimal_Utils {
     }
   }
 
+  /**
+   * The exact quotient when it has a finite decimal expansion, however long; otherwise the quotient
+   * rounded to the 34 digits of {@link MathContext#DECIMAL128}, as {@code Decimal} columns divide.
+   */
+  public static BigDecimal divide(BigDecimal dividend, BigDecimal divisor) {
+    try {
+      return dividend.divide(divisor);
+    } catch (ArithmeticException e) {
+      if (divisor.signum() == 0) {
+        throw e;
+      }
+      return dividend.divide(divisor, MathContext.DECIMAL128);
+    }
+  }
+
   public static ConversionResult applyMathContext(BigDecimal bd, MathContext mc) {
     BigDecimal rounded = bd.round(mc);
     return new ConversionResult(rounded, bd.compareTo(rounded) != 0);

@@ -10,6 +10,9 @@ import static org.junit.Assert.fail;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import org.enso.common.LanguageInfo;
 import org.enso.common.MethodNames;
 import org.enso.common.RuntimeOptions;
@@ -74,6 +77,43 @@ public class ModuleTest {
     module.unsetLiteralSource();
     assertTrue(
         "getPath is non-null", tFile.getPath() != null && module.getPath() == tFile.getPath());
+  }
+
+  /** As when a file is closed and opened while a background job reads the module's text. */
+  @Test
+  public void aReaderDoesNotPutAnOlderTextBack() throws Exception {
+    Files.writeString(f.toPath(), "main = 0\n");
+    var tFile = ctxRule.ensoContext().getTruffleFile(f);
+    var module = new Module(QualifiedName.simpleName("local.Unnamed_2"), null, tFile);
+    var isDone = new AtomicBoolean();
+    var failure = new AtomicReference<Throwable>();
+    var reader =
+        new Thread(
+            () -> {
+              try {
+                while (!isDone.get()) {
+                  assertTrue(module.isModuleSource(module.getSource()));
+                }
+              } catch (Throwable ex) {
+                failure.set(ex);
+              }
+            });
+    reader.start();
+    try {
+      for (var i = 1; i <= 5000; i++) {
+        module.unsetLiteralSource();
+        var text = "main = " + i + "\n";
+        module.setLiteralSource(text);
+        // lets a reader that has begun before end
+        Thread.sleep(0, 1000);
+        assertEquals(text, module.getLiteralSource().toString());
+        assertEquals(text, module.getSource().getCharacters().toString());
+      }
+    } finally {
+      isDone.set(true);
+      reader.join();
+    }
+    assertNull("The reader failed", failure.get());
   }
 
   @Test

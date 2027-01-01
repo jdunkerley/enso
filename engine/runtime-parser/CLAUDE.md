@@ -24,6 +24,11 @@ constructor.
   (`BuildVersion.ensoVersion()`), so there is no separate cache version to bump.
 - **`T in Ctx` in a type is a syntax error** (`Syntax.TypeContextUnsupported`);
   the `Type.Context` IR node was removed. `in` itself is not reserved.
+- **`ProgramText` tells whether two texts are the same program** (they differ in
+  comments, documentation and blank lines only). What the parser adds to its
+  trees counts as a difference until somebody decides otherwise, and
+  `ProgramTextTest` fails until then. If `TreeToIr` comes to read something that
+  it leaves out (a line break, documentation), it has to count that.
 
 ## Tests
 

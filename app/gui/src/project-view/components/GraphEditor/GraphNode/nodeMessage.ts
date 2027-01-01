@@ -84,10 +84,11 @@ export function useNodeMessage({ graphDb, expand, nodeId }: NodeMessageOptions) 
       }
       case 'Value': {
         const warnings = info.payload.warnings
-        if (!warnings?.value) return undefined
+        if (!warnings?.count) return undefined
         return {
           type: 'warning',
-          text: 'Warning: ' + warnings.value,
+          // The engine sends no text when it could not get one from the warnings.
+          text: 'Warning: ' + (warnings.value || 'its text could not be read'),
           alwaysShow: false,
           count: countBadge(warnings),
         } satisfies Message
