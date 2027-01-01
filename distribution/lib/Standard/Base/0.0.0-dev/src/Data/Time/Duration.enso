@@ -52,40 +52,56 @@ type Duration
        start = Date_Time.new 2020 1 1 9 0
        end = Date_Time.new 2020 1 1 17 30
        duration = Duration.between start end
-       # → PT8H30M
        ```
+
+       Returns a Duration
+
+             8h 30m
 
        ### A duration across several days
        ```
        start = Date_Time.new 2020 1 1
        end = Date_Time.new 2020 1 3
        hours = (Duration.between start end).total_hours
-       # → 48.0
        ```
+
+       Returns a Float
+
+             48.0
 
        ### The end before the start
        ```
        start = Date_Time.new 2020 1 1 12 0
        end = Date_Time.new 2020 1 1 10 0
        duration = Duration.between start end
-       # → PT-2H
        ```
+
+       Returns a Duration
+
+             -2h
 
        ### Time zones counted
        ```
        start = Date_Time.new 2020 1 1 12 0 zone=(Time_Zone.parse "Europe/London")
        end = Date_Time.new 2020 1 1 12 0 zone=(Time_Zone.parse "Asia/Tokyo")
        duration = Duration.between start end
-       # → PT-9H
        ```
+
+       Returns a Duration
+
+             -9h
 
        ### Time zones ignored
        ```
        start = Date_Time.new 2020 1 1 12 0 zone=(Time_Zone.parse "Europe/London")
        end = Date_Time.new 2020 1 1 12 0 zone=(Time_Zone.parse "Asia/Tokyo")
        duration = Duration.between start end timezone_aware=False
-       # → PT0S
        ```
+
+       Returns a Duration
+
+             0s
+
     between (start_inclusive : Date_Time) (end_exclusive : Date_Time) (timezone_aware : Boolean = True) -> Duration =
         Date_Helpers.between_builtin start_inclusive end_exclusive timezone_aware
 
@@ -111,20 +127,29 @@ type Duration
        ### A duration of two hours
        ```
        duration = Duration.new hours=2
-       # → PT2H
        ```
+
+       Returns a Duration
+
+             2h
 
        ### A duration of several units
        ```
        duration = Duration.new hours=1 minutes=30 seconds=15
-       # → PT1H30M15S
        ```
+
+       Returns a Duration
+
+             1h 30m 15s
 
        ### A duration with a unit over its usual range
        ```
        duration = Duration.new minutes=90
-       # → PT1H30M
        ```
+
+       Returns a Duration
+
+             1h 30m
 
        ## Remarks
 
@@ -152,8 +177,12 @@ type Duration
        ### A duration of three hours
        ```
        duration = Duration.of_hours 3
-       # → PT3H
        ```
+
+       Returns a Duration
+
+             3h
+
     of_hours (hours : Integer = (Missing_Argument.throw "hours")) -> Duration = Duration.new hours=hours
 
     ## ---
@@ -169,8 +198,12 @@ type Duration
        ### A duration of 45 minutes
        ```
        duration = Duration.of_minutes 45
-       # → PT45M
        ```
+
+       Returns a Duration
+
+             45m
+
     of_minutes (minutes : Integer = (Missing_Argument.throw "minutes")) -> Duration = Duration.new minutes=minutes
 
     ## ---
@@ -186,8 +219,12 @@ type Duration
        ### A duration of 90 seconds
        ```
        duration = Duration.of_seconds 90
-       # → PT1M30S
        ```
+
+       Returns a Duration
+
+             1m 30s
+
     of_seconds (seconds : Integer = (Missing_Argument.throw "seconds")) -> Duration = Duration.new seconds=seconds
 
     ## ---
@@ -201,8 +238,12 @@ type Duration
        ```
        durations = [(Duration.new seconds=1), (Duration.new seconds=2), (Duration.new seconds=3)]
        total = durations.fold Duration.zero (+)
-       # → PT6S
        ```
+
+       Returns a Duration
+
+             06s
+
     zero -> Duration = Duration.new
 
     ## ---
@@ -225,8 +266,12 @@ type Duration
        timed = Duration.time_execution (Vector.new 1000 (i-> i * i) . fold 0 (+))
        elapsed = timed.first
        result = timed.second
-       # → 332833500
+       [elapsed, result]
        ```
+
+       Returns a Vector, such as
+
+             [PT0.009012053S, 332833500]
 
        ## Remarks
 
@@ -257,15 +302,22 @@ type Duration
        ```
        duration = Duration.new minutes=3
        longer = duration + (Duration.new seconds=6)
-       # → PT3M6S
        ```
+
+       Returns a Duration
+
+             3m 06s
 
        ### Add 12 hours to a duration of 30 minutes
        ```
        duration = Duration.new minutes=30
        longer = duration + (Duration.new hours=12)
-       # → PT12H30M
        ```
+
+       Returns a Duration
+
+             12h 30m
+
     + self that:Duration -> Duration ! Time_Error =
         Date_Helpers.ensure_duration that <|
             Panic.catch ArithmeticException (Date_Helpers.duration_plus self that) err->
@@ -288,8 +340,12 @@ type Duration
        ```
        duration = Duration.new hours=6
        shorter = duration - (Duration.new minutes=30)
-       # → PT5H30M
        ```
+
+       Returns a Duration
+
+             5h 30m
+
     - self that:Duration -> Duration ! Time_Error =
         Date_Helpers.ensure_duration that <|
             Panic.catch ArithmeticException (Date_Helpers.duration_minus self that) err->
@@ -307,8 +363,11 @@ type Duration
        ```
        duration = Duration.new seconds=2 nanoseconds=120
        nanoseconds = duration.nanoseconds
-       # → 120
        ```
+
+       Returns an Integer
+
+             120
 
        ## Remarks
 
@@ -331,8 +390,11 @@ type Duration
        ```
        duration = Duration.new seconds=2 milliseconds=500
        milliseconds = duration.milliseconds
-       # → 500
        ```
+
+       Returns an Integer
+
+             500
 
        ## Remarks
 
@@ -354,8 +416,11 @@ type Duration
        ```
        duration = Duration.new minutes=2 seconds=30
        seconds = duration.seconds
-       # → 30
        ```
+
+       Returns an Integer
+
+             30
 
        ## Remarks
 
@@ -377,8 +442,11 @@ type Duration
        ```
        duration = Duration.new hours=1 minutes=30
        minutes = duration.minutes
-       # → 30
        ```
+
+       Returns an Integer
+
+             30
 
        ## Remarks
 
@@ -399,8 +467,11 @@ type Duration
        ```
        duration = Duration.new hours=1 minutes=30
        hours = duration.hours
-       # → 1
        ```
+
+       Returns an Integer
+
+             1
 
        ## Remarks
 
@@ -420,8 +491,11 @@ type Duration
        ```
        duration = Duration.new seconds=3 milliseconds=500
        milliseconds = duration.total_milliseconds
-       # → 3500
        ```
+
+       Returns an Integer
+
+             3500
 
        ## Remarks
 
@@ -443,8 +517,12 @@ type Duration
        ```
        duration = Duration.new minutes=2 seconds=30
        seconds = duration.total_seconds
-       # → 150.0
        ```
+
+       Returns a Float
+
+             150.0
+
        ## Remarks
 
        ### Very long durations
@@ -463,8 +541,12 @@ type Duration
        ```
        duration = Duration.new hours=1 minutes=30
        minutes = duration.total_minutes
-       # → 90.0
        ```
+
+       Returns a Float
+
+             90.0
+
        ## Remarks
 
        ### Very long durations
@@ -483,8 +565,12 @@ type Duration
        ```
        duration = Duration.new hours=1 minutes=30
        hours = duration.total_hours
-       # → 1.5
        ```
+
+       Returns a Float
+
+             1.5
+
        ## Remarks
 
        ### Very long durations
@@ -545,8 +631,11 @@ type Duration
        duration = Duration.new hours=2
        other = Duration.new minutes=90
        result = duration > other
-       # → True
        ```
+
+       Returns a Boolean
+
+             True
 
        ## Remarks
 
@@ -571,8 +660,11 @@ type Duration
        duration = Duration.new hours=1 minutes=30
        other = Duration.new minutes=90
        result = duration >= other
-       # → True
        ```
+
+       Returns a Boolean
+
+             True
 
        ## Remarks
 
@@ -597,8 +689,11 @@ type Duration
        duration = Duration.new minutes=45
        other = Duration.new hours=1
        result = duration < other
-       # → True
        ```
+
+       Returns a Boolean
+
+             True
 
        ## Remarks
 
@@ -623,8 +718,11 @@ type Duration
        duration = Duration.new hours=2
        other = Duration.new minutes=90
        result = duration <= other
-       # → False
        ```
+
+       Returns a Boolean
+
+             False
 
        ## Remarks
 

@@ -58,6 +58,11 @@ type Ref
 
              (Ref.new 0) . get
        ```
+
+       Returns an Integer
+
+             0
+
     get : Any
     get self = Runtime_Helpers.ref_get self
 
@@ -77,6 +82,11 @@ type Ref
 
              (Ref.new 0) . put 10
        ```
+
+       Returns an Integer
+
+             0
+
     put : Any -> Any
     put self new_value = Runtime_Helpers.ref_put self new_value
 
@@ -98,8 +108,12 @@ type Ref
              import Standard.Base.Runtime.Ref.Ref
 
              (Ref.new 10) . modify (_+1)
-             # => 10
        ```
+
+       Returns an Integer
+
+             10
+
     modify : (Any -> Any) -> Any
     modify self fun = self.put (fun self.get)
 
@@ -125,9 +139,14 @@ type Ref
 
              r = Ref.new 10
              r.with_value 11 <|
-                 r.get == 11  # True
-             r.get == 10  # True
+                 r.get == 11
+             r.get
        ```
+
+       Returns an Integer
+
+             10
+
     with_value self (new_value : Any) (~action : Any) =
         self.with_modification (_ -> new_value) action
 
@@ -154,9 +173,14 @@ type Ref
 
              r = Ref.new 10
              r.with_modification (_+1) <|
-                 r.get == 11  # True
-             r.get == 10  # True
+                 r.get == 11
+             r.get
        ```
+
+       Returns an Integer
+
+             10
+
     with_modification self (modifier : Any -> Any) (~action : Any) =
         old_value = self.modify modifier
         r = action

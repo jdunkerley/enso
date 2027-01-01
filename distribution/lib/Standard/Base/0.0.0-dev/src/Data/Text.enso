@@ -31,6 +31,10 @@ type Text
               "건반(Korean)".length
        ```
 
+       Returns an Integer
+
+             10
+
        ## Remarks
 
        ### What is a Character?
@@ -55,6 +59,11 @@ type Text
        ```
              "Hello" + ", world!"
        ```
+
+       Returns a Text
+
+             'Hello, world!'
+
     + self that:Text -> Text = Text_Helpers.plus self that
 
     ## ---
@@ -69,6 +78,10 @@ type Text
        ```
              "aaa".is_empty
        ```
+
+       Returns a Boolean
+
+             False
 
        ## Remarks
 
@@ -89,6 +102,10 @@ type Text
        ```
              "aaa".not_empty
        ```
+
+       Returns a Boolean
+
+             True
 
        ## Remarks
 
@@ -116,6 +133,11 @@ type Text
        ```
              "14.95€".is_normalized
        ```
+
+       Returns a Boolean
+
+             True
+
     is_normalized self -> Boolean = Text_Helpers.is_normalized self
 
     ## ---
@@ -131,8 +153,13 @@ type Text
        ### Normalize a string.
 
        ```
-             'aśb'.normalize == 'as\u0301b'
+             'aśb'.normalize
        ```
+
+       Returns a Text
+
+             'aśb'
+
     normalize : Normalization -> Text
     normalize self (normalization : Normalization = ..NFD) =
         mode = normalization.get_java_mode

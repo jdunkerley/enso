@@ -194,24 +194,37 @@ type Regex
              pattern = Regex.compile "cd"
              input = "abcdefcdghij"
              texts = pattern.split input only_first=True
-             texts == ["ab", "efcdghij"]
+             texts
        ```
+
+       Returns a Vector
+
+             ['ab', 'efcdghij']
 
        ### Split on the all instances of the pattern in the input.
        ```
             pattern = Regex.compile "a"
             input = "bacadaeaf"
             texts = pattern.split input
-            texts == ["b", "c", "d", "e", "f"]
+            texts
        ```
+
+       Returns a Vector
+
+             ['b', 'c', 'd', 'e', 'f']
 
        ### Returns the original text if there are no matches.
        ```
              pattern = Regex.compile "aa"
              input = "abcdefghij"
              texts = pattern.split input
-             texts == ["abcdefghij"]
+             texts
        ```
+
+       Returns a Vector
+
+             ['abcdefghij']
+
     split : Text -> Boolean -> Vector Text ! Type_Error
     split self (input : Text) (only_first : Boolean = False) =
         Vector.build builder->
@@ -242,21 +255,33 @@ type Regex
        ### Split to blocks of 3 characters.
 
        ```
-             Regex.compile '...' . tokenize 'ABCDEF' == ['ABC','DEF']
+             Regex.compile '...' . tokenize 'ABCDEF'
        ```
+
+       Returns a Vector
+
+             ['ABC', 'DEF']
 
        ### Split to blocks of 3 characters taking first and third letters.
 
        ```
-             Regex.compile '(.).(.)' . tokenize 'ABCDEF' == ['AC','DF']
+             Regex.compile '(.).(.)' . tokenize 'ABCDEF'
        ```
+
+       Returns a Vector
+
+             ['AC', 'DF']
 
        ### Split a text on any white space.
 
        ```
              Regex.compile "(\S+)(?:\s+|$)" . tokenize 'Hello Big\r\nWide\tWorld\nGoodbye!'
-                 == ['Hello','Big','Wide','World','Goodbye!']
        ```
+
+       Returns a Vector
+
+             ['Hello', 'Big', 'Wide', 'World', 'Goodbye!']
+
     tokenize : Text -> Vector Text
     tokenize self input:Text =
         pattern_is_empty = self.pattern == ''
@@ -294,29 +319,45 @@ type Regex
 
        ```
              pattern = Regex.compile 'aa'
-             pattern.replace 'aaa' 'b' == 'ba'
+             pattern.replace 'aaa' 'b'
        ```
+
+       Returns a Text
+
+             'ba'
 
        ### Replace all occurrences of letters 'l' and 'o' with '#'.
 
        ```
               pattern = Regex.compile '[lo]'
-              pattern.replace 'Hello World!' '#' == 'He### W#r#d!'
+              pattern.replace 'Hello World!' '#'
        ```
+
+       Returns a Text
+
+             'He### W#r#d!'
 
        ### Replace the first occurrence of letter 'l' with '#'.
 
        ```
              pattern = Regex.compile 'l'
-             pattern.replace 'Hello World!' '#' only_first=True == 'He#lo World!'
+             pattern.replace 'Hello World!' '#' only_first=True
        ```
+
+       Returns a Text
+
+             'He#lo World!'
 
        ### Replace texts in quotes with parentheses.
 
        ```
               pattern = Regex.compile '"(.*?)"'
-              pattern.replace '"abc" foo "bar" baz' '($1)' == '(abc) foo (bar) baz'
+              pattern.replace '"abc" foo "bar" baz' '($1)'
        ```
+
+       Returns a Text
+
+             '(abc) foo (bar) baz'
 
        ### Replace a literal string with a replacement value.
 
@@ -324,15 +365,24 @@ type Regex
              pattern = Regex.compile "aa"
              input = "aa ab aa ac ad aa aa ax"
              match = pattern.replace input "xyz"
-             match == "xyz ab xyz ac ad xyz xyz ax"
+             match
        ```
+
+       Returns a Text
+
+             'xyz ab xyz ac ad xyz xyz ax'
 
        ### Replace each word with the same word surrounded by `[]`.
 
        ```
              pattern = Regex.compile "([a-z]+)"
-             pattern.replace "foo bar, baz" "[$1]" == "[foo] [bar], [baz]"
+             pattern.replace "foo bar, baz" "[$1]"
        ```
+
+       Returns a Text
+
+             '[foo] [bar], [baz]'
+
     replace : Text -> Text -> Boolean -> Text | Type_Error
     replace self (input : Text) (replacement : Text) (only_first : Boolean = False) =
         it = Match_Iterator.new self input
@@ -449,9 +499,14 @@ type Regex
 
        ```
              example_escape =
-                 literal_string = "\!\.|abcde"
+                 literal_string = "a.b|c*"
                  Regex.escape literal_string
        ```
+
+       Returns a Text
+
+             'a\\.b\\|c\\*'
+
     escape : Text -> Text
     escape expression = Regex_Utils.regexQuote expression
 

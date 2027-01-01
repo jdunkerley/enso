@@ -52,6 +52,11 @@ type Locale
 
              example_new = Locale.new "en" "GB" "UTF-8"
        ```
+
+       Returns a Locale
+
+             (Locale.Value en_GB_UTF-8)
+
     new : Text -> Text | Nothing -> Text | Nothing -> Locale
     new language country=Nothing variant=Nothing =
         country_text = country.if_nothing ""
@@ -82,8 +87,12 @@ type Locale
        ```
              import Standard.Base.Data.Locale.Locale
 
-             example_from_tag = Locale.from_language_tag "en_US"
+             example_from_tag = Locale.from_language_tag "en-US"
        ```
+
+       Returns a Locale
+
+             (Locale.Value en_US)
 
        ## Remarks
 
@@ -136,6 +145,11 @@ type Locale
 
              example_locale = Locale.bangladesh
        ```
+
+       Returns a Locale
+
+             (Locale.Value bn_BD)
+
     bangladesh : Locale
     bangladesh = Locale.from_language_tag "bn-BD"
 
@@ -152,6 +166,11 @@ type Locale
 
              example_locale = Locale.brazil
        ```
+
+       Returns a Locale
+
+             (Locale.Value pt_BR)
+
     brazil : Locale
     brazil = Locale.from_language_tag "pt-BR"
 
@@ -168,6 +187,11 @@ type Locale
 
              example_locale = Locale.canada_english
        ```
+
+       Returns a Locale
+
+             (Locale.Value en_CA)
+
     canada_english : Locale
     canada_english = Locale.from_language_tag "en-CA"
 
@@ -184,6 +208,11 @@ type Locale
 
              example_locale = Locale.canada_french
        ```
+
+       Returns a Locale
+
+             (Locale.Value fr_CA)
+
     canada_french : Locale
     canada_french = Locale.from_language_tag "fr-CA"
 
@@ -200,6 +229,11 @@ type Locale
 
              example_locale = Locale.china
        ```
+
+       Returns a Locale
+
+             (Locale.Value zh_CN)
+
     china : Locale
     china = Locale.from_language_tag "zh-CN"
 
@@ -216,6 +250,11 @@ type Locale
 
              example_locale = Locale.france
        ```
+
+       Returns a Locale
+
+             (Locale.Value fr_FR)
+
     france : Locale
     france = Locale.from_language_tag "fr-FR"
 
@@ -232,6 +271,11 @@ type Locale
 
              example_locale = Locale.germany
        ```
+
+       Returns a Locale
+
+             (Locale.Value de_DE)
+
     germany : Locale
     germany = Locale.from_language_tag "de-DE"
 
@@ -248,6 +292,11 @@ type Locale
 
              example_locale = Locale.india_hindi
        ```
+
+       Returns a Locale
+
+             (Locale.Value hi_IN)
+
     india_hindi : Locale
     india_hindi = Locale.from_language_tag "hi-IN"
 
@@ -264,6 +313,11 @@ type Locale
 
              example_locale = Locale.india_english
        ```
+
+       Returns a Locale
+
+             (Locale.Value en_IN)
+
     india_english : Locale
     india_english = Locale.from_language_tag "en-IN"
 
@@ -280,6 +334,11 @@ type Locale
 
              example_locale = Locale.indonesia
        ```
+
+       Returns a Locale
+
+             (Locale.Value id_ID)
+
     indonesia : Locale
     indonesia = Locale.from_language_tag "id-ID"
 
@@ -296,6 +355,11 @@ type Locale
 
              example_locale = Locale.italy
        ```
+
+       Returns a Locale
+
+             (Locale.Value it_IT)
+
     italy : Locale
     italy = Locale.from_language_tag "it-IT"
 
@@ -312,6 +376,9 @@ type Locale
 
              example_locale = Locale.japan
        ```
+
+       Returns a Locale
+
     japan : Locale
     japan = Locale.from_language_tag "jp-JP"
 
@@ -328,6 +395,11 @@ type Locale
 
              example_locale = Locale.mexico
        ```
+
+       Returns a Locale
+
+             (Locale.Value es_MX)
+
     mexico : Locale
     mexico = Locale.from_language_tag "es-MX"
 
@@ -344,6 +416,11 @@ type Locale
 
              example_locale = Locale.nigeria
        ```
+
+       Returns a Locale
+
+             (Locale.Value en_NG)
+
     nigeria : Locale
     nigeria = Locale.from_language_tag "en-NG"
 
@@ -360,6 +437,11 @@ type Locale
 
              example_locale = Locale.pakistan_urdu
        ```
+
+       Returns a Locale
+
+             (Locale.Value ur_PK)
+
     pakistan_urdu : Locale
     pakistan_urdu = Locale.from_language_tag "ur-PK"
 
@@ -376,6 +458,11 @@ type Locale
 
              example_locale = Locale.pakistan_english
        ```
+
+       Returns a Locale
+
+             (Locale.Value en_PK)
+
     pakistan_english : Locale
     pakistan_english = Locale.from_language_tag "en-PK"
 
@@ -392,6 +479,11 @@ type Locale
 
              example_locale = Locale.poland
        ```
+
+       Returns a Locale
+
+             (Locale.Value pl_PL)
+
     poland : Locale
     poland = Locale.from_language_tag "pl-PL"
 
@@ -408,6 +500,11 @@ type Locale
 
              example_locale = Locale.russia
        ```
+
+       Returns a Locale
+
+             (Locale.Value ru_RU)
+
     russia : Locale
     russia = Locale.from_language_tag "ru-RU"
 
@@ -424,6 +521,11 @@ type Locale
 
              example_locale = Locale.south_korea
        ```
+
+       Returns a Locale
+
+             (Locale.Value ko_KR)
+
     south_korea : Locale
     south_korea = Locale.from_language_tag "ko-KR"
 
@@ -440,6 +542,11 @@ type Locale
 
              example_locale = Locale.uk
        ```
+
+       Returns a Locale
+
+             (Locale.Value en_GB)
+
     uk : Locale
     uk = Locale.from_language_tag "en-GB"
 
@@ -456,6 +563,11 @@ type Locale
 
              example_locale = Locale.us
        ```
+
+       Returns a Locale
+
+             (Locale.Value en_US)
+
     us : Locale
     us = Locale.from_language_tag "en-US"
 
@@ -470,8 +582,13 @@ type Locale
        ```
              import Standard.Base.Data.Locale.Locale
 
-             example_language = Locale.default.language
+             example_language = Locale.uk.language
        ```
+
+       Returns a Text
+
+             'en'
+
     language : Text | Nothing
     language self =
         lang = self.java_locale.getLanguage
@@ -488,8 +605,13 @@ type Locale
        ```
              import Standard.Base.Data.Locale.Locale
 
-             example_country = Locale.default.country
+             example_country = Locale.uk.country
        ```
+
+       Returns a Text
+
+             'GB'
+
     country : Text | Nothing
     country self =
         place = self.java_locale.getCountry
@@ -506,8 +628,13 @@ type Locale
        ```
              import Standard.Base.Data.Locale.Locale
 
-             example_variant = Locale.default.variant
+             example_variant = (Locale.new "ca" "ES" "valencia").variant
        ```
+
+       Returns a Text
+
+             'valencia'
+
     variant : Text | Nothing
     variant self =
         var = self.java_locale.getVariant
@@ -525,8 +652,13 @@ type Locale
        ```
              import Standard.Base.Data.Locale.Locale
 
-             example_display_language = Locale.default.display_language
+             example_display_language = Locale.uk.display_language
        ```
+
+       Returns a Text
+
+             'English'
+
     display_language : Text | Nothing
     display_language self =
         disp = self.java_locale.getDisplayLanguage
@@ -544,8 +676,13 @@ type Locale
        ```
              import Standard.Base.Data.Locale.Locale
 
-             example_display_country = Locale.default.display_country
+             example_display_country = Locale.uk.display_country
        ```
+
+       Returns a Text
+
+             'United Kingdom'
+
     display_country : Text | Nothing
     display_country self =
         disp = self.java_locale.getDisplayCountry
@@ -563,8 +700,13 @@ type Locale
        ```
              import Standard.Base.Data.Locale.Locale
 
-             example_display_variant = Locale.default.display_variant
+             example_display_variant = (Locale.new "ca" "ES" "valencia").display_variant
        ```
+
+       Returns a Text
+
+             'valencia'
+
     display_variant : Text | Nothing
     display_variant self =
         disp = self.java_locale.getDisplayVariant

@@ -16,11 +16,16 @@ type Proxy
         - `port`: The port number for the proxy server on `host`.
 
        ## Examples
-       ### Create a new proxy running on localhost at port 80080.
+       ### Create a new proxy running on localhost at port 8080.
 
        ```
              import Standard.Base.Network.Proxy.Proxy
 
-             example_new = Proxy.Address "localhost" 80800
+             example_new = Proxy.Address "localhost" 8080
        ```
+
+       Returns a Proxy
+
+             (Proxy.Address 'localhost' 8080)
+
     Address proxy_host:Text proxy_port:Integer=80

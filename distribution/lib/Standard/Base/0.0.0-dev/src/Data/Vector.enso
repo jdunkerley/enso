@@ -44,11 +44,20 @@ polyglot java import java.lang.IndexOutOfBoundsException
          [1, 2, 3]
    ```
 
-   ### A vector containing 50 elements, each being the number `42`, can be
+   Returns a Vector
+
+         [1, 2, 3]
+
+   ### A vector containing 5 elements, each being the number `42`, can be
      created by:
    ```
-         Vector.fill length=50 item=42
+         Vector.fill length=5 item=42
    ```
+
+   Returns a Vector
+
+         [42, 42, 42, 42, 42]
+
 @Builtin_Type
 type Vector a
     ## ---
@@ -158,11 +167,16 @@ type Vector a
         - `item`: A value to be placed into each element of the vector.
 
        ## Examples
-       ### Create a vector containing 50 elements, each being the number `42`.
+       ### Create a vector containing 5 elements, each being the number `42`.
 
        ```
-             Vector.fill length=50 item=42
+             Vector.fill length=5 item=42
        ```
+
+       Returns a Vector
+
+             [42, 42, 42, 42, 42]
+
     fill : Integer -> Any -> Vector Any
     fill length item =
         Vector.new length _->item
@@ -201,8 +215,11 @@ type Vector a
                  builder.append 1
                  builder.append 2
                  builder.append 3
-             # => [1, 2, 3]
        ```
+
+       Returns a Vector
+
+             [1, 2, 3]
 
        ## Errors
         - If the provided function throws a dataflow error, the `Vector` is not
@@ -255,7 +272,6 @@ type Vector a
                  builder1.append 3
                  builder1.append 4
                  builder1.append 5
-             # => [[0, 1, 2], [3, 4, 5]]
        ```
 
        ## Errors
@@ -302,6 +318,11 @@ type Vector a
        ```
              [1, 2, 3, 4].length
        ```
+
+       Returns an Integer
+
+             4
+
     length : Integer
     length self = Array_Like_Helpers.length self
 
@@ -323,14 +344,23 @@ type Vector a
        ### Get the second element of a vector.
 
        ```
-             [1, 2, 3].at 1 == 2
+             [1, 2, 3].at 1
        ```
+
+       Returns an Integer
+
+             2
 
        ### Get the last element of a vector.
 
        ```
-             [1, 2, 3].at -1 == 3
+             [1, 2, 3].at -1
        ```
+
+       Returns an Integer
+
+             3
+
     @index (t-> Widget.Numeric_Input minimum=0 maximum=t.length-1)
     at : Integer -> Any ! Index_Out_Of_Bounds
     at self index:Integer=0 = Array_Like_Helpers.at self index
@@ -373,6 +403,11 @@ type Vector a
        ```
              [0, 1, 2] . fold 0 (+)
        ```
+
+       Returns an Integer
+
+             3
+
     fold : Any -> ((accumulator : Any) -> (item : Any) -> Any) -> Any
     fold self init function =
         Array_Like_Helpers.fold self init function
@@ -394,6 +429,11 @@ type Vector a
        ```
              [0, 1, 2] . fold_with_index 0 (s->i->e->s+i+e)
        ```
+
+       Returns an Integer
+
+             6
+
     fold_with_index : Any -> ((accumulator : Any) -> (index : Integer) -> (item : Any) -> Any) -> Any
     fold_with_index self init function =
         Array_Like_Helpers.fold_with_index self init function
@@ -415,6 +455,11 @@ type Vector a
        ```
             [1, 2, 3].running_fold 0 (+)
        ```
+
+       Returns a Vector
+
+             [1, 3, 6]
+
     running_fold : Any -> ((accumulator : Any) -> (item : Any) -> Any) -> Vector Any
     running_fold self init function =
         Array_Like_Helpers.running_fold self init function
@@ -435,6 +480,11 @@ type Vector a
        ```
              [0, 1, 2] . reduce (+)
        ```
+
+       Returns an Integer
+
+             3
+
     reduce : ((accumulator : Any) -> (item : Any) -> Any) -> Any -> Any
     reduce self function ~if_empty=(Error.throw (Empty_Error.Error Vector)) =
         Array_Like_Helpers.reduce self function if_empty
@@ -459,6 +509,11 @@ type Vector a
        ```
              [1, 2, 3, 4, 5].find (> 3)
        ```
+
+       Returns an Integer
+
+             4
+
     find : (Filter_Condition | ((item : Any) -> Boolean)) -> Integer -> Any -> Any
     find self (condition : Filter_Condition | ((item : Any) -> Boolean)) (start : Integer = 0) ~if_missing=(Error.throw Not_Found) =
         Array_Like_Helpers.find self condition start if_missing
@@ -480,14 +535,23 @@ type Vector a
        ### Find the index of an element in a vector.
 
        ```
-           [1, 2, 3].index_of 2 == 1
+           [1, 2, 3].index_of 2
        ```
+
+       Returns an Integer
+
+             1
 
        ### Find the index of the first palindrome.
 
        ```
-           ["ab", "abab", "aba", "bbb"].index_of (s-> s == s.reverse) == 2
+           ["ab", "abab", "aba", "bbb"].index_of (s-> s == s.reverse)
        ```
+
+       Returns an Integer
+
+             2
+
     @condition (Widget.from Filter_Condition)
     index_of : (Any | Filter_Condition | ((item : Any) -> Boolean)) -> Integer -> Integer | Nothing
     index_of self condition (start : Integer = 0) =
@@ -510,14 +574,23 @@ type Vector a
        ### Find the last index of an element in a vector.
 
        ```
-             [1, 2, 3, 1, 2, 3].last_index_of 2 == 4
+             [1, 2, 3, 1, 2, 3].last_index_of 2
        ```
+
+       Returns an Integer
+
+             4
 
        ### Find the index of the last palindrome.
 
        ```
-             ["ab", "abab", "aba", "bbb"].last_index_of (s-> s == s.reverse) == 3
+             ["ab", "abab", "aba", "bbb"].last_index_of (s-> s == s.reverse)
        ```
+
+       Returns an Integer
+
+             3
+
     @condition (Widget.from Filter_Condition)
     last_index_of : (Any | Filter_Condition | ((item : Any) -> Boolean)) -> Integer -> Integer | Nothing
     last_index_of self condition (start : Integer = -1) =
@@ -540,11 +613,20 @@ type Vector a
              [1, 2, 3, 4, 5].any (..Greater than=3)
        ```
 
+       Returns a Boolean
+
+             True
+
        ### Checking if any element of the vector is even.
 
        ```
              [1, 2, 3, 4, 5].any (x-> x%2 == 0)
        ```
+
+       Returns a Boolean
+
+             True
+
     any : (Filter_Condition | ((item : Any) -> Boolean)) -> Boolean
     any self (condition : Filter_Condition | ((item : Any) -> Boolean)) =
         Array_Like_Helpers.any self condition
@@ -566,11 +648,20 @@ type Vector a
              [-1, 1, 5, 8].all (..Less than=0)
        ```
 
+       Returns a Boolean
+
+             False
+
        ### Check if all elements in the vector are even.
 
        ```
              [-1, 1, 5, 8].all (x-> x%2 == 0)
        ```
+
+       Returns a Boolean
+
+             False
+
     all : (Filter_Condition | ((item : Any) -> Boolean)) -> Boolean
     all self (condition : Filter_Condition | ((item : Any) -> Boolean)) =
         Array_Like_Helpers.all self condition
@@ -590,6 +681,11 @@ type Vector a
        ```
              [1, 383, 72, 301].contains 72
        ```
+
+       Returns a Boolean
+
+             True
+
     contains : Any -> Boolean
     contains self elem = self.any (== elem)
 
@@ -605,6 +701,11 @@ type Vector a
        ```
              [].is_empty
        ```
+
+       Returns a Boolean
+
+             True
+
     is_empty : Boolean
     is_empty self = self.length == 0
 
@@ -620,6 +721,11 @@ type Vector a
        ```
              [1].not_empty
        ```
+
+       Returns a Boolean
+
+             True
+
     not_empty : Boolean
     not_empty self = self.is_empty.not
 
@@ -657,8 +763,22 @@ type Vector a
 
        ```
              [1, 2, 3, 4, 5].filter (> 3)
+       ```
+
+       Returns a Vector
+
+             [4, 5]
+
+       ### Select elements with a filter condition.
+
+       ```
              [1, 2, 3, 4, 5].filter (..Greater than=3)
        ```
+
+       Returns a Vector
+
+             [4, 5]
+
     filter : (Filter_Condition | ((item : Any) -> Boolean)) -> Vector Any
     filter self (filter : Filter_Condition | ((item : Any) -> Boolean)) =
         Array_Like_Helpers.filter self filter
@@ -678,8 +798,13 @@ type Vector a
        ### Selecting all elements which are equal to their position in the vector.
 
        ```
-             [0, 10, 2, 2].filter_with_index (==) == [0, 2]
+             [0, 10, 2, 2].filter_with_index (==)
        ```
+
+       Returns a Vector
+
+             [0, 2]
+
     filter_with_index : ((index : Integer) -> (item : Any) -> Boolean) -> Vector Any
     filter_with_index self predicate =
         Array_Like_Helpers.filter_with_index self predicate
@@ -704,14 +829,23 @@ type Vector a
        ### Splitting a vector into elements that start with a prefix.
 
        ```
-             ["a", "b", "ax", "bx"].partition (..Starts_With "a") == (Pair.new ["a", "ax"] ["b", "bx"])
+             ["a", "b", "ax", "bx"].partition (..Starts_With "a")
        ```
+
+       Returns a Pair
+
+             (Pair.Value ['a', 'ax'] ['b', 'bx'])
 
        ### Splitting a vector into even and odd elements.
 
        ```
-             [1, 2, 3, 4, 5].partition (x -> x % 2 == 0) == (Pair.new [2, 4] [1, 3, 5])
+             [1, 2, 3, 4, 5].partition (x -> x % 2 == 0)
        ```
+
+       Returns a Pair
+
+             (Pair.Value [2, 4] [1, 3, 5])
+
     partition : (Filter_Condition | ((item : Any) -> Boolean)) -> Pair (Vector Any) (Vector Any)
     partition self (condition : Filter_Condition | ((item : Any) -> Boolean)) =
         Array_Like_Helpers.partition self condition
@@ -735,8 +869,13 @@ type Vector a
        ### Splitting a vector into elements at even and odd positions.
 
        ```
-             ["a", "b", "c", "d"].partition_with_index (ix -> _ -> ix % 2 == 0) == (Pair.new ["a", "c"] ["b", "d"])
+             ["a", "b", "c", "d"].partition_with_index (ix -> _ -> ix % 2 == 0)
        ```
+
+       Returns a Pair
+
+             (Pair.Value ['a', 'c'] ['b', 'd'])
+
     partition_with_index : ((index : Integer) -> (item : Any) -> Boolean) -> Pair (Vector Any) (Vector Any)
     partition_with_index self predicate =
         Array_Like_Helpers.partition_with_index self predicate
@@ -752,26 +891,12 @@ type Vector a
 
        ```
              matrix = [[0, 1, 2], [3, 4, 5], [6, 7, 8]]
-             # +---+---+---+
-             # | 0 | 1 | 2 |
-             # +---+---+---+
-             # | 3 | 4 | 5 |
-             # +---+---+---+
-             # | 6 | 7 | 8 |
-             # +---+---+---+
-
-             transposed = [[0, 3, 6], [1, 4, 7], [2, 5, 8]]
-             # +---+---+---+
-             # | 0 | 3 | 6 |
-             # +---+---+---+
-             # | 1 | 4 | 7 |
-             # +---+---+---+
-             # | 2 | 5 | 8 |
-             # +---+---+---+
-
-             matrix.transpose == transposed
-             # => True
+             matrix.transpose
        ```
+
+       Returns a Vector
+
+             [[0, 3, 6], [1, 4, 7], [2, 5, 8]]
 
        ## Errors
         - If the rows (subvectors) do not all have the same length, an
@@ -798,6 +923,10 @@ type Vector a
        ```
              [1, 2, 3] . map +1
        ```
+
+       Returns a Vector
+
+             [2, 3, 4]
 
        ## Errors
        The result of Errors thrown when executing the function depend on
@@ -836,6 +965,10 @@ type Vector a
             [0, 1, 2] . flat_map (n -> Vector.fill n n)
        ```
 
+       Returns a Vector
+
+             [1, 2, 2]
+
        ## Errors
        The result of Errors thrown when executing the function depend on
        `on_problems`:
@@ -865,8 +998,13 @@ type Vector a
        ### Flatten a vector of vectors of numbers.
 
        ```
-            [[1, 2, 3], [4, 10], [], [0], [0]] . flatten == [1, 2, 3, 4, 10, 0, 0]
+            [[1, 2, 3], [4, 10], [], [0], [0]] . flatten
        ```
+
+       Returns a Vector
+
+             [1, 2, 3, 4, 10, 0, 0]
+
     flatten : Vector Any
     flatten self = Array_Like_Helpers.flatten self
 
@@ -891,6 +1029,10 @@ type Vector a
        ```
              [1, 2, 3].map_with_index (+)
        ```
+
+       Returns a Vector
+
+             [1, 3, 5]
 
        ## Errors
        The result of Errors thrown when executing the function depend on
@@ -971,6 +1113,11 @@ type Vector a
        ```
              [1, 2].reverse
        ```
+
+       Returns a Vector
+
+             [2, 1]
+
     reverse : Vector Any
     reverse self =
         Array_Like_Helpers.reverse self
@@ -1004,7 +1151,7 @@ type Vector a
        ### Convert a large vector of numbers to a short text.
 
        ```
-             (0.up_to 100).to_vector.short_display_text max_entries=2 == "[0, 1 and 98 more elements]"
+             (0.up_to 100).to_vector.short_display_text max_entries=2
        ```
     short_display_text : Integer -> Text
     short_display_text self (max_entries : Integer = 10) =
@@ -1040,6 +1187,11 @@ type Vector a
        ```
              [1] + [2]
        ```
+
+       Returns a Vector
+
+             [1, 2]
+
     + : Vector Any | Array -> Vector Any
     + self that:(Vector | Array) =
         Array_Like_Helpers.plus self that
@@ -1062,10 +1214,23 @@ type Vector a
        ### Insert 'X' into a vector at different locations:
 
        ```
-            ['a', 'b', 'c'].insert 1 'X' == ['a', 'X', 'b', 'c']
-            ['a', 'b', 'c'].insert -1 'X' == ['a', 'b', 'X', 'c']
-            ['a', 'b', 'c'].insert item='X' == ['a', 'b', 'c', 'X']
+            ['a', 'b', 'c'].insert 1 'X'
        ```
+
+       Returns a Vector
+
+             ['a', 'X', 'b', 'c']
+
+       ### Insert an element at the end.
+
+       ```
+            ['a', 'b', 'c'].insert -1 'X'
+       ```
+
+       Returns a Vector
+
+             ['a', 'b', 'X', 'c']
+
     insert : Integer -> Any -> Vector ! Index_Out_Of_Bounds
     insert self at=self.length item=Nothing =
         Array_Like_Helpers.insert self at item
@@ -1105,6 +1270,11 @@ type Vector a
        ```
              ["foo", "bar", "baz"].join ", "
        ```
+
+       Returns a Text
+
+             'foo, bar, baz'
+
     @separator make_separator_selector
     join : Text -> Text -> Text -> Text
     join self separator:Text="" prefix:Text="" suffix:Text="" =
@@ -1124,7 +1294,7 @@ type Vector a
        ### Remove the first 2 elements then continue until index 5 from the vector.
 
        ```
-             [1, 2, 3, 4, 5, 6, 7, 8].slice 2 5 == [3, 4, 5]
+             [1, 2, 3, 4, 5, 6, 7, 8].slice 2 5
        ```
     slice : Integer -> Integer -> Vector Any
     slice self start end = Array_Like_Helpers.slice self start end
@@ -1225,12 +1395,20 @@ type Vector a
              [1, 2, 3].zip [4, 5, 6] (+)
        ```
 
+       Returns a Vector
+
+             [5, 7, 9]
+
        ### When the `function` is not provided, it defaults to creating a pair
          of both elements.
 
        ```
-             [1, 2, 3].zip [4, 5, 6] == [[1, 4], [2, 5], [3, 6]]
+             [1, 2, 3].zip [4, 5, 6]
        ```
+
+       Returns a Vector
+
+             [[1, 4], [2, 5], [3, 6]]
 
        ## Errors
        The result of Errors thrown when executing the function depend on
@@ -1268,14 +1446,23 @@ type Vector a
        ### Extending vector to the length of 5
 
        ```
-             [1, 2, 3].pad 5 0 == [1, 2, 3, 0, 0]
+             [1, 2, 3].pad 5 0
        ```
+
+       Returns a Vector
+
+             [1, 2, 3, 0, 0]
 
        ### Extending vector to the length of 5
 
        ```
-             [1, 2, 3, 4, 5].pad 5 0 == [1, 2, 3, 4, 5]
+             [1, 2, 3, 4, 5].pad 5 0
        ```
+
+       Returns a Vector
+
+             [1, 2, 3, 4, 5]
+
     pad : Integer -> Any -> Vector Any
     pad self n elem =
         Array_Like_Helpers.pad self n elem
@@ -1293,6 +1480,11 @@ type Vector a
        ```
              [1, 2, 3, 4].first
        ```
+
+       Returns an Integer
+
+             1
+
     first : Any ! Index_Out_Of_Bounds
     first self = self.at 0
 
@@ -1309,6 +1501,11 @@ type Vector a
        ```
              [1, 2, 3, 4].last
        ```
+
+       Returns an Integer
+
+             4
+
     last : Any ! Index_Out_Of_Bounds
     last self = self.at -1
 
@@ -1326,6 +1523,11 @@ type Vector a
        ```
              [1, 2, 3, 4].second
        ```
+
+       Returns an Integer
+
+             2
+
     second : Any ! Index_Out_Of_Bounds
     second self = self.at 1
 
@@ -1358,8 +1560,12 @@ type Vector a
        ### Sorting a vector of numbers.
 
        ```
-             [5, 2, 3, 45, 15].sort == [2, 3, 5, 15, 45]
+             [5, 2, 3, 45, 15].sort
        ```
+
+       Returns a Vector
+
+             [2, 3, 5, 15, 45]
 
        ### Sorting a vector of `Pair`s on the first element, descending.
 
@@ -1367,13 +1573,21 @@ type Vector a
              [Pair.new 1 2, Pair.new -1 8].sort Sort_Direction.Descending (_.first)
        ```
 
+       Returns a Vector
+
+             [(Pair.Value 1 2), (Pair.Value -1 8)]
+
        ### Sorting a vector with elements with different comparators. Values `1`
          and `My_Type` have different comparators. `1` will be sorted before `My_Type`
          because it has the default comparator.
 
        ```
-             [My_Type.Value 'hello', 1].sort == [1, My_Type.Value 'hello']
+             [My_Type.Value 'hello', 1].sort
        ```
+
+       Returns a Vector
+
+             [1, (My_Type.Value 'hello')]
 
        ## Remarks
 
@@ -1435,14 +1649,23 @@ type Vector a
        ### Removing repeating entries.
 
        ```
-             [1, 3, 1, 2, 2, 1] . distinct == [1, 3, 2]
+             [1, 3, 1, 2, 2, 1] . distinct
        ```
+
+       Returns a Vector
+
+             [1, 3, 2]
 
        ### Keeping only pairs whose first elements are unique.
 
        ```
-             [Pair.new 1 "a", Pair.new 2 "b", Pair.new 1 "c"] . distinct (on = _.first) == [Pair.new 1 "a", Pair.new 2 "b"]
+             [Pair.new 1 "a", Pair.new 2 "b", Pair.new 1 "c"] . distinct (on = _.first)
        ```
+
+       Returns a Vector
+
+             [(Pair.Value 1 'a'), (Pair.Value 2 'b')]
+
     distinct : ((item : Any) -> Any) -> Vector Any
     distinct self (on = x->x) =
         Array_Like_Helpers.distinct self on
@@ -1466,8 +1689,13 @@ type Vector a
        ### Removing unique entries.
 
        ```
-             [1, 3, 1, 2, 2, 1] . duplicates == [1, 1, 2, 2, 1]
+             [1, 3, 1, 2, 2, 1] . duplicates
        ```
+
+       Returns a Vector
+
+             [1, 1, 2, 2, 1]
+
     duplicates : ((item : Any) -> Any) -> Vector Any
     duplicates self (on = x->x) =
         Array_Like_Helpers.duplicates self on
@@ -1520,8 +1748,11 @@ type Builder
                  builder.append 1
                  builder.append 2
                  builder.append 3
-             # => [1, 2, 3]
        ```
+
+       Returns a Vector
+
+             [1, 2, 3]
 
        ## Errors
         - If  an uncaught dataflow error is appended with `append` or
@@ -1569,7 +1800,6 @@ type Builder
                      @Tail_Call do_build start+1 stop
              do_build 1 5
              builder.to_vector
-             # => [1, 2, 3, 4, 5]
        ```
     new : Integer -> Boolean -> Builder
     new (capacity : Integer = 10) (propagate_warnings : Boolean = True) -> Builder = Builder.Value (Array_Like_Helpers.new_vector_builder capacity) (Array_Like_Helpers.new_vector_builder 0) propagate_warnings
@@ -1590,8 +1820,11 @@ type Builder
                  builder.append 1
                  builder.append 2
                  builder.append 3
-             # => [1, 2, 3]
        ```
+
+       Returns a Vector
+
+             [1, 2, 3]
 
        ## Remarks
 
@@ -1630,16 +1863,22 @@ type Builder
        ```
             Vector.build builder->
                 builder.append_vector_range [1, 2]
-            # => [1, 2]
        ```
+
+       Returns a Vector
+
+             [1, 2]
 
        ### Append a part of a vector.
 
        ```
              Vector.build builder->
                  builder.append_vector_range [20, 30, 40, 50] 1 3
-             # => [30, 40]
        ```
+
+       Returns a Vector
+
+             [30, 40]
 
        ## Remarks
 
@@ -1724,6 +1963,11 @@ type Builder
        ```
              [1, 2, 3, 4].first
        ```
+
+       Returns an Integer
+
+             1
+
     first : Vector ! Index_Out_Of_Bounds
     first self = self.at 0
 
@@ -1740,6 +1984,11 @@ type Builder
        ```
              [1, 2, 3, 4].last
        ```
+
+       Returns an Integer
+
+             4
+
     last : Vector ! Index_Out_Of_Bounds
     last self = self.at -1
 

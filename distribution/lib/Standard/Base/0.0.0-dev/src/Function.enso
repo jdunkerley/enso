@@ -28,6 +28,10 @@ type Function
                 3 + y
        ```
 
+       Returns an Integer
+
+             5
+
        ## Remarks
 
        ### Piping Blocks to Functions
@@ -54,6 +58,11 @@ type Function
        ```
              (+1 << *2) 2
        ```
+
+       Returns an Integer
+
+             5
+
     << : (Any -> Any) -> (Any -> Any)
     << self ~that = x -> self (that x)
 
@@ -75,6 +84,11 @@ type Function
        ```
              (+1 >> *2) 2
        ```
+
+       Returns an Integer
+
+             6
+
     >> : (Any -> Any) -> (Any -> Any)
     >> self ~that = x -> that (self x)
 
@@ -92,6 +106,11 @@ type Function
    ```
          five = identity 5
    ```
+
+   Returns an Integer
+
+         5
+
 identity : Any -> Any
 identity x = x
 
@@ -108,9 +127,11 @@ identity x = x
    ### Create a function that concatenates two strings in reverse order and print the result.
 
    ```
-       # Prints 'helloworld'
        IO.println <| flip (+) "world" "hello"
    ```
+
+   Prints helloworld.
+
 flip : (Any -> Any -> Any) -> (Any -> Any -> Any)
 flip f = (x -> y -> f y x)
 
@@ -129,6 +150,9 @@ flip f = (x -> y -> f y x)
    ```
        IO.println <| [1, 2, 3].map (const 7) # Prints '[7, 7, 7]'
    ```
+
+   Prints [7, 7, 7].
+
 const : Any -> Any -> Any
 const x ~f =
     black_hole ~_ = Nothing

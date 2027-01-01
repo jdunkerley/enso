@@ -42,12 +42,18 @@ type Type
              Meta.meta Integer . methods
        ```
 
+       Returns a Vector
+
        ### All static methods to invoke on `Integer` as
          `Integer.method_name...`:
 
        ```
             Meta.meta (Meta.type_of Integer) . methods
        ```
+
+       Returns a Vector
+
+             ['==', 'parse', 'to', '!=']
 
        ## Remarks
 
@@ -357,9 +363,8 @@ Base_Error.is_a self typ -> Boolean = (Meta.is_same_object Any typ) || (Meta.is_
    ### Create a Pair that has a hole in its first element.
    ```
          atom_with_hole = Meta.atom_with_hole (e-> Pair.Value e 2)
-         atom_with_hole.value.first.to_text == "Meta.atom_with_hole"
          atom_with_hole.fill 1
-         atom_with_hole.value.first.to_text == "1"
+         atom_with_hole.value.first.to_text
    ```
 atom_with_hole : (Any -> Atom) -> Any
 atom_with_hole factory = @Tail_Call Meta_Helpers.atom_with_hole_builtin factory

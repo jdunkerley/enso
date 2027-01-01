@@ -62,6 +62,11 @@ type Json
        ```
             Json.parse "[null, null, true, false]"
        ```
+
+       Returns a Vector
+
+             [Nothing, Nothing, True, False]
+
     parse : Text -> Nothing | Boolean | Number | Text | Vector | Date | Date_Time | Time_Of_Day | JS_Object ! Invalid_JSON
     parse (json : Text) =
         error_handler js_exception =
@@ -397,8 +402,12 @@ type JS_Object
        ```
              obj = JS_Object.from_pairs [["foo", "bar"], ["baz", "quux"]]
              obj.set_value "foo" "asdf"
-             # => {"foo":"asdf","baz":"quux"}
        ```
+
+       Returns a JS_Object
+
+             {"foo":"asdf","baz":"quux"}
+
     set_value : Text -> Any -> JS_Object
     set_value self key:Text value =
         copied_object_node = self.object_node.deepCopy

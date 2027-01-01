@@ -82,6 +82,11 @@ type Random
 
               i = Random.integer 1 10
        ```
+
+       Returns an Integer, such as
+
+             5
+
     integer : Integer -> Integer -> Integer ! Illegal_Argument
     integer (min:Integer) (max:Integer) = Random_Generator.global_random_generator.integer min max
 
@@ -103,6 +108,11 @@ type Random
 
               i = Random.float 2.3 3.4
        ```
+
+       Returns a Float, such as
+
+             2.8200730358876056
+
     float : Float -> Float -> Float
     float (min:Float=0.0) (max:Float=1.0) = Random_Generator.global_random_generator.float min max
 
@@ -121,6 +131,11 @@ type Random
 
              b = Random.boolean
        ```
+
+       Returns a Boolean, such as
+
+             True
+
     boolean : Boolean
     boolean = Random_Generator.global_random_generator.boolean
 
@@ -144,6 +159,11 @@ type Random
 
               f = Random.gaussian
        ```
+
+       Returns a Float, such as
+
+             -0.25121207955929925
+
     gaussian : Float -> Float -> Float
     gaussian (standard_deviation:Float=1.0) (mean:Float=0.0) = Random_Generator.global_random_generator.gaussian standard_deviation mean
 
@@ -166,6 +186,11 @@ type Random
 
               indices = Random.indices 100 10
        ```
+
+       Returns a Vector, such as
+
+             [85, 16, 49, 28, 6, 15, 76, 9, 60, 68]
+
     indices : Integer -> Integer -> Vector Integer
     indices (n:Integer) (count:Integer=1) = Random_Generator.global_random_generator.indices n count
 
@@ -187,6 +212,11 @@ type Random
 
              d = Random.date (Date.new 2023 03 01) (Date.new 2023 10 15)
        ```
+
+       Returns a Date, such as
+
+             2023-07-30
+
     date : Date -> Date -> Date
     date min:Date max:Date = Random_Generator.global_random_generator.date min max
 
@@ -214,6 +244,11 @@ type Random
              end = Time_Of_Day.new 9 40 2
              t = Random.time start end
        ```
+
+       Returns a Time_Of_Day, such as
+
+             08:47:13
+
     time : Time_Of_Day -> Time_Of_Day -> Time_Of_Day
     time (min:Time_Of_Day=(Time_Of_Day.new 0 0 0)) (max:Time_Of_Day=(Time_Of_Day.new 23 59 59)) =
         Random_Generator.global_random_generator.time min max
@@ -232,6 +267,10 @@ type Random
 
              uuid = Random.uuid
        ```
+
+       Returns a Text, such as
+
+             '986edb60-e3b3-4864-aea4-4a8cdef5c08f'
 
        ## Remarks
 
@@ -265,6 +304,10 @@ type Random
              items = Random.items [1, 2, 3, 4]
        ```
 
+       Returns a Vector, such as
+
+             [3]
+
        ## Remarks
 
        ### Selection without replacement
@@ -294,6 +337,11 @@ type Random
 
              permuted = Random.permute [1, 2, 3, 4]
        ```
+
+       Returns a Vector, such as
+
+             [4, 3, 1, 2]
+
     permute : Vector Any -> Vector Any
     permute (v:Vector) = Random_Generator.global_random_generator.permute v
 

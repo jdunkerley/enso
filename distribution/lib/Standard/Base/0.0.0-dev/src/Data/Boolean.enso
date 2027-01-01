@@ -33,6 +33,10 @@ type Boolean
              False && True
        ```
 
+       Returns a Boolean
+
+             False
+
        ## Remarks
 
        ### Short Circuiting
@@ -57,6 +61,10 @@ type Boolean
              True || False
        ```
 
+       Returns a Boolean
+
+             True
+
        ## Remarks
 
        ### Short Circuiting
@@ -76,6 +84,11 @@ type Boolean
        ```
              True.not
        ```
+
+       Returns a Boolean
+
+             False
+
     not self -> Boolean = Boolean_Helpers.not self
 
     ## ---
@@ -98,6 +111,9 @@ type Boolean
        ```
              if (27 % 3) == 0 then IO.println "Yes" else IO.println "No"
        ```
+
+       Prints Yes.
+
     if_then_else : Any -> Any -> Any
     if_then_else self ~on_true ~on_false =
         @Tail_Call Boolean_Helpers.if_then_else self on_true on_false
@@ -121,6 +137,9 @@ type Boolean
        ```
              if (27 % 3) == 0 then IO.println "Fizz"
        ```
+
+       Prints Fizz.
+
     if_then : Any -> Any | Nothing
     if_then self ~on_true =
         @Tail_Call Boolean_Helpers.if_then self on_true

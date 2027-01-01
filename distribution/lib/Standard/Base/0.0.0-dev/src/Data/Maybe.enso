@@ -20,6 +20,11 @@ type Maybe
        ```
              example_some = Maybe.Some "yes!"
        ```
+
+       Returns a Maybe
+
+             (Maybe.Some 'yes!')
+
     Some value
 
     ## ---
@@ -41,6 +46,11 @@ type Maybe
        ```
              example_maybe = Maybe.Some 2 . maybe 0 *2
        ```
+
+       Returns an Integer
+
+             4
+
     maybe : Any -> (Any -> Any) -> Any
     maybe self ~default function = case self of
         Maybe.None -> default
@@ -58,6 +68,11 @@ type Maybe
        ```
              example_is_some = Maybe.Some "yes!" . is_some
        ```
+
+       Returns a Boolean
+
+             True
+
     is_some : Boolean
     is_some self = case self of
         Maybe.None -> False

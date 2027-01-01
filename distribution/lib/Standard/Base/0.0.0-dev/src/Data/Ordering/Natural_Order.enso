@@ -19,7 +19,7 @@ polyglot java import org.enso.base.Text_Utils
    ### Compare two texts according to the natural dictionary ordering.
 
    ```
-         Natural_Order.compare "a2" "a100" == Ordering.Less
+         Natural_Order.compare "a2" "a100"
    ```
 
    ### Sort a vector of texts according to the natural dictionary ordering.

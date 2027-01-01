@@ -53,8 +53,12 @@ type Date
        ### The date today
        ```
        date = Date.today
-       # → e.g. 2026-11-15
        ```
+
+       Returns a Date, such as
+
+             2027-01-01
+
     today -> Date = Date_Helpers.today
 
     ## ---
@@ -68,8 +72,12 @@ type Date
        ### The day before today
        ```
        date = Date.yesterday
-       # → e.g. 2026-11-14
        ```
+
+       Returns a Date, such as
+
+             2026-12-31
+
     yesterday -> Date = Date.today.previous
 
     ## ---
@@ -83,8 +91,12 @@ type Date
        ### The day after today
        ```
        date = Date.tomorrow
-       # → e.g. 2026-11-16
        ```
+
+       Returns a Date, such as
+
+             2027-01-02
+
     tomorrow -> Date = Date.today.next
 
     ## ---
@@ -108,14 +120,21 @@ type Date
        ### A date from its year, month and day
        ```
        date = Date.new 2020 12 23
-       # → 2020-12-23
        ```
+
+       Returns a Date
+
+             2020-12-23
 
        ### The first day of a year
        ```
        date = Date.new 1970
-       # → 1970-01-01
        ```
+
+       Returns a Date
+
+             1970-01-01
+
     @year (Widget.Numeric_Input)
     @month (Widget.Numeric_Input minimum=1 maximum=12)
     @day make_day_picker
@@ -145,21 +164,30 @@ type Date
        ### Parse an ISO date
        ```
        date = Date.parse "2020-12-23"
-       # → 2020-12-23
        ```
+
+       Returns a Date
+
+             2020-12-23
 
        ### Parse a date with a custom format
        ```
        date = Date.parse "23/12/2020" "dd/MM/yyyy"
-       # → 2020-12-23
        ```
+
+       Returns a Date
+
+             2020-12-23
 
        ### Fall back to a default date when the text is not a date
        ```
        parsed = Date.parse "my birthday"
        date = parsed.catch Any _-> Date.new 2000 1 1
-       # → 2000-01-01
        ```
+
+       Returns a Date
+
+             2000-01-01
 
        ## Remarks
 
@@ -218,8 +246,12 @@ type Date
        ```
        date = Date.new 2020 12 23
        year = date.year
-       # → 2020
        ```
+
+       Returns an Integer
+
+             2020
+
     year : Integer
     year self -> Integer = Date_Helpers.year self
 
@@ -234,8 +266,12 @@ type Date
        ```
        date = Date.new 2020 12 23
        month = date.month
-       # → 12
        ```
+
+       Returns an Integer
+
+             12
+
     month self -> Integer = Date_Helpers.month self 
 
     ## ---
@@ -249,8 +285,12 @@ type Date
        ```
        date = Date.new 2020 12 23
        day = date.day
-       # → 23
        ```
+
+       Returns an Integer
+
+             23
+
     day self -> Integer = Date_Helpers.day self
 
     ## ---
@@ -270,15 +310,21 @@ type Date
        ```
        date = Date.new 2021 1 1
        week = date.week_of_year
-       # → 53
        ```
+
+       Returns an Integer
+
+             53
 
        ### The week of the same date in the US
        ```
        date = Date.new 2021 1 1
        week = date.week_of_year Locale.us
-       # → 1
        ```
+
+       Returns an Integer
+
+             1
 
        ## Remarks
 
@@ -307,15 +353,22 @@ type Date
        ```
        date = Date.new 2000 3 1
        is_leap = date.is_leap_year
-       # → True
        ```
+
+       Returns a Boolean
+
+             True
 
        ### A century that is not a leap year
        ```
        date = Date.new 1900 3 1
        is_leap = date.is_leap_year
-       # → False
        ```
+
+       Returns a Boolean
+
+             False
+
     is_leap_year : Boolean
     is_leap_year self =
         ensure_in_epoch self <|
@@ -333,8 +386,12 @@ type Date
        ```
        date = Date.new 2020 3 1
        days = date.length_of_year
-       # → 366
        ```
+
+       Returns an Integer
+
+             366
+
     length_of_year : Integer
     length_of_year self = if self.is_leap_year then 366 else 365
 
@@ -349,8 +406,12 @@ type Date
        ```
        date = Date.new 2000 1 1
        century = date.century
-       # → 20
        ```
+
+       Returns an Integer
+
+             20
+
     century : Integer
     century self = if self.year > 0 then (self.year - 1).div 100 + 1 else
         Error.throw (Illegal_Argument.Error "Century can only be given for AD years.")
@@ -366,8 +427,12 @@ type Date
        ```
        date = Date.new 2020 4 1
        quarter = date.quarter
-       # → 2
        ```
+
+       Returns an Integer
+
+             2
+
     quarter : Integer
     quarter self = Time_Utils.get_field_as_localdate self IsoFields.QUARTER_OF_YEAR
 
@@ -383,8 +448,12 @@ type Date
        ```
        date = Date.new 2020 2 10
        days = date.length_of_month
-       # → 29
        ```
+
+       Returns an Integer
+
+             29
+
     length_of_month : Integer
     length_of_month self =
         ensure_in_epoch self <|
@@ -401,8 +470,12 @@ type Date
        ```
        date = Date.new 2020 12 23
        first = date.first_of_month
-       # → 2020-12-01
        ```
+
+       Returns a Date
+
+             2020-12-01
+
     first_of_month self -> Date =
         Time_Utils.first_of_month self
 
@@ -417,8 +490,12 @@ type Date
        ```
        date = Date.new 2020 2 10
        last = date.end_of_month
-       # → 2020-02-29
        ```
+
+       Returns a Date
+
+             2020-02-29
+
     end_of_month self -> Date =
         Time_Utils.end_of_month self
 
@@ -432,8 +509,12 @@ type Date
        ```
        date = Date.new 2020 12 31
        day = date.day_of_year
-       # → 366
        ```
+
+       Returns an Integer
+
+             366
+
     day_of_year : Integer
     day_of_year self = Time_Utils.get_field_as_localdate self ChronoField.DAY_OF_YEAR
 
@@ -449,8 +530,12 @@ type Date
        ```
        date = Date.new 2020 12 23
        day = date.day_of_week
-       # → Wednesday
        ```
+
+       Returns a Day_Of_Week
+
+             Day_Of_Week.Wednesday
+
     day_of_week : Day_Of_Week
     day_of_week self =
         ensure_in_epoch self <|
@@ -471,8 +556,12 @@ type Date
        ```
        date = Date.new 2020 12 23
        start = date.start_of Date_Period.Quarter
-       # → 2020-10-01
        ```
+
+       Returns a Date
+
+             2020-10-01
+
     start_of self (period : Date_Period = ..Month) -> Date = period.adjust_start self
 
     ## ---
@@ -490,8 +579,12 @@ type Date
        ```
        date = Date.new 2020 12 23
        last = date.end_of Date_Period.Week
-       # → 2020-12-26
        ```
+
+       Returns a Date
+
+             2020-12-26
+
     end_of self (period : Date_Period = ..Month) -> Date = period.adjust_end self
 
     ## ---
@@ -510,15 +603,22 @@ type Date
        ```
        date = Date.new 2020 12 31
        next = date.next
-       # → 2021-01-01
        ```
+
+       Returns a Date
+
+             2021-01-01
 
        ### A month later, clamped to the end of a shorter month
        ```
        date = Date.new 2020 1 31
        next = date.next Date_Period.Month
-       # → 2020-02-29
        ```
+
+       Returns a Date
+
+             2020-02-29
+
     next : Date_Period -> Date
     next self period:Date_Period=..Day = self + period.to_period
 
@@ -538,15 +638,22 @@ type Date
        ```
        date = Date.new 2021 1 1
        previous = date.previous
-       # → 2020-12-31
        ```
+
+       Returns a Date
+
+             2020-12-31
 
        ### A month earlier, clamped to the end of a shorter month
        ```
        date = Date.new 2020 3 31
        previous = date.previous Date_Period.Month
-       # → 2020-02-29
        ```
+
+       Returns a Date
+
+             2020-02-29
+
     previous : Date_Period -> Date
     previous self period:Date_Period=..Day = self - period.to_period
 
@@ -566,8 +673,12 @@ type Date
        ```
        date = Date.new 2020 1 15
        period = date.until (Date.new 2020 12 23)
-       # → 11M 8D
        ```
+
+       Returns a Period
+
+             11M 8D
+
     until self (end : Date) -> Period =
         ensure_in_epoch self <| ensure_in_epoch end <|
             Period.between self end
@@ -590,15 +701,22 @@ type Date
        ```
        date = Date.new 2020 12 20
        days = date.days_until (Date.new 2021 1 1)
-       # → 12
        ```
+
+       Returns an Integer
+
+             12
 
        ### Counting the end date too
        ```
        date = Date.new 2020 12 20
        days = date.days_until (Date.new 2021 1 1) include_end_date=True
-       # → 13
        ```
+
+       Returns an Integer
+
+             13
+
     days_until self (end : Date) (include_end_date : Boolean = False) -> Integer =
         if end < self then -(end.days_until self include_end_date) else
             ensure_in_epoch self <| ensure_in_epoch end <|
@@ -622,8 +740,12 @@ type Date
        ```
        date = Date.new 2020 12 23
        quarter = date.date_part Date_Period.Quarter
-       # → 4
        ```
+
+       Returns an Integer
+
+             4
+
     date_part : Date_Period -> Integer
     date_part self (period : Date_Period) =
         case period of
@@ -651,8 +773,12 @@ type Date
        ```
        date = Date.new 2020 1 1
        months = date.date_diff (Date.new 2020 12 23) Date_Period.Month
-       # → 11
        ```
+
+       Returns an Integer
+
+             11
+
     date_diff : Date -> Date_Period -> Integer
     date_diff self (end : Date) (period : Date_Period) = ensure_in_epoch self <|
         Time_Utils.unit_date_difference period.to_java_unit self end
@@ -675,8 +801,12 @@ type Date
        ```
        date = Date.new 2020 1 31
        shifted = date.date_add 1 Date_Period.Month
-       # → 2020-02-29
        ```
+
+       Returns a Date
+
+             2020-02-29
+
     date_add : Integer -> Date_Period -> Date
     date_add self (amount : Integer) (period : Date_Period) = ensure_in_epoch self <|
         Time_Utils.unit_date_add period.to_java_unit self amount
@@ -702,23 +832,32 @@ type Date
        ```
        date = Date.new 2020 1 1
        days = date.work_days_until (Date.new 2020 2 1)
-       # → 23
        ```
+
+       Returns an Integer
+
+             23
 
        ### Skipping a holiday
        ```
        date = Date.new 2020 1 1
        holidays = [Date.new 2020 1 1]
        days = date.work_days_until (Date.new 2020 2 1) holidays
-       # → 22
        ```
+
+       Returns an Integer
+
+             22
 
        ### Counting the end date too
        ```
        date = Date.new 2020 1 6
        days = date.work_days_until (Date.new 2020 1 10) include_end_date=True
-       # → 5
        ```
+
+       Returns an Integer
+
+             5
 
        ## Remarks
 
@@ -764,8 +903,12 @@ type Date
        ```
        date = Date.new 2020 2 3
        time = date.to_date_time (Time_Of_Day.new 12 30) Time_Zone.utc
-       # → 2020-02-03 12:30:00Z[UTC]
        ```
+
+       Returns a Date_Time
+
+             2020-02-03 12:30:00
+
     to_date_time self (time_of_day : Time_Of_Day = Time_Of_Day.new) (zone : Time_Zone = Time_Zone.system) -> Date_Time =
         Time_Utils.make_zoned_date_time self time_of_day zone
 
@@ -785,15 +928,22 @@ type Date
        ```
        date = Date.new 2020 8 31
        later = date + (Period.new months=6)
-       # → 2021-02-28
        ```
+
+       Returns a Date
+
+             2021-02-28
 
        ### Add a month to a date
        ```
        date = Date.new 2020 12 23
        later = date + Date_Period.Month
-       # → 2021-01-23
        ```
+
+       Returns a Date
+
+             2021-01-23
+
     @amount make_period_selector
     + : Period | Date_Period -> Date ! (Time_Error | Illegal_Argument)
     + self (amount : Period | Date_Period) =
@@ -823,24 +973,34 @@ type Date
        start = Date.new 2021 12 5
        range = start.up_to (Date.new 2021 12 10)
        days = range.to_vector
-       # → [2021-12-05, 2021-12-06, 2021-12-07, 2021-12-08, 2021-12-09]
        ```
+
+       Returns a Vector
+
+             [Date.new 2021 12 5, Date.new 2021 12 6, Date.new 2021 12 7, Date.new 2021 12 8, Date.new 2021 12 9]
 
        ### Include the end date
        ```
        start = Date.new 2021 12 5
        range = start.up_to (Date.new 2021 12 6) include_end=True
        days = range.to_vector
-       # → [2021-12-05, 2021-12-06]
        ```
+
+       Returns a Vector
+
+             [Date.new 2021 12 5, Date.new 2021 12 6]
 
        ### Step a week at a time
        ```
        start = Date.new 2021 12 5
        range = start.up_to (Date.new 2022 1 1) step=Date_Period.Week
        days = range.to_vector
-       # → [2021-12-05, 2021-12-12, 2021-12-19, 2021-12-26]
        ```
+
+       Returns a Vector
+
+             [Date.new 2021 12 5, Date.new 2021 12 12, Date.new 2021 12 19, Date.new 2021 12 26]
+
     @step make_period_selector
     up_to : Date -> Boolean -> Date_Period|Period -> Date_Range
     up_to self end:Date include_end:Boolean=False step:Date_Period|Period=Date_Period.Day =
@@ -868,16 +1028,23 @@ type Date
        start = Date.new 2021 12 10
        range = start.down_to (Date.new 2021 12 5)
        days = range.to_vector
-       # → [2021-12-10, 2021-12-09, 2021-12-08, 2021-12-07, 2021-12-06]
        ```
+
+       Returns a Vector
+
+             [Date.new 2021 12 10, Date.new 2021 12 9, Date.new 2021 12 8, Date.new 2021 12 7, Date.new 2021 12 6]
 
        ### Include the end date
        ```
        start = Date.new 2021 12 6
        range = start.down_to (Date.new 2021 12 5) include_end=True
        days = range.to_vector
-       # → [2021-12-06, 2021-12-05]
        ```
+
+       Returns a Vector
+
+             [Date.new 2021 12 6, Date.new 2021 12 5]
+
     @step make_period_selector
     down_to : Date -> Boolean -> Date_Period|Period -> Date_Range
     down_to self end:Date include_end:Boolean=False step:Date_Period|Period=Date_Period.Day =
@@ -903,16 +1070,22 @@ type Date
        ```
        date = Date.new 2020 2 7
        next = date.add_work_days 1
-       # → 2020-02-10
        ```
+
+       Returns a Date
+
+             2020-02-10
 
        ### Skipping a holiday
        ```
        date = Date.new 2020 12 24
        holidays = [Date.new 2020 12 25]
        next = date.add_work_days 1 holidays
-       # → 2020-12-28
        ```
+
+       Returns a Date
+
+             2020-12-28
 
        ## Remarks
 
@@ -1027,15 +1200,22 @@ type Date
        ```
        date = Date.new 2020 3 1
        earlier = date - (Period.new days=1)
-       # → 2020-02-29
        ```
+
+       Returns a Date
+
+             2020-02-29
 
        ### Subtract a month from a date
        ```
        date = Date.new 2020 3 31
        earlier = date - Date_Period.Month
-       # → 2020-02-29
        ```
+
+       Returns a Date
+
+             2020-02-29
+
     @amount make_period_selector
     - : Period | Date_Period -> Date ! (Time_Error | Illegal_Argument)
     - self amount:(Period | Date_Period) =
@@ -1088,30 +1268,42 @@ type Date
        ```
        date = Date.new 2020 6 2
        text = date.format "d MMMM yyyy"
-       # → "2 June 2020"
        ```
+
+       Returns a Text
+
+             '2 June 2020'
 
        ### Format a date with a short weekday and month
        ```
        date = Date.new 2020 6 2
        text = date.format "ddd MMM d"
-       # → "Tue Jun 2"
        ```
+
+       Returns a Text
+
+             'Tue Jun 2'
 
        ### Format a date with the weekday's full name
        ```
        date = Date.new 2020 6 2
        text = date.format "dddd, dd MMMM yyyy"
-       # → "Tuesday, 02 June 2020"
        ```
+
+       Returns a Text
+
+             'Tuesday, 02 June 2020'
 
        ### Format a date in a particular locale
        ```
        date = Date.new 2020 6 21
        formatter = Date_Time_Formatter.from "d. MMMM yyyy" (Locale.new "fr")
        text = date.format formatter
-       # → "21. juin 2020"
        ```
+
+       Returns a Text
+
+             '21. juin 2020'
 
        ## Remarks
 
@@ -1182,8 +1374,11 @@ type Date
        date = Date.new 2020 12 23
        other = Date.new 2020 1 1
        result = date > other
-       # → True
        ```
+
+       Returns a Boolean
+
+             True
 
        ## Remarks
 
@@ -1208,8 +1403,11 @@ type Date
        date = Date.new 2020 12 23
        other = Date.new 2020 12 23
        result = date >= other
-       # → True
        ```
+
+       Returns a Boolean
+
+             True
 
        ## Remarks
 
@@ -1234,8 +1432,11 @@ type Date
        date = Date.new 2020 1 1
        other = Date.new 2020 12 23
        result = date < other
-       # → True
        ```
+
+       Returns a Boolean
+
+             True
 
        ## Remarks
 
@@ -1260,8 +1461,11 @@ type Date
        date = Date.new 2020 12 23
        other = Date.new 2020 1 1
        result = date <= other
-       # → False
        ```
+
+       Returns a Boolean
+
+             False
 
        ## Remarks
 

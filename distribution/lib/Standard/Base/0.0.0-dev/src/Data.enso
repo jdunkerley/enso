@@ -67,14 +67,16 @@ from project.System.File_Format import Auto_Detect, File_Format
       operation proceeds without errors or warnings if set to `Ignore`.
 
    ## Examples
-   ### Read the first sheet of an XLSX from disk and convert it into a table.
+   ### Open an XLSX file from disk as a workbook.
 
    ```
          from Standard.Table import all
          import Standard.Examples
 
-         example_xlsx_to_table = Data.read Examples.xlsx
+         workbook = Data.read Examples.xlsx
    ```
+
+   Returns an Excel_Workbook
 
    ### Read the sheet named `Dates` from an XLS and convert it to a table.
 
@@ -84,6 +86,8 @@ from project.System.File_Format import Auto_Detect, File_Format
 
          example_xls_to_table = Data.read Examples.xls (..Sheet 'Dates')
    ```
+
+   Returns a Table
 
    ## Remarks
 
@@ -156,6 +160,8 @@ read path=(Missing_Argument.throw "path") format=Auto_Detect (on_problems : Prob
          example_csv_dir_to_table = Data.read_many files
    ```
 
+   Returns a Table
+
    ## Remarks
 
    ### Request Caching
@@ -213,6 +219,9 @@ read_many (paths : Many_Files_List = Missing_Argument.throw "paths") format=Auto
 
          example_read = Data.read_text Examples.csv_path
    ```
+
+   Returns a Text
+
 @path (Text_Input)
 read_text : (Text | File) -> Encoding -> Problem_Behavior -> Text
 read_text path=(Missing_Argument.throw "path") (encoding : Encoding = Encoding.default) (on_problems : Problem_Behavior = ..Report_Warning) =
@@ -237,15 +246,19 @@ read_text path=(Missing_Argument.throw "path") (encoding : Encoding = Encoding.d
       immediate children of the listed directory are considered.
 
    ## Examples
-   ### List all files with `.md` extension in the example directory and any of its
+   ### Get the names of all the CSV files in the examples data directory.
      subdirectories.
 
    ```
          import Standard.Examples
 
          example_list_files =
-             Data.list Examples.data_dir name_filter="**.md" recursive=True
+             Data.list Examples.data_dir name_filter="**.csv" recursive=True . map .name . sort
    ```
+
+   Returns a Vector
+
+         ['food_shop_inventory.csv', 'food_shop_popularity.csv', 'food_shop_transactions.csv', 'welcome.csv']
 
    ## Remarks
 
@@ -321,8 +334,9 @@ list (directory=enso_project.root) (name_filter:Text="") recursive:Boolean=False
    ```
          import Standard.Base.Data
          response = Data.fetch URL
-
    ```
+
+   Returns a Response
 
    ### Read from an HTTP endpoint and write the results to a file.
 
@@ -331,6 +345,8 @@ list (directory=enso_project.root) (name_filter:Text="") recursive:Boolean=False
          file = enso_project.data / "spreadsheet.xls"
          Data.fetch URL . body . write file
    ```
+
+   Writes the response to `spreadsheet.xls` in the project's data folder.
 
    ## Remarks
 
@@ -395,6 +411,8 @@ fetch (uri:(URI | Text)=(Missing_Argument.throw "uri")) (method:HTTP_Method=..Ge
          response = Data.post url_post (Request_Body.Text "hello world")
    ```
 
+   Returns a Response
+
    ### Write JSON to an HTTP endpoint.
 
    ```
@@ -403,12 +421,16 @@ fetch (uri:(URI | Text)=(Missing_Argument.throw "uri")) (method:HTTP_Method=..Ge
          response = Data.post url_post json
    ```
 
+   Returns a Response
+
    ### Write an Enso object to an HTTP endpoint.
 
    ```
          import Standard.Base.Data
          response = Data.post url_post (My_Type.Value 12)
    ```
+
+   Returns a Response
 
    ### Write a text string to an HTTP endpoint, with a specific text encoding.
 
@@ -418,6 +440,8 @@ fetch (uri:(URI | Text)=(Missing_Argument.throw "uri")) (method:HTTP_Method=..Ge
          response = Data.post url_post body
    ```
 
+   Returns a Response
+
    ### Write a text string to an HTTP endpoint, with a specific content type.
 
    ```
@@ -426,6 +450,8 @@ fetch (uri:(URI | Text)=(Missing_Argument.throw "uri")) (method:HTTP_Method=..Ge
          response = Data.post url_post body
    ```
 
+   Returns a Response
+
    ### Write the contents of a file to an HTTP endpoint.
 
    ```
@@ -433,6 +459,8 @@ fetch (uri:(URI | Text)=(Missing_Argument.throw "uri")) (method:HTTP_Method=..Ge
          test_file = enso_project.data / "sample.png"
          response = Data.post url_post (Request_Body.Binary test_file)
    ```
+
+   Returns a Response
 
    ### Write a multipart form to an HTTP endpoint.
 
@@ -443,6 +471,8 @@ fetch (uri:(URI | Text)=(Missing_Argument.throw "uri")) (method:HTTP_Method=..Ge
          response = Data.post url_post (Request_Body.Form_Data form_data)
    ```
 
+   Returns a Response
+
    ### Write a URL-encoded form to an HTTP endpoint.
 
    ```
@@ -451,6 +481,8 @@ fetch (uri:(URI | Text)=(Missing_Argument.throw "uri")) (method:HTTP_Method=..Ge
          form_data = Dictionary.from_vector [["key", "val"], ["a_file", test_file]]
          response = Data.post url_post (Request_Body.Form_Data form_data url_encoded=True)
    ```
+
+   Returns a Response
 
    ## Remarks
 

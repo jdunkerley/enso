@@ -84,13 +84,11 @@ type HTTP
        ### Create an HTTP client with default settings.
        ```
              HTTP.new
-
        ```
 
        ### Create an HTTP client with extended timeout.
        ```
              HTTP.new timeout=(Duration.new seconds=30)
-
        ```
 
        ### Create an HTTP client with extended timeout and proxy settings.
@@ -204,6 +202,9 @@ type HTTP
        ```
              HTTP.clear_response_cache
        ```
+
+       Returns Nothing
+
     clear_response_cache : Nothing
     clear_response_cache -> Nothing = EnsoSecretHelper.getCache.clear
 

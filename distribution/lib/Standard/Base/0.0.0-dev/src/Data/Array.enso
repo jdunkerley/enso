@@ -48,14 +48,23 @@ type Array
        ### Get the second element of an array.
 
        ```
-             [1, 2, 3].to_array.at 1 == 2
+             [1, 2, 3].to_array.at 1
        ```
+
+       Returns an Integer
+
+             2
 
        ### Get the last element of an array.
 
        ```
-             [1, 2, 3].to_array.at -1 == 3
+             [1, 2, 3].to_array.at -1
        ```
+
+       Returns an Integer
+
+             3
+
     @index (t-> Widget.Numeric_Input minimum=0 maximum=t.length-1)
     at : Integer -> Any ! Index_Out_Of_Bounds
     at self index:Integer=0 = Array_Like_Helpers.at self index
@@ -73,6 +82,11 @@ type Array
        ```
              [1, 2, 3, 4].to_array.length
        ```
+
+       Returns an Integer
+
+             4
+
     length : Integer
     length self = Array_Like_Helpers.length self
 
@@ -115,8 +129,12 @@ type Array
        ### Sorting an array of numbers.
 
        ```
-             [5, 2, 3, 45, 15].to_array.sort == [2, 3, 5, 15, 45].to_array
+             [5, 2, 3, 45, 15].to_array.sort
        ```
+
+       Returns a Vector
+
+             [2, 3, 5, 15, 45]
 
        ### Sorting an array of `Pair`s on the first element, descending.
 
@@ -124,13 +142,21 @@ type Array
              [Pair.new 1 2, Pair.new -1 8].to_array.sort Sort_Direction.Descending (_.first)
        ```
 
+       Returns a Vector
+
+             [(Pair.Value 1 2), (Pair.Value -1 8)]
+
        ### Sorting an array with elements with different comparators. Values `1`
          and `My_Type` have different comparators. `1` will be sorted before `My_Type`
          because it has the default comparator.
 
        ```
-             [My_Type.Value 'hello', 1].to_array.sort == [1, My_Type.Value 'hello'].to_array
+             [My_Type.Value 'hello', 1].to_array.sort
        ```
+
+       Returns a Vector
+
+             [1, (My_Type.Value 'hello')]
 
        ## Remarks
 
@@ -238,10 +264,23 @@ type Array
        ### Insert 'X' into an array at different locations:
 
        ```
-            ['a', 'b', 'c'].to_array.insert 1 'X' == ['a', 'X', 'b', 'c'].to_array
-            ['a', 'b', 'c'].to_array.insert -1 'X' == ['a', 'b', 'X', 'c'].to_array
-            ['a', 'b', 'c'].to_array.insert item='X' == ['a', 'b', 'c', 'X'].to_array
+            ['a', 'b', 'c'].to_array.insert 1 'X'
        ```
+
+       Returns a Vector
+
+             ['a', 'X', 'b', 'c']
+
+       ### Insert an element at the end.
+
+       ```
+            ['a', 'b', 'c'].to_array.insert -1 'X'
+       ```
+
+       Returns a Vector
+
+             ['a', 'b', 'X', 'c']
+
     insert : Integer -> Any -> Vector ! Index_Out_Of_Bounds
     insert self at=self.length item=Nothing =
         Array_Like_Helpers.insert self at item
@@ -272,6 +311,11 @@ type Array
        ```
              [1, 2, 3, 4].to_array.first
        ```
+
+       Returns an Integer
+
+             1
+
     first : Any ! Index_Out_Of_Bounds
     first self = self.at 0
 
@@ -289,6 +333,11 @@ type Array
        ```
              [1, 2, 3, 4].to_array.second
        ```
+
+       Returns an Integer
+
+             2
+
     second : Any ! Index_Out_Of_Bounds
     second self = self.at 1
 
@@ -305,6 +354,11 @@ type Array
        ```
              [1, 2, 3, 4].to_array.last
        ```
+
+       Returns an Integer
+
+             4
+
     last : Any ! Index_Out_Of_Bounds
     last self = self.at -1
 
@@ -325,14 +379,23 @@ type Array
        ### Find the index of an element in an array.
 
        ```
-           [1, 2, 3].to_array.index_of 2 == 1
+           [1, 2, 3].to_array.index_of 2
        ```
+
+       Returns an Integer
+
+             1
 
        ### Find the index of the first palindrome.
 
        ```
-           ["ab", "abab", "aba", "bbb"].to_array.index_of (s-> s == s.reverse) == 2
+           ["ab", "abab", "aba", "bbb"].to_array.index_of (s-> s == s.reverse)
        ```
+
+       Returns an Integer
+
+             2
+
     @condition (Widget.from Filter_Condition)
     index_of : (Any | Filter_Condition | ((item : Any) -> Boolean)) -> Integer -> Integer | Nothing
     index_of self condition (start : Integer = 0) =
@@ -355,14 +418,23 @@ type Array
        ### Find the last index of an element in an array.
 
        ```
-             [1, 2, 3, 1, 2, 3].to_array.last_index_of 2 == 4
+             [1, 2, 3, 1, 2, 3].to_array.last_index_of 2
        ```
+
+       Returns an Integer
+
+             4
 
        ### Find the index of the last palindrome.
 
        ```
-             ["ab", "abab", "aba", "bbb"].to_array.last_index_of (s-> s == s.reverse) == 3
+             ["ab", "abab", "aba", "bbb"].to_array.last_index_of (s-> s == s.reverse)
        ```
+
+       Returns an Integer
+
+             3
+
     @condition (Widget.from Filter_Condition)
     last_index_of : (Any | Filter_Condition | ((item : Any) -> Boolean)) -> Integer -> Integer | Nothing
     last_index_of self condition (start : Integer = -1) =
@@ -380,6 +452,11 @@ type Array
        ```
              [].to_array.is_empty
        ```
+
+       Returns a Boolean
+
+             True
+
     is_empty : Boolean
     is_empty self = self.length == 0
 
@@ -413,14 +490,23 @@ type Array
        ### Removing repeating entries.
 
        ```
-             [1, 3, 1, 2, 2, 1].to_array . distinct == [1, 3, 2].to_array
+             [1, 3, 1, 2, 2, 1].to_array . distinct
        ```
+
+       Returns a Vector
+
+             [1, 3, 2]
 
        ### Keeping only pairs whose first elements are unique.
 
        ```
-             [Pair.new 1 "a", Pair.new 2 "b", Pair.new 1 "c"].to_array . distinct (on = _.first) == [Pair.new 1 "a", Pair.new 2 "b"].to_array
+             [Pair.new 1 "a", Pair.new 2 "b", Pair.new 1 "c"].to_array . distinct (on = _.first)
        ```
+
+       Returns a Vector
+
+             [(Pair.Value 1 'a'), (Pair.Value 2 'b')]
+
     distinct : ((item : Any) -> Any) -> Vector Any
     distinct self (on = x->x) = Array_Like_Helpers.distinct self on
 
@@ -443,8 +529,13 @@ type Array
        ### Removing unique entries.
 
        ```
-             [1, 3, 1, 2, 2, 1].to_array . duplicates == [1, 1, 2, 2, 1].to_array
+             [1, 3, 1, 2, 2, 1].to_array . duplicates
        ```
+
+       Returns a Vector
+
+             [1, 1, 2, 2, 1]
+
     duplicates : ((item : Any) -> Any) -> Vector Any
     duplicates self (on = x->x) =
         Array_Like_Helpers.duplicates self on
@@ -467,6 +558,10 @@ type Array
        ```
              [1, 2, 3].to_array . map +1
        ```
+
+       Returns a Vector
+
+             [2, 3, 4]
 
        ## Errors
        The result of Errors thrown when executing the function depend on
@@ -504,6 +599,10 @@ type Array
        ```
             [0, 1, 2].to_array . flat_map (n -> Vector.fill n n)
        ```
+
+       Returns a Vector
+
+             [1, 2, 2]
 
        ## Errors
        The result of Errors thrown when executing the function depend on
@@ -557,8 +656,22 @@ type Array
 
        ```
              [1, 2, 3, 4, 5].to_array.filter (> 3)
+       ```
+
+       Returns a Vector
+
+             [4, 5]
+
+       ### Select elements with a filter condition.
+
+       ```
              [1, 2, 3, 4, 5].to_array.filter (..Greater than=3)
        ```
+
+       Returns a Vector
+
+             [4, 5]
+
     filter : (Filter_Condition | ((item : Any) -> Boolean)) -> Vector Any
     filter self (filter : Filter_Condition | ((item : Any) -> Boolean)) =
         Array_Like_Helpers.filter self filter
@@ -574,8 +687,13 @@ type Array
        ### Flatten an array of arrays of numbers.
 
        ```
-            [[1, 2, 3].to_array, [4, 10].to_array, [].to_array, [0].to_array, [0].to_array].to_array . flatten == [1, 2, 3, 4, 10, 0, 0].to_array
+            [[1, 2, 3].to_array, [4, 10].to_array, [].to_array, [0].to_array, [0].to_array].to_array . flatten
        ```
+
+       Returns a Vector
+
+             [1, 2, 3, 4, 10, 0, 0]
+
     flatten : Vector Any
     flatten self = Array_Like_Helpers.flatten self
 
@@ -604,6 +722,11 @@ type Array
        ```
             [1, 2, 3].to_array.running_fold 0 (+)
        ```
+
+       Returns a Vector
+
+             [1, 3, 6]
+
     running_fold : Any -> ((accumulator : Any) -> (item : Any) -> Any) -> Vector Any
     running_fold self init function =
         Array_Like_Helpers.running_fold self init function
@@ -627,6 +750,11 @@ type Array
        ```
              [0, 1, 2].to_array . fold 0 (+)
        ```
+
+       Returns an Integer
+
+             3
+
     fold : Any -> ((accumulator : Any) -> (item : Any) -> Any) -> Any
     fold self init function =
         Array_Like_Helpers.fold self init function
@@ -648,6 +776,11 @@ type Array
        ```
              [0, 1, 2].to_array . fold_with_index 0 (s->i->e->s+i+e)
        ```
+
+       Returns an Integer
+
+             6
+
     fold_with_index : Any -> ((accumulator : Any) -> (index : Integer) -> (item : Any) -> Any) -> Any
     fold_with_index self init function =
         Array_Like_Helpers.fold_with_index self init function
@@ -671,14 +804,23 @@ type Array
        ### Extending array to the length of 5
 
        ```
-             [1, 2, 3].to_array.pad 5 0 == [1, 2, 3, 0, 0].to_array
+             [1, 2, 3].to_array.pad 5 0
        ```
+
+       Returns a Vector
+
+             [1, 2, 3, 0, 0]
 
        ### Extending array to the length of 5
 
        ```
-             [1, 2, 3, 4, 5].to_array.pad 5 0 == [1, 2, 3, 4, 5].to_array
+             [1, 2, 3, 4, 5].to_array.pad 5 0
        ```
+
+       Returns an Array
+
+             [1, 2, 3, 4, 5]
+
     pad : Integer -> Any -> Vector Any
     pad self n elem = Array_Like_Helpers.pad self n elem
 
@@ -702,14 +844,23 @@ type Array
        ### Splitting an array into elements that start with a prefix.
 
        ```
-             ["a", "b", "ax", "bx"].to_array.partition (..Starts_With "a") == (Pair.new ["a", "ax"].to_array ["b", "bx"].to_array)
+             ["a", "b", "ax", "bx"].to_array.partition (..Starts_With "a")
        ```
+
+       Returns a Pair
+
+             (Pair.Value ['a', 'ax'] ['b', 'bx'])
 
        ### Splitting an array into even and odd elements.
 
        ```
-             [1, 2, 3, 4, 5].to_array.partition (x -> x % 2 == 0) == (Pair.new [2, 4].to_array [1, 3, 5].to_array)
+             [1, 2, 3, 4, 5].to_array.partition (x -> x % 2 == 0)
        ```
+
+       Returns a Pair
+
+             (Pair.Value [2, 4] [1, 3, 5])
+
     partition : (Filter_Condition | ((item : Any) -> Boolean)) -> Pair (Vector Any) (Vector Any)
     partition self (condition : Filter_Condition | ((item : Any) -> Boolean)) =
         Array_Like_Helpers.partition self condition
@@ -733,8 +884,13 @@ type Array
        ### Splitting an array into elements at even and odd positions.
 
        ```
-             ["a", "b", "c", "d"].to_array.partition_with_index (ix -> _ -> ix % 2 == 0) == (Pair.new ["a", "c"].to_array ["b", "d"].to_array)
+             ["a", "b", "c", "d"].to_array.partition_with_index (ix -> _ -> ix % 2 == 0)
        ```
+
+       Returns a Pair
+
+             (Pair.Value ['a', 'c'] ['b', 'd'])
+
     partition_with_index : ((index : Integer) -> (item : Any) -> Boolean) -> Pair (Vector Any) (Vector Any)
     partition_with_index self predicate =
         Array_Like_Helpers.partition_with_index self predicate
@@ -750,26 +906,12 @@ type Array
 
        ```
              matrix = [[0, 1, 2].to_array, [3, 4, 5].to_array, [6, 7, 8].to_array].to_array
-             # +---+---+---+
-             # | 0 | 1 | 2 |
-             # +---+---+---+
-             # | 3 | 4 | 5 |
-             # +---+---+---+
-             # | 6 | 7 | 8 |
-             # +---+---+---+
-
-             transposed = [[0, 3, 6].to_array, [1, 4, 7].to_array, [2, 5, 8].to_array].to_array
-             # +---+---+---+
-             # | 0 | 3 | 6 |
-             # +---+---+---+
-             # | 1 | 4 | 7 |
-             # +---+---+---+
-             # | 2 | 5 | 8 |
-             # +---+---+---+
-
-             matrix.transpose == transposed
-             # => True
+             matrix.transpose
        ```
+
+       Returns a Vector
+
+             [[0, 3, 6], [1, 4, 7], [2, 5, 8]]
 
        ## Errors
         - If the rows (subarrays) do not all have the same length, an
@@ -799,6 +941,10 @@ type Array
        ```
              [1, 2, 3].to_array.map_with_index (+)
        ```
+
+       Returns a Vector
+
+             [1, 3, 5]
 
        ## Errors
        The result of Errors thrown when executing the function depend on
@@ -832,7 +978,7 @@ type Array
        ### Remove the first 2 elements then continue until index 5 from the array.
 
        ```
-             [1, 2, 3, 4, 5, 6, 7, 8].to_array.slice 2 5 == [3, 4, 5].to_array
+             [1, 2, 3, 4, 5, 6, 7, 8].to_array.slice 2 5
        ```
     slice : Integer -> Integer -> Vector Any
     slice self start end =
@@ -858,6 +1004,11 @@ type Array
        ```
              [1, 2, 3, 4, 5].to_array.find (> 3)
        ```
+
+       Returns an Integer
+
+             4
+
     find : (Filter_Condition | ((item : Any) -> Boolean)) -> Integer -> Any -> Any
     find self (condition : Filter_Condition | ((item : Any) -> Boolean)) (start : Integer = 0) ~if_missing=(Error.throw Not_Found) =
         Array_Like_Helpers.find self condition start if_missing
@@ -893,6 +1044,11 @@ type Array
        ```
              [1].to_array.not_empty
        ```
+
+       Returns a Boolean
+
+             True
+
     not_empty : Boolean
     not_empty self = self.is_empty.not
 
@@ -911,8 +1067,13 @@ type Array
        ### Selecting all elements which are equal to their position in the array.
 
        ```
-             [0, 10, 2, 2].to_array.filter_with_index (==) == [0, 2].to_array
+             [0, 10, 2, 2].to_array.filter_with_index (==)
        ```
+
+       Returns a Vector
+
+             [0, 2]
+
     filter_with_index : ((index : Integer) -> (item : Any) -> Boolean) -> Vector Any
     filter_with_index self predicate =
         Array_Like_Helpers.filter_with_index self predicate
@@ -936,6 +1097,11 @@ type Array
        ```
              ["foo", "bar", "baz"].to_array.join ", "
        ```
+
+       Returns a Text
+
+             'foo, bar, baz'
+
     join : Text -> Text -> Text -> Text
     join self separator:Text="" prefix:Text="" suffix:Text="" =
         Array_Like_Helpers.join self separator prefix suffix
@@ -978,6 +1144,11 @@ type Array
        ```
              [0, 1, 2].to_array . reduce (+)
        ```
+
+       Returns an Integer
+
+             3
+
     reduce : ((accumulator : Any) -> (item : Any) -> Any) -> Any -> Any
     reduce self function ~if_empty=(Error.throw (Empty_Error.Error Array)) =
         Array_Like_Helpers.reduce self function if_empty
@@ -999,11 +1170,20 @@ type Array
              [1, 2, 3, 4, 5].to_array.any (..Greater than=3)
        ```
 
+       Returns a Boolean
+
+             True
+
        ### Checking if any element of the array is even.
 
        ```
              [1, 2, 3, 4, 5].to_array.any (x-> x%2 == 0)
        ```
+
+       Returns a Boolean
+
+             True
+
     any : (Filter_Condition | ((item : Any) -> Boolean)) -> Boolean
     any self (condition : Filter_Condition | ((item : Any) -> Boolean)) =
         Array_Like_Helpers.any self condition
@@ -1025,11 +1205,20 @@ type Array
              [-1, 1, 5, 8].to_array.all (..Less than=0)
        ```
 
+       Returns a Boolean
+
+             False
+
        ### Check if all elements in the array are even.
 
        ```
              [-1, 1, 5, 8].to_array.all (x-> x%2 == 0)
        ```
+
+       Returns a Boolean
+
+             False
+
     all : (Filter_Condition | ((item : Any) -> Boolean)) -> Boolean
     all self (condition : Filter_Condition | ((item : Any) -> Boolean)) =
         Array_Like_Helpers.all self condition
@@ -1049,6 +1238,11 @@ type Array
        ```
              [1, 383, 72, 301].to_array.contains 72
        ```
+
+       Returns a Boolean
+
+             True
+
     contains : Any -> Boolean
     contains self elem = self.any (== elem)
 
@@ -1097,12 +1291,20 @@ type Array
              [1, 2, 3].to_array.zip [4, 5, 6].to_array (+)
        ```
 
+       Returns a Vector
+
+             [5, 7, 9]
+
        ### When the `function` is not provided, it defaults to creating a pair
          of both elements.
 
        ```
-             [1, 2, 3].to_array.zip [4, 5, 6].to_array == [[1, 4].to_array, [2, 5].to_array, [3, 6].to_array].to_array
+             [1, 2, 3].to_array.zip [4, 5, 6].to_array
        ```
+
+       Returns a Vector
+
+             [[1, 4], [2, 5], [3, 6]]
 
        ## Errors
        The result of Errors thrown when executing the function depend on
@@ -1142,6 +1344,11 @@ type Array
        ```
              [1, 2].to_array.reverse
        ```
+
+       Returns a Vector
+
+             [2, 1]
+
     reverse : Vector Any
     reverse self = Array_Like_Helpers.reverse self
 
@@ -1210,5 +1417,10 @@ type Array
        ```
              [1].to_array + [2].to_array
        ```
+
+       Returns a Vector
+
+             [1, 2]
+
     + : Vector Any -> Vector Any
     + self that = Array_Like_Helpers.plus self that

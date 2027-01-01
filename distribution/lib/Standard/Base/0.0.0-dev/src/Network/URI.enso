@@ -68,6 +68,11 @@ type URI
 
              example_parse = URI.parse "http://example.com"
        ```
+
+       Returns an URI
+
+             http://example.com
+
     parse : Text -> URI ! Syntax_Error
     parse uri:Text = if uri == "" then Error.throw (Syntax_Error.Error "URI cannot be empty.") else
         raw_uri = Panic.catch URISyntaxException (URI.Value (URITransformer.parse uri) []) caught_panic->
@@ -99,6 +104,11 @@ type URI
 
              example_scheme = Examples.uri.scheme
        ```
+
+       Returns a Text
+
+             'http'
+
     scheme : Text | Nothing
     scheme self = handle_resolve_errors <|
         self.internal_uri.getScheme
@@ -117,6 +127,11 @@ type URI
 
              example_user_info = Examples.uri.user_info
        ```
+
+       Returns a Text
+
+             'user:pass'
+
     user_info : Text | Nothing ! Enso_Secret_Error
     user_info self = handle_resolve_errors <|
         self.internal_uri.getUserInfo
@@ -135,6 +150,11 @@ type URI
 
              example_host = Examples.uri.host
        ```
+
+       Returns a Text
+
+             'example.com'
+
     host : Text | Nothing
     host self = handle_resolve_errors <|
         self.internal_uri.getHost
@@ -152,6 +172,11 @@ type URI
 
              example_authority = Examples.uri.authority
        ```
+
+       Returns a Text
+
+             'user:pass@example.com'
+
     authority : Text | Nothing ! Enso_Secret_Error
     authority self = handle_resolve_errors <|
         self.internal_uri.getAuthority
@@ -165,10 +190,13 @@ type URI
        ### Return the port portion of the URI
 
        ```
-             import Standard.Examples
-
-             example_port = Examples.uri.port
+             example_port = (URI.parse "http://example.com:8080/guide#install").port
        ```
+
+       Returns an Integer
+
+             8080
+
     port : Integer | Nothing
     port self = handle_resolve_errors <|
         port_number = self.internal_uri.getPort
@@ -188,6 +216,11 @@ type URI
 
              example_path = Examples.uri.path
        ```
+
+       Returns a Text
+
+             '/foo/bar'
+
     path : Text | Nothing
     path self = handle_resolve_errors <|
         self.internal_uri.getPath
@@ -227,6 +260,11 @@ type URI
 
              example_query = Examples.uri.query
        ```
+
+       Returns a Text
+
+             'key=val'
+
     query : Text | Nothing ! Enso_Secret_Error
     query self = handle_resolve_errors <|
         java_rep = URIWithSecrets.new self.to_uri_string self.additional_query_parameters
@@ -264,10 +302,13 @@ type URI
        ### Return the fragment portion of the URI.
 
        ```
-             import Standard.Examples
-
-             example_fragment = Examples.uri.fragment
+             example_fragment = (URI.parse "http://example.com:8080/guide#install").fragment
        ```
+
+       Returns a Text
+
+             'install'
+
     fragment : Text | Nothing
     fragment self = handle_resolve_errors <|
         self.internal_uri.getFragment

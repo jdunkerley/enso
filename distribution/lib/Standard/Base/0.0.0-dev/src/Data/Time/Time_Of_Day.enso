@@ -46,8 +46,12 @@ type Time_Of_Day
        ### The time now
        ```
        time = Time_Of_Day.now
-       # → e.g. 10:30:15.123
        ```
+
+       Returns a Time_Of_Day, such as
+
+             14:40:00.391888
+
     now -> Time_Of_Day = Date_Helpers.time_now
 
     ## ---
@@ -76,20 +80,30 @@ type Time_Of_Day
        ### A time from its hour and minute
        ```
        time = Time_Of_Day.new 9 30
-       # → 09:30:00
        ```
+
+       Returns a Time_Of_Day
+
+             09:30:00
 
        ### Midnight
        ```
        time = Time_Of_Day.new
-       # → 00:00:00
        ```
+
+       Returns a Time_Of_Day
+
+             00:00:00
 
        ### A time with a fraction of a second
        ```
        time = Time_Of_Day.new 12 34 56 millisecond=789
-       # → 12:34:56.789
        ```
+
+       Returns a Time_Of_Day
+
+             12:34:56.789
+
     @hour (Widget.Numeric_Input minimum=0 maximum=23)
     @minute (Widget.Numeric_Input minimum=0 maximum=59)
     @second (Widget.Numeric_Input minimum=0 maximum=59)
@@ -122,21 +136,30 @@ type Time_Of_Day
        ### Parse an ISO time
        ```
        time = Time_Of_Day.parse "15:05:30"
-       # → 15:05:30
        ```
+
+       Returns a Time_Of_Day
+
+             15:05:30
 
        ### Parse a time with a custom format
        ```
        time = Time_Of_Day.parse "4:30AM" "h:mma"
-       # → 04:30:00
        ```
+
+       Returns a Time_Of_Day
+
+             04:30:00
 
        ### Fall back to a default time when the text is not a time
        ```
        parsed = Time_Of_Day.parse "half twelve"
        time = parsed.catch Any _-> Time_Of_Day.new 12 30
-       # → 12:30:00
        ```
+
+       Returns a Time_Of_Day
+
+             12:30:00
 
        ## Remarks
 
@@ -183,8 +206,12 @@ type Time_Of_Day
        ```
        time = Time_Of_Day.new 13 45 30
        hour = time.hour
-       # → 13
        ```
+
+       Returns an Integer
+
+             13
+
     hour self -> Integer = Date_Helpers.time_hour self
 
     ## ---
@@ -198,8 +225,12 @@ type Time_Of_Day
        ```
        time = Time_Of_Day.new 13 45 30
        minute = time.minute
-       # → 45
        ```
+
+       Returns an Integer
+
+             45
+
     minute self -> Integer = Date_Helpers.time_minute self
 
     ## ---
@@ -213,8 +244,12 @@ type Time_Of_Day
        ```
        time = Time_Of_Day.new 13 45 30
        second = time.second
-       # → 30
        ```
+
+       Returns an Integer
+
+             30
+
     second self -> Integer = Date_Helpers.time_second self
 
     ## ---
@@ -228,8 +263,12 @@ type Time_Of_Day
        ```
        time = Time_Of_Day.new 13 45 30 123 456 789
        millisecond = time.millisecond
-       # → 123
        ```
+
+       Returns an Integer
+
+             123
+
     millisecond self -> Integer = Date_Helpers.time_millisecond self
 
     ## ---
@@ -243,8 +282,12 @@ type Time_Of_Day
        ```
        time = Time_Of_Day.new 13 45 30 123 456 789
        microsecond = time.microsecond
-       # → 456
        ```
+
+       Returns an Integer
+
+             456
+
     microsecond self -> Integer = Date_Helpers.time_microsecond self
 
     ## ---
@@ -263,15 +306,22 @@ type Time_Of_Day
        ```
        time = Time_Of_Day.new 13 45 30 123 456 789
        nanosecond = time.nanosecond
-       # → 789
        ```
+
+       Returns an Integer
+
+             789
 
        ### The whole fraction of the second in nanoseconds
        ```
        time = Time_Of_Day.new 13 45 30 123 456 789
        nanosecond = time.nanosecond include_milliseconds=True
-       # → 123456789
        ```
+
+       Returns an Integer
+
+             123456789
+
     nanosecond self (include_milliseconds : Boolean = False) -> Integer =
         Date_Helpers.time_nanoseconds self include_milliseconds
 
@@ -289,15 +339,22 @@ type Time_Of_Day
        ```
        time = Time_Of_Day.new 13 45 30
        start = time.start_of
-       # → 13:00:00
        ```
+
+       Returns a Time_Of_Day
+
+             13:00:00
 
        ### The start of the minute
        ```
        time = Time_Of_Day.new 13 45 30
        start = time.start_of ..Minute
-       # → 13:45:00
        ```
+
+       Returns a Time_Of_Day
+
+             13:45:00
+
     start_of self (period : Time_Period = ..Hour) -> Time_Of_Day = period.adjust_start self
 
     ## ---
@@ -314,15 +371,22 @@ type Time_Of_Day
        ```
        time = Time_Of_Day.new 13 45 30
        end = time.end_of
-       # → 13:59:59.999999999
        ```
+
+       Returns a Time_Of_Day
+
+             13:59:59.999999
 
        ### The end of the minute
        ```
        time = Time_Of_Day.new 13 45 30
        end = time.end_of ..Minute
-       # → 13:45:59.999999999
        ```
+
+       Returns a Time_Of_Day
+
+             13:45:59.999999
+
     end_of self (period : Time_Period = ..Hour) -> Time_Of_Day = period.adjust_end self
 
     ## ---
@@ -336,8 +400,12 @@ type Time_Of_Day
        ```
        time = Time_Of_Day.new 13 45 30
        seconds = time.to_seconds
-       # → 49530
        ```
+
+       Returns an Integer
+
+             49530
+
     to_seconds self -> Integer = Date_Helpers.time_to_seconds self
 
     ## ---
@@ -356,8 +424,12 @@ type Time_Of_Day
        ```
        time = Time_Of_Day.new 12 30
        date_time = time.to_date_time (Date.new 2020 1 1) Time_Zone.utc
-       # → 2020-01-01 12:30:00Z[UTC]
        ```
+
+       Returns a Date_Time
+
+             2020-01-01 12:30:00
+
     to_date_time self (date : Date) (zone : Time_Zone = Time_Zone.system) -> Date_Time =
         Time_Utils.make_zoned_date_time date self zone
 
@@ -376,8 +448,12 @@ type Time_Of_Day
        ```
        time = Time_Of_Day.new 13 45 30
        minute = time.date_part ..Minute
-       # → 45
        ```
+
+       Returns an Integer
+
+             45
+
     date_part self (period : Time_Period) -> Integer =
         case period of
             Time_Period.Hour        -> self.hour
@@ -405,15 +481,22 @@ type Time_Of_Day
        ```
        time = Time_Of_Day.new 9
        hours = time.date_diff (Time_Of_Day.new 17 30) ..Hour
-       # → 8
        ```
+
+       Returns an Integer
+
+             8
 
        ### The minutes between two times
        ```
        time = Time_Of_Day.new 9
        minutes = time.date_diff (Time_Of_Day.new 17 30) ..Minute
-       # → 510
        ```
+
+       Returns an Integer
+
+             510
+
     date_diff self (end : Time_Of_Day) (period : Time_Period) -> Integer =
         Time_Utils.unit_time_difference period.to_java_unit self end
 
@@ -435,8 +518,12 @@ type Time_Of_Day
        ```
        time = Time_Of_Day.new 23 30
        later = time.date_add 45 ..Minute
-       # → 00:15:00
        ```
+
+       Returns a Time_Of_Day
+
+             00:15:00
+
     date_add self (amount : Integer) (period : Time_Period) -> Time_Of_Day =
         Time_Utils.unit_time_add period.to_java_unit self amount
 
@@ -458,15 +545,22 @@ type Time_Of_Day
        ```
        time = Time_Of_Day.new 9
        later = time + (Duration.new minutes=90)
-       # → 10:30:00
        ```
+
+       Returns a Time_Of_Day
+
+             10:30:00
 
        ### Add an hour to a time
        ```
        time = Time_Of_Day.new 9
        later = time + Time_Period.Hour
-       # → 10:00:00
        ```
+
+       Returns a Time_Of_Day
+
+             10:00:00
+
     @amount make_time_period_selector
     + self (amount : Duration | Time_Period) -> Time_Of_Day ! Time_Error =
         case amount of
@@ -493,15 +587,22 @@ type Time_Of_Day
        ```
        time = Time_Of_Day.new 9
        earlier = time - (Duration.new hours=12)
-       # → 21:00:00
        ```
+
+       Returns a Time_Of_Day
+
+             21:00:00
 
        ### Subtract a minute from a time
        ```
        time = Time_Of_Day.new 9
        earlier = time - Time_Period.Minute
-       # → 08:59:00
        ```
+
+       Returns a Time_Of_Day
+
+             08:59:00
+
     @amount make_time_period_selector
     - self (amount : Duration | Time_Period) -> Time_Of_Day ! Time_Error =
         case amount of
@@ -548,36 +649,51 @@ type Time_Of_Day
        ```
        time = Time_Of_Day.new 16 21 10
        text = time.format "HH:mm:ss"
-       # → "16:21:10"
        ```
+
+       Returns a Text
+
+             '16:21:10'
 
        ### Format a time with a 12-hour clock
        ```
        time = Time_Of_Day.new 16 21 10
        text = time.format "h:mma"
-       # → "4:21PM"
        ```
+
+       Returns a Text
+
+             '4:21PM'
 
        ### Format a time with a zero-padded 12-hour clock
        ```
        time = Time_Of_Day.new 16 21 10
        text = time.format "hh:mm:ssa"
-       # → "04:21:10PM"
        ```
+
+       Returns a Text
+
+             '04:21:10PM'
 
        ### Format a time with a fraction of a second
        ```
        time = Time_Of_Day.new 16 21 10 123
        text = time.format "HH:mm:ss.fff"
-       # → "16:21:10.123"
        ```
+
+       Returns a Text
+
+             '16:21:10.123'
 
        ### Format a time with literal text
        ```
        time = Time_Of_Day.new 16 21 10
        text = time.format "'hour:'h"
-       # → "hour:4"
        ```
+
+       Returns a Text
+
+             'hour:4'
 
        ## Remarks
 
@@ -640,8 +756,11 @@ type Time_Of_Day
        time = Time_Of_Day.new 13 45
        other = Time_Of_Day.new 9
        result = time > other
-       # → True
        ```
+
+       Returns a Boolean
+
+             True
 
        ## Remarks
 
@@ -666,8 +785,11 @@ type Time_Of_Day
        time = Time_Of_Day.new 13 45
        other = Time_Of_Day.new 13 45
        result = time >= other
-       # → True
        ```
+
+       Returns a Boolean
+
+             True
 
        ## Remarks
 
@@ -692,8 +814,11 @@ type Time_Of_Day
        time = Time_Of_Day.new 9
        other = Time_Of_Day.new 13 45
        result = time < other
-       # → True
        ```
+
+       Returns a Boolean
+
+             True
 
        ## Remarks
 
@@ -718,8 +843,11 @@ type Time_Of_Day
        time = Time_Of_Day.new 13 45
        other = Time_Of_Day.new 9
        result = time <= other
-       # → False
        ```
+
+       Returns a Boolean
+
+             False
 
        ## Remarks
 

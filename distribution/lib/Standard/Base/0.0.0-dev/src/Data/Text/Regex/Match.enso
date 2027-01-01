@@ -261,6 +261,10 @@ type Match
                  match.groups default="UNMATCHED"
        ```
 
+       Returns a Vector
+
+             ['aa ab abc a bc bcd', 'aa ab ', 'abc a bc bcd', 'UNMATCHED', 'UNMATCHED']
+
        ## Remarks
 
        ### The Full Match
@@ -307,10 +311,14 @@ type Match
 
        ```
             pattern = Regex.compile "(.. .. )(?<letters>.+)()??(?<empty>)??"
-            input = "aa ab abc a bc bcd"
-            match = pattern.match input
-            ## match.named_groups.keys.sort == ["empty", "letters"]
+            match = pattern.match "aa ab abc a bc bcd"
+            match.named_groups.keys.sort
        ```
+
+       Returns a Vector
+
+             ['empty', 'letters']
+
     named_groups : Any -> Dictionary Text (Text | Any)
     named_groups self default=Nothing =
         pattern_named_groups = self.pattern.named_groups
