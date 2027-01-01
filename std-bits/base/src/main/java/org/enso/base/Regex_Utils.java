@@ -40,6 +40,14 @@ public class Regex_Utils {
     return result.toString();
   }
 
+  /**
+   * Where to look for the next match after one of no text at {@code position}: one code point on,
+   * as {@code java.util.regex.Matcher} goes on one character, but never into a surrogate pair.
+   */
+  public static int position_after_empty_match(String text, int position) {
+    return position < text.length() ? text.offsetByCodePoints(position, 1) : position + 1;
+  }
+
   public static String regexQuote(String pattern) {
     return pattern.replaceAll("[.*+?^${}()|\\[\\]]", "\\\\$0");
   }

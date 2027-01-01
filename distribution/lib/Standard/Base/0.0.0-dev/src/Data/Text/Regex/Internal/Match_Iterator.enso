@@ -31,12 +31,12 @@ type Match_Iterator
        private: true
        ---
     new : Regex -> Text -> Match_Iterator
-    new pattern input = Match_Iterator.Value pattern input 0
+    new pattern input = Match_Iterator.Value pattern input 0 0
 
     ## ---
        private: true
        ---
-    Value (pattern : Regex) (input : Text) (cursor : Integer)
+    Value (pattern : Regex) (input : Text) (cursor : Integer) (search_from : Integer)
 
     ## ---
        private: true
@@ -46,8 +46,8 @@ type Match_Iterator
        Also returns the next iterator, if there was a match.
     next : Match_Iterator_Value
     next self =
-        regex_result = if self.cursor > self.input.char_vector.length then Nothing else
-            self.pattern.internal_regex_object.exec self.input self.cursor
+        regex_result = if self.search_from > (Text_Utils.char_length self.input) then Nothing else
+            self.pattern.internal_regex_object.exec self.input self.search_from
         case regex_result.is_nothing.not && regex_result.isMatch of
             False ->
                 filler_range = Range.new self.cursor (Text_Utils.char_length self.input)
@@ -58,9 +58,13 @@ type Match_Iterator
                 filler_range = Range.new self.cursor match_start
                 filler_span = (Utf_16_Span.Value filler_range self.input)
                 match = Match.Value self.pattern regex_result self.input
-                ## Handle edge case where match is 0 length
-                next_cursor = (self.cursor + 1).max (match.utf_16_end 0)
-                next_iterator = Match_Iterator.Value self.pattern self.input next_cursor
+                match_end = match.utf_16_end 0
+                ## After a match of no text the search starts further on, or it
+                   would find the same one again. What it steps over is still
+                   part of the next filler, which starts where this match ends.
+                search_from = if match_end != match_start then match_end else
+                    Regex_Utils.position_after_empty_match self.input match_end
+                next_iterator = Match_Iterator.Value self.pattern self.input match_end search_from
                 Match_Iterator_Value.Next filler_span match next_iterator
 
     ## ---

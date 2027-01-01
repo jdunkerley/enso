@@ -57,6 +57,17 @@ add_specs suite_builder =
                 _ : Float -> v.should_equal (expected.at i) epsilon=double_error
                 _ -> v.should_equal (expected.at i)
 
+    suite_builder.group "Regression models as text" group_builder->
+        group_builder.specify "should show the model" <|
+            Regression.Model.Linear . to_display_text . should_equal "Linear"
+            Regression.Model.Linear 1 . to_display_text . should_equal "Linear(intercept: 1)"
+            Regression.Model.Exponential 2.5 . to_display_text . should_equal "Exponential(intercept: 2.5)"
+
+        group_builder.specify "should show the fitted model" <|
+            fitted = Regression.fit_least_squares [1, 2, 3] [2, 4, 6]
+            fitted.to_display_text . should_equal "2.0 * X + 0.0"
+            fitted.to_text . should_equal "Fitted_Model(2.0 * X + 0.0)"
+
     suite_builder.group "Statistics" group_builder->
         simple_set = [1, 2, 3, 4, 5]
         number_set = [0.4, -18.56, -16.99, -16.43, -45.84, 13.44, -6.85, 9.68, -8.55, 10.87, 10.38, 33.85, -41.02, 1.87, -26.52, -13.87, -39.06, 25.92, -16.01, 42.01]
