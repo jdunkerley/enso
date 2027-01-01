@@ -85,13 +85,9 @@ public class DebugServerInspectTest {
       assertTrue("It is exit exception", ex.isExit());
       assertEquals("Error code is right", 173, ex.getExitStatus());
     }
-    assertTrue("It is also an array value", r.hasArrayElements());
-    assertEquals("Three elements", 3, r.getArraySize());
-    assertFalse("No error at 0", r.getArrayElement(0).isException());
-    assertTrue("No error at 1", r.getArrayElement(1).isException());
-    assertTrue("No error at 2", r.getArrayElement(2).isException());
-    assertEquals("(Error: 2)", r.getArrayElement(1).toString());
-    assertEquals("(Error: 2)", r.getArrayElement(2).toString());
+    assertFalse("The list with an error in it is no array", r.hasArrayElements());
+    assertEquals(
+        "It is the first error, with its index", "(Error: (Map_Error.Error 1 2))", r.toString());
     assertEquals("No output printed", "", ctxRule.getStdOut());
     assertThat(
         "Stderr contains some errors",
@@ -99,6 +95,7 @@ public class DebugServerInspectTest {
         AllOf.allOf(
             containsString("d = Error:2"),
             containsString("t = Error:2"),
+            containsString("v = Error:Error 1 2"),
             not(containsString("j = 1"))));
   }
 
