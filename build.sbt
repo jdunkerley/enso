@@ -3198,8 +3198,7 @@ lazy val `runtime-parser` =
         "org.scalatest"   %% "scalatest"               % scalatestVersion   % Test,
         "org.netbeans.api" % "org-openide-util-lookup" % netbeansApiVersion % "provided"
       ),
-      Compile / moduleDependencies ++= Seq(
-      ),
+      Compile / moduleDependencies ++= slf4jApi,
       // Java compiler is not able to correctly find all the annotation processors, because
       // one of them is on module-path. To overcome this, we explicitly list all of them here.
       Compile / javacOptions ++= {
@@ -5281,6 +5280,9 @@ lazy val `std-database-test-suite` = project
   .settings(
     frgaalJavaCompilerSetting,
     autoScalaLibrary := false,
+    libraryDependencies ++= Seq(
+      "org.graalvm.polyglot" % "polyglot" % graalMavenPackagesVersion % "provided"
+    ),
     Compile / packageBin / artifactPath :=
       `database-test-suite-polyglot-root` / "std-database-test-suite.jar",
     clean := Def.task {

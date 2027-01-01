@@ -28,7 +28,9 @@ function context(siblings: readonly AnyAsset[], resolutions: ResolvedDuplication
     type: BackendType.local,
     listDirectory: vi.fn(() => Promise.resolve({ assets: siblings })),
     uploadFileStart: vi.fn(() => Promise.resolve({ uploadId: 'upload-1', sourcePath: 'path' })),
-    uploadFileEnd: vi.fn(() => Promise.resolve(uploaded())),
+    uploadFileEnd: vi.fn((_params: Parameters<Backend['uploadFileEnd']>[0]) =>
+      Promise.resolve(uploaded()),
+    ),
   }
   const result = {
     queryClient: new QueryClient(),

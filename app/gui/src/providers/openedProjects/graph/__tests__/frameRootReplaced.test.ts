@@ -8,6 +8,7 @@ import { setupFrameStore } from '$/providers/openedProjects/graph/__tests__/fram
 import { assert } from '@/util/assert'
 import { Ast } from '@/util/ast'
 import { Vec2 } from '@/util/data/vec2'
+import type { Identifier } from '@/util/qualifiedName'
 import { Ok } from 'enso-common/src/utilities/data/result'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { nextTick } from 'vue'
@@ -60,7 +61,9 @@ function setup(expression: string, frame?: { open: boolean; call: number }) {
     ctx.module.edit((edit: Ast.MutableModule) => {
       edit
         .getVersion(host().node.rootExpr)
-        .updateValue((call) => Ast.App.new(edit, call, name, Ast.parseExpression(value, edit)!))
+        .updateValue((call) =>
+          Ast.App.new(edit, call, name as Identifier, Ast.parseExpression(value, edit)!),
+        )
       return Ok()
     })
     await nextTick()

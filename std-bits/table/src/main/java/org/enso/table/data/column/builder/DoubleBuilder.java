@@ -240,7 +240,7 @@ sealed class DoubleBuilder extends ValidityBuilder implements BuilderForDouble
       precisionLossAggregator.reportBigDecimalPrecisionLoss(bigDecimal, floatingPointValue);
     } else {
       BigDecimal reconstructed = BigDecimal.valueOf(floatingPointValue);
-      boolean isLosingPrecision = !bigDecimal.equals(reconstructed);
+      boolean isLosingPrecision = bigDecimal.compareTo(reconstructed) != 0;
       if (isLosingPrecision) {
         precisionLossAggregator.reportBigDecimalPrecisionLoss(bigDecimal, floatingPointValue);
       }
