@@ -11,6 +11,11 @@ caches and visualizations.
 - A request becomes a **command** (`command/*Cmd`), which runs synchronously or
   asynchronously and usually schedules one or more **jobs** (`job/*Job`) on the
   `JobControlPlane`.
+- An edit that changes only comments, documentation and blank lines is compiled
+  but not executed, and neither aborts nor invalidates anything (Note [A Comment
+  Runs Nothing] in `EditFileCmd`, #999). A new reason to run after an edit must
+  not rely on every edit asking for a run, and a command that changes a file's
+  code without asking for one has to say so (`FilePrograms.changedWithoutRun`).
 - An `ExecuteJob` requested while an equal one runs is dropped only if the
   running one has not started its program yet; otherwise it runs once that one
   ends (Note [A Duplicate Must Not Drop A Needed Job] in `JobExecutionEngine`).

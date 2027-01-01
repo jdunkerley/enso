@@ -423,6 +423,22 @@ add_specs suite_builder =
             r = df.sort (['val'])
             r.at 'id' . to_vector . should_equal [1,3,6,2,4,5]
 
+        group_builder.specify 'should sort decimals, also among other numbers and very large ones' <|
+            d text = Decimal.new text
+            order values = Table.new [["x", values], ["id", 0.up_to values.length . to_vector]] . sort "x" . at "id" . to_vector
+            order [d "2.5", d "1.25", d "10.75", d "-3.5"] . should_equal [3, 1, 0, 2]
+            order [d "2.5", 7, Nothing, 1.5, 10^30, d "1E31", d "-1E30"] . should_equal [2, 6, 3, 0, 1, 4, 5]
+            # More digits than a float has.
+            order [d "1.00000000000000000002", d "1.00000000000000000001", 1] . should_equal [2, 1, 0]
+            # Equal in value: the order they had.
+            order [d "2.50", d "2.5", d "1"] . should_equal [2, 0, 1]
+            t = Table.new [["x", [d "2.5", d "1.25", d "10.75"]]]
+            t.sort [..Name "x" ..Descending] . at "x" . to_vector . should_equal [d "10.75", d "2.5", d "1.25"]
+            t.at "x" . sort . to_vector . should_equal [d "1.25", d "2.5", d "10.75"]
+            range = t.aggregate [] [Aggregate_Column.Minimum "x", Aggregate_Column.Maximum "x"]
+            range.at 0 . to_vector . should_equal [d "1.25"]
+            range.at 1 . to_vector . should_equal [d "10.75"]
+
         group_builder.specify 'should correctly reorder all kinds of columns and leave the original columns untouched' <|
             ord = [0, 3, 2, 4, 1]
             ints = [1, 2, 3, 4, 5]

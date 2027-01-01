@@ -242,6 +242,57 @@ test('the list stays sorted when the node runs again', async ({ editorPage, page
   await expect(cell(page, 0)).toHaveText(`${100_000 + value(0)}`)
 })
 
+test('a long dictionary is filtered by a part of its key, whole', async ({ editorPage, page }) => {
+  await editorPage
+  const keys = items.map((_, i) => `k${i}`)
+  answerVisualization(VIEW, () => ({
+    kind: 'grid',
+    // eslint-disable-next-line camelcase
+    row_count: LENGTH,
+    columns: [{ name: 'key', link: { action: 'at {{#key}}', label: 'value' } }, { name: 'value' }],
+    data: [keys.slice(0, PAGE), items.slice(0, PAGE)],
+    // eslint-disable-next-line camelcase
+    version_hash: 'dictionary',
+    server: true,
+  }))
+  answerVisualization(ROWS, ([, start, , , columns, conditions]) => {
+    const part = /^\[\(\.\.Contains '(.*)'\)\]$/.exec(conditions ?? '')?.[1]
+    if (columns !== '[0]' || part == null) throw new Error(`Unexpected filter: ${conditions}`)
+    const places = keys.flatMap((key, i) => (key.includes(part) ? [i] : []))
+    const index = places.slice(Number(start), Number(start) + PAGE)
+    return {
+      // eslint-disable-next-line camelcase
+      row_count: places.length,
+      index,
+      data: [index.map((i) => keys[i]), index.map((i) => items[i])],
+      // eslint-disable-next-line camelcase
+      version_hash: 'dictionary',
+    }
+  })
+  await actions.openVisualization(page, 'Table')
+  await locate.enterFullscreenButton(locate.graphNodeByBinding(page, 'aggregated')).click()
+  const key = (i: number) => row(page, i).locator('[col-id="key"]')
+  const val = (i: number) => row(page, i).locator('[col-id="value"]')
+  await expect(key(0)).toHaveText('k0')
+
+  const table = locate.tableVisualization(page)
+  await table
+    .getByRole('columnheader', { name: 'key' })
+    .locator('.ag-header-cell-filter-button')
+    .click()
+  await page.locator('.ag-filter .ag-picker-field-wrapper').first().click()
+  await page.getByRole('option', { name: 'Contains', exact: true }).click()
+  await page.locator('.ag-filter input[type=text]').first().fill('k499')
+  // k499 is among the rows that came with the view, the others are not.
+  const found = [499, 4990, 4991, 4992, 4993, 4994, 4995, 4996, 4997, 4998, 4999]
+  for (const [i, place] of found.entries()) {
+    await expect(key(i)).toHaveText(`k${place}`)
+    await expect(val(i)).toHaveText(`${value(place)}`)
+  }
+  await expect(row(page, found.length)).toHaveCount(0)
+  await expect(table.getByRole('alert')).toBeHidden()
+})
+
 /** Where the engine cannot be asked for pages: the rows up to the limit, which can be raised. */
 async function expectLimitedList(page: Page) {
   const table = locate.tableVisualization(page)
