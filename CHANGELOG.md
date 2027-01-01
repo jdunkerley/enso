@@ -5,7 +5,7 @@
 - [The Geo Map works with no account and no access token: its background map is
   OpenFreeMap, and your data is never sent anywhere. Without a network your data
   still shows, over the outlines of the countries. The Mapbox token setting is
-  gone.][NNNN]
+  gone.][1313]
 - [A component that something open moves aside keeps the place you gave it, and
   goes back there when that is closed, in whatever order things were opened,
   moved and closed. Undo and redo around function frames, visualizations and
@@ -774,7 +774,7 @@
   respectively). Strava's `stats` function keeps its own `statistics` tag, which
   now has a real bar-chart icon rather than falling back to the logo too.
 
-[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
+[1313]: https://github.com/jdunkerley/enso/pull/1313
 [1246]: https://github.com/jdunkerley/enso/pull/1246
 [1211]: https://github.com/jdunkerley/enso/pull/1211
 [1201]: https://github.com/jdunkerley/enso/pull/1201
