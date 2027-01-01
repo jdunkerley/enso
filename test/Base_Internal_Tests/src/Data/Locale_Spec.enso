@@ -1,4 +1,5 @@
 from Standard.Base import all
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 
 from Standard.Base.Metadata.Choice import Option
 from Standard.Test import all
@@ -18,6 +19,17 @@ add_specs suite_builder =
     group_builder.specify "should allow obtaining it from a language tag" <|
         locale = Locale.from_language_tag "en-US"
         locale.to_text . should_equal "en-US"
+    group_builder.specify "should reject an ill-formed language tag, suggesting the right spelling" <|
+        underscore = Locale.from_language_tag "en_US"
+        underscore . should_fail_with Illegal_Argument
+        underscore.catch.message . should_contain "`en_US`"
+        underscore.catch.message . should_contain "`en-US`"
+        Locale.from_language_tag "en_US.UTF-8" . catch . message . should_contain "`en-US`"
+        words = Locale.from_language_tag "not a tag"
+        words . should_fail_with Illegal_Argument
+        words.catch.message . should_contain "`not a tag`"
+        words.catch.message . should_not_contain "Did you mean"
+        Locale.from_language_tag "en-" . should_fail_with Illegal_Argument
     group_builder.specify "should allow getting the language code" <|
         locale = Locale.from_language_tag "en-US"
         locale.language . should_equal "en"
