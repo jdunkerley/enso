@@ -1,0 +1,111 @@
+from Standard.Base import all
+
+import Standard.Database.Dialects.Dialect_Flag.Dialect_Flag
+import Standard.Database.Dialects.Feature.Feature
+
+## ---
+   private: true
+   ---
+   A table the cases run on: uploaded once for a backend, and the same for all
+   its cases.
+type Case_Data
+    ## ---
+       private: true
+       ---
+       ## Arguments
+       - `name`: What a failure calls it.
+       - `columns`: The columns, as `Table.new` takes them. The first is `id`,
+         which numbers the rows.
+       - `needs`: What a backend must support to have such a table: without it,
+         the cases on it are not run.
+       - `time_zone`: The computer's time zone in which the cases are run.
+    Value name:Text columns:Vector needs:(Dialect_Flag | Nothing)=Nothing time_zone:(Text | Nothing)=Nothing
+
+## ---
+   private: true
+   ---
+   An operation that is to give the same in a database as in memory.
+type Comparison_Case
+    ## ---
+       private: true
+       ---
+       ## Arguments
+       - `name`: The case's name, which `Known_Difference` refers to. It is
+         unique among all cases.
+       - `data`: The table it runs on.
+       - `feature`: The feature it needs. A backend that denies the feature
+         must refuse the operation with `Unsupported_Database_Operation`.
+       - `ordered`: Whether the order of the result's rows is compared.
+       - `operation`: Takes the table, and returns a table or a single value.
+         With `other=…`, it also takes the second table.
+       - `other`: A second table, for a join.
+    Value name:Text data:Case_Data feature:Feature ordered:Boolean operation:Function other:(Case_Data | Nothing)=Nothing
+
+    ## ---
+       private: true
+       ---
+       The result for `table`; `get_table` gives the table of a `Case_Data`.
+    run self (get_table : Case_Data -> Any) =
+        table = get_table self.data
+        case self.other of
+            Nothing -> self.operation table
+            other -> self.operation table (get_table other)
+
+## ---
+   private: true
+   ---
+   Cases that share a table and a feature. Each is one line of `build`:
+
+   ```
+   Case_Group.build "arithmetic" numbers ..Column_Operations cases->
+       cases.formula "[i] + [j]"
+       cases.column "i rounded" (t-> t.at "i" . round -1)
+       cases.table "sorted by i" (t-> t.sort "i") ordered=True
+   ```
+type Case_Group
+    ## ---
+       private: true
+       ---
+    Value title:Text data:Case_Data cases:(Vector Comparison_Case)
+
+    ## ---
+       private: true
+       ---
+       The group of the cases that `define` adds to the `Case_Builder`.
+    build title:Text data:Case_Data feature:Feature (define : Case_Builder -> Any) -> Case_Group =
+        cases = Vector.build builder->
+            define (Case_Builder.Value data feature builder)
+        Case_Group.Value title data cases
+
+## ---
+   private: true
+   ---
+type Case_Builder
+    ## ---
+       private: true
+       ---
+    Value data:Case_Data feature:Feature builder
+
+    ## ---
+       private: true
+       ---
+       A case that compares a column, computed by a formula of the expression
+       language, which is also its name.
+    formula self expression:Text =
+        self.column expression (t-> t.evaluate_expression expression)
+
+    ## ---
+       private: true
+       ---
+       A case that compares a column, next to the rows' `id`.
+    column self name:Text (compute : Any -> Any) =
+        self.table name t->
+            t.select_columns ["id"] . set (compute t) as="result"
+
+    ## ---
+       private: true
+       ---
+       A case that compares a whole table, or a single value. The order of the
+       rows counts only if it is `ordered`.
+    table self name:Text operation:Function ordered:Boolean=False other:(Case_Data | Nothing)=Nothing =
+        self.builder.append (Comparison_Case.Value name self.data self.feature ordered operation other)
