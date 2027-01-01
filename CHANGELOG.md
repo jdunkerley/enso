@@ -2,9 +2,6 @@
 
 #### Enso IDE
 
-- [Examples in the help panel that need an import can be copied too. Pasting one
-  into the graph adds the imports the project does not have yet, and one undo
-  takes back both.][1287]
 - [A component that something open moves aside keeps the place you gave it, and
   goes back there when that is closed, in whatever order things were opened,
   moved and closed. Undo and redo around function frames, visualizations and
@@ -26,6 +23,9 @@
   arguments, "Arguments in rows" in its menu, or `Ctrl+Alt+E` shows them one to
   a line, and a call inside them can be opened the same way. Connections go in
   from the left, each to its own row.][1064]
+- [Examples in the help panel that need an import can be copied too. Pasting one
+  into the graph adds the imports the project does not have yet, and one undo
+  takes back both.][1287]
 - [An argument that takes a function and is not shown until it is set, such as
   `on` and `by` of `Vector.sort`, can have its function created too: a
   component's `+` menu of further arguments has "Create function for on", which
@@ -755,13 +755,13 @@
 [977]: https://github.com/jdunkerley/enso/pull/977
 [976]: https://github.com/jdunkerley/enso/pull/976
 [967]: https://github.com/jdunkerley/enso/pull/967
-[1287]: https://github.com/jdunkerley/enso/pull/1287
 [1130]: https://github.com/jdunkerley/enso/pull/1130
 [960]: https://github.com/jdunkerley/enso/pull/960
 [953]: https://github.com/jdunkerley/enso/pull/953
 [949]: https://github.com/jdunkerley/enso/pull/949
 [940]: https://github.com/jdunkerley/enso/pull/940
 [941]: https://github.com/jdunkerley/enso/pull/941
+[1287]: https://github.com/jdunkerley/enso/pull/1287
 [950]: https://github.com/jdunkerley/enso/pull/950
 [952]: https://github.com/jdunkerley/enso/pull/952
 [951]: https://github.com/jdunkerley/enso/pull/951
