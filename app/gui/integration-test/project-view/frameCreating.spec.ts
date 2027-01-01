@@ -170,6 +170,32 @@ test.describe('an empty function argument', () => {
     await expectPassThroughFrame(page, host, ['item'])
   })
 
+  test('Ctrl+click and Shift+click on the + and on the arrow of a function are the node', async ({
+    editorPage,
+    page,
+  }) => {
+    await editorPage
+    await mockCalls(page, ALL_CALLS)
+    const parts = [
+      { node: 'mapped', part: createButton },
+      { node: 'written', part: frameToggle },
+    ]
+    for (const { node, part } of parts) {
+      const host = locate.graphNodeByBinding(page, node)
+      await part(host).click({ modifiers: ['ControlOrMeta'] })
+      await expect(locate.componentBrowser(page)).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(locate.componentBrowser(page)).toBeHidden()
+      // The Ctrl+click left the node selected: Shift+click takes it out again.
+      await expect(host).toBeSelected()
+      await pause(page)
+      await part(host).click({ modifiers: ['Shift'] })
+      await expect(host).not.toBeSelected()
+      await expect(frame(page)).toHaveCount(0)
+    }
+    await expect.poll(() => moduleCode(page)).toContain('    mapped = prices.map\n')
+  })
+
   test('a function of two parameters returns the first', async ({ editorPage, page }) => {
     await editorPage
     await mockCalls(page, ALL_CALLS)
