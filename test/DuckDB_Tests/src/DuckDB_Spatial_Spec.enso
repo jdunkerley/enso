@@ -325,6 +325,7 @@ add_specs suite_builder =
             table.at "g" . is_in [in_metres] . should_fail_with Coordinate_System_Mismatch
             table.join metres on="g" . should_fail_with Coordinate_System_Mismatch
             table.union metres . should_fail_with Coordinate_System_Mismatch
+            table.at "g" . cast (Value_Type.Geometry 27700) . should_fail_with Coordinate_System_Mismatch
 
         group_builder.specify "keep their shapes in a Parquet file, without the extension" <|
             connection = go_offline (Database.connect DuckDB.In_Memory)
