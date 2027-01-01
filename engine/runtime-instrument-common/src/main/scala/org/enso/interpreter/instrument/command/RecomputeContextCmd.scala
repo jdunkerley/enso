@@ -129,6 +129,11 @@ object RecomputeContextCmd {
     * node again and knows nothing of its environment would put its value into the
     * cache.
     *
+    * It is done once. Two runs that start at about the same time, of two
+    * contexts, can both have taken this hook. The second waits for the lock, so
+    * that the nodes are invalidated before its program starts, and finds it done:
+    * made again, the wish would let a node write twice.
+    *
     * @param stack the frames that were shown when the request was made
     * @param interruptsBefore how many interrupts had arrived before the request
     */
@@ -141,36 +146,45 @@ object RecomputeContextCmd {
   )(implicit ctx: RuntimeContext)
       extends Runnable {
 
+    /** Guarded by the write compilation lock. */
+    private var isDone = false
+
     override def run(): Unit = {
       val invalidationCommands =
         ctx.locking.withWriteCompilationLock(
           classOf[RecomputeContextCmd],
-          () => {
-            val expressionsInvalidationCommands = expressions.toSeq
-              .map(CacheInvalidation.Command(_))
-              .map(CacheInvalidation(CacheInvalidation.StackSelector.All, _))
-            val expressionConfigsDependentInvalidationCommands =
-              expressionConfigs
-                .map(_.expressionId)
-                .flatMap(RecomputeContextCmd.invalidateDependent)
-            val allInvalidationCommands =
-              expressionsInvalidationCommands ++ expressionConfigsDependentInvalidationCommands
-
-            CacheInvalidation.runAll(stack, allInvalidationCommands)
-            // Note [A Node Is Run Once In Its Own Environment] in
-            // ExpressionExecutionState
-            ctx.state.expressionExecutionState.setExpressionConfigs(
-              ExecutionConfig.create(None, expressionConfigs).expressionConfigs,
-              () =>
-                ctx.contextManager
-                  .isInterruptedSince(contextId, interruptsBefore)
-            )
-
-            allInvalidationCommands
-          }
+          () =>
+            if (isDone) None
+            else {
+              isDone = true
+              Some(invalidate())
+            }
         )
+      invalidationCommands.foreach(sendPendingUpdates(stack, contextId, _))
+    }
 
-      sendPendingUpdates(stack, contextId, invalidationCommands)
+    private def invalidate(): Seq[CacheInvalidation] = {
+      val expressionsInvalidationCommands = expressions.toSeq
+        .map(CacheInvalidation.Command(_))
+        .map(CacheInvalidation(CacheInvalidation.StackSelector.All, _))
+      val expressionConfigsDependentInvalidationCommands =
+        expressionConfigs
+          .map(_.expressionId)
+          .flatMap(RecomputeContextCmd.invalidateDependent)
+      val allInvalidationCommands =
+        expressionsInvalidationCommands ++ expressionConfigsDependentInvalidationCommands
+
+      CacheInvalidation.runAll(stack, allInvalidationCommands)
+      // Note [A Node Is Run Once In Its Own Environment] in
+      // ExpressionExecutionState
+      ctx.state.expressionExecutionState.setExpressionConfigs(
+        ExecutionConfig.create(None, expressionConfigs).expressionConfigs,
+        () =>
+          ctx.contextManager
+            .isInterruptedSince(contextId, interruptsBefore)
+      )
+
+      allInvalidationCommands
     }
   }
 

@@ -36,6 +36,9 @@
   uses it, and the inputs' connections are drawn as smooth curves. The
   component's visualization stays attached to the bottom of the open frame, as
   wide as the frame, rather than hanging separately below it.][1012]
+- [Choosing another option in a dropdown keeps the arguments the new option also
+  has. Changing `filter`'s condition from `..Equal` to `..Not_Equal` keeps the
+  value, or the connection, you gave it.][1222]
 - [A type name that does not fit in a visualization's toolbar is no longer cut
   short: it is hidden, and shown when the pointer is over its place.][1225]
 - ["Write All" and a component's "Write" now write what the graph shows, also
@@ -46,6 +49,9 @@
   `prices.map`, shows a `+`. Pressing it writes a function that passes its first
   parameter through (`item-> item`) and opens it as a frame, ready for
   components to be added. One undo removes both.][1006]
+- [A function's output node can be deleted, after which the function returns
+  `Nothing`. Inside a function (not `main`), a component's menu has **Use as
+  output** to make its value the function's result.][1243]
 - [Components can be added inside an open function frame with the component
   browser, by the same gestures as on the graph: the `+` under a component,
   Enter, or an edge dragged from a component or a parameter to empty space in
@@ -80,6 +86,9 @@
   the kind icons sit on the text's baseline, the whole-number icon is redrawn to
   read at small sizes, and a `regex '…'` value is outlined as one value
   again.][950]
+- [A component with more than one warning now shows how many beside its warning
+  icon, up to `100+`. Click the number to see them all in the Warnings
+  visualization; one undo gives back the visualization you had.][1217]
 - [A component placed from the component browser shows its arguments' widgets
   (pickers, dropdowns) as soon as it appears, instead of showing the bare
   argument names for a moment first.][952]
@@ -115,11 +124,15 @@
   of that call's other arguments, and a call inside another call's argument is
   outlined with its own ＋. Every argument now shows its name, even when its
   value is given by position][850]
+- [In a narrow visualization, the toolbar buttons and pickers that do not fit
+  are in a menu at its end, rather than cut off.][1244]
 - [The JSON and tree view can be used from the keyboard: Tab enters it, the
   arrow keys move between entries and open or close branches, Enter adds a
   component for the entry (Shift+Enter for every entry beside it), and the
   context-menu key or Shift+F10 opens the entry's menu, which the arrow keys and
   Escape drive too.][822]
+- [The scatter plot of a table has an "X Axis" picker in its toolbar, to choose
+  which column of numbers, dates or times it plots along the bottom.][1224]
 - [The SQL Query view colours keywords, strings, numbers and comments.][840]
 - [The Component Browser's AI prompt and AI nodes are removed, with the local
   `claude` agent behind them. AI agents work with the IDE through its MCP server
@@ -659,9 +672,16 @@
 - [`Table.expand_column` and `Table.expand_to_rows` convert a column whose
   values have no common type, such as numbers and text, to text and warn, as
   `union` does, instead of making a `Mixed` column.][1212]
+- [Delimited files can be read and written with a delimiter longer than one
+  character][1249], such as `..Delimited "||"`.
 - [Selecting a node shows the arguments you most often change: `format` on
   `Data.read`, `Data.read_many` and `File.read`, `name_filter` on `Data.list`
   and `as` on `Table.set`.][940]
+- [`aggregate` and `cross_tab` have two new aggregations][1239].
+  `Weighted_Average` averages a column by the weights in another, and `Product`
+  multiplies the values of a column. Weights that add up to 0 give `Nothing`,
+  with a warning on an in-memory table. Database tables support
+  `Weighted_Average`; only DuckDB can compute a `Product`.
 - [`Date_Time`'s functions are documented with examples you can copy into the
   graph][903]
 - [`Time_Of_Day`'s functions are documented with examples you can copy into the
@@ -770,6 +790,7 @@
 [1012]: https://github.com/jdunkerley/enso/pull/1012
 [1256]: https://github.com/jdunkerley/enso/pull/1256
 [1145]: https://github.com/jdunkerley/enso/pull/1145
+[1249]: https://github.com/jdunkerley/enso/pull/1249
 [1126]: https://github.com/jdunkerley/enso/pull/1126
 [1225]: https://github.com/jdunkerley/enso/pull/1225
 [1202]: https://github.com/jdunkerley/enso/pull/1202
@@ -777,6 +798,7 @@
 [1258]: https://github.com/jdunkerley/enso/pull/1258
 [1064]: https://github.com/jdunkerley/enso/pull/1064
 [1147]: https://github.com/jdunkerley/enso/pull/1147
+[1239]: https://github.com/jdunkerley/enso/pull/1239
 [1006]: https://github.com/jdunkerley/enso/pull/1006
 [1005]: https://github.com/jdunkerley/enso/pull/1005
 [1272]: https://github.com/jdunkerley/enso/pull/1272
@@ -784,10 +806,12 @@
 [977]: https://github.com/jdunkerley/enso/pull/977
 [1231]: https://github.com/jdunkerley/enso/pull/1231
 [976]: https://github.com/jdunkerley/enso/pull/976
+[1222]: https://github.com/jdunkerley/enso/pull/1222
 [967]: https://github.com/jdunkerley/enso/pull/967
 [1130]: https://github.com/jdunkerley/enso/pull/1130
 [960]: https://github.com/jdunkerley/enso/pull/960
 [953]: https://github.com/jdunkerley/enso/pull/953
+[1217]: https://github.com/jdunkerley/enso/pull/1217
 [949]: https://github.com/jdunkerley/enso/pull/949
 [940]: https://github.com/jdunkerley/enso/pull/940
 [941]: https://github.com/jdunkerley/enso/pull/941
@@ -806,7 +830,9 @@
 [891]: https://github.com/jdunkerley/enso/pull/891
 [846]: https://github.com/jdunkerley/enso/pull/846
 [822]: https://github.com/jdunkerley/enso/pull/822
+[1244]: https://github.com/jdunkerley/enso/pull/1244
 [840]: https://github.com/jdunkerley/enso/pull/840
+[1224]: https://github.com/jdunkerley/enso/pull/1224
 [841]: https://github.com/jdunkerley/enso/pull/841
 [844]: https://github.com/jdunkerley/enso/pull/844
 [850]: https://github.com/jdunkerley/enso/pull/850
@@ -949,7 +975,8 @@
   Table.input components.
 - [Text widgets have a fixed maximum size in collapsed mode][14775]
 - [Fixed uploading corrupted projects to the cloud storage][14805]
-- [Drive is now a separate panel instead of tab.][14807]
+- [Drive is now a separate panel instead of tab.][14807] [1243]:
+  https://github.com/jdunkerley/enso/pull/1243
 - [Fixed <kbd>Ctrl</kbd>-clicking enso:// links][14820]
 - [Opened project's Language Server process is restarted after a crash][14832].
 - [Geo Map Visualization may display GeoSpatial data][14859]

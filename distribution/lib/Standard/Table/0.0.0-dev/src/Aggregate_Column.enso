@@ -102,6 +102,30 @@ type Aggregate_Column
        arguments:
          column: always
        ---
+       Creates a new column with the product of values (ignoring missing values)
+       of the column within each group. If no rows, evaluates to `Nothing`.
+
+       A product of whole numbers stays exact however large it becomes.
+
+       Of the databases only DuckDB can compute it, as a floating point number.
+
+       ## Arguments
+        - `column`: the column (specified by name, expression or index) to
+          multiply.
+        - `as`: name of new column.
+
+       ## Examples
+       ### Multiply the growth factors of each group.
+
+       ```
+             table.aggregate ["year"] [..Product "growth"]
+       ```
+    Product (column:Text|Integer|Any=0) (as:Text="") # Any needed because of 6866
+
+    ## ---
+       arguments:
+         column: always
+       ---
        Creates a new column with the mean of values (ignoring missing values) of
        the column within each group. If no rows, evaluates to `Nothing`.
 
@@ -110,6 +134,33 @@ type Aggregate_Column
           average.
         - `as`: name of new column.
     Average (column:Text|Integer|Any=0) (as:Text="") # Any needed because of 6866
+
+    ## ---
+       arguments:
+         column: always
+       ---
+       Creates a new column with the weighted average of the column within each
+       group: the sum of value times weight, divided by the sum of the weights.
+       Rows where the value or the weight is missing are left out of both sums.
+       If no rows are left, evaluates to `Nothing`.
+
+       Where the weights add up to 0 it evaluates to `Nothing`, with a warning
+       on an in-memory table. A database table gives no warning.
+
+       ## Arguments
+        - `column`: the column (specified by name, expression or index) to
+          average.
+        - `weight`: the column (specified by name, expression or index) that
+          holds the weight of each row.
+        - `as`: name of new column.
+
+       ## Examples
+       ### The average price of each product, weighted by the quantity sold.
+
+       ```
+             table.aggregate ["product"] [..Weighted_Average "price" "quantity"]
+       ```
+    Weighted_Average (column:Text|Integer|Any=0) (weight:Text|Integer|Any=(Missing_Argument.throw "weight")) (as:Text="") # Any needed because of 6866
 
     ## ---
        arguments:

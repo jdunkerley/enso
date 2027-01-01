@@ -441,6 +441,20 @@ make_right_unary_op name =
 
    ## Arguments
     - `name`: The name of the function.
+make_weighted_average : Vector SQL_Builder -> SQL_Builder
+make_weighted_average arguments =
+    value = arguments.at 0 . paren
+    weight = arguments.at 1 . paren
+    # The weight once more, cast for being summed on its own.
+    summed_weight = arguments.at 2 . paren
+    weighted = SQL_Builder.code "SUM(" ++ value ++ " * " ++ weight ++ ")"
+    # A row without a value takes no part in the sum of the weights either.
+    total = SQL_Builder.code "SUM(CASE WHEN " ++ value ++ " IS NOT NULL THEN " ++ summed_weight ++ " END)"
+    (weighted ++ " / NULLIF(" ++ total ++ ", 0)") . paren
+
+## ---
+   private: true
+   ---
 make_function : Text -> (Vector SQL_Builder -> SQL_Builder)
 make_function name =
     arguments ->
@@ -492,7 +506,7 @@ base_dialect_operations =
     neq = lift_binary_op "!=" make_not_equals
     compare = [eq, neq, bin "<", bin ">", bin "<=", bin ">=", ["BETWEEN", make_between], ["CUSTOM_SQL", make_custom_sql]]
     functions = [["COALESCE", make_function "COALESCE"], ["ROW_MIN", make_function "MIN"], ["ROW_MAX", make_function "MAX"]]
-    agg = [fun "MAX", fun "MIN", fun "AVG", fun "SUM"]
+    agg = [fun "MAX", fun "MIN", fun "AVG", fun "SUM", ["WEIGHTED_AVERAGE", make_weighted_average]]
     counts = [fun "COUNT", ["COUNT_ROWS", make_constant "COUNT(*)"]]
     text = [is_empty, bin "LIKE", simple_equals_ignore_case, fold_case, make_case_sensitive, length, ["SUBSTR", make_function "SUBSTR"]]
     nulls = [["IS_NULL", make_right_unary_op "IS NULL"], ["FILL_NULL", make_function "COALESCE"]]

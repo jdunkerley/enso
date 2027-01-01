@@ -16,6 +16,7 @@ add_specs suite_builder =
     Csv_Spec.add_specs suite_builder
     Delimited_Read_Spec.add_specs suite_builder
     Delimited_Write_Spec.add_specs suite_builder
+    Delimited_Write_Spec.add_long_delimiter_specs suite_builder
     Formats_Spec.add_specs suite_builder
     Data_Link_Formats_Spec.add_specs suite_builder
     Json_Spec.add_specs suite_builder

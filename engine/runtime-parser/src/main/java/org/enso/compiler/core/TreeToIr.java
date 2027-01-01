@@ -450,14 +450,7 @@ final class TreeToIr {
         yield translateTypeBodyExpression(statement.getExpression(), appendTo);
       }
 
-      case Tree.AnnotatedBuiltin anno -> {
-        var ir =
-            new Name.BuiltinAnnotation(
-                "@" + anno.getAnnotation().codeRepr(), getIdentifiedLocation(anno), meta());
-        var annotation = translateBuiltinAnnotation(ir, anno.getExpression(), nil());
-        yield join(annotation, appendTo);
-      }
-
+      // also `@Name`, as no builtin annotation has a meaning inside a type
       default -> {
         var ir = translateSyntaxError(inputAst, UnexpectedDeclarationInType.INSTANCE);
         yield join(ir, appendTo);
@@ -1608,6 +1601,8 @@ final class TreeToIr {
     };
   }
 
+  private static final Syntax.Reason NOT_A_TYPE = new Syntax.UnsupportedSyntax("Expected type");
+
   Expression translateType(Tree tree) {
     return switch (tree) {
       case null -> null;
@@ -1713,7 +1708,9 @@ final class TreeToIr {
       case Tree.Wildcard wild ->
           Name.Blank.builder().location(getIdentifiedLocation(wild.getToken())).build();
       case Tree.TypeAnnotated anno -> translateTypeAnnotatedToOperator(anno);
-      default -> translateSyntaxError(tree, new Syntax.UnsupportedSyntax("translateType"));
+      // the parser says what is wrong, such as "Expected type" where there is none
+      case Tree.Invalid invalid -> translateSyntaxError(invalid, UnexpectedExpression.INSTANCE);
+      default -> translateSyntaxError(tree, NOT_A_TYPE);
     };
   }
 
@@ -2126,6 +2123,9 @@ final class TreeToIr {
     } else if (t == null && whole != null) {
       // `.x`: the name before the dot is missing
       throw translateEntity(whole, UnexpectedExpression.INSTANCE);
+    } else if (t instanceof Tree.App app && app.getArg() instanceof Tree.Invalid invalid) {
+      // `from X as Y export Z`: the error is at `as Y`
+      throw translateEntity(invalid, UnexpectedExpression.INSTANCE);
     } else {
       throw translateEntity(t, "qualifiedNameSegment");
     }
