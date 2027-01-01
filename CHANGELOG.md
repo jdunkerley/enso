@@ -646,6 +646,10 @@
 
 #### Enso Standard Library
 
+- [PostgreSQL tables of other schemas can be picked, queried and uploaded to:
+  `query (..Table_Name "orders" "sales")`. `update_rows` also takes whole
+  numbers into smaller integer columns, and the server refuses a number that
+  does not fit.][NNNN]
 - [Uploading to PostgreSQL is much faster: `select_into_database_table`,
   `update_rows` and the new `bulk_load` use `COPY`. Times are now cut to the
   microsecond, with a warning, rather than rounded.][1317]
@@ -808,6 +812,7 @@
   respectively). Strava's `stats` function keeps its own `statistics` tag, which
   now has a real bar-chart icon rather than falling back to the logo too.
 
+[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
 [1317]: https://github.com/jdunkerley/enso/pull/1317
 [1246]: https://github.com/jdunkerley/enso/pull/1246
 [1211]: https://github.com/jdunkerley/enso/pull/1211
