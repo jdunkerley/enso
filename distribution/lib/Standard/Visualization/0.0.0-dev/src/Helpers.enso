@@ -27,7 +27,27 @@ private short_display value = if value.is_error then "<ERROR>" else
             if sub != value then sub + "..." else sub
         _ : File -> "File(" + value.name + ")"
         _ : Enso_File -> "Enso_File(" + value.name + ")"
-        _ -> value.to_display_text
+        _ -> safe_display_text value
+
+## ---
+   private: true
+   ---
+   The display text of any value. `to_display_text` is a method of the value's
+   type, which may panic or give no text: the type's name then stands for it.
+safe_display_text value -> Text =
+    text = Panic.recover Any value.to_display_text . catch Any _->Nothing
+    case text of
+        _ : Text -> text
+        _ -> unreadable_text value
+
+## ---
+   private: true
+   ---
+   What stands for the display text of a value that has none to show.
+unreadable_text value -> Text =
+    meta = Meta.meta (Meta.type_of value)
+    type_name = if meta.is_a Meta.Type then meta.name else "Value"
+    type_name + ": its text could not be read"
 
 ## ---
    private: true

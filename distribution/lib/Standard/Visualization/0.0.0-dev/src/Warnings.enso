@@ -1,6 +1,7 @@
 from Standard.Base import all
+import Standard.Base.Data.Vector.Map_Error
 
-from project.Helpers import time_visualization, short_display
+from project.Helpers import safe_display_text, short_display, time_visualization, unreadable_text
 from project.Viz_Actions import remove_warnings_action
 
 ## ---
@@ -17,8 +18,25 @@ from project.Viz_Actions import remove_warnings_action
 process_to_json_text : Any -> Text
 process_to_json_text value = time_visualization Warnings ("process_to_json_text: " + (short_display value)) <|
     warnings = Warning.get_all value wrap_errors=True
-    texts = warnings.map w->w.value.to_display_text
+    texts = warnings.map w-> warning_text w.value
     vec = case Warning.limit_reached value of
         True -> texts + ["Warnings limit reached."]
         False -> texts
     '{"warnings":' + vec.to_json + ',"actions":[' + remove_warnings_action.to_json_text + ']}'
+
+## ---
+   private: true
+   ---
+   The longest text of a warning that is listed.
+private max_warning_length = 10000
+
+## ---
+   private: true
+   ---
+   A warning's row. The warnings of a vector's items come wrapped in
+   `Map_Error`, whose text holds that of what it wraps.
+private warning_text value -> Text = case value of
+    Map_Error.Error index inner -> "Error at index " + index.to_text + ": " + warning_text inner
+    _ ->
+        text = safe_display_text value
+        if text.is_empty || (text.length > max_warning_length) then unreadable_text value else text

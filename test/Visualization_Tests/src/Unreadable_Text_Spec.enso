@@ -1,0 +1,52 @@
+from Standard.Base import all
+
+import Standard.Visualization.Preprocessor
+import Standard.Visualization.Table.Visualization
+import Standard.Visualization.Tree
+import Standard.Visualization.Warnings
+
+from Standard.Test import all
+
+type Panicking
+    Value
+
+    to_display_text : Text
+    to_display_text self = Panic.throw "no text"
+
+type Not_A_Text
+    Value
+
+    to_display_text self = 42
+
+type Wordy
+    Value length
+
+    to_display_text : Text
+    to_display_text self = "x".repeat self.length
+
+unreadable type_name = type_name + ": its text could not be read"
+
+listed value = Warnings.process_to_json_text value . parse_json . get "warnings"
+
+add_specs suite_builder =
+    suite_builder.group "Values whose to_display_text cannot be shown" group_builder->
+        group_builder.specify "are listed as warnings by their type, among the others" <|
+            value = Warning.attach (Wordy.Value 10001) <| Warning.attach Not_A_Text.Value <| Warning.attach Panicking.Value <| Warning.attach "Uh oh" 42
+            listed value . should_equal [unreadable "Wordy", unreadable "Not_A_Text", unreadable "Panicking", "Uh oh"]
+
+        group_builder.specify "keep a warning's text when it is long but not too long" <|
+            listed (Warning.attach (Wordy.Value 10000) 42) . should_equal ["x".repeat 10000]
+
+        group_builder.specify "are listed by item among the warnings of a vector's items" <|
+            value = [Warning.attach Panicking.Value 1, Warning.attach "Uh oh" 2]
+            listed value . should_equal ["Error at index 1: Uh oh", "Error at index 0: " + (unreadable "Panicking")]
+
+        group_builder.specify "are shown by their type in a table view" <|
+            Visualization.prepare_visualization Panicking.Value . should_contain (unreadable "Panicking")
+            Visualization.prepare_visualization [Panicking.Value] . should_contain (unreadable "Panicking")
+
+        group_builder.specify "are shown by their type as a dictionary's key in the tree view" <|
+            Tree.prepare (Dictionary.from_vector [[Panicking.Value, 1]]) . should_contain (unreadable "Panicking")
+
+        group_builder.specify "leave a dataflow error's message readable" <|
+            Preprocessor.error_preprocessor (Error.throw Panicking.Value) . should_contain (unreadable "Panicking")
