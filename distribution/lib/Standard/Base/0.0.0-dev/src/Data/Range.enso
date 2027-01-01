@@ -362,7 +362,7 @@ type Range
        ### Print range elements with their indices within the range.
 
        ```
-             (10.up_to 13).each_with_index ix-> elem-> IO.println (Pair.new ix elem) # Will print (0, 10), (1, 11), (2, 12)
+             (10.up_to 13).each_with_index ix-> elem-> IO.println (Pair.new ix elem) # Prints (Pair.Value 0 10), (Pair.Value 1 11), (Pair.Value 2 12)
        ```
     each_with_index : ((index : Integer) -> (item : Integer) -> Nothing) -> Nothing
     each_with_index self function =

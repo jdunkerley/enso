@@ -34,6 +34,7 @@ import {
   privateExamples,
   publicTypeNames,
   sideEffects,
+  unexplainedFailure,
   type Example,
   type Outcome,
   type Printed,
@@ -61,8 +62,8 @@ const launcher = join(dist, 'bin', windows ? 'enso.bat' : 'enso')
  */
 const MACHINE_OPTIONS = '-Duser.timezone=UTC -Duser.language=en -Duser.country=US'
 
-/** Runs a project and returns its standard output and error. */
-function runProject(projectDir: string): { stdout: string; stderr: string } {
+/** Runs a project and returns its standard output and error, and the status it ended with. */
+function runProject(projectDir: string): { stdout: string; stderr: string; status: number | null } {
   const options = {
     encoding: 'utf8',
     timeout: RUN_TIMEOUT_MS,
@@ -80,7 +81,7 @@ function runProject(projectDir: string): { stdout: string; stderr: string } {
     : spawnSync(launcher, ['--run', projectDir], options)
   // A run that was cut off still says which examples it got through.
   if (result.error && !result.stdout) throw result.error
-  return { stdout: result.stdout, stderr: result.stderr }
+  return { stdout: result.stdout, stderr: result.stderr, status: result.status }
 }
 
 function writeProject(projectDir: string, files: ReadonlyMap<string, string>) {
@@ -143,7 +144,7 @@ try {
   for (;;) {
     const project = generateProject(remaining, pending, publicTypes)
     writeProject(projectDir, project.files)
-    const { stdout, stderr } = runProject(projectDir)
+    const { stdout, stderr, status } = runProject(projectDir)
     launches++
     const errors = compileErrors(`${stdout}\n${stderr}`)
     if (errors.size) {
@@ -160,6 +161,12 @@ try {
     if (left.length && !run.size) {
       console.error(`${stdout}\n${stderr}`)
       console.error('The generated project did not run (output above).')
+      process.exit(1)
+    }
+    const failure = unexplainedFailure(status, run, left)
+    if (failure) {
+      console.error(`${stdout}\n${stderr}`)
+      console.error(`${failure} (output above).`)
       process.exit(1)
     }
     if (!left.length) break

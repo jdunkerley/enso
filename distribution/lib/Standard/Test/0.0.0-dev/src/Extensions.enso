@@ -432,7 +432,7 @@ Error.should_be_false self = Frame_Hider.hide <| Test.fail_match_on_unexpected_e
     - `typ`: The type to assert that `self` is a value of.
 
    ## Examples
-   ### Assert that 1 is of type Boolean.
+   ### Assert that 1 is of type Integer.
 
    ```
          from Standard.Test import all

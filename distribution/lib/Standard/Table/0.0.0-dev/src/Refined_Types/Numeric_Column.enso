@@ -209,6 +209,8 @@ type Numeric_Column
 
        ## Examples
        ### The date-time of a number of seconds
+         It is in UTC, so it is shown with `[UTC]` if the system's time zone is
+         another.
 
        ```
              (Column.from_vector "Time" [1601587200]).from_unix_epoch_seconds
@@ -232,6 +234,8 @@ type Numeric_Column
 
        ## Examples
        ### The date-time of a number of milliseconds
+         It is in UTC, so it is shown with `[UTC]` if the system's time zone is
+         another.
 
        ```
              (Column.from_vector "Time" [1601587200000]).from_unix_epoch_milliseconds
