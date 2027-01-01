@@ -983,13 +983,17 @@ add_column_operation_specs suite_builder setup =
 
                 group_builder.specify "should support is_infinite" <|
                     t = build_sorted_table [["X", [1.5, 3.0, Number.positive_infinity, Number.negative_infinity, Nothing]], ["Y", [1, 2, 3, 4, Nothing]], ["Z", ["1", "2", "3", "4", Nothing]]]
-                    t.at "X" . is_infinite . to_vector . should_equal_ignoring_order [False, False, True, True, Nothing]
+                    # A database with no infinity stores it as a missing value.
+                    infinite = if setup.flagged ..Supports_Infinity then True else Nothing
+                    t.at "X" . is_infinite . to_vector . should_equal_ignoring_order [False, False, infinite, infinite, Nothing]
                     t.at "Y" . is_infinite . to_vector . should_equal_ignoring_order [False, False, False, False, Nothing]
                     t.at "Z" . is_infinite . to_vector . should_fail_with Invalid_Value_Type
 
                 group_builder.specify "should support is_finite" <|
                     t = build_sorted_table [["X", [1.5, 3.0, Number.positive_infinity, Number.negative_infinity, Nothing]], ["Y", [1, 2, 3, 4, Nothing]], ["Z", ["1", "2", "3", "4", Nothing]]]
-                    t.at "X" . is_finite . to_vector . should_equal_ignoring_order [True, True, False, False, Nothing]
+                    # A database with no infinity stores it as a missing value.
+                    not_finite = if setup.flagged ..Supports_Infinity then False else Nothing
+                    t.at "X" . is_finite . to_vector . should_equal_ignoring_order [True, True, not_finite, not_finite, Nothing]
                     t.at "Y" . is_finite . to_vector . should_equal_ignoring_order [True, True, True, True, Nothing]
                     t.at "Z" . is_finite . to_vector . should_fail_with Invalid_Value_Type
 
