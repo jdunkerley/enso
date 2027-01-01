@@ -60,7 +60,7 @@ async function twoClients(open: boolean) {
   )
   assert('doc' in one.module)
   const docOne = one.module.doc
-  const two = setupFrameStore(CODE, spans, 'host', undefined, undefined, true, undefined, docOne)
+  const two = setupFrameStore(CODE, spans, 'host', undefined, undefined, true, docOne)
   assert('doc' in two.module)
   const docTwo = two.module.doc
   docOne.clientID = LOWEST_EDIT_CLIENT_ID + 1

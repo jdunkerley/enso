@@ -1,6 +1,8 @@
 from Standard.Base import all
+import Standard.Base.Errors.File_Error.File_Error
 from Standard.Table import all
 from Standard.Database import all
+from Standard.Database.Errors import SQL_Error
 from Standard.DuckDB import all
 
 from Standard.Test import all
@@ -20,6 +22,66 @@ add_specs suite_builder =
             raw_query = "SELECT * FROM '" + (data_file.path.replace "'" "''") + "'"
             table = connect.query (..Raw_SQL raw_query)
             table.row_count.should_equal 545
+
+        group_builder.specify "should replace a file only if the write succeeds" <|
+            connection = Database.connect DuckDB.In_Memory
+            dir = enso_project.data / "transient-write"
+            dir.delete_if_exists recursive=True
+            dir.create_directory . should_succeed
+            Panic.with_finalizer (dir.delete recursive=True) <|
+                f = dir / "out.parquet"
+                names = _-> dir.list . map .name . sort
+                # A `number` that is none fails only when the query runs.
+                write number behavior =
+                    query = connection.query (..Raw_SQL "SELECT CAST(v AS INTEGER) AS x FROM (VALUES ('"+number+"')) t(v)")
+                    connection.write_file query f on_existing_file=behavior
+                content file = connection.query (..Raw_SQL "SELECT x FROM read_parquet('"+(file.path.replace "'" "''")+"')") . at "x" . to_vector
+
+                write "none" ..Backup . should_fail_with SQL_Error
+                names Nothing . should_equal []
+
+                write "1" ..Backup . should_succeed
+                write "none" ..Backup . should_fail_with SQL_Error
+                write "none" ..Overwrite . should_fail_with SQL_Error
+                names Nothing . should_equal ["out.parquet"]
+                content f . should_equal [1]
+
+                write "2" ..Backup . should_succeed
+                names Nothing . should_equal ["out.parquet", "out.parquet.bak"]
+                content f . should_equal [2]
+                content (dir / "out.parquet.bak") . should_equal [1]
+
+                write "3" ..Overwrite . should_succeed
+                names Nothing . should_equal ["out.parquet", "out.parquet.bak"]
+                content f . should_equal [3]
+
+        group_builder.specify "should replace a file with a long name" pending=(if Platform.is_unix then Nothing else "Windows limits the length of the whole path.") <|
+            connection = Database.connect DuckDB.In_Memory
+            dir = enso_project.data / "transient-long-name"
+            dir.delete_if_exists recursive=True
+            dir.create_directory . should_succeed
+            Panic.with_finalizer (dir.delete recursive=True) <|
+                ## 245 characters, of the 255 that most file systems allow.
+                f = dir / ("x".repeat 237 + ".parquet")
+                query = connection.query (..Raw_SQL "SELECT 1 AS x")
+                connection.write_file query f on_existing_file=..Overwrite . should_succeed
+                connection.write_file query f on_existing_file=..Overwrite . should_succeed
+                dir.list . map .name . should_equal [f.name]
+
+        group_builder.specify "should put the original file back if it cannot be kept as a backup" <|
+            connection = Database.connect DuckDB.In_Memory
+            dir = enso_project.data / "transient-no-backup"
+            dir.delete_if_exists recursive=True
+            dir.create_directory . should_succeed
+            Panic.with_finalizer (dir.delete recursive=True) <|
+                f = dir / "out.db"
+                "original".write f . should_succeed
+                # A directory that is not empty cannot be replaced by the backup.
+                (dir / "out.db.bak").create_directory . should_succeed
+                "in the way".write (dir / "out.db.bak" / "file.txt") . should_succeed
+                connection.write_database f on_existing_file=..Backup . should_fail_with File_Error
+                f.read_text . should_equal "original"
+                dir.list . map .name . sort . should_equal ["out.db", "out.db.bak"]
 
 main filter=Nothing =
     suite = Test.build suite_builder->

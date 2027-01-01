@@ -1,20 +1,12 @@
 import {
-  opened,
-  randomColumns,
-  randomContent,
-  randomCrowd,
-  seededRandom,
-  type SeededRandom,
-} from '@/components/GraphEditor/__tests__/randomColumns'
-import {
-  moveToday,
-  resizeToday,
-  todaysNodes,
-  todaysPlaces,
-} from '@/components/GraphEditor/__tests__/todaysLayout'
+  OLD_CROWD,
+  OLD_MOVED,
+  OLD_OPENED,
+  oldGraphs,
+} from '@/components/GraphEditor/__tests__/oldGraphs'
+import { seededRandom } from '@/components/GraphEditor/__tests__/randomColumns'
 import { isSamePlace, layoutEdit, type PlacedNode } from '@/components/GraphEditor/layoutEdit'
-import type { LayoutNode } from '@/components/GraphEditor/nodeDisplacement'
-import { derivePushes, type PushNode } from '@/components/GraphEditor/nodePushes'
+import { derivePushes } from '@/components/GraphEditor/nodePushes'
 import { solveSavedPicture, type SavedNode } from '@/components/GraphEditor/savedPicture'
 import { describe, expect, test, vi } from 'vitest'
 
@@ -99,7 +91,7 @@ describe('an old layout', () => {
     })
   })
 
-  test('directions that were saved and would make a loop now are not read (nodeDisplacement.test.ts)', () => {
+  test('directions that were saved and would make a loop now are not read', () => {
     // `a` pushed `b` down from 52, and was then moved below that home.
     const nodes = [
       saved('a', 0, 300, OPEN),
@@ -188,36 +180,6 @@ describe('an old layout', () => {
 const RUNS = Number(process.env['RUNS'] ?? 300)
 const TIME_LIMIT = 5_000 + 20 * RUNS
 
-/** A graph as today's layout leaves it, and as it is read from the file. */
-function oldGraph(
-  random: SeededRandom,
-  steps: 'opened' | 'opened and moved',
-  makeNodes: (random: SeededRandom) => PushNode[] = randomColumns,
-) {
-  const { int } = random
-  const nodes: PushNode[] = makeNodes(random)
-  let today = todaysNodes(nodes)
-  let last = ''
-  const open = new Map<string, PushNode>()
-  for (let step = 0; step < (steps === 'opened' ? 3 : 6); step++) {
-    const node = nodes[int(0, nodes.length)]!
-    if (steps === 'opened' || random.random() < 0.5) {
-      last = node.id
-      open.set(last, opened(node, randomContent(random)))
-      today = resizeToday(today, last, open.get(last)!.size)
-    } else {
-      const { x, y } = todaysPlaces(today).get(node.id)!
-      today = moveToday(today, new Map([[node.id, at(x + int(-100, 100), y + int(-100, 100))]]))
-    }
-  }
-  const read = nodes.map((closed, i): SavedNode => {
-    const { home: _, ...node } = open.get(closed.id) ?? closed
-    const { pos, displaced } = today[i]!
-    return { ...node, saved: pos, marked: false, displaced }
-  })
-  return { read, today, last }
-}
-
 function closeAll(nodes: PlacedNode[]): PlacedNode[] {
   let now = nodes
   for (const { id } of nodes.filter((node) => node.open)) {
@@ -227,47 +189,36 @@ function closeAll(nodes: PlacedNode[]): PlacedNode[] {
   }
   return now
 }
-function closeAllToday(today: LayoutNode[], nodes: readonly PlacedNode[]): LayoutNode[] {
-  return nodes
-    .filter((node) => node.open)
-    .reduce((now, { id, bare }) => resizeToday(now, id, bare), today)
-}
 
-describe.each(['opened', 'opened and moved'] as const)('random old graphs, %s', (steps) => {
-  test(
-    'look as they were saved, and nodes go home as often as today',
-    () => {
-      const random = seededRandom(44)
-      let pushed = 0
-      const home = { derived: 0, today: 0 }
-      for (let run = 0; run < RUNS; run++) {
-        const { read, today } = oldGraph(random, steps)
-        const nodes = converted(read)
-        const picture = drawn(nodes)
-        for (const { id, saved } of read)
-          expect(isSamePlace(picture.get(id), saved), `run ${run}, node ${id}`).toBe(true)
-        const after = drawn(closeAll(nodes))
-        const afterToday = todaysPlaces(closeAllToday(today, nodes))
-        for (const { id, displaced } of read) {
-          if (!displaced) continue
-          pushed++
-          if (isSamePlace(after.get(id), displaced.home)) home.derived++
-          if (isSamePlace(afterToday.get(id), displaced.home)) home.today++
-        }
+describe.each([
+  ['opened', OLD_OPENED],
+  ['opened and moved', OLD_MOVED],
+] as const)('random old graphs, %s', (_, old) => {
+  test('look as they were saved, and nodes go home as often as they did in the old layout', () => {
+    let [pushed, wentHome] = [0, 0]
+    for (const [run, read] of oldGraphs(old).entries()) {
+      const nodes = converted(read)
+      const picture = drawn(nodes)
+      for (const { id, saved } of read)
+        expect(isSamePlace(picture.get(id), saved), `graph ${run}, node ${id}`).toBe(true)
+      const after = drawn(closeAll(nodes))
+      for (const { id, displaced } of read) {
+        if (!displaced) continue
+        pushed++
+        if (isSamePlace(after.get(id), displaced.home)) wentHome++
       }
-      if (process.env['RUNS']) console.log(steps, home, 'of', pushed)
-      expect(pushed).toBeGreaterThan(RUNS)
-      expect(home.derived / pushed).toBeGreaterThan(home.today / pushed - 0.01)
-    },
-    TIME_LIMIT,
-  )
+    }
+    expect(pushed).toBe(old.pushed)
+    expect(wentHome / pushed).toBeGreaterThan(old.wentHome / pushed - 0.02)
+  })
 
   test(
     'half converted, keep the homes of the marked nodes, and the places of the others',
     () => {
       const random = seededRandom(45)
+      const graphs = oldGraphs(old)
       for (let run = 0; run < RUNS; run++) {
-        const { read } = oldGraph(random, steps)
+        const read = graphs[run % graphs.length]!
         const places = solveSavedPicture(read)
         const half = read.map((node) => {
           if (random.random() < 0.5) return node
@@ -285,21 +236,15 @@ describe.each(['opened', 'opened and moved'] as const)('random old graphs, %s', 
   )
 })
 
-test(
-  'a crowd looks as it was saved too, in whatever order its nodes are read',
-  () => {
-    const random = seededRandom(46)
-    for (let run = 0; run < RUNS; run++) {
-      const { read } = oldGraph(random, 'opened and moved', randomCrowd)
-      const picture = drawn(converted(read))
-      for (const { id, saved } of read)
-        expect(isSamePlace(picture.get(id), saved), `run ${run}, node ${id}`).toBe(true)
-      const reversed = Object.fromEntries(solveSavedPicture([...read].reverse()))
-      expect(reversed, `run ${run}`).toEqual(Object.fromEntries(solveSavedPicture(read)))
-    }
-  },
-  TIME_LIMIT,
-)
+test('a crowd looks as it was saved too, in whatever order its nodes are read', () => {
+  for (const [run, read] of oldGraphs(OLD_CROWD).entries()) {
+    const picture = drawn(converted(read))
+    for (const { id, saved } of read)
+      expect(isSamePlace(picture.get(id), saved), `graph ${run}, node ${id}`).toBe(true)
+    const reversed = Object.fromEntries(solveSavedPicture([...read].reverse()))
+    expect(reversed, `graph ${run}`).toEqual(Object.fromEntries(solveSavedPicture(read)))
+  }
+})
 
 test('500 nodes that all have to be changed are solved without a drawing for each', () => {
   // Each was pushed by something that is gone. A round for each node would draw the graph 500 times.

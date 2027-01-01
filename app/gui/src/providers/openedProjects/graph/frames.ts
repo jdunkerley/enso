@@ -362,7 +362,7 @@ export function useFrames(
    * The extent of a host with its frame open, from the node's top, for the layout of the nodes
    * around it: the node, the frame attached to it and the room of the host's message, without the
    * host's visualization. `nodeBox` adds that: attached under the frame, at least as wide, so the
-   * box is as tall as the two and the message, and as wide as the wider. The displacement sees the
+   * box is as tall as the two and the message, and as wide as the wider. The layout sees the
    * visualization appear, change or go as any node's. It is measured from the body nodes, with
    * their visualizations; `overrides` say which of these are about to change. It does not depend on
    * where the host is, or whether it has a place yet. `change` is what is about to be saved of the

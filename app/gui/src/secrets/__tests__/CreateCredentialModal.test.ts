@@ -10,6 +10,7 @@ import {
   usePrimitiveTestEnvironment,
 } from '$/components/__tests__/mountWithProviders'
 import { useText } from '$/providers/text'
+import { fill } from '$/utils/testing/fill'
 import userEvent from '@testing-library/user-event'
 import { flushPromises } from '@vue/test-utils'
 import { SecretId, type CredentialConfig } from 'enso-common/src/services/Backend'
@@ -96,11 +97,11 @@ describe('CreateCredentialModal', () => {
     const { doCreate, onClose } = mountModal()
     await flushPromises()
     const user = userEvent.setup()
-    await user.type(inputLabelled('Name')!, 'sf')
-    await user.type(inputLabelled('Account')!, 'acct')
-    await user.type(inputLabelled('Client ID')!, 'id')
-    await user.type(inputLabelled('Client Secret')!, 'secret')
-    await user.type(inputLabelled('Role')!, 'role')
+    await fill(user, inputLabelled('Name')!, 'sf')
+    await fill(user, inputLabelled('Account')!, 'acct')
+    await fill(user, inputLabelled('Client ID')!, 'id')
+    await fill(user, inputLabelled('Client Secret')!, 'secret')
+    await fill(user, inputLabelled('Role')!, 'role')
     await user.click(button(getText('create'))!)
     await flushPromises()
     expect(doCreate).toHaveBeenCalledOnce()
@@ -148,7 +149,7 @@ describe('CreateCredentialModal', () => {
     await flushPromises()
     await chooseType('Strava')
     const user = userEvent.setup()
-    await user.type(inputLabelled('Name')!, 'strava')
+    await fill(user, inputLabelled('Name')!, 'strava')
     await user.click(button(getText('create'))!)
     await flushPromises()
     expect(showToast).toHaveBeenCalledWith('No such scope', { type: 'error' })
@@ -160,7 +161,7 @@ describe('CreateCredentialModal', () => {
     await flushPromises()
     await chooseType('Google')
     const user = userEvent.setup()
-    await user.type(inputLabelled('Name')!, 'g')
+    await fill(user, inputLabelled('Name')!, 'g')
     await user.click(button(getText('create'))!)
     await flushPromises()
     expect(byTestId('form-submit-error')?.textContent).toContain('Nope')

@@ -187,6 +187,12 @@ object ProgramExecutionSupport {
           .await()
       }
 
+    // Note [A Run Writes Nothing That Changed Since It Started] in
+    // CallSampleGuard: here, as no edit is compiled before the program starts
+    callSamples.guardCache.apply(
+      executionFrame.cache.asInstanceOf[RuntimeCache.Mutable]
+    )
+
     val pendingResult = executionFrame match {
       case ExecutionFrame(
             ExecutionItem.Method(module, cons, function),
@@ -489,7 +495,8 @@ object ProgramExecutionSupport {
         None
       case _ =>
         val message = error.getClass.getSimpleName
-        logger.trace(
+        // unexpected, and the client is told no more than the class
+        logger.warn(
           "Execution of function {} failed ({}).",
           itemName,
           reason,
