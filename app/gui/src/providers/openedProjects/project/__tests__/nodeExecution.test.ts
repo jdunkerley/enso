@@ -50,6 +50,9 @@ function slowProject(delayMs: number) {
   const ended = new Set<() => void>()
   const messages: string[] = []
   const state = createRunModel(async () => true)
+  // The engine reports its runs: it has reported one.
+  state.engineStarted()
+  state.engineEnded({ wasStopped: false })
   const nodeExecution = createNodeExecution(
     {
       sendEdits: createModuleFlusher(indexDoc, () => [guiDoc]).sendEdits,
@@ -140,15 +143,16 @@ test('a run that does not write waits for nothing', async () => {
 })
 
 describe('what the Write All button is told', () => {
-  test('a run that writes has started from the press, before it is asked for', async () => {
+  test('a run that writes is running from the press, and the stopped run then could write', async () => {
     const project = slowProject(1_500)
     project.edit('value = 1')
     void project.nodeExecution.recomputeAll('Live')
     expect(project.state.phase).toBe('running')
     await vi.advanceTimersByTimeAsync(2_000)
-    // A Stop of it says nothing of what was written: the engine did not.
-    project.state.stoppedExpressions([{ id: NODE }])
-    expect(project.state.stoppedWrite(NODE)).toBe('unknown')
+    project.state.engineStarted()
+    project.state.stop()
+    project.state.engineEnded({ wasStopped: true })
+    expect(project.state.stoppedRunWrote).toBe(true)
   })
 
   test('a Stop while it waits for the edits writes nothing', async () => {
@@ -159,8 +163,7 @@ describe('what the Write All button is told', () => {
     const isBusy = project.nodeExecution.isBeingRecomputed(NODE as never)
     await vi.advanceTimersByTimeAsync(500)
     project.state.stop()
-    // An earlier run may end meanwhile: that does not bring the writes back.
-    project.state.ended()
+    project.state.engineEnded({ wasStopped: true })
     await vi.advanceTimersByTimeAsync(5_000)
     expect(project.runs).toEqual([])
     expect(project.messages).toEqual([])

@@ -240,10 +240,12 @@ watch(nodeHovered, (hovered) => graph.nodeHovered.set(nodeId.value, hovered))
 const { baseColor, selected, pending } = useComponentColors(graph.db, nodeSelection, nodeId)
 
 // A component that a Stop left without a value. Declared here for the watchers of its message.
-const stopped = useStoppedNode(graph.db, nodeExecution.runs, nodeId)
+const stopped = useStoppedNode(graph.db, () => nodeExecution.runs.stoppedRunWrote, nodeId)
 const stoppedMessage = computed(() => {
   const node = frameValuesHidden.value ? undefined : stopped.value
-  return node && (node.alwaysShown || nodeHovered.value || selected.value) ? node : undefined
+  // In a function frame the host's message speaks for its lines.
+  const shown = node?.alwaysShown && !inFrame.value
+  return node && (shown || nodeHovered.value || selected.value) ? node : undefined
 })
 function startStopped() {
   if (stopped.value?.action === 'Write') recomputeOnce()
@@ -918,7 +920,7 @@ resizeHandles.onResizingChange((sides) => setHeightResizing(sides.bottom === tru
       @start="startStopped"
     />
     <GraphNodeMessage
-      v-if="visibleMessage && !stopped"
+      v-if="visibleMessage"
       ref="messageNode"
       v-bind="visibleMessage"
       class="afterNode shiftWhenMenuVisible"
@@ -1086,7 +1088,7 @@ resizeHandles.onResizingChange((sides) => setHeightResizing(sides.bottom === tru
 }
 
 /* A component that a Stop left without a value: hatched, and in the colour of one not computed.
-   Its old warning or error mark gives way to the stop mark. */
+*/
 .stopped > .nodeBackground::after {
   content: '';
   position: absolute;
@@ -1101,9 +1103,6 @@ resizeHandles.onResizingChange((sides) => setHeightResizing(sides.bottom === tru
 /* A selected component is light: its stripes are dark. */
 .stopped.selected > .nodeBackground::after {
   background-image: repeating-linear-gradient(135deg, rgb(0 0 0 / 0.1) 0 3px, transparent 3px 9px);
-}
-.stopped > .statuses:not(.stoppedMark) {
-  display: none;
 }
 .stoppedMark {
   color: var(--color-stopped);

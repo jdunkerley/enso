@@ -225,10 +225,12 @@ export function combineInfo(
   projectNames: ProjectNameStore,
 ): ExpressionInfo {
   const isPending = update.payload.type === 'Pending'
+  // A stopped expression is not computed either: what is known of its type and call stays.
+  const isWithoutValue = isPending || update.payload.type === 'Stopped'
 
   // Create typeInfo from the update, or preserve existing when pending
   const typeInfo =
-    isPending && info?.typeInfo ?
+    isWithoutValue && info?.typeInfo ?
       info.typeInfo
     : TypeInfo.fromLsResponse(update.type, update.hiddenType ?? [], projectNames)
 
@@ -246,7 +248,7 @@ export function combineInfo(
     typeInfo,
     methodCall:
       newMethodCall?.ok ? newMethodCall.value
-      : isPending ? info?.methodCall
+      : isWithoutValue ? info?.methodCall
       : undefined,
     payload: update.payload,
     profilingInfo: update.profilingInfo,

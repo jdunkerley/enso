@@ -1,27 +1,14 @@
 /**
- * @file What runs in an execution context, as far as the IDE knows, and what a Stop left
- * unfinished. The engine's messages feed it; so does a test, as its own engine.
+ * @file What runs in an execution context, and the Stop of it. The engine says when each run starts
+ * and ends (`executionStarted`, `executionEnded`); what a Stop left without a value arrives as the
+ * expressions' own updates (a `Stopped` payload).
  */
 import type { ExecutionContext } from '$/providers/openedProjects/project/executionContext'
 import { useToast } from '@/util/toast'
-import { reactive, ref, shallowReactive } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import type { LanguageServer } from 'ydoc-shared/languageServer'
-import type { ExternalId } from 'ydoc-shared/yjsModel'
 
-/**
- * What a stopped expression had written: it writes nothing (`none`), its write was undone
- * (`undone`), or the engine cannot tell (`unknown`). Only `undone` lets the IDE say that nothing
- * was written.
- */
-export type WriteOutcome = 'none' | 'undone' | 'unknown'
-
-/** An expression that a Stop left without a value. */
-export interface StoppedExpression {
-  id: ExternalId
-  write?: WriteOutcome | undefined
-}
-
-/** `stopping` is from a Stop until the engine says that everything has ended. */
+/** `stopping` is from a Stop until the engine says that the run has really ended. */
 export type RunPhase = 'idle' | 'running' | 'stopping'
 
 /** What {@link createRunModel} gives. */
@@ -30,76 +17,99 @@ export type RunModel = ReturnType<typeof createRunModel>
 /**
  * The runs of one execution context.
  * @param requestStop asks the engine to stop everything; `false` if it could not be asked.
+ * @param writesByDefault whether a run the IDE did not ask for writes (the project is live).
  */
-export function createRunModel(requestStop: () => Promise<boolean>) {
-  const phase = ref<RunPhase>('idle')
-  /** Whether the run, or the one before if none runs, could write (a Live run). */
-  let couldWrite = false
+export function createRunModel(
+  requestStop: () => Promise<boolean>,
+  writesByDefault: () => boolean = () => false,
+) {
+  /** An engine that does not report its runs leaves the model idle: nothing can be stopped. */
+  let engineReports = false
+  const engineRunning = ref(false)
+  /** Runs the IDE is about to ask for (a write waits for the edits to arrive). */
+  const preparingRuns = ref(0)
+  const stopping = ref(false)
   const stops = ref(0)
-  const stopped = shallowReactive(new Map<ExternalId, WriteOutcome>())
+  /** Whether a run with outputs was asked for, and the engine has not started it. */
+  let liveAsked = false
+  let runWrites = false
+  const stoppedRunWrote = ref(false)
+
+  const phase = computed<RunPhase>(() => {
+    if (stopping.value) return 'stopping'
+    return engineRunning.value || preparingRuns.value > 0 ? 'running' : 'idle'
+  })
 
   return reactive({
     phase,
     /** How many Stops were asked for: a run asked for before one of them must not be made. */
     stops,
+    /** Whether the run that was last stopped could write. */
+    stoppedRunWrote,
     /**
-     * Something began to run, or waits to. `writes`: with outputs enabled. Heard while stopping, it
-     * is of the run being stopped.
+     * A run is about to be asked for; `writes`: with outputs. Returns what to call once it was
+     * asked for, or given up.
      */
-    started({ writes }: { writes: boolean }) {
-      if (phase.value === 'idle') couldWrite = writes
-      else couldWrite ||= writes
-      if (phase.value !== 'stopping') phase.value = 'running'
+    preparing({ writes }: { writes: boolean }) {
+      const counted = engineReports
+      if (counted) preparingRuns.value++
+      return (asked: boolean) => {
+        if (counted) preparingRuns.value--
+        if (asked && writes) liveAsked = true
+      }
     },
-    /** Nothing runs or waits any more. */
-    ended() {
-      phase.value = 'idle'
+    engineStarted() {
+      engineReports = true
+      engineRunning.value = true
+      runWrites = liveAsked || writesByDefault()
+      liveAsked = false
+    },
+    /** The run has really ended; `wasStopped` also answers a Stop that found nothing running. */
+    engineEnded({ wasStopped }: { wasStopped: boolean }) {
+      engineReports = true
+      engineRunning.value = false
+      stopping.value = false
+      if (wasStopped) {
+        stoppedRunWrote.value = runWrites
+        liveAsked = false
+      }
+      runWrites = false
     },
     /** Stop everything that runs or waits. */
     stop() {
       if (phase.value !== 'running') return
-      phase.value = 'stopping'
+      stopping.value = true
       stops.value++
       void requestStop().then((asked) => {
-        if (!asked && phase.value === 'stopping') phase.value = 'running'
+        if (!asked) stopping.value = false
       })
     },
-    /** What a Stop left without a value. Where the engine says nothing of a write, it may be one. */
-    stoppedExpressions(expressions: readonly StoppedExpression[]) {
-      for (const { id, write } of expressions)
-        stopped.set(id, write ?? (couldWrite ? 'unknown' : 'none'))
-    },
-    /** Expressions that there is news of: they are not stopped any more. */
-    updated(ids: Iterable<ExternalId>) {
-      if (stopped.size === 0) return
-      for (const id of ids) stopped.delete(id)
-    },
-    /** What the expression had written when a Stop left it; `undefined` if it is not stopped. */
-    stoppedWrite(id: ExternalId): WriteOutcome | undefined {
-      return stopped.get(id)
+    /** The connection to the engine was lost, and with it its runs. */
+    reset() {
+      engineRunning.value = false
+      stopping.value = false
+      liveAsked = false
     },
   })
 }
 
-/**
- * The runs of `context`, as far as today's messages tell: its runs' ends, the news of expressions,
- * and the interrupt. The engine does not yet say that a run started, that everything ended after a
- * Stop, or what a Stop left unfinished (#1203).
- */
+/** The runs of `context`, as its engine reports them. */
 export function connectRuns(
-  context: Pick<ExecutionContext, 'id' | 'on'>,
-  languageServer: Pick<LanguageServer, 'interruptExecutionContext'>,
+  context: Pick<ExecutionContext, 'id' | 'on' | 'executionEnvironment'>,
+  languageServer: Pick<LanguageServer, 'interruptExecutionContext' | 'on'>,
 ): RunModel {
   const notStopped = useToast.error()
-  const runs = createRunModel(async () => {
-    const result = await languageServer.interruptExecutionContext(context.id)
-    if (!result.ok) notStopped.show(result.error.message('Could not stop'))
-    return result.ok
-  })
-  context.on('executionComplete', () => runs.ended())
-  context.on('executionFailed', () => runs.ended())
-  context.on('expressionUpdates', (updates) =>
-    runs.updated(updates.map((update) => update.expressionId)),
+  const runs = createRunModel(
+    async () => {
+      const result = await languageServer.interruptExecutionContext(context.id)
+      if (!result.ok) notStopped.show(result.error.message('Could not stop'))
+      return result.ok
+    },
+    () => context.executionEnvironment === 'Live',
   )
+  // Before any Stop: one that finds nothing running is answered at once by an end.
+  context.on('executionStarted', () => runs.engineStarted())
+  context.on('executionEnded', (wasStopped) => runs.engineEnded({ wasStopped }))
+  languageServer.on('transport/closed', () => runs.reset())
   return runs
 }

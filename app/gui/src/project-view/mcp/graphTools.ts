@@ -10,6 +10,7 @@ import {
   type Node,
   type NodeId,
 } from '$/providers/openedProjects/graph/graphDatabase'
+import { stoppedInputName } from '@/components/GraphEditor/GraphNode/stoppedNode'
 import { Ast } from '@/util/ast'
 import { nodeDocumentationText } from '@/util/ast/node'
 import type { Rect } from '@/util/data/rect'
@@ -109,17 +110,27 @@ export function sceneRect(rect: Rect): SceneRect | undefined {
   }
 }
 
+/** What an agent is told of a node that the user's Stop left without a value. */
+const STOPPED_MESSAGE =
+  'The user stopped the run before this component finished. It has no value. Do not run it again ' +
+  'unless the user asks: an edit, Refresh or the user\x27s Write All computes it.'
+
 export interface NodeSummary {
   id: string
   name: string | null
   code: string
   kind: 'component' | 'input' | 'output'
   type: string | null
-  state: 'value' | 'error' | 'panic' | 'pending' | 'unknown'
+  /** `stopped`: the user stopped the run before the node finished. */
+  state: 'value' | 'error' | 'panic' | 'pending' | 'stopped' | 'unknown'
   message?: string
   warnings?: number
   /** The count stops at the engine's limit of warnings, which is reached: there may be more. */
   warnings_truncated?: true
+  /** Of a stopped node: `false` nothing was written, `true` something was, `null` not known. */
+  written?: boolean | null
+  /** Of a stopped node that only waited: the stopped node it takes input from. */
+  waits_for?: string
   comment?: string
   preview?: string
   /** With `layout`: the node's stored position, its top-left. */
@@ -158,6 +169,14 @@ export function summarizeNode(deps: GraphToolDeps, id: NodeId, node: Node): Node
     case 'Pending':
       summary.state = 'pending'
       break
+    case 'Stopped': {
+      summary.state = 'stopped'
+      summary.written = payload.written
+      const waitsFor = payload.wasRunning ? undefined : stoppedInputName(deps.db, id)
+      if (waitsFor != null) summary.waits_for = waitsFor
+      else summary.message = STOPPED_MESSAGE
+      break
+    }
   }
   const comment = nodeDocumentationText(node)
   if (comment !== '') summary.comment = comment

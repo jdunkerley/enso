@@ -77,17 +77,11 @@ export function createNodeExecution(
    * user sees has not arrived, or the user pressed Stop while it was on its way.
    */
   async function startRun(environment: ExecutionEnvironment | undefined): Promise<boolean> {
-    const writes = environment === 'Live'
     const stops = runs.stops
-    runs.started({ writes })
-    const can = await canRun(environment)
-    if (!can || runs.stops !== stops) {
-      runs.ended()
-      return false
-    }
-    // Again: what ended while the edits were on their way was an earlier run.
-    runs.started({ writes })
-    return true
+    const asked = runs.preparing({ writes: environment === 'Live' })
+    const go = (await canRun(environment)) && runs.stops === stops
+    asked(go)
+    return go
   }
 
   /** Whether a run would be one of the code that the user sees: Note [Writing Waits For The Edits]. */

@@ -791,6 +791,21 @@ they run in the Shadow DOM and must not rely on global Tailwind classes bleeding
 in. Tags start with `enso-`. The JSON visualization is a lazy tree whose pages
 Enso sends on demand (`components/visualizations/JSONVisualization/CLAUDE.md`).
 
+## Stopping a run
+
+`$/providers/openedProjects/project/runs.ts` is what runs, as the engine reports
+it (`executionStarted`, `executionEnded`); an engine that reports nothing leaves
+it idle, and the IDE offers no Stop. The top bar's button
+(`components/RunButton/`) is "Write All", "Stop" or "Stopping…": it changes only
+for a run longer than 0.4 s, so that it cannot flicker, and stays at one width.
+While anything runs, a node's "Write" menu entry is "Stop everything": the
+engine cannot stop one node. A node the Stop left has a `Stopped` payload (it
+keeps its last type and method call, as a `Pending` one does) and looks like one
+not computed, hatched (`GraphNode/stoppedNode.ts`): its message where the Stop
+hit, only a mark on the nodes that waited. "Nothing was written" is said only
+when the engine says so, of a run that could write. A `stopped` call sample is
+read as a sampled one.
+
 ## Reactivity rules
 
 Follow Vue 3 conventions: prefer `ref` over `reactive` for primitives, and use

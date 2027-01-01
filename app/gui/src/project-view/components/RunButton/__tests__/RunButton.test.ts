@@ -46,7 +46,7 @@ test('is "Write All", and writes when pressed or entered from the keyboard', asy
 
 test('a second press before it changed does nothing; after, it stops', async () => {
   const { runs, write, requestStop, button, after } = await mount()
-  runs.started({ writes: true })
+  runs.engineStarted()
   await after(100)
   button().click()
   expect(write).not.toHaveBeenCalled()
@@ -59,7 +59,7 @@ test('a second press before it changed does nothing; after, it stops', async () 
 
 test('says it is stopping until the run ended, and tells a screen reader', async () => {
   const { runs, requestStop, button, announced, after } = await mount()
-  runs.started({ writes: true })
+  runs.engineStarted()
   await after(400)
   button().click()
   await after(0)
@@ -72,7 +72,7 @@ test('says it is stopping until the run ended, and tells a screen reader', async
   expect(requestStop).toHaveBeenCalledOnce()
   await after(64_000)
   expect(label(button())).toBe('Stopping… 1:04')
-  runs.ended()
+  runs.engineEnded({ wasStopped: false })
   await after(0)
   expect(label(button())).toBe('Write All')
   expect(announced()).toBe('Stopped')

@@ -418,3 +418,12 @@ test('a node whose warnings reached the engine’s limit says there may be more'
   expect(nodes[0]).toHaveProperty('warnings_truncated', true)
   expect(nodes[1]).not.toHaveProperty('warnings_truncated')
 })
+
+test('stopped nodes are counted, not listed as problems', async () => {
+  const f = makeDeps()
+  setPayload(f, 'a', { type: 'Stopped', wasRunning: true, written: false })
+  setPayload(f, 'b', { type: 'Stopped', wasRunning: false, written: false })
+  const result = parse(await getProblems(f.deps))
+  expect(result).toHaveProperty('stopped', 2)
+  expect(result.nodes).toEqual([])
+})

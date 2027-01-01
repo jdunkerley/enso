@@ -1,10 +1,10 @@
 /** @file What a node that a Stop left without a value shows. */
 import type { NodeId } from '$/providers/openedProjects/graph'
-import type { RunModel, WriteOutcome } from '$/providers/openedProjects/project/runs'
 import { computed, toValue, type MaybeRefOrGetter } from 'vue'
+import type { ExpressionUpdatePayload, Stopped } from 'ydoc-shared/languageServerTypes'
 import type { ExternalId } from 'ydoc-shared/yjsModel'
 
-/** The part of the graph database that says what a node is and what it takes input from. */
+/** The part of the graph database that says what a node is, takes input from and computed to. */
 interface StoppedNodeGraph {
   nodeIdToNode: {
     get(
@@ -14,6 +14,7 @@ interface StoppedNodeGraph {
       | undefined
   }
   nodeDependents: { reverseLookup(id: NodeId): Iterable<NodeId> }
+  getExpressionInfo(id: ExternalId): { payload: ExpressionUpdatePayload } | undefined
 }
 
 export interface StoppedNode {
@@ -24,42 +25,47 @@ export interface StoppedNode {
   alwaysShown: boolean
 }
 
-const WRITTEN: Record<WriteOutcome, string> = {
-  none: '',
-  undone: ' · nothing was written',
-  unknown: ' · not known if written',
+/** The payload of the node if a Stop left it without a value. */
+function stoppedPayload(graph: StoppedNodeGraph, id: NodeId): Stopped | undefined {
+  const inner = graph.nodeIdToNode.get(id)?.innerExpr.externalId
+  for (const expression of inner ? [inner, id] : [id]) {
+    const payload = graph.getExpressionInfo(expression)?.payload
+    if (payload?.type === 'Stopped') return payload
+  }
+  return undefined
 }
 
-/** What the node's expression had written when a Stop left it; `undefined` if it is not stopped. */
-export function stoppedWriteOf(
-  graph: Pick<StoppedNodeGraph, 'nodeIdToNode'>,
-  runs: Pick<RunModel, 'stoppedWrite'>,
-  id: NodeId,
-) {
-  const expression = graph.nodeIdToNode.get(id)?.innerExpr.externalId
-  return runs.stoppedWrite(id) ?? (expression && runs.stoppedWrite(expression))
+/** The name of a stopped node that the node takes input from, if there is one. */
+export function stoppedInputName(graph: StoppedNodeGraph, id: NodeId): string | undefined {
+  for (const input of graph.nodeDependents.reverseLookup(id)) {
+    if (stoppedPayload(graph, input) != null)
+      return graph.nodeIdToNode.get(input)?.pattern?.code() ?? 'another component'
+  }
+  return undefined
 }
 
-/** What the node shows if a Stop left it without a value. */
+/** What is said of a write. "Nothing was written" only where the engine says so. */
+function writeOf(written: boolean | null, runWrote: boolean) {
+  if (written === true) return { text: ' · something was written', action: 'Write' as const }
+  if (written === null) return { text: ' · not known what was written', action: 'Write' as const }
+  if (runWrote) return { text: ' · nothing was written', action: 'Write' as const }
+  return { text: '', action: 'Run' as const }
+}
+
+/** What the node shows if a Stop left it without a value; `runWrote`: the run could write. */
 export function useStoppedNode(
   graph: StoppedNodeGraph,
-  runs: Pick<RunModel, 'stoppedWrite'> | undefined,
+  runWrote: MaybeRefOrGetter<boolean>,
   nodeId: MaybeRefOrGetter<NodeId>,
 ) {
-  const write = (id: NodeId) => (runs ? stoppedWriteOf(graph, runs, id) : undefined)
   return computed((): StoppedNode | undefined => {
     const id = toValue(nodeId)
-    const outcome = write(id)
-    if (outcome == null) return undefined
-    for (const input of graph.nodeDependents.reverseLookup(id)) {
-      if (write(input) == null) continue
-      const name = graph.nodeIdToNode.get(input)?.pattern?.code() ?? 'another component'
-      return { message: `Stopped: waits for ${name}${WRITTEN[outcome]}`, alwaysShown: false }
-    }
-    return {
-      message: `Stopped${WRITTEN[outcome]}`,
-      action: outcome === 'none' ? 'Run' : 'Write',
-      alwaysShown: true,
-    }
+    const payload = stoppedPayload(graph, id)
+    if (payload == null) return undefined
+    const write = writeOf(payload.written, toValue(runWrote))
+    const waitsFor = payload.wasRunning ? undefined : stoppedInputName(graph, id)
+    if (waitsFor != null)
+      return { message: `Stopped: waits for ${waitsFor}${write.text}`, alwaysShown: false }
+    return { message: `Stopped${write.text}`, action: write.action, alwaysShown: true }
   })
 }

@@ -1,85 +1,127 @@
 /**
- * @file What runs, as far as the IDE knows: the phases of a run and of a Stop, and what a Stop
- * leaves unfinished. The test is the source of the engine's messages.
+ * @file What runs, as the engine reports it: the phases of a run and of a Stop. The test is the
+ * engine: it says when a run starts and ends.
  */
 import { createRunModel } from '$/providers/openedProjects/project/runs'
 import { describe, expect, test, vi } from 'vitest'
-import type { ExternalId } from 'ydoc-shared/yjsModel'
-
-const A = 'a' as ExternalId
-const B = 'b' as ExternalId
 
 function model(requestStop: () => Promise<boolean> = async () => true) {
   const stop = vi.fn(requestStop)
   return { runs: createRunModel(stop), stop }
 }
 
-describe('a run', () => {
-  test('goes from idle to running and back', () => {
+/** An engine that reports its runs has reported one. */
+function ready(runs: ReturnType<typeof createRunModel>) {
+  runs.engineStarted()
+  runs.engineEnded({ wasStopped: false })
+}
+
+test('a run is running from its start to its end', () => {
+  const { runs } = model()
+  expect(runs.phase).toBe('idle')
+  runs.engineStarted()
+  expect(runs.phase).toBe('running')
+  runs.engineEnded({ wasStopped: false })
+  expect(runs.phase).toBe('idle')
+})
+
+test('a Stop is asked for once, and it is stopping until the engine says the run ended', () => {
+  const { runs, stop } = model()
+  runs.engineStarted()
+  runs.stop()
+  runs.stop()
+  expect(runs.phase).toBe('stopping')
+  expect(stop).toHaveBeenCalledOnce()
+  runs.engineEnded({ wasStopped: true })
+  expect(runs.phase).toBe('idle')
+})
+
+test('nothing is stopped when nothing runs', () => {
+  const { runs, stop } = model()
+  runs.stop()
+  expect(runs.phase).toBe('idle')
+  expect(stop).not.toHaveBeenCalled()
+})
+
+test('a run is running again when the Stop could not be asked for', async () => {
+  const { runs } = model(async () => false)
+  runs.engineStarted()
+  runs.stop()
+  await vi.waitFor(() => expect(runs.phase).toBe('running'))
+})
+
+test('a lost connection leaves nothing running', () => {
+  const { runs } = model()
+  runs.engineStarted()
+  runs.stop()
+  runs.reset()
+  expect(runs.phase).toBe('idle')
+})
+
+describe('a run the IDE is about to ask for', () => {
+  test('is running before the engine starts it, and until it is asked for', () => {
     const { runs } = model()
-    expect(runs.phase).toBe('idle')
-    runs.started({ writes: false })
+    ready(runs)
+    const asked = runs.preparing({ writes: true })
     expect(runs.phase).toBe('running')
-    runs.ended()
-    expect(runs.phase).toBe('idle')
+    asked(true)
+    runs.engineStarted()
+    expect(runs.phase).toBe('running')
   })
 
-  test('is stopped once: the phase stays "stopping" until the engine says it ended', () => {
+  test('can be stopped, and the engine answers with an end without a start', () => {
     const { runs, stop } = model()
-    runs.started({ writes: true })
+    ready(runs)
+    const asked = runs.preparing({ writes: true })
     runs.stop()
-    runs.stop()
-    expect(runs.phase).toBe('stopping')
     expect(stop).toHaveBeenCalledOnce()
-    // A start heard while stopping does not end the Stop.
-    runs.started({ writes: false })
-    expect(runs.phase).toBe('stopping')
-    runs.ended()
+    runs.engineEnded({ wasStopped: true })
+    asked(false)
     expect(runs.phase).toBe('idle')
   })
 
-  test('is not stopped when nothing runs', () => {
-    const { runs, stop } = model()
-    runs.stop()
+  test('says nothing with an engine that reports no runs', () => {
+    const { runs } = model()
+    const asked = runs.preparing({ writes: true })
     expect(runs.phase).toBe('idle')
-    expect(stop).not.toHaveBeenCalled()
-  })
-
-  test('is running again when the Stop could not be asked for', async () => {
-    const { runs } = model(async () => false)
-    runs.started({ writes: false })
-    runs.stop()
-    await vi.waitFor(() => expect(runs.phase).toBe('running'))
+    asked(true)
+    expect(runs.phase).toBe('idle')
   })
 })
 
-describe('what a Stop leaves unfinished', () => {
-  test('is stopped until an update of it arrives', () => {
-    const { runs } = model()
-    runs.started({ writes: false })
-    runs.stoppedExpressions([{ id: A }, { id: B }])
-    runs.ended()
-    expect(runs.stoppedWrite(A)).toBe('none')
-    runs.updated([A])
-    expect(runs.stoppedWrite(A)).toBeUndefined()
-    expect(runs.stoppedWrite(B)).toBe('none')
+describe('whether the stopped run could write', () => {
+  const stopped = (runs: ReturnType<typeof createRunModel>) => {
+    runs.engineStarted()
+    runs.stop()
+    runs.engineEnded({ wasStopped: true })
+    return runs.stoppedRunWrote
+  }
+
+  test('a run of an edit could not', () => {
+    expect(stopped(model().runs)).toBe(false)
   })
 
-  test('says nothing was written only when the engine says so', () => {
+  test('a Write All could', () => {
     const { runs } = model()
-    runs.started({ writes: true })
-    runs.stoppedExpressions([{ id: A, write: 'undone' }, { id: B }])
-    expect(runs.stoppedWrite(A)).toBe('undone')
-    // The run could write and the engine said nothing: it is not known.
-    expect(runs.stoppedWrite(B)).toBe('unknown')
+    ready(runs)
+    runs.preparing({ writes: true })(true)
+    expect(stopped(runs)).toBe(true)
   })
 
-  test('of a run that could not write, wrote nothing', () => {
+  test('any run of a live project could', () => {
+    const runs = createRunModel(
+      async () => true,
+      () => true,
+    )
+    expect(stopped(runs)).toBe(true)
+  })
+
+  test('a design run that ends before the Write All starts does not take its place', () => {
     const { runs } = model()
-    runs.started({ writes: true })
-    runs.ended()
-    runs.started({ writes: false })
-    runs.stoppedExpressions([{ id: A }])
-    expect(runs.stoppedWrite(A)).toBe('none')
+    ready(runs)
+    runs.engineStarted()
+    runs.preparing({ writes: true })(true)
+    runs.engineEnded({ wasStopped: false })
+    expect(stopped(runs)).toBe(true)
   })
 })

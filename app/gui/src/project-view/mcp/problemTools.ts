@@ -118,8 +118,8 @@ export function waitForTexts(
  * `get_problems`: the nodes of the method on screen that are a panic, a dataflow error or a value
  * with warnings (at most {@link PROBLEM_NODES_MAX}: errors and panics first, then warnings, listed
  * in the order of `get_graph`), the module's compile diagnostics that lie inside the method or
- * have no position (at most {@link PROBLEM_DIAGNOSTICS_MAX}), the counts, and how many nodes are
- * still computing.
+ * have no position (at most {@link PROBLEM_DIAGNOSTICS_MAX}), the counts, how many nodes are
+ * still computing, and how many the user's Stop left without a value.
  *
  * The text of a dataflow error is loaded by a small visualization on first lookup: it is waited for
  * for at most `waitMs`; a node whose text did not arrive has `message: null` and no `origin`, and
@@ -135,6 +135,7 @@ export async function getProblems(deps: ProblemToolDeps): Promise<McpToolResult>
 
   const problems: ProblemNode[] = []
   let pending = 0
+  let stopped = 0
   let index = 0
   for (const [id, node] of deps.db.nodeIdToNode) {
     // A line of a function frame is not a node of get_graph: no tool can take its id.
@@ -144,6 +145,10 @@ export async function getProblems(deps: ProblemToolDeps): Promise<McpToolResult>
     switch (payload?.type) {
       case 'Pending':
         pending++
+        break
+      // No problem of the workflow: the user stopped it.
+      case 'Stopped':
+        stopped++
         break
       case 'Panic':
         problems.push({ id, index, name, state: 'panic', text: payload.message })
@@ -224,6 +229,7 @@ export async function getProblems(deps: ProblemToolDeps): Promise<McpToolResult>
     errors,
     warnings,
     pending,
+    ...(stopped > 0 ? { stopped } : {}),
     truncated: problems.length > kept.length,
     ...(messagesPending > 0 ? { messages_pending: messagesPending } : {}),
     ...(diagnosticsTruncated ? { diagnostics_truncated: true } : {}),

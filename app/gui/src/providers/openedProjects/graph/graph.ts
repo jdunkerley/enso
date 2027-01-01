@@ -2022,7 +2022,7 @@ export function createGraphStore(
     const frame = db.getNodeFrame(hostId)
     if (frame == null) return false
     const state = proj.executionContext.frameSamples.get(frame.lambdaId)?.state ?? 'pending'
-    return state !== 'sampled' && state !== 'unsupported'
+    return state !== 'sampled' && state !== 'stopped' && state !== 'unsupported'
   }
   /**
    * Whether the lambda of a host's open frame did not run in the last run (it was not evaluated,

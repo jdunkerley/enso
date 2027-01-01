@@ -742,6 +742,20 @@ export function mockExecutionComplete() {
 }
 
 /**
+ * Says of every execution context that a run has started, or that it has really ended, as an engine
+ * that reports its runs does. The mock engine reports none by itself: a spec that needs a run does.
+ */
+export function mockRunReport(report: 'started' | { wasStopped: boolean }) {
+  for (const [contextId, sendMessage] of executionContexts) {
+    sendMessage(
+      report === 'started' ?
+        { method: 'executionContext/executionStarted', params: { contextId } }
+      : { method: 'executionContext/executionEnded', params: { contextId, ...report } },
+    )
+  }
+}
+
+/**
  * Sends two `expressionUpdates` batches to every execution context, as the engine does when it
  * computes the expressions again: `Pending` for each, then a computed value (no type). The mock
  * never evaluates by itself: a spec that waits for an edit's results calls this. (An edit to a node
@@ -1166,6 +1180,9 @@ export const mockLSHandler = async (
       if (added) runMockExecution(contextId)
       return null
     }
+    // Answered at once; the spec says when the run has ended (`mockRunReport`).
+    case 'executionContext/interrupt':
+      return null
     case 'executionContext/push':
     case 'executionContext/pop':
     case 'executionContext/recompute': {
