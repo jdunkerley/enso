@@ -1,6 +1,5 @@
 /** @file "Write All" as "Stop", and the components a Stop left without a value (#1203). */
-import type { Page } from '@playwright/test'
-import { expect, test } from 'integration-test/base'
+import { expect, test, type Page } from 'integration-test/base'
 import { mockRequestLog, mockRunReport } from 'integration-test/mock/lsHandler'
 import { mockExpressionUpdate } from './expressionUpdates'
 import * as locate from './locate'
