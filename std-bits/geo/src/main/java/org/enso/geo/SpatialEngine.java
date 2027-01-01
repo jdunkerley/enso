@@ -25,17 +25,13 @@ import org.locationtech.jts.io.WKTReader;
  * through `Spatial_Engine_SPI`.
  *
  * <p>Each function takes whole columns and gives a storage. Nothing gives Nothing. The functions
- * that give meters expect longitude and latitude, which the caller has checked.
+ * that measure expect longitude and latitude, which the caller has checked, and the size of the
+ * unit of the result in meters or square meters.
  */
 public final class SpatialEngine {
   private SpatialEngine() {}
 
-  /** How an area, a length or a distance is changed from meters to the unit. */
-  private static double scaled(double meters, double factor) {
-    return meters * factor;
-  }
-
-  public static ColumnStorage<?> distance(Column from, Column to, double factor) {
+  public static ColumnStorage<?> distance(Column from, Column to, double unit) {
     var left = geometries(from);
     var right = geometries(to);
     return calculate(
@@ -50,7 +46,7 @@ public final class SpatialEngine {
           checkPoint(row, to, b);
           return a.isEmpty() || b.isEmpty()
               ? Double.NaN
-              : scaled(Ellipsoid.distance(a.getX(), a.getY(), b.getX(), b.getY()), factor);
+              : Ellipsoid.distance(a.getX(), a.getY(), b.getX(), b.getY()) / unit;
         });
   }
 
@@ -65,16 +61,16 @@ public final class SpatialEngine {
     }
   }
 
-  public static ColumnStorage<?> length(Column column, double factor) {
-    return measure(column, geometry -> scaled(Ellipsoid.length(geometry), factor));
+  public static ColumnStorage<?> length(Column column, double unit) {
+    return measure(column, geometry -> Ellipsoid.length(geometry) / unit);
   }
 
-  public static ColumnStorage<?> perimeter(Column column, double factor) {
-    return measure(column, geometry -> scaled(Ellipsoid.perimeter(geometry), factor));
+  public static ColumnStorage<?> perimeter(Column column, double unit) {
+    return measure(column, geometry -> Ellipsoid.perimeter(geometry) / unit);
   }
 
-  public static ColumnStorage<?> area(Column column, double factor) {
-    return measure(column, geometry -> scaled(Ellipsoid.area(geometry), factor));
+  public static ColumnStorage<?> area(Column column, double unit) {
+    return measure(column, geometry -> Ellipsoid.area(geometry) / unit);
   }
 
   /** The longitude of the middle, as in `ST_X(ST_Centroid(…))`. */

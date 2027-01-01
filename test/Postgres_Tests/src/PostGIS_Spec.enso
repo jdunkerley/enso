@@ -91,6 +91,12 @@ add_postgis_specs suite_builder details pending =
             centre = (metres:Spatial_Table).st_centroid "g" "c"
             (centre:Table).at "c" . value_type . should_equal (Value_Type.Geometry 27700)
 
+        group_builder.specify "writes well-known text with the spaces of DuckDB" <|
+            kinds = ["MULTIPOINT ((1 2), (3 4))", "GEOMETRYCOLLECTION (POINT (1 2), LINESTRING (0 0, 1 1))", "POINT Z (1 2 3)", "POINT EMPTY"]
+            query = kinds.map (w-> "SELECT ST_GeomFromText('"+w+"', 4326) AS g") . join " UNION ALL "
+            written = (connection.query (..Raw_SQL query) : Spatial_Table).st_to_wkt "g" "w"
+            (written:Table).at "w" . to_vector . should_equal kinds
+
         group_builder.specify "has no aggregate for intersections, and says so" <|
             table = (Table.new [["g", [london]]]).select_into_database_table connection "spatial_one" primary_key=[] temporary=True
             r = table.aggregate [] [..ST_Intersection "g" "i"]
