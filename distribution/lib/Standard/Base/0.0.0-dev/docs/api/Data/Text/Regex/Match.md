@@ -14,6 +14,7 @@
     - text self group:Standard.Base.Any.Any= ~default:Standard.Base.Any.Any= -> Standard.Base.Any.Any
     - to_display_text self -> Standard.Base.Any.Any
     - to_js_object self -> Standard.Base.Any.Any
+    - to_text self -> Standard.Base.Any.Any
     - utf_16_end self group:Standard.Base.Any.Any= -> Standard.Base.Any.Any
     - utf_16_span self group:Standard.Base.Any.Any= ~default:Standard.Base.Any.Any= -> Standard.Base.Any.Any
     - utf_16_start self group:Standard.Base.Any.Any= -> Standard.Base.Any.Any
