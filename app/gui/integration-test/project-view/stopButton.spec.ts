@@ -53,7 +53,7 @@ test('a stopped component says so, and Run computes it without writing', async (
   await expect(message).toHaveText(/^Stopped\s*Run$/)
   const recomputes = () => mockRequestLog.filter((m) => m === 'executionContext/recompute').length
   const before = recomputes()
-  await message.getByRole('button', { name: 'Run this component, writing nothing' }).click()
+  await message.getByRole('button', { name: 'Run the stopped components, writing nothing' }).click()
   await expect.poll(recomputes).toBe(before + 1)
 
   // An update of it ends its being stopped.
