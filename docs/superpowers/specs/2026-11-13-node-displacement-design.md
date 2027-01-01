@@ -1,6 +1,8 @@
 # Nodes make room: pushing neighbours when a node changes size
 
-Date: 2026-11-13. Status: design, revised after review.
+Date: 2026-11-13. Status: replaced by
+`2026-12-30-pushed-nodes-are-derived-design.md`; its code is removed. Files
+saved with it (`displaced`) are still read.
 
 ## Summary
 

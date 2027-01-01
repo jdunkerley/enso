@@ -1,0 +1,86 @@
+from Standard.Base import all
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
+
+from Standard.Table import Table
+
+from Standard.Database import all
+
+from Standard.DuckDB import all
+
+from Standard.Test import all
+
+polyglot java import org.enso.database_test_suite.GuestInterrupt
+polyglot java import org.enso.database_test_suite.InterruptingConnection
+
+add_specs suite_builder =
+    suite_builder.group "[DuckDB] bulk_load keeps the old rows unless the new ones are loaded" group_builder->
+        connection = Database.connect DuckDB.In_Memory
+        group_builder.teardown connection.close
+
+        ## A table with a key and the rows `[10, 20]` in "x", a column narrow
+           enough that `1000`, in the third row of a load, does not fit.
+        old_table name =
+            connection.execute_update 'CREATE TABLE "'+name+'" ("id" INTEGER PRIMARY KEY, "x" TINYINT)'
+            connection.execute_update 'INSERT INTO "'+name+'" VALUES (1, 10), (2, 20)'
+            name
+        rows name = connection.query (..Table_Name name) . sort "id" . read . at "x" . to_vector
+        bad_rows = Table.new [["id", [3, 4, 5]], ["x", [30, 40, 1000]]]
+
+        group_builder.specify "a value that does not fit, replacing by truncation" <|
+            name = old_table "truncate_bad_value"
+            connection.bulk_load bad_rows name if_exists=..Truncate_Table . should_fail_with Illegal_Argument
+            rows name . should_equal [10, 20]
+
+        group_builder.specify "a value that does not fit, appending" <|
+            name = old_table "append_bad_value"
+            connection.bulk_load bad_rows name if_exists=..Append_To_Table . should_fail_with Illegal_Argument
+            rows name . should_equal [10, 20]
+
+        group_builder.specify "a table that cannot be created, replacing by dropping" <|
+            name = old_table "drop_bad_columns"
+            ## DuckDB takes `id` and `ID` for the same name.
+            clashing = Table.new [["id", [3]], ["ID", [4]]]
+            result = Panic.recover Any (connection.bulk_load clashing name if_exists=..Drop_Table)
+            result.is_error . should_be_true
+            rows name . should_equal [10, 20]
+
+        group_builder.specify "an interrupt after the truncation" <|
+            name = old_table "truncate_interrupted"
+            run_interrupted connection "TRUNCATE" <|
+                connection.bulk_load (Table.new [["id", [3]], ["x", [30]]]) name if_exists=..Truncate_Table
+            rows name . should_equal [10, 20]
+
+        group_builder.specify "an interrupt after the drop" <|
+            name = old_table "drop_interrupted"
+            run_interrupted connection "DROP" <|
+                connection.bulk_load (Table.new [["id", [3]], ["x", [30]]]) name if_exists=..Drop_Table
+            rows name . should_equal [10, 20]
+
+        group_builder.specify "a load that works replaces the rows and keeps the key, also for the same key values" <|
+            name = old_table "truncate_good"
+            new_rows = Table.new [["id", [1, 2, 3]], ["x", [11, 21, 31]]]
+            connection.bulk_load new_rows name if_exists=..Truncate_Table . should_succeed
+            rows name . should_equal [11, 21, 31]
+            duplicate = Table.new [["id", [1]], ["x", [1]]]
+            result = Panic.recover Any (connection.bulk_load duplicate name if_exists=..Append_To_Table)
+            result.is_error . should_be_true
+            rows name . should_equal [11, 21, 31]
+
+        group_builder.specify "a load that works replaces a dropped table" <|
+            name = old_table "drop_good"
+            connection.bulk_load (Table.new [["id", [5]], ["x", [1000]]]) name if_exists=..Drop_Table . should_succeed
+            rows name . should_equal [1000]
+
+## Runs `action`, which the engine interrupts right after it has executed the
+   first statement that starts with `sql_start`.
+private run_interrupted connection sql_start ~action =
+    hook = connection.jdbc_connection.with_connection java_connection->
+        InterruptingConnection.install java_connection sql_start
+    was_interrupted = Panic.with_finalizer hook.close <|
+        GuestInterrupt.endsInterrupted (_-> action)
+    was_interrupted.should_be_true
+
+main filter=Nothing =
+    suite = Test.build suite_builder->
+        add_specs suite_builder
+    suite.run_with_filter filter
