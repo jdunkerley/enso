@@ -16,6 +16,19 @@ import org.enso.database.JDBCValueSetter;
  * whole minute.
  */
 final class SQLServerJDBCValueSetter extends JDBCValueSetter {
+  // Built once: a formatter for each value is a large part of the time of an upload.
+  private static final DateTimeFormatter[] TIME = new DateTimeFormatter[10];
+  private static final DateTimeFormatter[] LOCAL = new DateTimeFormatter[10];
+  private static final DateTimeFormatter[] WITH_OFFSET = new DateTimeFormatter[10];
+
+  static {
+    for (int digits = 0; digits < 10; digits++) {
+      TIME[digits] = time(digits);
+      LOCAL[digits] = dateTime(digits).toFormatter();
+      WITH_OFFSET[digits] = dateTime(digits).appendOffset("+HH:MM", "+00:00").toFormatter();
+    }
+  }
+
   /** For each column, the places of a second it keeps; -1 for one that is no time. */
   private final int[] places;
 
@@ -31,9 +44,7 @@ final class SQLServerJDBCValueSetter extends JDBCValueSetter {
       super.setZonedDateTime(stmt, columnIndex, value);
     } else {
       var rounded = round(value, digits);
-      stmt.setString(
-          columnIndex,
-          dateTime(digits).appendOffset("+HH:MM", "+00:00").toFormatter().format(rounded));
+      stmt.setString(columnIndex, WITH_OFFSET[digits].format(rounded));
     }
   }
 
@@ -44,9 +55,7 @@ final class SQLServerJDBCValueSetter extends JDBCValueSetter {
     if (digits < 0) {
       super.setLocalDateTime(stmt, columnIndex, value);
     } else {
-      stmt.setString(
-          columnIndex,
-          dateTime(digits).toFormatter().format(round(value, digits).toLocalDateTime()));
+      stmt.setString(columnIndex, LOCAL[digits].format(round(value, digits).toLocalDateTime()));
     }
   }
 
@@ -63,7 +72,7 @@ final class SQLServerJDBCValueSetter extends JDBCValueSetter {
       if (nanos >= LocalTime.MAX.toNanoOfDay()) {
         nanos = value.toNanoOfDay() / unit * unit;
       }
-      stmt.setString(columnIndex, time(digits).format(LocalTime.ofNanoOfDay(nanos)));
+      stmt.setString(columnIndex, TIME[digits].format(LocalTime.ofNanoOfDay(nanos)));
     }
   }
 
