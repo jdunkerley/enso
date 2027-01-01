@@ -32,13 +32,18 @@ containers = Azure_Storage.blob_containers account="myaccount" cred=Azure_Creden
 
 ## SQL Server limits
 
-A table in SQL Server does not support `text_cleanse`, or a column's `get`,
-`first_value` and `last_value`: call `.read` first. The reason for each is
-beside `is_feature_supported` in `src/Internal/SQLServer_Dialect.enso`. A
-column's `replace` takes a plain text and replaces every occurrence, ignoring
-case as the database's collation does; there is no regex. `sqrt` and the logs of
-zero or a negative number fail the query. `index_of` and `last_index_of` differ
-from the in-memory ones.
+A table in SQL Server does not support `text_cleanse`, as it has no regex, so
+`text_replace` takes a plain text too. The other things that behave differently:
+
+- A number with no result (`sqrt` or a log of a negative number, a power too
+  large) is `Nothing`, not NaN or infinity, which SQL Server does not have; an
+  upload stores those as `Nothing` as well, with no warning. Dividing by zero
+  fails the query.
+- `==`, `starts_with`, `distinct` and the like follow the collation of the
+  database, which usually ignores case. `replace` and `index_of` are exact
+  unless asked otherwise.
+- `length`, `left`, `right`, `mid` and `reverse` count code points, as
+  PostgreSQL does, not graphemes. Upper-casing leaves `ß` as it is.
 
 A temporary table gets a name starting with `#`, so use the returned table's
 `name`, not the one asked for. A text column of a primary key is limited to 450
