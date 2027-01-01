@@ -1,0 +1,138 @@
+from Standard.Base import all
+import Standard.Base.Data.Vector.Map_Error
+
+from Standard.Table import Table, Value_Type
+
+polyglot java import java.math.BigDecimal
+polyglot java import java.math.MathContext
+
+## ---
+   private: true
+   ---
+   How the results of a comparison case differ in memory and in a database: what
+   only one of them has, as a text for each side.
+type Result_Differences
+    ## ---
+       private: true
+       ---
+    Value memory:Text database:Text
+
+    ## ---
+       private: true
+       ---
+    is_empty self -> Boolean = self.memory == "" && self.database == ""
+
+    ## ---
+       private: true
+       ---
+       Compares two results, each a table, a single value or an error.
+    between memory:Result_Text database:Result_Text -> Result_Differences =
+        if memory.failure != database.failure then Result_Differences.Value (memory.failure.if_nothing "a result") (database.failure.if_nothing "a result") else
+            Result_Differences.between_results memory database
+
+    private between_results memory:Result_Text database:Result_Text =
+        sides f = [f memory database, f database memory]
+        headers = sides one-> other->
+            one.columns.filter column-> other.columns.contains column . not
+        rows = sides one-> other-> without one.rows other.rows
+        order = if rows != [[], []] || memory.rows == database.rows || memory.is_ordered.not then [[], []] else
+            sides one-> _-> ["order: " + (one.rows.map (row-> row.split " | " . first) . join ", ")]
+        warnings = if memory.warnings == database.warnings then [[], []] else
+            sides one-> _-> ["warnings: " + (if one.warnings.is_empty then "none" else one.warnings.join ", ")]
+        side index = [headers, rows, order, warnings].flat_map (_.at index) . join "; "
+        Result_Differences.Value (side 0) (side 1)
+
+## ---
+   private: true
+   ---
+   A result as texts that can be compared.
+type Result_Text
+    ## ---
+       private: true
+       ---
+       ## Arguments
+       - `columns`: The names of the columns with their types, without sizes.
+         For what is not a table, empty.
+       - `rows`: A text for each row; a single value is one row.
+       - `warnings`: The types of the warnings.
+       - `is_ordered`: Whether the order of the rows counts.
+       - `failure`: The type of the error, if it is one.
+       - `message`: What the error says.
+    Value columns:Vector rows:Vector warnings:Vector is_ordered:Boolean failure:(Text | Nothing)=Nothing message:Text=""
+
+    ## ---
+       private: true
+       ---
+       The texts of what `action` returns, throws or panics with. A query fails
+       only when it is read.
+    of ~action is_ordered:Boolean -> Result_Text =
+        failed prefix payload = Result_Text.Value [] [] [] is_ordered (prefix + (type_name payload)) payload.to_display_text
+        Panic.catch Any handler=(panic-> failed "panic: " panic.payload) <|
+            Result_Text.of_result action is_ordered . catch Any (error-> failed "error: " error)
+
+    private of_result result is_ordered =
+        warnings = Warning.get_all result . map (warning-> type_name warning.value) . distinct . sort
+        case result of
+            _ : Table ->
+                columns = result.columns.map column-> column.name + ": " + (type_kind column.value_type)
+                rows = result.read ..All_Rows . rows . map row-> row.to_vector.map show . join " | "
+                Result_Text.Value columns rows warnings is_ordered
+            _ -> Result_Text.Value [] [show result] warnings is_ordered
+
+## ---
+   private: true
+   ---
+   The rows of `rows` that `others` does not have, each as often as it is there
+   more often.
+private without rows:Vector others:Vector -> Vector =
+    counts = others.fold Dictionary.empty acc-> row-> acc.insert row (acc.get row 0 + 1)
+    go index counts acc = if index == rows.length then acc else
+        row = rows.at index
+        count = counts.get row 0
+        if count > 0 then @Tail_Call go index+1 (counts.insert row count-1) acc else
+            @Tail_Call go index+1 counts acc+[row]
+    go 0 counts []
+
+## ---
+   private: true
+   ---
+private type_name value -> Text = case value of
+    error : Map_Error -> type_name error.inner_error
+    _ -> Meta.type_of value . to_text . split "." . last
+
+## ---
+   private: true
+   ---
+   A type without its size: a database has a size of its own for most results.
+private type_kind value_type:Value_Type -> Text = case value_type of
+    Value_Type.Char _ _ -> "Char"
+    Value_Type.Integer _ -> "Integer"
+    Value_Type.Byte -> "Integer"
+    Value_Type.Float _ -> "Float"
+    Value_Type.Decimal _ _ -> "Decimal"
+    Value_Type.Date_Time _ -> "Date_Time"
+    other -> Meta.meta other . constructor . name
+
+## ---
+   private: true
+   ---
+   A value as text: numbers with at most 12 digits (exact decimals with all), and dates with a time as the
+   moment that they are.
+show value -> Text = case value of
+    Nothing -> "Nothing"
+    number : Number -> show_number number
+    decimal : Decimal -> BigDecimal.new decimal.to_text . stripTrailingZeros . toPlainString
+    # An accent of its own looks like one on the letter before it, and half an emoji cannot be written.
+    text : Text -> text.pretty.replace "\u0301".to_regex "\u0301" . replace "\p{Cs}".to_regex "(half a character)"
+    moment : Date_Time -> moment.at_time_zone Time_Zone.utc . format "yyyy-MM-dd HH:mm:ss.fff"
+    values : Vector -> values.map show . join " | "
+    other -> other.to_text
+
+## ---
+   private: true
+   ---
+private show_number number -> Text = if number.is_a Integer then number.to_text else
+    float = number.to_float
+    if float.is_nan then "NaN" else if float.is_infinite then (if float > 0 then "Infinity" else "-Infinity") else
+        if float.truncate == float && float.abs < 1000000000000000 then float.truncate.to_text else
+            BigDecimal.new float . round (MathContext.new 12) . stripTrailingZeros . toString

@@ -27,7 +27,10 @@ it downloadable is tracked in
 - `Pending` — an open entry, by group (and optionally spec) name, for a backend
   to mark its own pending (`Backend.Value`'s `extra_pending`).
 - `Test_Setup` — what `add_specs` returns, for a backend's own specs.
-- `Suite_Part` — `Common`, `Table_Operations`, `Upload`, `IR`, `Transactions`.
+- `Suite_Part` — `Common`, `Table_Operations`, `Upload`, `IR`, `Transactions`,
+  `Comparison`.
+- `Known_Difference`, `Known_Differences.of "DuckDB"` — what a database gives
+  differently from memory ("Comparison with memory", below).
 - `Util`, `Common_Table_Operations.Util`, `Database.Helpers.Name_Generator`,
   `Database.JSON_Table_Data` — helpers for a backend's own specs.
 
@@ -38,6 +41,42 @@ it downloadable is tracked in
   (`Database_Test_Suite.data_directory`).
 - `std-bits/database-test-suite/` — `ExplodingStorage`, for `Upload_Spec`, and
   the engine interrupts of `Transaction_Spec`.
+- `src/Comparison/` — the comparison with memory: `Comparison_Cases` (the
+  cases), `Standard_Data` (their tables), `Known_Differences` (the list),
+  `Comparison_Spec` (the runner).
+
+## Comparison with memory
+
+A case is a table and an operation. It runs on the in-memory table and in the
+database, and both must give the same names and types of columns, rows and kinds
+of warnings. A type is compared without its size, and the order of the rows only
+if the case is `ordered`. **Every operation that a database learns gets a
+case**: one line in the group of its table and feature in
+`Comparison_Cases.enso`.
+
+```
+cases.formula "[i] + [j]"
+cases.column "f rounded half to even" (t-> t.at "f" . round 0 ..Bankers)
+cases.table "sort by text" (t-> t.sort ["g", "id"]) ordered=True
+```
+
+- A difference that stays is listed in `Known_Differences.enso`, with the case,
+  the databases, the reason and what each side has. A failing case prints the
+  line to add. A reason that starts with `bug` is one to fix.
+- **A case that is listed and does not differ any more fails**, and so does one
+  that differs in another way: whoever fixes a bug takes its line out.
+- A feature that the dialect denies may be refused, without a line in the list;
+  if the operation works, its result is compared. Any other refusal is listed
+  (`Known_Difference.refused`). A feature that a dialect claims needs a case
+  that works.
+- The cases of `clock_changes` run only where the computer's time zone is
+  London's, so not in CI. To run all others as CI does, set
+  `JAVA_TOOL_OPTIONS=-Duser.timezone=UTC`.
+- Add a value to `Standard_Data` at the end of a column: the list names rows by
+  their `id`. Sorted results are listed as a whole, and change with it.
+- What needs no server at all (that every method is there, that every dialect
+  answers each feature and flag) is checked for all six dialects by
+  `test/Table_Internal_Tests` (`Dialect_Contract_Spec`).
 
 ## Pitfalls
 
@@ -65,14 +104,14 @@ it downloadable is tracked in
 ## Testing a database backend
 
 A backend's test project runs the suite against itself with a `Backend`
-descriptor; `test/DuckDB_Tests/src/DuckDB_Spec.enso` is the smallest one.
+descriptor; `test/DuckDB_Tests/src/DuckDB_Spec.enso` is a small one.
 
 1. **A project.** `test/<Backend>_Tests/package.yaml` (`namespace: enso_dev`,
    `prefer-local-libraries: true`) and `src/Main.enso` calling your specs.
    Outside this repository this is not possible yet: no published edition has
    `Standard.Database_Test_Suite` (see above, #502).
 2. **The descriptor.** `connect` opens a new connection (called with `Nothing`);
-   `name` gives the groups' prefix. This is all of DuckDB's:
+   `name` gives the groups' prefix. The least that DuckDB needs:
 
    ```enso
    import Standard.Database_Test_Suite
