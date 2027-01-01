@@ -1,8 +1,10 @@
 import project.Any.Any
+import project.Data.Array.Array
 import project.Data.Numbers.Float
 import project.Data.Numbers.Integer
 from project.Data.Text.Extensions import all
 import project.Data.Text.Text
+import project.Data.Vector.Vector
 import project.Error.Error
 import project.Errors.Common.Arithmetic_Error
 import project.Function.Function
@@ -837,6 +839,26 @@ type Length_Mismatch
     to_js_object : JS_Object
     to_js_object self =
         JS_Object.from_pairs [["type", "Length_Mismatch"], ["left_length", self.left_length], ["right_length", self.right_length]]
+
+## Indicates that Nothing values were found and ignored.
+type Ignored_Nothing_Values
+    ## ---
+       private: true
+       ---
+       ## Arguments
+        - `column`: The name of the column the values are in, or Nothing if they
+          are in a vector.
+        - `rows`: The rows of the column, or the positions in the vector.
+    Warning (column:Text|Nothing) (rows:(Vector Integer | Array Integer))
+
+    ## ---
+       private: true
+       ---
+       Create a human-readable version of the error.
+    to_display_text : Text
+    to_display_text self = case self.column of
+        Nothing -> "The vector contained Nothing values at positions " + self.rows.short_display_text + " which were ignored."
+        _ -> "The column "+self.column+" contained Nothing values in rows " + self.rows.short_display_text + " which were ignored."
 
 type Mixed_Signed_And_Unsigned_Bytes
     ## ---

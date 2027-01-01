@@ -8,13 +8,14 @@ import project.Viz_Table.Viz_Table
 ## A value that has only a table view.
    - `make_json`: the view, with at most as many rows as it is given.
    - `make_page`: for a view whose rows the IDE asks for a page at a time, the
-     page from a row (from 0) in the order of columns and directions; the
-     columns have no filters.
+     page from a row (from 0) in the order of columns and directions, of the
+     rows that pass the conditions on the filtered columns.
 type View_Source
-    Value (make_json : Integer -> Text) (make_page : (Integer -> Vector | Nothing -> Vector | Nothing -> Text) | Nothing = Nothing)
+    Value (make_json : Integer -> Text) (make_page : (Integer -> Vector | Nothing -> Vector | Nothing -> Vector | Nothing -> Vector | Nothing -> Text) | Nothing = Nothing)
 
     table_view_json self (max_rows : Integer) -> Text = (self.make_json) max_rows
-    server_rows_json self (start : Integer) sort_columns sort_directions _ _ -> Text = (self.make_page) start sort_columns sort_directions
+    server_rows_json self (start : Integer) sort_columns sort_directions filter_columns filter_conditions -> Text =
+        (self.make_page) start sort_columns sort_directions filter_columns filter_conditions
     distinct_values_json self _ _ _ -> Text = View_Json.distinct_json Nothing
     column_names self -> Vector Text = []
     column_kinds self -> Vector = []

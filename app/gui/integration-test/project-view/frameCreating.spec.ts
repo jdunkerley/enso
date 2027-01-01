@@ -170,6 +170,32 @@ test.describe('an empty function argument', () => {
     await expectPassThroughFrame(page, host, ['item'])
   })
 
+  test('Ctrl+click and Shift+click on the + and on the arrow of a function are the node', async ({
+    editorPage,
+    page,
+  }) => {
+    await editorPage
+    await mockCalls(page, ALL_CALLS)
+    const parts = [
+      { node: 'mapped', part: createButton },
+      { node: 'written', part: frameToggle },
+    ]
+    for (const { node, part } of parts) {
+      const host = locate.graphNodeByBinding(page, node)
+      await part(host).click({ modifiers: ['ControlOrMeta'] })
+      await expect(locate.componentBrowser(page)).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(locate.componentBrowser(page)).toBeHidden()
+      // The Ctrl+click left the node selected: Shift+click takes it out again.
+      await expect(host).toBeSelected()
+      await pause(page)
+      await part(host).click({ modifiers: ['Shift'] })
+      await expect(host).not.toBeSelected()
+      await expect(frame(page)).toHaveCount(0)
+    }
+    await expect.poll(() => moduleCode(page)).toContain('    mapped = prices.map\n')
+  })
+
   test('a function of two parameters returns the first', async ({ editorPage, page }) => {
     await editorPage
     await mockCalls(page, ALL_CALLS)
@@ -555,5 +581,50 @@ test.describe('a function argument the library declares required or optional', (
     await expect.poll(() => moduleCode(page)).toContain('    ordered = prices.sort by=x-> y-> x\n')
     await hideCodeEditor(page)
     await expectPassThroughFrame(page, host, ['x', 'y'])
+  })
+})
+
+/**
+ * `arrange` hides `on` and `by`, its function arguments, until they are set, as the library's
+ * `sort` does.
+ */
+const SORT = lines(
+  'from Standard.Base import all',
+  '',
+  'main =',
+  '    prices = [12.5, 8, 20]',
+  '    sorted = prices.arrange',
+  '',
+)
+
+test.describe('a hidden argument that takes a function', () => {
+  test.use({ setupApi: { local: () => void setMockMainFile(SORT) } })
+
+  test('is created from the ＋ menu, and its frame opens', async ({ editorPage, page }) => {
+    await editorPage
+    const module = 'Standard.Base.Data.Vector'
+    await mockMethodCallInfo(page, 'sorted', {
+      methodPointer: { module, definedOnType: `${module}.Vector`, name: 'arrange' },
+      notAppliedArguments: [1, 2],
+    })
+    const host = locate.graphNodeByBinding(page, 'sorted')
+    // Neither is on the node, so there is no `+`.
+    await expect(createButton(host)).toHaveCount(0)
+    const menu = await actions.openAddArgumentMenu(page, host)
+    await expect(menu.getByRole('button', { name: /^Create function for/ })).toHaveText([
+      'Create function for on',
+      'Create function for by',
+    ])
+    await menu.getByRole('button', { name: 'Create function for on' }).click()
+    await expect
+      .poll(() => moduleCode(page))
+      .toContain('    sorted = prices.arrange on=item-> item\n')
+    await hideCodeEditor(page)
+    await expectPassThroughFrame(page, host, ['item'])
+
+    // The node's frame is this function's: no second one is offered.
+    const again = await actions.openAddArgumentMenu(page, host)
+    await expect(again.locator('.parameterItem .name').filter({ hasText: 'by' })).toHaveCount(1)
+    await expect(again.getByRole('button', { name: /^Create function for/ })).toHaveCount(0)
   })
 })

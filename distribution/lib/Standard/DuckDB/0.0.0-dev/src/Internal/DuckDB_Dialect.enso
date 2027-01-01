@@ -264,6 +264,7 @@ type DuckDB_Dialect
         case flag of
             Dialect_Flag.Supports_Case_Sensitive_Columns -> False
             Dialect_Flag.Supports_Nested_With_Clause -> True
+            Dialect_Flag.Supports_Range_Full_Join -> True
             Dialect_Flag.Different_Size_Integer_Types -> True
             Dialect_Flag.Supports_8bit_Integer -> True
             Dialect_Flag.Supports_Separate_NaN -> True
