@@ -681,7 +681,8 @@ type Column
        backend will replace such results with `Nothing` and report a
        `Arithmetic_Overflow` warning. The behaviour in Database backends is not
        specified and will depend on the particular database - it may cause a hard
-       error, the value may be truncated or wrap-around etc.
+       error, the value may be truncated or wrap-around etc. SQL Server gives
+       `Nothing` for a power it has no result for.
     ^ self (other : Column | Any) -> Column & Any =
         self.implementation.power self other
 

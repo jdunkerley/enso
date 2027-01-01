@@ -650,6 +650,8 @@
 
 #### Enso Standard Library
 
+- [`REGEXP` works in your own SQL on a SQLite database][1314]:
+  `name REGEXP '^A'` finds a regular expression anywhere in the text.
 - [A function written in place for `by` of `sort`, or for `Vector.build` or a
   test group, gets parameters named for what they hold, such as `left` and
   `right`.][1246]
@@ -759,6 +761,9 @@
   and `Generic_JDBC` connections to their URLs, need
   `from Standard.Postgres import all` or `from Standard.SQLite import all` added
   by hand.
+- [SQL Server tables support column operations, such as text functions,
+  rounding, date parts, `is_in` and `replace`. Powers, year differences and
+  casts to `Decimal` give the right values there.][1311]
 - [XML is now its own library, `Standard.XML`][521]: `XML_Document`,
   `XML_Element`, `XML_Error`, `XML_Format` and `Table.to_xml` are no longer part
   of `Standard.Base` and `Standard.Table`. `Data.read` and `Data.fetch` of XML
@@ -808,6 +813,7 @@
 
 [1313]: https://github.com/jdunkerley/enso/pull/1313
 [1246]: https://github.com/jdunkerley/enso/pull/1246
+[1314]: https://github.com/jdunkerley/enso/pull/1314
 [1211]: https://github.com/jdunkerley/enso/pull/1211
 [1201]: https://github.com/jdunkerley/enso/pull/1201
 [1307]: https://github.com/jdunkerley/enso/pull/1307
@@ -1000,6 +1006,7 @@
 [481]: https://github.com/jdunkerley/enso/pull/481
 [492]: https://github.com/jdunkerley/enso/pull/492
 [521]: https://github.com/jdunkerley/enso/pull/521
+[1311]: https://github.com/jdunkerley/enso/pull/1311
 
 # Enso 2026.1
 
