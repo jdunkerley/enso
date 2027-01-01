@@ -153,7 +153,7 @@ const nodeDomSize = computed(() =>
   widgetsDomSize.value.add(new Vec2(NODE_CONTENT_PADDING * 2, NODE_CONTENT_PADDING * 2)),
 )
 // The graph store computes this node's rectangle from its metadata and this size: see
-// `displacement.ts`.
+// `nodeBox.ts`.
 watch(
   nodeDomSize,
   (size) => {
