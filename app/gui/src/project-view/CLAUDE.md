@@ -185,6 +185,15 @@ step 10 of `docs/superpowers/plans/2026-12-30-pushed-nodes-are-derived.md`. What
 differs between the two ways is in `LayoutRules` in `graph.ts`, where the option
 is read once: `derivedPushes` is the app's, `savedPushes` the old one.
 
+## A method’s result
+
+The output node is the method’s last line when that is not an assignment. Once
+it is deleted, or the component it names, the method returns `Nothing`
+(`settleMethodResult` in `graph.ts`): never leave a bare expression last, and
+never `_`. `graph.useAsOutput` writes a component’s name as the last line.
+Frames keep their own rule (`deleteNodes`, below). The design is
+`docs/superpowers/specs/2026-12-31-delete-input-output-nodes-design.md`.
+
 ## Function frames
 
 A lambda written as an argument (`prices.map item-> …`) opens into a frame

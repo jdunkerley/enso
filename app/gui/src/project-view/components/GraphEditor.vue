@@ -445,18 +445,7 @@ function isProjectPanelFocused() {
 const deleteRefused = useToast.warning()
 
 function explainUndeletable(nodes: Iterable<Node>) {
-  const selected = [...nodes]
-  // An output node that returns a deleted component by its name goes with that component.
-  const deletedValueUses = new Set(
-    selected.flatMap((node) =>
-      node.type === 'component' ? [...graphStore.db.getNodeUsages(nodeId(node))] : [],
-    ),
-  )
-  const message = undeletableMessage(
-    selected.filter(
-      (node) => node.type !== 'output' || !deletedValueUses.has(Ast.unwrapGroups(node.rootExpr).id),
-    ),
-  )
+  const message = undeletableMessage(nodes)
   if (message != null) deleteRefused.show(message)
 }
 
@@ -664,7 +653,7 @@ const SAVE_SHORTCUTS: Partial<Record<keyof typeof graphBindings.bindings, boolea
   'graph.saveVersionWithComment': true,
 }
 
-/** The Delete key with only input or output nodes selected, so that its action is disabled. */
+/** The Delete key with only input nodes selected, so that its action is disabled. */
 function explainRefusedDelete() {
   // A selected edge is deleted instead.
   if (toValue(actionHandlers['graph.deleteSelectedEdge'].enabled)) return

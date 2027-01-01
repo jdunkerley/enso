@@ -1,11 +1,22 @@
 import assert from 'assert'
 import type EditorPageActions from 'integration-test/actions/EditorPageActions'
 import type { RelativePos } from 'integration-test/actions/EditorPageActions'
-import { expect, test } from 'integration-test/base'
+import { expect, test, type Locator, type Page } from 'integration-test/base'
 import { DELETE_KEY } from './keyboard'
 import * as locate from './locate'
 
 const COLLAPSE_SHORTCUT = `Mod+G`
+
+/** Expect the module's code to contain `code`; the code editor is closed again afterwards. */
+async function expectCodeToContain(page: Page, code: string) {
+  await page.keyboard.press('ControlOrMeta+`')
+  await expect(page.locator('.CodeEditor')).toBeVisible()
+  await expect
+    .poll(() => page.evaluate(() => (window as any).__codeEditorApi.textContent()))
+    .toContain(code)
+  await page.keyboard.press('ControlOrMeta+`')
+  await expect(page.locator('.CodeEditor')).toBeHidden()
+}
 
 test('Entering nodes', async ({ editorPage }) => {
   await editorPage
@@ -230,33 +241,45 @@ test('Output node', async ({ editorPage }) => {
       await expect(outputNode.locator('.WidgetIcon')).toHaveCount(1)
       await expect(outputNode.locator('.WidgetToken')).toHaveCount(0)
     })
-    // Output node cannot be deleted
+    // Deleting it keeps the component it returned: the function returns Nothing.
     .selectSingleNode(locate.OUTPUT_NODE_FILTER)
     .press(DELETE_KEY)
-    .do((page) =>
-      expect(page.getByTestId('toast-host')).toContainText("The output node can't be deleted."),
-    )
-    .expectNodeCount(1, locate.OUTPUT_NODE_FILTER)
-    .withNode(locate.OUTPUT_NODE_FILTER, async (node) => {
-      await node.locator('.More').click()
-      await expect(node.getByTestId('action:components.deleteSelected')).toHaveClass(
-        /(?<=^| )disabled(?=$| )/,
-      )
-    })
+    .expectNodeCount(0, locate.OUTPUT_NODE_FILTER)
+    .expectNodeCount(1, 'r')
+    .do((page) => expectCodeToContain(page, 'func2 a =\n    r = 42 + a\n\n'))
 })
 
-test('Deleting a selection with the output node deletes the rest, and says so', async ({
-  editorPage,
-}) => {
+test('A component is made the output from its menu', async ({ editorPage }) => {
+  const useAsOutput = (node: Locator) => node.getByTestId('action:component.useAsOutput')
   await editorPage
     .mockUserDefinedFunctionInfo('final', 'func1')
     .enterNode('final')
-    .selectNodes([locate.OUTPUT_NODE_FILTER, 'f2'])
+    // Disabled on the component that is the output already.
+    .selectNodes(['result'])
+    .withNode('result', async (node) => {
+      await node.locator('.More').click()
+      await expect(useAsOutput(node)).toHaveClass(/(?<=^| )disabled(?=$| )/)
+    })
+    .press('Escape')
+    .selectNodes(['f2'])
+    .withNode('f2', async (node) => {
+      await node.locator('.More').click()
+      await useAsOutput(node).click()
+    })
+    .do((page) => expectCodeToContain(page, 'result = f2 - 5\n    f2\n'))
+})
+
+test('Deleting a selection with an input node deletes the rest, and says so', async ({
+  editorPage,
+}) => {
+  await editorPage
+    .call(enterToFunc2)
+    .selectNodes([locate.INPUT_NODE_FILTER, 'r'])
     .press(DELETE_KEY)
-    .expectNodeCount(0, 'f2')
-    .expectNodeCount(1, locate.OUTPUT_NODE_FILTER)
+    .expectNodeCount(0, 'r')
+    .expectNodeCount(1, locate.INPUT_NODE_FILTER)
     .do((page) =>
-      expect(page.getByTestId('toast-host')).toContainText("The output node can't be deleted."),
+      expect(page.getByTestId('toast-host')).toContainText("The input node can't be deleted."),
     )
 })
 
@@ -267,15 +290,14 @@ test('Deleting the returned component takes the returned line with it', async ({
     .press(DELETE_KEY)
     .expectNodeCount(0, 'r')
     // The emptied function returns `Nothing`; it was left as `_`, a function itself.
-    .do(async (page) => {
-      await page.keyboard.press('ControlOrMeta+`')
-      await expect(page.locator('.CodeEditor')).toBeVisible()
-      await expect
-        .poll(() => page.evaluate(() => (window as any).__codeEditorApi.textContent()))
-        .toContain('func2 a =\n    Nothing\n')
-      // The output node goes with its value, so nothing says it cannot be deleted.
-      await expect(page.getByTestId('toast-host')).not.toContainText("can't be deleted")
-    })
+    .do((page) => expectCodeToContain(page, 'func2 a =\n    Nothing\n'))
+    // Deleting that `Nothing` would change nothing, and says so.
+    .selectSingleNode(locate.OUTPUT_NODE_FILTER)
+    .press(DELETE_KEY)
+    .do((page) =>
+      expect(page.getByTestId('toast-host')).toContainText('There is nothing to delete'),
+    )
+    .expectNodeCount(1, locate.OUTPUT_NODE_FILTER)
 })
 
 test('Output node is not collapsed', async ({ editorPage }) => {

@@ -3,73 +3,60 @@
 Step 1 (#1207) made Delete say why it does nothing on these nodes. This is the
 design for really deleting them.
 
-## For the owner: four questions
+## The owner's answers
 
-**1. What does a function return once its output node is deleted?** Recommended:
-only that line goes, so the function returns whatever its new last line gives,
-which after an assignment is `Nothing`. Alternative: return the component above.
+1. **A deleted output returns `Nothing`.** Whatever was left as the last line,
+   the function returns `Nothing` afterwards.
+2. **An input that the body uses is deleted** and its uses are left `_`, as when
+   a component is deleted.
+3. **Open.** What to do with a use of the function that cannot be rewritten
+   safely only matters for inputs, which come later. The recommendation is to
+   refuse that input and name the line; the alternative, to rewrite what can be
+   and warn.
+4. **"Use as output" is added** to a component's menu.
+
+A and B below are built; C to E wait.
 
 ```
 f a =              f a =
     r = a + 1          r = a + 1
-    s = r * 2   →      s = r * 2      # recommended: returns Nothing
-    r                                 # alternative: a last line `s`
-```
+    s = r * 2   →      s = r * 2      # output deleted: returns Nothing
+    r
 
-**2. An input that the body uses.** Recommended: delete it and leave its uses
-empty, as deleting a component does. Alternative: refuse until nothing uses it.
-
-```
-f a b =            f a =
-    x = a + b   →      x = a + _      # `_` makes this a function, as today
-    x                  x              # when a connected component is deleted
-```
-
-**3. A use of the function that cannot be rewritten safely.** Recommended:
-refuse the whole input deletion and name the line. Alternative: update what can
-be updated and warn about the rest.
-
-```
-y = Main.f 1 2              →  y = Main.f 1          # plain call: rewritten
-z = values.map Main.f       →  refused: "line `z = …` passes `f` on"
-```
-
-**4. Giving a result back.** With its output node gone, nothing in the graph can
-make a method return something again (only undo or the code editor).
-Recommended: add "Use as output" to a component's menu. Alternative: leave it.
-
-```
     s = r * 2   →      s = r * 2
-                       s              # written by "Use as output" on `s`
+    r                  s              # "Use as output" on `s`
 ```
 
-## A bug to fix whichever way you answer
+## A bug, fixed first
 
-Deleting the component that a function returns writes `_` as its result today
-(tried in the Playwright mock): `r = 42 + a` / `r` becomes `_`, so the function
-silently returns a function. The name's line must go with the component, as a
-function frame already does (`deleteReturnedName`).
+Deleting the component that a function returns wrote `_` as its result:
+`r = 42 + a` / `r` became `_`, so the function silently returned a function. The
+name's line now goes with the component, and the function returns `Nothing`.
 
 ## Output node
 
 The output node is the last line of the method when that line is not an
-assignment. So nothing can follow it.
+assignment. So nothing can follow it. Deleting it (or the component it names):
 
-| Case                                | Recommendation                                  | Alternative                 |
-| ----------------------------------- | ----------------------------------------------- | --------------------------- |
-| It is a name (`r`)                  | Delete the line; component `r` stays            | Question 1                  |
-| It is an expression (`a + b`)       | Delete it, computation and all: it was selected | Keep it as `out = a + b`    |
-| The line above is a bare expression | It becomes the output, and the graph shows that | Give it a name so it is not |
-| The body would be empty             | Write the first input, else `Nothing` (frames)  | Refuse                      |
-| A declared return type              | Leave it; the engine reports the mismatch       | Remove it                   |
-| `main`                              | Same rules; it usually has no output node       | Refuse in `main`            |
+| Case                                | What happens                                      |
+| ----------------------------------- | ------------------------------------------------- |
+| It is a name (`r`)                  | The line goes; component `r` stays                |
+| It is an expression (`a + b`)       | It goes, computation and all: it was selected     |
+| The line above is a bare expression | It gets a name, so that it is not the result      |
+| The body would be empty             | `Nothing` is written (a frame keeps its own rule) |
+| It is a written `Nothing`           | Nothing is deleted, and a message says so         |
+| A declared return type              | Left; the engine reports the mismatch             |
+| `main`                              | The same rules                                    |
 
-Callers get `Nothing` (or the new last value). Nothing in them is rewritten and
-no dialog is shown: undo is one press.
+`main` emptied by deleting components, with no output to begin with, is left
+empty, as selecting everything and pressing Delete always did. Each case is one
+edit, so one undo step. Nothing in the callers is rewritten.
 
-A function frame (lambda) has no output or input node: what it returns is the
-edge into `return`, and deleting that value already removes the line. Deleting a
-frame's parameter is not part of this design.
+**Use as output** writes the component's name as the last line, naming the
+component first if it has no name. An output that only names a value gives way;
+one that computes something keeps its computation under a name. It is disabled
+on the component that is the output, and not offered inside a function frame,
+where the value is dropped on `return`.
 
 ## Input node
 
@@ -79,7 +66,8 @@ deleted.
 - **Definition:** the argument goes with its type and default. In a separate
   signature line (`f : A -> B -> C`) the matching part goes; if the parts do not
   count as arguments plus one, refuse. Alternative: drop the signature line.
-- **Body:** question 2. A later argument's default that uses it is a use too.
+- **Body:** its uses are left `_` (answer 2). A later argument's default that
+  uses it is a use too.
 - **Doc comment:** remove its entry from the front matter's `arguments:`, leave
   the prose. Alternative: leave both.
 - **Signature editor:** the documentation panel can already remove an argument,

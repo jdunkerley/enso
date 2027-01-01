@@ -2,6 +2,9 @@
 
 #### Enso IDE
 
+- [A function's output node can be deleted, after which the function returns
+  `Nothing`, and a component's menu has **Use as output** to make its value the
+  function's result.][NNNN]
 - [A component that something open moves aside keeps the place you gave it, and
   goes back there when that is closed, in whatever order things were opened,
   moved and closed. Undo and redo around function frames, visualizations and
@@ -880,6 +883,7 @@
 [481]: https://github.com/jdunkerley/enso/pull/481
 [492]: https://github.com/jdunkerley/enso/pull/492
 [521]: https://github.com/jdunkerley/enso/pull/521
+[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
 
 # Enso 2026.1
 

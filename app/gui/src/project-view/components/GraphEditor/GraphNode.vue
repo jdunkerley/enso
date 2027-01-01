@@ -664,6 +664,22 @@ const actionHandlers = registerHandlers(
       available: computed(() => !inFrame.value && graph.nodeCanBeEntered(nodeId.value)),
       action: () => emit('enterNode'),
     },
+    'component.useAsOutput': {
+      // A line of a function frame is returned by dropping its value on the frame's `return`.
+      available: computed(
+        () =>
+          props.node.type === 'component' &&
+          !inFrame.value &&
+          (props.node.pattern == null || props.node.pattern instanceof Ast.Ident),
+      ),
+      enabled: computed(() => {
+        const name = props.node.pattern?.code()
+        return name == null || name !== graph.methodResultName
+      }),
+      action: () => {
+        graph.useAsOutput(nodeId.value)
+      },
+    },
     'component.startEditing': {
       action: () => emit('update:edited', props.node.rootExpr.code().length),
     },
@@ -702,6 +718,7 @@ const nodeMenuActions: DisplayableActionName[] = [
   'component.toggleDocPanel',
   'component.toggleVisualization',
   'component.createNewNode',
+  'component.useAsOutput',
   'component.editingComment',
   'component.toggleExpanded',
   'component.toggleArgumentRows',

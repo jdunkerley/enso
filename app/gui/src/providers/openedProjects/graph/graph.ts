@@ -42,6 +42,7 @@ import {
   type NodeBlock,
   type NodeId,
 } from '$/providers/openedProjects/graph/graphDatabase'
+import { isReference, isWrittenNothing } from '$/providers/openedProjects/graph/methodResult'
 import {
   useNodePlaces,
   type CachedSizes,
@@ -446,12 +447,12 @@ export function createGraphStore(
    * A new name for the value of a node that has none (the line a function frame returns), as a new
    * node is named: after its type (`float1`), else after its expression (`prod1`).
    */
-  function newNameFor(nodeId: NodeId): Identifier {
+  function newNameFor(nodeId: NodeId, edit?: MutableModule): Identifier {
     const type = db.getExpressionInfo(nodeId)?.typeInfo?.primaryType.path
     const expression = db.nodeIdToNode.get(nodeId)?.innerExpr
     return generateLocallyUniqueIdent(
       type ? typeToPrefix(type) : expression && inferPrefixFromAst(expression),
-      namesInMethod(),
+      namesInMethod(edit),
     )
   }
 
@@ -494,7 +495,8 @@ export function createGraphStore(
     return module.edit(async (edit) => {
       const deletedNodes = new Set<NodeId>()
       let resultRemoved = false
-      for (const id of ids) {
+      const selected = [...ids]
+      for (const id of selected) {
         const node = db.nodeIdToNode.get(id)
         if (!node) continue
         if (node.type !== 'component') continue
@@ -523,9 +525,32 @@ export function createGraphStore(
         deletedNodes.add(id)
         cleanup(id)
       }
+      // Then the output node: its line may have gone already, with the value it returned.
+      for (const id of selected) {
+        if (!deleteOutputLine(id, edit)) continue
+        resultRemoved = true
+        deletedNodes.add(id)
+        cleanup(id)
+      }
       afterDeletingNodes(deletedNodes, edit, resultRemoved)
       return Ok()
     })
+  }
+
+  /**
+   * Delete the line of the output node `id`, what it computes with it. A written `Nothing` stays:
+   * it is what deleting an output leaves.
+   */
+  function deleteOutputLine(id: NodeId, edit: MutableModule): boolean {
+    const node = db.nodeIdToNode.get(id)
+    if (node?.type !== 'output' || isWrittenNothing(node.innerExpr)) return false
+    const method = getExecutedMethodAst(edit)
+    if (!method.ok) return false
+    const last = [...edit.getVersion(method.value).bodyAsBlock().statements()].at(-1)
+    if (!(last instanceof Ast.MutableExpressionStatement) || nodeIdFromOuterAst(last) !== id)
+      return false
+    Ast.deleteFromParentBlock(last)
+    return true
   }
 
   /**
@@ -624,9 +649,53 @@ export function createGraphStore(
     }
   }
 
+  /**
+   * Make the value of the component `id`, a line of the method, what the method returns: its name,
+   * given to it if it has none, becomes the last line. An output that only named a value gives way
+   * to it; one that computes something stays above, under a name.
+   */
+  function useAsOutput(id: NodeId) {
+    const node = db.nodeIdToNode.get(id)
+    if (node?.type !== 'component' || node.frameHost != null)
+      return Err('Only a component of the method can be its output.')
+    return module.edit((edit) => {
+      const current = getExecutedMethodAst(edit)
+      if (!current.ok) return current
+      const method = edit.getVersion(current.value)
+      const body = method.bodyAsBlock()
+      const line = [...body.statements()].find((statement) => nodeIdFromOuterAst(statement) === id)
+      let name: string
+      if (line instanceof Ast.MutableAssignment && line.pattern instanceof Ast.MutableIdent)
+        name = line.pattern.code()
+      else if (line instanceof Ast.MutableExpressionStatement) name = nameLine(line, edit)
+      else return Err('This component has no name to return.')
+      const last = [...body.statements()].at(-1)
+      const value = Ast.Ident.new(edit, name as Identifier)
+      if (last instanceof Ast.MutableExpressionStatement && isReference(last.expression, method)) {
+        // The output node stays, and shows the new value.
+        last.expression.replaceValue(value)
+      } else {
+        if (last instanceof Ast.MutableExpressionStatement) nameLine(last, edit)
+        body.push(value)
+      }
+      return Ok()
+    })
+  }
+
+  /** The name the method returns: its last line, when that is a bare name. */
+  const methodResultName = computed(() => {
+    const method = getExecutedMethodAst()
+    if (!method.ok) return undefined
+    const body = method.value.body
+    const last = body instanceof Ast.BodyBlock ? [...body.statements()].at(-1) : undefined
+    const value =
+      last instanceof Ast.ExpressionStatement ? Ast.unwrapGroups(last.expression) : undefined
+    return value instanceof Ast.Ident ? value.code() : undefined
+  })
+
   /** Give the line `statement`, which has no name, a new one, where it stands. */
   function nameLine(statement: Ast.MutableExpressionStatement, edit: MutableModule): Identifier {
-    const name = newNameFor(asNodeId(statement.expression.externalId))
+    const name = newNameFor(asNodeId(statement.expression.externalId), edit)
     const documentation = statement.mutableDocumentationText().toString() || undefined
     const expression = statement.expression.take()
     statement.replace(Ast.Assignment.new(name, expression, { edit, documentation }))
@@ -654,17 +723,19 @@ export function createGraphStore(
         if (!result.ok) return result
       }
       const deleted = new Set<NodeId>()
+      let resultRemoved = false
       for (const id of ids) {
         const node = db.nodeIdToNode.get(id)
-        if (!node) continue
+        if (!node || (node.type === 'output' && isWrittenNothing(node.innerExpr))) continue
         // Read from the edit: the database is not updated with the reconnections above.
         const outerAst = edit.getVersion(node.outerAst)
         if (outerAst.isStatement()) {
           Ast.deleteFromParentBlock(outerAst)
           deleted.add(id)
+          if (node.type === 'output') resultRemoved = true
         }
       }
-      afterDeletingNodes(deleted, edit)
+      afterDeletingNodes(deleted, edit, resultRemoved)
       return Ok()
     })
   }
@@ -2766,6 +2837,8 @@ export function createGraphStore(
     usageBindings,
     canCreateFrom,
     deleteNodes,
+    useAsOutput,
+    methodResultName,
     connectAroundAndDelete,
     pickInCodeOrder,
     ensureCorrectNodeOrder,
