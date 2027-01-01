@@ -2,6 +2,9 @@
 
 #### Enso IDE
 
+- [Components made from a visualization, such as the filters of a selection in a
+  scatter plot or what a table has filtered, sorted and hidden, are now one
+  component for each step, connected one after another.][NNNN]
 - [A component that something open moves aside keeps the place you gave it, and
   goes back there when that is closed, in whatever order things were opened,
   moved and closed. Undo and redo around function frames, visualizations and
@@ -793,6 +796,7 @@
 [1249]: https://github.com/jdunkerley/enso/pull/1249
 [1126]: https://github.com/jdunkerley/enso/pull/1126
 [1225]: https://github.com/jdunkerley/enso/pull/1225
+[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
 [1202]: https://github.com/jdunkerley/enso/pull/1202
 [1235]: https://github.com/jdunkerley/enso/pull/1235
 [1258]: https://github.com/jdunkerley/enso/pull/1258

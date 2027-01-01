@@ -6,7 +6,14 @@ import { Pattern } from '@/util/ast/match'
 import { computed, type ComputedRef, type Ref, toValue } from 'vue'
 import type { Expression, MutableExpression } from 'ydoc-shared/ast'
 import type { TextFormatOptions } from '../TableVisualization.vue'
-import { actionPattern, chainPattern, findAction, type VizAction } from '../vizActions'
+import {
+  actionPattern,
+  type ActionValues,
+  chainPattern,
+  type ChainStep,
+  findAction,
+  type VizAction,
+} from '../vizActions'
 import {
   actionMap,
   type FilterAction,
@@ -130,33 +137,42 @@ function useSortFilterNodesButton({
     }
   }
 
+  /**
+   * One chain of everything the grid has applied, a call for each: its filters, its sort, the
+   * columns it hides and their order, in that order, so that each can read the columns it names.
+   * (The graph makes a component of each call.)
+   */
   function createNewNodes() {
     const offered = toValue(actions)
-    const filters = toValue(filterModel)
-    const sorts = toValue(sortModel)
-    const patterns: Pattern[] = []
+    const steps: ChainStep[] = []
+    const others: Pattern[] = []
+    /** Add a call of `action` to the chain, unless the action starts a node of its own. */
+    const add = (action: VizAction, values: ActionValues) => {
+      if (action.kind === 'chain') steps.push({ template: action.template, values })
+      else {
+        const pattern = actionPattern(action, values)
+        if (pattern) others.push(pattern)
+      }
+    }
 
     const filterAction = findAction(offered, 'filter')
-    const filterNode =
-      filterAction && filters.length ?
-        chainPattern(
-          filters.map((filter) => ({
-            template: filterAction.template,
-            values: {
-              column: filter.columnName,
-              condition: conditionBuilder(
-                filter.columnName,
-                filter.filterType,
-                filter.filterAction,
-                getFilterValue(filter),
-              ),
-            },
-          })),
-          { firstSpaced: true },
-        )
-      : undefined
+    if (filterAction) {
+      for (const filter of toValue(filterModel)) {
+        add(filterAction, {
+          column: filter.columnName,
+          condition: conditionBuilder(
+            filter.columnName,
+            filter.filterType,
+            filter.filterAction,
+            getFilterValue(filter),
+          ),
+        })
+      }
+    }
+    const filtered = steps.length > 0
 
     const sortAction = findAction(offered, 'sort')
+    const sorts = toValue(sortModel)
     if (sortAction && sorts.length > 0) {
       const columns = sorts
         .filter((s) => s?.columnName)
@@ -171,31 +187,23 @@ function useSortFilterNodesButton({
               module,
             ),
         )
-      const pattern = actionPattern(sortAction, { columns })
-      if (pattern) patterns.push(pattern)
+      add(sortAction, { columns })
     }
 
     const removeAction = findAction(offered, 'remove_columns')
-    const columnsToRemove = toValue(hiddenColumns)
-    if (removeAction && columnsToRemove.length) {
-      const pattern = actionPattern(removeAction, { columns: columnsToRemove })
-      if (pattern) patterns.push(pattern)
-    }
+    const removed = removeAction ? toValue(hiddenColumns) : []
+    if (removeAction && removed.length) add(removeAction, { columns: removed })
 
     const reorderAction = findAction(offered, 'reorder_columns')
-    const columnOrder = toValue(vizColumnOrder)
-    if (reorderAction && columnOrder?.length) {
-      const pattern = actionPattern(reorderAction, { columns: columnOrder })
-      if (pattern) patterns.push(pattern)
-    }
+    // Without the columns removed before it: naming one that is gone is a warning.
+    const columnOrder = toValue(vizColumnOrder)?.filter((column) => !removed.includes(column))
+    if (reorderAction && columnOrder?.length) add(reorderAction, { columns: columnOrder })
 
+    const chain = chainPattern(steps, { firstSpaced: filtered })
     createNodes(
-      ...(filterNode ? [filterNode] : []).map(
+      ...[...(chain ? [chain] : []), ...others].map(
         (content) => ({ content, commit: true }) satisfies NodeCreationOptions,
       ),
-    )
-    createNodes(
-      ...patterns.map((content) => ({ content, commit: true }) satisfies NodeCreationOptions),
     )
   }
 
