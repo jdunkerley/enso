@@ -56,6 +56,22 @@ add_union_specs suite_builder setup =
             r.should_fail_with Illegal_Argument
             r.catch.to_display_text . should_contain "at least 1"
 
+    if setup.is_database then suite_builder.group prefix+"Table.union of sorted and limited database tables" group_builder->
+        table_builder = setup.table_builder
+        values table = setup.materialize table . at "X" . to_vector . sort
+        unsorted _ = table_builder [["X", [3, 1, 2]]]
+        tens _ = table_builder [["X", [30, 10, 20]]]
+
+        group_builder.specify "should union sorted tables" <|
+            sorted = (unsorted Nothing).sort "X"
+            values (sorted.union ((tens Nothing).sort "X")) . should_equal [1, 2, 3, 10, 20, 30]
+
+        group_builder.specify "should keep to each limit, whether the table comes first or last" <|
+            limited = (unsorted Nothing).sort "X" . limit 1
+            values (limited.union (tens Nothing)) . should_equal [1, 10, 20, 30]
+            values ((tens Nothing).union limited) . should_equal [1, 10, 20, 30]
+            values (limited.union ((tens Nothing).sort "X" . limit 2)) . should_equal [1, 10, 20]
+
 run_union_tests group_builder setup call_union =
     materialize = setup.materialize
     ## In Database backends we cannot make assumptions about the order of rows in the result, so we sort the table after materializing.
