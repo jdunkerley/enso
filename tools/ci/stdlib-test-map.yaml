@@ -54,7 +54,7 @@ testProjects:
     imports: [Base, Database, Database_Test_Suite, Excel, Table, Test, XML]
     testImports: [Base_Tests]
   DuckDB_Tests:
-    imports: [Base, Database, Database_Test_Suite, DuckDB, Table, Test]
+    imports: [Base, Database, Database_Test_Suite, DuckDB, Table, Test, Visualization]
     testImports: []
   EDI_Tests:
     imports: [Base, EDI, Table, Test]

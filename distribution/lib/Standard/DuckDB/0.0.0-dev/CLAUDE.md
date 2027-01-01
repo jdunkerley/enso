@@ -36,7 +36,28 @@ file_conn = Database.connect (DuckDB.From_File "/tmp/mydb.duckdb")
 - `src/DuckDB_Connection.enso` — connection type.
 - `src/DuckDB_Format.enso` — file format.
 - `src/DuckDB_GeoFormat.enso` — spatial file format.
+- `SpatialExtension` (Java, `std-bits/duckdb`) — loads DuckDB's spatial
+  extension.
 - `src/File_Formats/` — Parquet and other format handlers.
+
+## Spatial
+
+- **The spatial extension is loaded before the first statement that needs it**
+  (Note [The Spatial Extension Is Loaded When Needed] in
+  `SpatialExtension.java`), so a connection, a table and a Parquet file need no
+  network. DuckDB downloads it once per user and version; without it, what needs
+  it is an `SQL_Error` that says so. The driver has `json`, `icu` and `parquet`
+  built in; no other extension is loaded by us. SQL that uses the extension in a
+  new way may need a word in `SpatialExtension.SPATIAL`.
+- **Longitude first, everywhere.** `geometry_always_xy` is set with the load.
+- **Recognise a geometry by the name of its type, before the bracket.** The JDBC
+  type of `GEOMETRY` is BLOB, and of `GEOMETRY('EPSG:4326')`, which files and
+  `ST_Transform` give, OTHER (`is_spatial_column` in `Standard.Database`).
+- **The functions that give meters (`ST_*_Spheroid`) take any number for a
+  degree**, whatever the coordinate system of the column says. So
+  `expect_longitude_latitude` makes a column in another one an error.
+- `test/DuckDB_Tests/src/DuckDB_Spatial_Spec.enso` has the known answers. Where
+  the extension cannot be downloaded, its spatial group is pending, not failed.
 
 ## Things to avoid in generated code
 

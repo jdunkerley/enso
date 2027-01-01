@@ -20,13 +20,13 @@ import Standard.Database.Internal.Base_Generator
 import Standard.Database.Internal.Common.Database_Distinct_Helper
 import Standard.Database.Internal.Common.Database_Join_Helper
 import Standard.Database.Internal.Internals_Access
+import Standard.Database.Internal.IR.Create_Column_Descriptor.Create_Column_Descriptor
 import Standard.Database.Internal.IR.Internal_Column.Internal_Column
 import Standard.Database.Internal.IR.Nulls_Order.Nulls_Order
 import Standard.Database.Internal.IR.Order_Descriptor.Order_Descriptor
 import Standard.Database.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
 import Standard.Database.Internal.IR.SQL_IR_From_Part.SQL_IR_From_Part
 import Standard.Database.Internal.IR.SQL_IR_Source.SQL_IR_Source
-import Standard.Database.Internal.IR.SQL_IR_Source.SQL_IR_Source_Extension
 import Standard.Database.Internal.IR.SQL_IR_Statement.SQL_IR_Statement
 import Standard.Database.Internal.Replace_Params.Replace_Params
 import Standard.Database.Internal.SQL_Part.SQL_Part
@@ -86,7 +86,7 @@ type SQLServer_Dialect
        according to the specific dialect.
     generate_sql : SQL_IR_Statement -> SQL_Statement
     generate_sql self query =
-        Base_Generator.generate_query self query . build
+        Base_Generator.generate_query self (_bound_key_columns query) . build
 
     ## ---
        private: true
@@ -116,7 +116,7 @@ type SQLServer_Dialect
        gets written in for the final SQL output If you add extensions using
        `SQL_IR_Source_Extension` you have to provide an order for them here.
     get_part_order self part:SQL_Part -> Integer =
-        [SQL_Part.Select, SQL_Part.Extension "sqlserver_distinct", SQL_Part.Limit, SQL_Part.Columns, SQL_Part.From, SQL_Part.Where, SQL_Part.Group, SQL_Part.Order] . index_of part
+        [SQL_Part.Select, SQL_Part.Limit, SQL_Part.Columns, SQL_Part.From, SQL_Part.Where, SQL_Part.Group, SQL_Part.Order] . index_of part
 
 
     ## ---
@@ -160,20 +160,8 @@ type SQLServer_Dialect
        Prepares a distinct operation.
     prepare_distinct : DB_Table -> Vector -> Case_Sensitivity -> Problem_Builder -> Table & DB_Table
     prepare_distinct self table key_columns case_sensitivity problem_builder =
-        table_connection = Internals_Access.get_connection table
-        table_name_deduplicator = table_connection.base_connection.table_naming_helper.create_unique_name_strategy
-        table_name_deduplicator.mark_used table.name
-        inner_table_alias = table_name_deduplicator.make_unique table.name+"_inner"
-        setup = table.context.as_subquery inner_table_alias [table.internal_columns]
-        new_columns = setup.new_columns.first
-        column_mapping = Dictionary.from_vector <| new_columns.map c-> [c.name, c]
-        new_key_columns = key_columns.map c-> column_mapping.at c.name
-        mapping = table_connection.type_mapping
-        distinct_expressions = new_key_columns.map column->
-            value_type = mapping.sql_type_to_value_type column.sql_type_reference.get
-            Database_Distinct_Helper.make_distinct_expression case_sensitivity problem_builder column value_type
-        new_context = SQL_IR_Source.for_subquery setup.subquery . add_extension (make_distinct_extension distinct_expressions)
-        table.updated_context_and_columns new_context new_columns subquery=True
+        _ = self
+        Database_Distinct_Helper.first_row_of_each_group table key_columns case_sensitivity problem_builder
 
     ## ---
        private: true
@@ -219,11 +207,11 @@ type SQLServer_Dialect
             db_type = mapping.sql_type_to_value_type column.sql_type_reference.get
             case db_type of
                 ## The database reports a fixed length where the unified type has a
-                   variable one. The cast corrects the type; values that were
-                   already padded stay padded.
+                   variable one, and would pad the shorter values to it.
                 Value_Type.Char _ _ -> if db_type == approximate_result_type then column else
                     target_type = mapping.value_type_to_sql approximate_result_type Problem_Behavior.Report_Error
-                    self.make_cast column mapping target_type infer_result_type_from_database_callback
+                    expression = _cast_operands column.expression (mapping.sql_type_to_text target_type)
+                    Internal_Column.Value column.name (infer_result_type_from_database_callback expression) expression
                 _ -> column
 
     ## ---
@@ -347,16 +335,12 @@ type SQLServer_Dialect
             Feature.Merge -> True
             Feature.Cross_Join -> True
             Feature.Reshape -> True
-            # Off: rounding, text, regex, `is_in` and numeric operations still write SQL that SQL Server rejects.
-            Feature.Column_Operations -> False
-            # Off: `prepare_distinct` writes `DISTINCT ON`, which SQL Server does not have.
-            Feature.Distinct -> False
+            Feature.Column_Operations -> True
+            Feature.Distinct -> True
             # Off: it replaces by regular expression, and SQL Server 2022 has no `REGEXP_REPLACE`.
             Feature.Text_Cleanse -> False
-            # Off: SQL Server ignores an `ORDER BY` in a subquery, so numbered rows come back unordered.
-            Feature.Add_Row_Number -> False
-            # Off: `take` and `drop` number the rows with `add_row_number`.
-            Feature.Sample -> False
+            Feature.Add_Row_Number -> True
+            Feature.Sample -> True
             Feature.Spatial -> False
             _ -> False
 
@@ -372,7 +356,7 @@ type SQLServer_Dialect
             Dialect_Flag.Primary_Key_Allows_Nulls -> False
             Dialect_Flag.Use_SQL_Type_Hints_For_Null_Values -> True
             Dialect_Flag.Supports_Separate_NaN -> False
-            Dialect_Flag.Supports_Nested_With_Clause -> True
+            Dialect_Flag.Supports_Nested_With_Clause -> False
             Dialect_Flag.Supports_Range_Full_Join -> True
             Dialect_Flag.Supports_Case_Sensitive_Columns -> False
             Dialect_Flag.Supports_Infinity -> False
@@ -384,7 +368,7 @@ type SQLServer_Dialect
             Dialect_Flag.Case_Insensitive_Ordering_By_Default -> True
             Dialect_Flag.Allows_Mixed_Type_Comparisons -> False
             Dialect_Flag.Supports_Unicode_Normalization -> False
-            Dialect_Flag.Supports_Unicode_Casing -> True
+            Dialect_Flag.Supports_Unicode_Casing -> False
             Dialect_Flag.Supports_Proper_Casing -> False
             Dialect_Flag.NaN_Non_Comparable -> True
             Dialect_Flag.Distinct_Returns_First_Row_From_Group_If_Ordered -> True
@@ -392,8 +376,8 @@ type SQLServer_Dialect
             Dialect_Flag.Text_Length_Limited_Columns -> True
             Dialect_Flag.Fixed_Length_Text_Columns -> True
             Dialect_Flag.Length_Restricted_Text_Columns -> True
-            Dialect_Flag.Removes_Trailing_Whitespace_Casting_From_Char_To_Varchar -> True
-            Dialect_Flag.Char_Max_Size_After_Substring_Kept -> False
+            Dialect_Flag.Removes_Trailing_Whitespace_Casting_From_Char_To_Varchar -> False
+            Dialect_Flag.Char_Max_Size_After_Substring_Kept -> True
             Dialect_Flag.Different_Size_Integer_Types -> True
             Dialect_Flag.Supports_8bit_Integer -> False
             Dialect_Flag.Supports_Decimal_Type -> True
@@ -407,7 +391,7 @@ type SQLServer_Dialect
             Dialect_Flag.Concatenate_Follows_Row_Order -> False
             Dialect_Flag.Supports_Null_Typed_Columns -> False
             Dialect_Flag.Row_Min_Max_Ignores_Nothing -> True
-            Dialect_Flag.Text_Reverse_Keeps_Grapheme_Clusters -> True
+            Dialect_Flag.Text_Reverse_Keeps_Grapheme_Clusters -> False
             Dialect_Flag.Reads_Rows_In_Insertion_Order -> True
             Dialect_Flag.Enforces_Primary_Key_Uniqueness -> True
 
@@ -456,8 +440,10 @@ type SQLServer_Dialect
             base_type = column.value_type
             case base_type of
                 Value_Type.Decimal precision scale ->
-                    used_scale = scale.if_nothing 12
-                    used_precision = Math.min 38 precision.if_nothing 38
+                    ## Of the 38 digits, those the largest number needs before the point
+                       are not there for the places after it.
+                    used_scale = scale.if_nothing <| Math.min 12 (38 - _integer_digits column)
+                    used_precision = Math.min 38 (precision.if_nothing 38)
                     new_type = Value_Type.Decimal used_precision used_scale
                     if used_scale==scale && used_precision==precision then new_type else
                         Warning.attach (Inexact_Type_Coercion.Warning base_type new_type unavailable=False) new_type
@@ -528,9 +514,12 @@ private _generate_expression dialect base_gen expr expression_kind:Expression_Ki
     SQL_IR_Expression.Text_Literal _ ->
         wrapped_literal = base_gen.generate_expression dialect expr
         pair wrapped_literal []
-    SQL_IR_Expression.Operation op_kind arguments metadata ->
+    SQL_IR_Expression.Operation op_kind given_arguments metadata ->
+        arguments = if op_kind == "IIF" then _type_a_null_branch given_arguments else given_arguments
         op = dialect.dialect_operations.operations_dict.get op_kind (Error.throw <| Unsupported_Database_Operation.Error op_kind)
-        materialize_child_null_check = _op_needs_to_materialize_null_checks op_kind
+        ## A window function reads values of other rows, so each argument has to
+           say for itself where it is `NULL`.
+        materialize_child_null_check = _op_needs_to_materialize_null_checks op_kind || _is_window_function op_kind
         # The conditions of a `CASE` are at the even positions, before its fallback.
         is_case_condition i = op_kind == "CASE" && i % 2 == 0 && i != arguments.length-1
         is_branch i = (op_kind == "IIF" && i > 0) || (op_kind == "CASE" && is_case_condition i . not)
@@ -545,15 +534,24 @@ private _generate_expression dialect base_gen expr expression_kind:Expression_Ki
         ## In the case that we actually want to check for null then we need to generate the null
            check sql for all the columns that have been used up to this point and that 
            becomes the expression.
-        expr_result = if op_kind == "IS_NULL" then _generate_is_null_expr null_checks else
-            base_gen.apply_op_generator_with_metadata op parsed_args metadata
-        # `IS_EMPTY` is true of a `NULL`, so it is never `NULL` itself.
-        null_checks_result = if op_kind == "IS_NULL" || op_kind == "IS_EMPTY" || materialize_child_null_check then [] else null_checks
+        expr_result = base_gen.apply_op_generator_with_metadata op parsed_args metadata
+        ## `IS_EMPTY` is true of a `NULL`, so it is never `NULL` itself. A window
+           function numbers rows or reads another one, so a `NULL` of the current
+           row does not make it `NULL`.
+        never_null = op_kind == "IS_NULL" || op_kind == "IS_EMPTY" || _is_window_function op_kind
+        null_checks_result = if never_null || materialize_child_null_check then [] else null_checks
         has_kind = _op_return_kind op_kind
         converted_expr = _align_type expr_result has_kind expression_kind
         case op_kind of
             "AND" -> _connective_result expr_result expression_kind
             "OR" -> _connective_result expr_result expression_kind
+            # These too are unknown in other cases than where an operand is `NULL`.
+            "BETWEEN" -> _connective_result expr_result expression_kind
+            "IS_IN" -> _connective_result expr_result expression_kind
+            "IS_IN_COLUMN" -> _connective_result expr_result expression_kind
+            # The least and greatest pass over `NULL`s, so only the result can be one.
+            "ROW_MIN" -> pair converted_expr [converted_expr]
+            "ROW_MAX" -> pair converted_expr [converted_expr]
             # Each result has checked itself, but an operation around the `CASE` has to check it.
             "CASE" -> pair converted_expr [_align_type expr_result has_kind Expression_Kind.Value]
             _ ->
@@ -574,6 +572,27 @@ private _generate_expression dialect base_gen expr expression_kind:Expression_Ki
 type Expression_Kind
     Boolean_Condition
     Value
+
+## Casts each value an operation combines to `sql_type`, so that none is padded
+   to the length of another first.
+private _cast_operands expression sql_type =
+    cast operand = SQL_IR_Expression.Operation "CAST" [operand, SQL_IR_Expression.Literal sql_type]
+    case expression of
+        SQL_IR_Expression.Operation "IIF" arguments metadata ->
+            SQL_IR_Expression.Operation "IIF" [arguments.first, cast arguments.second, cast (arguments.at 2)] metadata
+        SQL_IR_Expression.Operation "COALESCE" arguments metadata ->
+            SQL_IR_Expression.Operation "COALESCE" (arguments.map cast) metadata
+        SQL_IR_Expression.Operation "FILL_NULL" arguments metadata ->
+            SQL_IR_Expression.Operation "FILL_NULL" (arguments.map cast) metadata
+        _ -> cast expression
+
+## SQL Server rejects an `IIF` whose results are both the `NULL` constant.
+private _type_a_null_branch arguments =
+    is_null_constant argument = case argument of
+        SQL_IR_Expression.Constant value -> Nothing == value
+        _ -> False
+    if (is_null_constant arguments.second && is_null_constant (arguments.at 2)) . not then arguments else
+        [arguments.first, arguments.second, SQL_IR_Expression.Literal "CAST(NULL AS BIT)"]
 
 ## An `AND` or `OR` can be known although an operand is not: `NULL OR TRUE` is
    true. So its value has to be `NULL` exactly where the condition is unknown,
@@ -612,36 +631,97 @@ private _op_expected_kind op arg_pos -> Expression_Kind =
         _ -> Expression_Kind.Value
 
 private _op_return_kind op -> Expression_Kind = 
-    return_bool_ops = ["NOT", "AND", "OR", "BETWEEN", ">=", ">", "<=", "<", "!=", "==", "IN", "IS_NULL", "LIKE", "STARTS_WITH", "ENDS_WITH", "CONTAINS", "EQUALS_IGNORE_CASE", "IS_EMPTY"]
+    return_bool_ops = ["NOT", "AND", "OR", "BETWEEN", ">=", ">", "<=", "<", "!=", "==", "IN", "IS_NULL", "LIKE", "STARTS_WITH", "ENDS_WITH", "CONTAINS", "EQUALS_IGNORE_CASE", "IS_EMPTY", "IS_FINITE", "IS_INF", "IS_IN", "IS_IN_COLUMN"]
     if return_bool_ops.contains op then Expression_Kind.Boolean_Condition else Expression_Kind.Value
 
+private _is_window_function op -> Boolean =
+    ["ROW_NUMBER", "ROW_NUMBER_IN_GROUP", "GROUP_NUMBER", "GROUP_NUMBER_EQUAL_COUNT", "GROUP_NUMBER_EQUAL_SUM", "GROUP_NUMBER_STANDARD_DEVIATION_POPULATION", "GROUP_NUMBER_STANDARD_DEVIATION_SAMPLE", "LEAD", "LAG", "LEAD_CLOSEST", "LAG_CLOSEST"].contains op
+
 private _op_needs_to_materialize_null_checks op -> Boolean =
-    ["FILL_NULL", "COALESCE", "COUNT_IS_NULL", "COUNT_EMPTY", "COUNT_NOT_EMPTY", "COUNT", "SUM", "AVG", "WEIGHTED_AVERAGE", "LONGEST", "SHORTEST", "COUNT_DISTINCT", "COUNT_DISTINCT_INCLUDE_NULL", "STDDEV_POP", "STDDEV_SAMP", "CONCAT", "CONCAT_QUOTE_IF_NEEDED", "MIN", "MAX", "RUNTIME_ERROR"].contains op
+    ["FILL_NULL", "COALESCE", "COUNT_IS_NULL", "COUNT_EMPTY", "COUNT_NOT_EMPTY", "COUNT", "SUM", "AVG", "WEIGHTED_AVERAGE", "LONGEST", "SHORTEST", "COUNT_DISTINCT", "COUNT_DISTINCT_INCLUDE_NULL", "STDDEV_POP", "STDDEV_SAMP", "CONCAT", "CONCAT_QUOTE_IF_NEEDED", "MIN", "MAX", "RUNTIME_ERROR", "IS_NULL", "ROW_MIN", "ROW_MAX", "IS_IN", "IS_IN_COLUMN"].contains op
 
 ## ---
    private: true
    ---
 make_dialect_operations =
     cases = [["LOWER", Base_Generator.make_function "LOWER"], ["UPPER", Base_Generator.make_function "UPPER"]]
-    text = [starts_with, contains, ends_with, like, agg_shortest, agg_longest, make_case_sensitive, ["REPLACE", replace], left, right, ["SUBSTR", _make_mid], index_of, last_index_of, ["REVERSE", Base_Generator.make_function "REVERSE"], _make_pad "PAD_LEFT", _make_pad "PAD_RIGHT"]+concat_ops+cases+trim_ops
+    text = [starts_with, contains, ends_with, like, agg_shortest, agg_longest, make_case_sensitive, ["REPLACE", replace], left, right, ["SUBSTR", _make_mid], index_of, last_index_of, _make_reverse, _make_pad "PAD_LEFT", _make_pad "PAD_RIGHT"]+concat_ops+cases+trim_ops
     counts = [agg_count_is_null, agg_count_empty, agg_count_not_empty, ["COUNT_DISTINCT", agg_count_distinct], ["COUNT_DISTINCT_INCLUDE_NULL", agg_count_distinct_include_null]]
     arith_extensions = [floating_point_div, mod_op, decimal_div, decimal_mod, ["ROW_MIN", _make_row_extreme "LEAST"], ["ROW_MAX", _make_row_extreme "GREATEST"]]
+    numbers = [power, ["ADD_TEXT", Base_Generator.make_binary_op "+"], ["ROUND", _make_round], truncate, ["CEIL", Base_Generator.make_function "CEILING"], ["LN", _where "LOG" "> 0"], ["LOG10", _where "LOG10" "> 0"], ["SQRT", _where "SQRT" ">= 0"], ["EXP", _where "EXP" "<= 709.78"], ["ASIN", _where "ASIN" "BETWEEN -1 AND 1"], ["ACOS", _where "ACOS" "BETWEEN -1 AND 1"], sinh, cosh, tanh, is_finite, is_inf]
     bool = [bool_or]
 
     stddev_pop = ["STDDEV_POP", Base_Generator.make_function "STDEVP"]
     stddev_samp = ["STDDEV_SAMP", Base_Generator.make_function "STDEV"]
     stats = [stddev_pop, stddev_samp]
     date_ops = [["year", Base_Generator.make_function "year"], make_datepart "quarter", ["month", Base_Generator.make_function "month"], make_datepart "week" "iso_week", ["day", Base_Generator.make_function "day"], make_datepart "hour", make_datepart "minute", make_datepart "day_of_year" "dayofyear", make_day_of_week, make_datepart "second", make_datepart "millisecond", make_extract_microsecond, ["date_add", make_date_add], ["date_diff", make_date_diff], ["date_trunc_to_day", make_date_trunc_to_day], ["first_of_month", make_first_of_month], ["end_of_month", make_end_of_month]]
-    special_overrides = [is_empty, ["IIF", _make_iif]]
+    special_overrides = [is_empty, ["IIF", _make_iif], ["IS_IN", _make_is_in], length]
     other = [["RUNTIME_ERROR", make_runtime_error_op], ["ROW_NUMBER_IN_GROUP", _make_row_number_in_group]]
     windows = [["LEAD", _make_lead_lag "LEAD"], ["LAG", _make_lead_lag "LAG"], ["LEAD_CLOSEST", _make_lead_lag_closest_value "LEAD"], ["LAG_CLOSEST", _make_lead_lag_closest_value "LAG"], ["GROUP_NUMBER_STANDARD_DEVIATION_POPULATION", make_group_number_standard_deviation "STDEVP"], ["GROUP_NUMBER_STANDARD_DEVIATION_SAMPLE", make_group_number_standard_deviation "STDEV"]]
-    my_mappings = text + counts + arith_extensions + bool + stats + date_ops + special_overrides + other + windows
-    base = Base_Generator.base_dialect_operations . extend_with my_mappings
-    Base_Generator.Dialect_Operations.Value (base.operations_dict.remove "IS_IN")
+    my_mappings = text + counts + arith_extensions + numbers + bool + stats + date_ops + special_overrides + other + windows
+    Base_Generator.base_dialect_operations . extend_with my_mappings
+
+## A function of one number, `Nothing` where it has no result: SQL Server would
+   fail the query, having neither NaN nor infinity.
+private _where function_name condition =
+    generator arguments:Vector =
+        x = arguments.first
+        SQL_Builder.code function_name+"(CASE WHEN " ++ x ++ " " ++ condition ++ " THEN " ++ x ++ " END)"
+    generator
+
+## `POWER` gives the type of its base, which would cut off the result of a whole
+   or a decimal one. It has no result for zero to a negative power, a negative
+   number to a fractional one, or one too large for a `FLOAT`.
+private power = Base_Generator.lift_binary_op "^" x-> y->
+    zero_base = SQL_Builder.code "(" ++ x ++ " = 0 AND " ++ y ++ " < 0)"
+    fractional = SQL_Builder.code "(" ++ x ++ " < 0 AND " ++ y ++ " <> FLOOR(" ++ y ++ "))"
+    too_large = SQL_Builder.code "(" ++ y ++ " * LOG10(ABS(CAST(NULLIF(" ++ x ++ ", 0) AS FLOAT))) > 308.25)"
+    SQL_Builder.code "CASE WHEN " ++ zero_base ++ " OR " ++ fractional ++ " OR " ++ too_large ++ " THEN NULL ELSE POWER(CAST(" ++ x ++ " AS FLOAT), " ++ y ++ ") END"
+
+## `ROUND` has to be given the number of decimal places.
+private _make_round arguments:Vector -> SQL_Builder =
+    places = if arguments.length == 1 then [SQL_Builder.code "0"] else []
+    SQL_Builder.code "ROUND(" ++ SQL_Builder.join ", " (arguments + places) ++ ")"
+
+## The last argument of `ROUND` makes it cut the number off.
+private truncate = Base_Generator.lift_unary_op "TRUNCATE" arg->
+    SQL_Builder.code "ROUND(" ++ arg ++ ", 0, 1)"
+
+## SQL Server has neither infinity nor NaN, so every number is finite. Comparing
+   it with itself is unknown for a `NULL`.
+private is_finite = Base_Generator.lift_unary_op "IS_FINITE" arg->
+    (arg ++ " = " ++ arg).paren
+
+private is_inf = Base_Generator.lift_unary_op "IS_INF" arg->
+    (arg ++ " <> " ++ arg).paren
+
+private sinh = Base_Generator.lift_unary_op "SINH" arg->
+    bounded = _where "EXP" "BETWEEN -709.78 AND 709.78" [arg]
+    negated = _where "EXP" "BETWEEN -709.78 AND 709.78" [SQL_Builder.code "-(" ++ arg ++ ")"]
+    SQL_Builder.code "((" ++ bounded ++ " - " ++ negated ++ ") / 2)"
+
+private cosh = Base_Generator.lift_unary_op "COSH" arg->
+    bounded = _where "EXP" "BETWEEN -709.78 AND 709.78" [arg]
+    negated = _where "EXP" "BETWEEN -709.78 AND 709.78" [SQL_Builder.code "-(" ++ arg ++ ")"]
+    SQL_Builder.code "((" ++ bounded ++ " + " ++ negated ++ ") / 2)"
+
+## Past 20 the result is 1 to the last digit, and `EXP` would soon overflow.
+private tanh = Base_Generator.lift_unary_op "TANH" arg->
+    double = SQL_Builder.code "EXP(2.0 * (" ++ arg ++ "))"
+    SQL_Builder.code "CASE WHEN " ++ arg ++ " > 20 THEN 1 WHEN " ++ arg ++ " < -20 THEN -1 ELSE (" ++ double ++ " - 1) / (" ++ double ++ " + 1) END"
 
 ## `ROW_NUMBER` needs an `ORDER BY` here; any order will do.
 private _make_row_number_in_group arguments:Vector -> SQL_Builder =
     SQL_Builder.code "row_number() OVER (PARTITION BY " ++ SQL_Builder.join ", " arguments ++ " ORDER BY (SELECT NULL))"
+
+## The number of digits before the point of the largest number of a column, or 0
+   if it has none.
+private _integer_digits column =
+    ## A column with no values has no largest one to ask for.
+    digits statistic =
+        number = (column.compute statistic).catch Any _->Nothing
+        if Nothing == number then 0 else number.abs.floor.to_text.length
+    Math.max (digits ..Minimum) (digits ..Maximum)
 
 ## `LEAST` and `GREATEST` take at most 254 arguments, so more of them are nested.
 private _make_row_extreme function_name =
@@ -650,6 +730,18 @@ private _make_row_extreme function_name =
             first = generator (arguments.take (..First 254))
             @Tail_Call generator ([first] + arguments.drop (..First 254))
     generator
+
+## A key's index takes at most 900 bytes here, so an `NVARCHAR(MAX)` column
+   cannot be in a primary key: it gets the 450 characters a key can hold.
+private _bound_key_columns statement = case statement of
+    SQL_IR_Statement.Create_Table name columns primary_key temporary ->
+        if Nothing == primary_key then statement else
+            bounded = columns.map column->
+                if column.sql_type == "NVARCHAR(MAX)" && primary_key.contains column.name then
+                    Create_Column_Descriptor.Value column.name "NVARCHAR(450)" column.constraints
+                else column
+            SQL_IR_Statement.Create_Table name bounded primary_key temporary
+    _ -> statement
 
 private _make_iif arguments:Vector -> SQL_Builder =
     case arguments.length of
@@ -704,18 +796,24 @@ concat_ops =
    private: true
    ---
 trim_ops =
-    whitespace = "' ' || CHR(9) || CHR(10) || CHR(13)"
-    make_fn fn_name = Base_Generator.lift_binary_op fn_name input-> chars-> case chars of
-            Nothing -> SQL_Builder.code fn_name+"(" ++ input ++ ", " ++ whitespace ++ ")"
-            _ ->
-                case chars.is_constant of
-                    True ->
-                        const = chars.extract_constant
-                        if const.is_nothing || const.is_empty then SQL_Builder.code fn_name+"(" ++ input ++ ", " ++ whitespace ++ ")" else
-                            SQL_Builder.code fn_name+"(" ++ input ++ ", " ++ chars ++ ")"
-                    False ->
-                        SQL_Builder.code "CASE WHEN " ++ chars ++ " IS NULL OR " ++ chars ++ " = '' THEN " ++ fn_name ++ "(" ++ input ++ ") ELSE " ++ fn_name ++ "(" ++ input ++ ", " ++ chars ++ ") END"
-    [make_fn "TRIM", make_fn "LTRIM", make_fn "RTRIM"]
+    whitespace = "' ' + CHAR(9) + CHAR(10) + CHAR(13)"
+    make_fn fn_name call = Base_Generator.lift_binary_op fn_name input-> chars->
+        default = call input (SQL_Builder.code whitespace)
+        case chars of
+            Nothing -> default
+            _ -> case chars.is_constant of
+                True ->
+                    constant = chars.extract_constant
+                    if constant.is_nothing || constant.is_empty then default else call input chars
+                False ->
+                    ## The characters of a `TRIM` may not be of a `MAX` type.
+                    bounded = SQL_Builder.code "CAST(" ++ chars ++ " AS NVARCHAR(4000))"
+                    SQL_Builder.code "CASE WHEN " ++ chars ++ " IS NULL OR DATALENGTH(" ++ chars ++ ") = 0 THEN " ++ default ++ " ELSE " ++ call input bounded ++ " END"
+    # `TRIM` takes the characters first, `LTRIM` and `RTRIM` after the text.
+    trim = make_fn "TRIM" input-> chars-> SQL_Builder.code "TRIM(" ++ chars ++ " FROM " ++ input ++ ")"
+    left_trim = make_fn "LTRIM" input-> chars-> SQL_Builder.code "LTRIM(" ++ input ++ ", " ++ chars ++ ")"
+    right_trim = make_fn "RTRIM" input-> chars-> SQL_Builder.code "RTRIM(" ++ input ++ ", " ++ chars ++ ")"
+    [trim, left_trim, right_trim]
 
 ## ---
    private: true
@@ -783,19 +881,40 @@ contains = Base_Generator.lift_binary_op "CONTAINS" make_contains_expr
    private: true
    ---
 index_of = Base_Generator.lift_binary_op "INDEX_OF" str-> substr->
-    SQL_Builder.code "CHARINDEX(" ++ substr ++ ", " ++ str ++ ") - 1"
+    position = SQL_Builder.code "CHARINDEX(" ++ _exact_needle substr ++ ", " ++ _exact str ++ ")"
+    before = SQL_Builder.code "LEFT(" ++ _exact str ++ ", NULLIF(" ++ position ++ ", 0) - 1)"
+    SQL_Builder.code "CASE WHEN DATALENGTH(" ++ substr ++ ") = 0 THEN 0 ELSE COALESCE(" ++ _character_count before ++ ", -1) END"
 
 ## ---
    private: true
    ---
+   The last occurrence is the first one of the reversed texts.
 last_index_of = Base_Generator.lift_binary_op "LAST_INDEX_OF" str-> substr->
-    SQL_Builder.code "CASE WHEN " ++ substr ++ " = '' THEN LEN(" ++ str ++ ") ELSE CASE WHEN CHARINDEX(" ++ substr ++ ", " ++ str ++ ") = 0 THEN -1 ELSE LEN(" ++ str ++ ") - CHARINDEX(REVERSE(" ++ substr ++ "), REVERSE(" ++ str ++ ")) - LEN(" ++ substr ++ ") + 1 END END"
+    reversed_position = SQL_Builder.code "CHARINDEX(REVERSE(" ++ _exact_needle substr ++ "), REVERSE(" ++ _exact str ++ "))"
+    start = SQL_Builder.code "(" ++ _unit_length str ++ " - (NULLIF(" ++ reversed_position ++ ", 0) - 1) - " ++ _unit_length substr ++ ")"
+    before = SQL_Builder.code "LEFT(" ++ _exact str ++ ", " ++ start ++ ")"
+    SQL_Builder.code "CASE WHEN DATALENGTH(" ++ substr ++ ") = 0 THEN " ++ _character_count str ++ " ELSE COALESCE(" ++ _character_count before ++ ", -1) END"
 
 ## ---
    private: true
    ---
 make_case_sensitive = Base_Generator.lift_unary_op "MAKE_CASE_SENSITIVE" arg->
     SQL_Builder.code "((" ++ arg ++ ') COLLATE Latin1_General_BIN2)'
+
+## The number of code points. `LEN` leaves out trailing spaces, so a character
+   is put after them; without the cast, that would not fit a text as long as its
+   type allows.
+private _character_count text =
+    SQL_Builder.code "(LEN(CAST(" ++ text ++ " AS NVARCHAR(MAX)) COLLATE Latin1_General_100_CI_AS_SC + N'x') - 1)"
+
+private length = Base_Generator.lift_unary_op "LENGTH" _character_count
+
+private _make_is_in arguments:Vector -> SQL_Builder =
+    # `IN ()` is a syntax error, and there is no `FALSE`.
+    if arguments.length == 1 then SQL_Builder.code "(1 = 0)" else Base_Generator.make_is_in arguments
+
+private _make_reverse = Base_Generator.lift_unary_op "REVERSE" text->
+    _in_database_collation (SQL_Builder.code "REVERSE(" ++ _supplementary text ++ ")")
 
 private _make_pad name =
     generator arguments =
@@ -804,34 +923,35 @@ private _make_pad name =
             target = arguments.at 1
             fill = arguments.at 2
 
-            str_len = SQL_Builder.code "LEN(" ++ str ++ ")"
-            fill_len = SQL_Builder.code "LEN(" ++ fill ++ ")"
+            str_len = _character_count str
+            fill_len = _character_count fill
             target_int = SQL_Builder.code "CAST(" ++ target ++ " AS INT)"
             pad_size = SQL_Builder.code "(" ++ target_int ++ " - " ++ str_len ++ ")"
             repetitions = SQL_Builder.code "(" ++ pad_size ++ " / " ++ fill_len ++ ")"
             remainder = SQL_Builder.code "(" ++ pad_size ++ " % " ++ fill_len ++ ")"
             repeated_fill = SQL_Builder.code "REPLICATE(" ++ fill ++ ", " ++ repetitions ++ ")"
             truncated_fill = case name of
-                "PAD_LEFT" -> SQL_Builder.code "RIGHT(" ++ fill ++ ", " ++ remainder ++ ")"
-                "PAD_RIGHT" -> SQL_Builder.code "LEFT(" ++ fill ++ ", " ++ remainder ++ ")"
+                "PAD_LEFT" -> SQL_Builder.code "RIGHT(" ++ _supplementary fill ++ ", " ++ remainder ++ ")"
+                "PAD_RIGHT" -> SQL_Builder.code "LEFT(" ++ _supplementary fill ++ ", " ++ remainder ++ ")"
             padded = case name of
                 "PAD_LEFT" -> SQL_Builder.code "(" ++ truncated_fill ++ " + " ++ repeated_fill ++ " + " ++ str ++ ")"
                 "PAD_RIGHT" -> SQL_Builder.code "(" ++ str ++ " + " ++ repeated_fill ++ " + " ++ truncated_fill ++ ")"
 
-            SQL_Builder.code "CASE WHEN " ++ str ++ " IS NULL OR " ++ target ++ " IS NULL OR " ++ fill ++ " IS NULL THEN NULL WHEN " ++ target_int ++ " <= " ++ str_len ++ " THEN " ++ str ++ " ELSE " ++ padded ++ " END"
+            padding = SQL_Builder.code "CASE WHEN " ++ str ++ " IS NULL OR " ++ target ++ " IS NULL OR " ++ fill ++ " IS NULL THEN NULL WHEN " ++ target_int ++ " <= " ++ str_len ++ " OR " ++ fill_len ++ " = 0 THEN " ++ str ++ " ELSE " ++ padded ++ " END"
+            _in_database_collation padding
     [name, generator]
 
 ## ---
    private: true
    ---
 left = Base_Generator.lift_binary_op "LEFT" str-> n->
-    SQL_Builder.code "left(" ++ str ++ ", CAST(" ++ n ++ " AS INT))"
+    _in_database_collation (SQL_Builder.code "left(" ++ _supplementary str ++ ", CAST(" ++ n ++ " AS INT))")
 
 ## ---
    private: true
    ---
 right = Base_Generator.lift_binary_op "RIGHT" str-> n->
-    SQL_Builder.code "right(" ++ str ++ ", CAST(" ++ n ++ " AS INT))"
+    _in_database_collation (SQL_Builder.code "right(" ++ _supplementary str ++ ", CAST(" ++ n ++ " AS INT))")
 
 ## ---
    private: true
@@ -841,12 +961,13 @@ private _make_mid arguments:Vector -> SQL_Builder =
         2 ->
             str = arguments.at 0
             start = arguments.at 1
-            SQL_Builder.code "substring(" ++ str ++ ", " ++ start ++ ")"
+            # The byte length is at least the number of characters that are left.
+            _in_database_collation (SQL_Builder.code "substring(" ++ _supplementary str ++ ", " ++ start ++ ", DATALENGTH(" ++ str ++ "))")
         3 ->
             str = arguments.at 0
             start = arguments.at 1
             length = arguments.at 2
-            SQL_Builder.code "substring(" ++ str ++ ", " ++ start ++ ", " ++ length ++ ")"
+            _in_database_collation (SQL_Builder.code "substring(" ++ _supplementary str ++ ", " ++ start ++ ", " ++ length ++ ")")
         _ -> Error.throw (Illegal_Argument.Error "SUBSTRING requires 2 or 3 arguments.")
 
 ## ---
@@ -967,25 +1088,25 @@ mod_op = Base_Generator.lift_binary_op "MOD" x-> y->
    private: true
    ---
 decimal_div = Base_Generator.lift_binary_op "DECIMAL_DIV" x-> y->
-    SQL_Builder.code "(CAST(" ++ x ++ " AS decimal) / CAST(" ++ y ++ " AS decimal))"
+    SQL_Builder.code "(CAST(" ++ x ++ " AS decimal(38,12)) / CAST(" ++ y ++ " AS decimal(38,12)))"
 
 ## ---
    private: true
    ---
 decimal_mod = Base_Generator.lift_binary_op "DECIMAL_MOD" x-> y->
-    (x ++ " - FLOOR(CAST(" ++ x ++ " AS decimal) / CAST(" ++ y ++ " AS decimal)) * " ++ y).paren
+    (x ++ " - FLOOR(CAST(" ++ x ++ " AS decimal(38,12)) / CAST(" ++ y ++ " AS decimal(38,12))) * " ++ y).paren
 
 ## ---
    private: true
    ---
 supported_replace_params : Hashset Replace_Params
 supported_replace_params =
-    e0 = [Replace_Params.Value Text Case_Sensitivity.Default False, Replace_Params.Value Text Case_Sensitivity.Default True, Replace_Params.Value Text Case_Sensitivity.Sensitive False]
-    e1 = [Replace_Params.Value Text Case_Sensitivity.Sensitive True, Replace_Params.Value Text Case_Sensitivity.Insensitive False, Replace_Params.Value Text Case_Sensitivity.Insensitive True]
-    e2 = [Replace_Params.Value Regex Case_Sensitivity.Default False, Replace_Params.Value Regex Case_Sensitivity.Default True, Replace_Params.Value Regex Case_Sensitivity.Sensitive False]
-    e3 = [Replace_Params.Value Regex Case_Sensitivity.Sensitive True, Replace_Params.Value Regex Case_Sensitivity.Insensitive False, Replace_Params.Value Regex Case_Sensitivity.Insensitive True]
-    e4 = [Replace_Params.Value Column Case_Sensitivity.Default False, Replace_Params.Value Column Case_Sensitivity.Sensitive False]
-    Hashset.from_vector <| e0 + e1 + e2 + e3 + e4
+    ## SQL Server has no `REGEXP_REPLACE` before 2025, so only plain text is
+       replaced.
+    cases = [Case_Sensitivity.Default, Case_Sensitivity.Sensitive, Case_Sensitivity.Insensitive]
+    Hashset.from_vector <| [Text, Column].flat_map input_type->
+        cases.flat_map case_sensitivity->
+            [False, True].map only_first-> Replace_Params.Value input_type case_sensitivity only_first
 
 ## ---
    private: true
@@ -995,49 +1116,48 @@ replace args metadata =
     input = args.at 0
     pattern = args.at 1
     replacement = args.at 2
-
-    ## `raw_pattern` is a `Text` or `Regex`; it's the same value as `input`, but not
-       embedded in IR.
-    raw_pattern = metadata.at 0
     replace_params = metadata.at 1
+    if supported_replace_params.contains replace_params . not then replace_params.throw_unsupported sqlserver_dialect_name else
+        ignore_case = case replace_params.case_sensitivity of
+            Case_Sensitivity.Insensitive _ -> True
+            _ -> False
+        replaced = if replace_params.only_first then _replace_first input pattern replacement ignore_case else
+            searched = if ignore_case.not then _exact input else
+                SQL_Builder.code "CAST(" ++ input ++ " AS NVARCHAR(MAX)) COLLATE Latin1_General_100_CI_AS_KS_WS_SC"
+            SQL_Builder.code "REPLACE(" ++ searched ++ ", " ++ pattern ++ ", " ++ replacement ++ ")"
+        _in_database_collation replaced
 
-    expression = case replace_params.input_type of
-        Text ->
-            ## To use REGEXP_REPLACE on a non-regex, we have to escape it.
-            escaped_pattern = SQL_Builder.interpolation (Regex.escape raw_pattern)
-            case replace_params.only_first of
-                False -> case replace_params.case_sensitivity of
-                    Case_Sensitivity.Insensitive _ ->
-                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", " ++ escaped_pattern ++ ", " ++ replacement ++ ", 'ig')"
-                    _ ->
-                        SQL_Builder.code "REPLACE(" ++ input ++ ", " ++ pattern ++ ", " ++ replacement ++ ")"
-                True -> case replace_params.case_sensitivity of
-                    Case_Sensitivity.Insensitive _ ->
-                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", " ++ escaped_pattern ++ ", " ++ replacement ++ ", 'i')"
-                    _ ->
-                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", " ++ escaped_pattern ++ ", " ++ replacement ++ ")"
-        Regex ->
-            pattern_string = SQL_Builder.interpolation raw_pattern.pattern_string
-            case replace_params.only_first of
-                False -> case replace_params.case_sensitivity of
-                    Case_Sensitivity.Insensitive _ ->
-                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", " ++ pattern_string ++ ", " ++ replacement ++ ", 'ig')"
-                    _ ->
-                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", " ++ pattern_string ++ ", " ++ replacement ++ ", 'g')"
-                True -> case replace_params.case_sensitivity of
-                    Case_Sensitivity.Insensitive _ ->
-                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", " ++ pattern_string ++ ", " ++ replacement ++ ", 'i')"
-                    _ ->
-                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", " ++ pattern_string ++ ", " ++ replacement ++ ")"
-        Column ->
-            case replace_params.only_first of
-                False -> case replace_params.case_sensitivity of
-                    Case_Sensitivity.Insensitive _ ->
-                        Nothing
-                    _ ->
-                        SQL_Builder.code "REPLACE(" ++ input ++ ", " ++ pattern ++ ", " ++ replacement ++ ")"
-                True -> Nothing
-    expression.if_nothing (replace_params.throw_unsupported sqlserver_dialect_name)
+## The first occurrence. Ignoring case, both texts are lowered, which keeps the
+   place of each character.
+private _replace_first input pattern replacement ignore_case =
+    folded text = if ignore_case then SQL_Builder.code "LOWER(" ++ text ++ ")" else text
+    position = SQL_Builder.code "CHARINDEX(" ++ folded (_exact_needle pattern) ++ ", " ++ folded (_exact input) ++ ")"
+    replaced = SQL_Builder.code "STUFF(" ++ _exact input ++ ", " ++ position ++ ", " ++ _unit_length pattern ++ ", " ++ replacement ++ ")"
+    SQL_Builder.code "CASE WHEN " ++ position ++ " = 0 THEN " ++ _exact input ++ " ELSE " ++ replaced ++ " END"
+
+## A text compared code unit by code unit, which is exact: the other collations
+   take `ß` for `ss`, and pass over a zero-width joiner.
+private _exact text =
+    SQL_Builder.code "CAST(" ++ text ++ " AS NVARCHAR(MAX)) COLLATE Latin1_General_100_BIN2"
+
+## As `_exact`, for a text searched for, which may not be of a `MAX` type.
+private _exact_needle text =
+    SQL_Builder.code "CAST(" ++ text ++ " AS NVARCHAR(4000)) COLLATE Latin1_General_100_BIN2"
+
+## The number of UTF-16 code units, as positions of `_exact` texts count them.
+private _unit_length text =
+    SQL_Builder.code "(DATALENGTH(CAST(" ++ text ++ " AS NVARCHAR(MAX))) / 2)"
+
+## A text in which a surrogate pair is one character, as PostgreSQL counts them.
+   The `COALESCE` makes it Unicode first, so that no code page loses a character,
+   without making its type any longer.
+private _supplementary text =
+    SQL_Builder.code "(COALESCE(" ++ text ++ ", CAST(NULL AS NVARCHAR(1))) COLLATE Latin1_General_100_CI_AS_SC)"
+
+## Gives a result the collation of the database back, so that comparing it
+   follows the database.
+private _in_database_collation expression =
+    expression ++ " COLLATE DATABASE_DEFAULT"
 
 make_datepart enso_name sql_name=enso_name =
     Base_Generator.lift_unary_op enso_name arg->
@@ -1082,15 +1202,25 @@ make_date_diff arguments (metadata : Date_Period_Metadata) =
     if arguments.length != 2 then Error.throw (Illegal_State.Error "date_diff expects exactly 2 sub expressions. This is a bug in Database library.") else
         start = arguments.at 0
         end = arguments.at 1
-        interval = _get_sqlserver_interval metadata.period
-
         case metadata.period of
             ## SQLServer's DATEDIFF does not take the day of the month into account when
                calculating the month or quarter difference between two dates. To match the 
                in-memory version we have to do some extra calculations.
+            Date_Period.Year    -> ((_make_month_datediff start end) ++ " / 12").paren
             Date_Period.Month   -> _make_month_datediff start end
             Date_Period.Quarter -> ((_make_month_datediff start end) ++ " / 3").paren
-            _ -> SQL_Builder.code "DATEDIFF_BIG(" ++  interval ++ ", " ++ start ++ ", " ++  end ++ ")"
+            Date_Period.Week _  -> _make_whole_periods start end "604800000000"
+            Date_Period.Day     -> _make_whole_periods start end "86400000000"
+            Time_Period.Hour    -> _make_whole_periods start end "3600000000"
+            Time_Period.Minute  -> _make_whole_periods start end "60000000"
+            Time_Period.Second  -> _make_whole_periods start end "1000000"
+            Time_Period.Millisecond -> _make_whole_periods start end "1000"
+            _ -> SQL_Builder.code "DATEDIFF_BIG(" ++ _get_sqlserver_interval metadata.period ++ ", " ++ start ++ ", " ++  end ++ ")"
+
+## `DATEDIFF` counts the boundaries crossed, so a period is counted in
+   microseconds and divided, which drops the part of a period.
+private _make_whole_periods start end microseconds:Text -> SQL_Builder =
+    SQL_Builder.code "(DATEDIFF_BIG(microsecond, " ++ start ++ ", " ++ end ++ ") / CAST(" ++ microseconds ++ " AS BIGINT))"
 
 private _make_month_datediff start end -> SQL_Builder =
     sqlserver_month_diff = SQL_Builder.code "DATEDIFF(month, " ++ start ++ ", " ++  end ++ ")"
@@ -1145,14 +1275,6 @@ make_runtime_error_op arguments =
 
     # The cast of this text to `BIT` fails, and the message shows it.
     SQL_Builder.code "CAST(CONCAT('[ENSO INVARIANT VIOLATED: ', " ++ error_message ++ ", '] ', COALESCE(CAST(" ++ variable_to_defer ++ " AS NVARCHAR(MAX)), 'NULL')) AS BIT)"
-
-## ---
-   private: true
-   ---
-make_distinct_extension expressions =
-    run_generator sql_expressions =
-        SQL_Builder.code "DISTINCT ON (" ++ (SQL_Builder.join ", " sql_expressions) ++ ") "
-    SQL_IR_Source_Extension.Value part_name=(SQL_Part.Extension "sqlserver_distinct") expressions=expressions run_generator=run_generator
 
 ## ---
    private: true

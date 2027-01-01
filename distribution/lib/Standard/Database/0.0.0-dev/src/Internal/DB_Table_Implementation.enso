@@ -72,6 +72,7 @@ import project.Internal.DB_Data_Link_Helpers
 import project.Internal.DB_Viz_Source.DB_Viz_Source
 import project.Internal.Helpers
 import project.Internal.IR.Internal_Column.Internal_Column
+import project.Internal.IR.Order_Descriptor.Order_Descriptor
 import project.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
 import project.Internal.IR.SQL_IR_From_Part.SQL_IR_From_Part
 import project.Internal.IR.SQL_IR_Source.SQL_IR_Source
@@ -84,7 +85,7 @@ import project.Internal.Type_Refinements.DB_Table_Refinements
 import project.SQL.SQL_Type
 from project.DB_Table import DB_Table, make_literal_table, MAX_LITERAL_ELEMENT_COUNT
 from project.Errors import Integrity_Error, SQL_Error, Unsupported_Database_Operation
-from project.Internal.DB_Column_Implementation import make_unary_op
+from project.Internal.DB_Column_Implementation import make_binary_op, make_unary_op
 from project.Internal.Type_Refinements.DB_Table_Conversions import all
 
 type DB_Table_Implementation
@@ -263,13 +264,19 @@ type DB_Table_Implementation
 
     take (this_table : Table & DB_Table) (range : Index_Sub_Range | Range | Integer) =
         Feature.Sample.if_supported_else_throw this_table.connection.dialect "take" <|
-            Ordering_Helpers.require_ordering this_table "take" <|
-                Take_Drop_Helpers.take_drop_helper ..Take this_table range
+            case Take_Drop_Helpers.first_rows_count range of
+                Nothing -> Ordering_Helpers.require_ordering this_table "take" <|
+                    Take_Drop_Helpers.take_drop_helper ..Take this_table range
+                count -> Take_Drop_Helpers.take_first_rows this_table count
 
     drop (this_table : Table & DB_Table) (range : Index_Sub_Range | Range | Integer) =
         Feature.Sample.if_supported_else_throw this_table.connection.dialect "drop" <|
-            Ordering_Helpers.require_ordering this_table "drop" <|
-                Take_Drop_Helpers.take_drop_helper ..Drop this_table range
+            count = Take_Drop_Helpers.first_rows_count range
+            ordered = this_table.default_ordering.is_nothing.not
+            if Nothing == count || ordered then
+                Ordering_Helpers.require_ordering this_table "drop" <|
+                    Take_Drop_Helpers.take_drop_helper ..Drop this_table range
+            else Take_Drop_Helpers.drop_first_rows_unordered this_table count
 
     remove_all_rows (this_table : Table & DB_Table) =
         Feature.Filter.if_supported_else_throw this_table.connection.dialect "remove_all_rows" <|
@@ -297,7 +304,12 @@ type DB_Table_Implementation
                     this_table.updated_columns (columns.map (Internal_Column.from _))
                 renamed_table = Add_Row_Number.rename_columns_if_needed this_table name on_problems rebuild_table
                 updated_table = renamed_table.updated_columns (renamed_table.internal_columns + [new_column])
-                updated_table.as_subquery
+                numbered = updated_table.as_ordered_subquery
+                # Rows that tie in the ordering of the table come in the order they were numbered.
+                if numbered.context.orders.is_empty then numbered else
+                    direction = if step < 0 then Sort_Direction.Descending else Sort_Direction.Ascending
+                    by_number = Order_Descriptor.Value numbered.internal_columns.last.expression direction
+                    numbered.updated_context (numbered.context.set_orders numbered.context.orders+[by_number])
 
     add_group_number (this_table : Table & DB_Table) grouping_method:Grouping_Method name:Text from:Integer step:Integer on_problems:Problem_Behavior =
         Feature.Add_Group_Number.if_supported_else_throw this_table.connection.dialect "add_group_number" <|
@@ -323,7 +335,7 @@ type DB_Table_Implementation
                             this_table.updated_columns (columns.map (Internal_Column.from _))
                         renamed_table = Add_Row_Number.rename_columns_if_needed this_table name on_problems rebuild_table
                         updated_table = renamed_table.updated_columns (renamed_table.internal_columns + [new_column])
-                        updated_table.as_subquery
+                        updated_table.as_ordered_subquery by_key=False
                 Grouping_Method.Equal_Count group_count order_by ->
                     if group_count < 1 then
                         Error.throw (Illegal_Argument.Error "group_count must be at least 1")
@@ -344,7 +356,7 @@ type DB_Table_Implementation
                             this_table.updated_columns (columns.map (Internal_Column.from _))
                         renamed_table = Add_Row_Number.rename_columns_if_needed this_table name on_problems rebuild_table
                         updated_table = renamed_table.updated_columns (renamed_table.internal_columns + [new_column])
-                        updated_table.as_subquery
+                        updated_table.as_ordered_subquery
                 Grouping_Method.Equal_Sum on group_count order_by ->
                     if group_count < 1 then
                         Error.throw (Illegal_Argument.Error "group_count must be at least 1")
@@ -373,7 +385,7 @@ type DB_Table_Implementation
                             this_table.updated_columns (columns.map (Internal_Column.from _))
                         renamed_table = Add_Row_Number.rename_columns_if_needed this_table name on_problems rebuild_table
                         updated_table = renamed_table.updated_columns (renamed_table.internal_columns + [new_column])
-                        updated_table.as_subquery
+                        updated_table.as_ordered_subquery
                 Grouping_Method.Standard_Deviation on population ->
                     problem_builder.attach_problems_before on_problems <|
                         stddev_columns = this_table.columns_helper.select_columns_helper [on] Case_Sensitivity.Default True problem_builder
@@ -397,7 +409,7 @@ type DB_Table_Implementation
                             this_table.updated_columns (columns.map (Internal_Column.from _))
                         renamed_table = Add_Row_Number.rename_columns_if_needed this_table name on_problems rebuild_table
                         updated_table = renamed_table.updated_columns (renamed_table.internal_columns + [new_column])
-                        updated_table.as_subquery
+                        updated_table.as_ordered_subquery by_key=False
 
     find_group_number (this_table : Table & DB_Table) predicate over group_row name:Text from:Integer step:Integer on_problems:Problem_Behavior =
         _ = [this_table, predicate, over, group_row, name, from, step, on_problems]
@@ -757,7 +769,10 @@ type DB_Table_Implementation
            the query is performing regular selection or aggregation. To avoid
            computing too much we do not pass all the columns but only the first
            one.
-        setup = this_table.context.as_subquery this_table.name [[this_table.internal_columns.first]]
+        # An order changes no count; only a limit needs it, to pick its rows.
+        context = this_table.context
+        counted = if context.limit.is_nothing then context.set_orders [] else context
+        setup = counted.as_subquery this_table.name [[this_table.internal_columns.first]]
         new_ctx = SQL_IR_Source.for_subquery setup.subquery
         query = SQL_IR_Statement.Select [[column_name, expr]] new_ctx
         sql = this_table.connection.dialect.generate_sql query
@@ -881,25 +896,19 @@ type DB_Table_Implementation
 
                 updated_table = new_columns.fold this_table t-> col->
                     t.set (this_table.make_column col)
-                (updated_table:DB_Table).as_subquery
+                (updated_table:DB_Table).as_ordered_subquery
 
     generate_rows (this_table : Table & DB_Table) over:Generate_Rows_Range as:Text on_problems:Problem_Behavior =
         _ = [this_table, over, as, on_problems]
         Error.throw (Unsupported_Database_Operation.Error "generate_rows")
 
     spatial_columns (this_table : Table & DB_Table) = if this_table.connection.dialect.is_feature_supported ..Spatial . not then [] else
-        this_table.columns.filter c-> case c.value_type of
-            Value_Type.Unsupported_Data_Type type_name _ ->
-                this_table.connection.dialect.spatial_types.contains type_name
-            _ -> False
+        this_table.columns.filter c-> is_spatial_column c this_table.connection.dialect
 
     as_spatial_column (this_table : Table & DB_Table) (column : Column) =
         dialect = this_table.connection.dialect
         if dialect.is_feature_supported ..Spatial . not then Panic.throw (Type_Error.Error Spatial_Column column "Spatial functions are not currently implemented for "+dialect.name+".")
-        is_spatial = case column.value_type of
-            Value_Type.Unsupported_Data_Type type_name _ -> dialect.spatial_types.contains type_name
-            _ -> False
-        if is_spatial then Spatial_Column.Value column this_table else
+        if is_spatial_column column dialect then Spatial_Column.Value column this_table else
             Panic.throw (Type_Error.Error Spatial_Column column "The column '"+column.name+"' is not a spatial column.")
 
     spatial_point (this_table : Table & DB_Table) (longitude : Column) (latitude : Column) (as : Text) =
@@ -979,25 +988,25 @@ type DB_Table_Implementation
             this_table.set new_column as=new_name
 
     spatial_perimeter (this_table : Table & DB_Table) (column : Column) (as : Text) =
-        Feature.Spatial.if_supported_else_throw this_table.connection.dialect "st_perimeter" <| expect_spatial_type column this_table.connection.dialect <|
+        Feature.Spatial.if_supported_else_throw this_table.connection.dialect "st_perimeter" <| expect_longitude_latitude column this_table.connection.dialect <|
             new_column = _resolve_sql_function this_table (SQL_Function.SQL "ST_Perimeter_Spheroid" [column])
             new_name = if as!="" then as else this_table.column_naming_helper.function_name "st_perimeter" [column]
             this_table.set new_column as=new_name
 
     spatial_area (this_table : Table & DB_Table) (column : Column) (as : Text) =
-        Feature.Spatial.if_supported_else_throw this_table.connection.dialect "st_area" <| expect_spatial_type column this_table.connection.dialect <|
+        Feature.Spatial.if_supported_else_throw this_table.connection.dialect "st_area" <| expect_longitude_latitude column this_table.connection.dialect <|
             new_column = _resolve_sql_function this_table (SQL_Function.SQL "ST_Area_Spheroid" [column])
             new_name = if as!="" then as else this_table.column_naming_helper.function_name "st_area" [column]
             this_table.set new_column as=new_name
 
     spatial_distance (this_table : Table & DB_Table) (from_column : Column) (to_column : Column) (as : Text) =
-        Feature.Spatial.if_supported_else_throw this_table.connection.dialect "st_distance" <| expect_spatial_type from_column this_table.connection.dialect <| expect_spatial_type to_column this_table.connection.dialect <|
-            new_column = _resolve_sql_function this_table (SQL_Function.SQL "ST_Distance_Spheroid" [from_column, to_column])
+        Feature.Spatial.if_supported_else_throw this_table.connection.dialect "st_distance" <| expect_longitude_latitude from_column this_table.connection.dialect <| expect_longitude_latitude to_column this_table.connection.dialect <|
             new_name = if as!="" then as else this_table.column_naming_helper.function_name "st_distance" [from_column, to_column]
+            new_column = make_binary_op from_column "ST_DISTANCE_SPHEROID" to_column new_name
             this_table.set new_column as=new_name
 
     spatial_length (this_table : Table & DB_Table) (from_column : Column) (to_column : Column) (as : Text) =
-        Feature.Spatial.if_supported_else_throw this_table.connection.dialect "st_length" <|
+        Feature.Spatial.if_supported_else_throw this_table.connection.dialect "st_length" <| expect_longitude_latitude from_column this_table.connection.dialect <| expect_longitude_latitude to_column this_table.connection.dialect <|
             line_column = _resolve_sql_function this_table (SQL_Function.SQL "ST_MakeLine" [from_column, to_column])
             new_column = _resolve_sql_function this_table (SQL_Function.SQL "ST_Length_Spheroid" [line_column])
             new_name = if as!="" then as else this_table.column_naming_helper.function_name "st_length" [from_column, to_column]
@@ -1176,12 +1185,36 @@ _full_join_by_union connection name result_columns left_setup right_setup on_exp
         Internal_Column.Value column.name column.sql_type_reference (SQL_IR_Expression.Column name column.name)
     DB_Table.new name connection new_columns new_ctx
 
+## ---
+   private: true
+   ---
+   The name of a spatial type may say the coordinate system of its values, as in
+   `GEOMETRY('EPSG:4326')`.
+private is_spatial_column column:Column dialect -> Boolean = case column.value_type of
+    Value_Type.Unsupported_Data_Type type_name _ -> dialect.spatial_types.contains (type_name.take (..Before "("))
+    _ -> False
+
 private expect_spatial_type column:Column dialect ~action =
-    is_valid = case column.value_type of
-        Value_Type.Unsupported_Data_Type type_name _ -> dialect.spatial_types.contains type_name
-        _ -> False
-    if is_valid then action else
+    if is_spatial_column column dialect then action else
         Error.throw (Illegal_Argument.Error "Column "+column.name+" is not of a spatial type.")
+
+## ---
+   private: true
+   ---
+   The coordinate systems in degrees of longitude and latitude on (nearly) the
+   ellipsoid that the functions for metres measure on: WGS 84, NAD83 and ETRS89.
+longitude_latitude_systems = ["EPSG:4326", "OGC:CRS84", "EPSG:4269", "OGC:CRS83", "EPSG:4258"]
+
+## ---
+   private: true
+   ---
+   The functions that give metres take every coordinate for a degree. They do
+   not look at the coordinate system, so the result would be wrong, not an error.
+private expect_longitude_latitude column:Column dialect ~action = expect_spatial_type column dialect <|
+    system = column.value_type.type_name.drop (..Before "(") . trim what="()'"
+    if system.is_empty || longitude_latitude_systems.contains system then action else
+        fix = 'ST_Transform("' + (column.name.replace '"' '""') + '", ' + "'EPSG:4326')"
+        Error.throw (Illegal_Argument.Error "Column "+column.name+" is in the coordinate system "+system+", and this needs longitude and latitude. Convert the column in a SQL query first: "+fix)
 
 private _resolve_sql_function this_table:(Table & DB_Table) function:SQL_Function =
     ## Resolve Arguments

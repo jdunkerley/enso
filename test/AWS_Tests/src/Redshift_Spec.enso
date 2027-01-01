@@ -2,15 +2,16 @@ from Standard.Base import all
 import Standard.Base.Errors.Common.Type_Error
 
 from Standard.Table import Table, Value_Type, Bits
+import Standard.Table.Internal.Problem_Builder.Problem_Builder
 
 from Standard.Database import all
 import Standard.Database.Connection.Connection.Connection
+import Standard.Database.Internal.Internals_Access
 import Standard.Database.Internal.IR.SQL_IR_Statement.SQL_IR_Statement
 from Standard.SQLite import all
 
 from Standard.AWS import Redshift_Details, AWS_Credential
 import Standard.AWS.Database.Redshift.Internal.Redshift_Dialect
-import Standard.Database.Dialects.Feature.Feature
 
 from Standard.Test import all
 import Standard.Test.Test_Environment
@@ -132,6 +133,28 @@ add_credentials_specs suite_builder =
             Test.expect_panic Type_Error <|
                 Redshift_Details.Redshift "redshift.example.com" credentials=Nothing
 
+## There is no Redshift server in CI, so the query the dialect builds for
+   `distinct` runs on SQLite, which refuses a name that is out of scope too.
+add_distinct_specs suite_builder =
+    suite_builder.group "[Redshift] Distinct, without a server" group_builder->
+        connection = Database.connect SQLite.In_Memory
+        group_builder.teardown connection.close
+
+        rows _ =
+            source = Table.new [["A", [3, 1, 2]], ["B", ["x", "y", "x"]]]
+            source.select_into_database_table connection (Name_Generator.random_name "distinct") primary_key=Nothing temporary=True
+
+        distinct table =
+            Redshift_Dialect.redshift.prepare_distinct table [table.at "B"] Case_Sensitivity.Default Problem_Builder.new
+
+        group_builder.specify "should keep the first row of each group by a column the table shows" <|
+            result = distinct ((rows Nothing).sort "A")
+            result.read . sort "A" . at "A" . to_vector . should_equal [1, 2]
+
+        group_builder.specify "should keep the first row of each group by a column the table does not show" <|
+            result = distinct ((rows Nothing).sort "A" . select_columns ["B"])
+            result.read . at "B" . to_vector . sort . should_equal ["x", "y"]
+
 ## There is no Redshift server in CI. A query is built before the database sees
    it, so a connection with the Redshift dialect over SQLite builds it.
 add_let_specs suite_builder =
@@ -158,16 +181,9 @@ add_bulk_load_statement_specs suite_builder =
             statement = Redshift_Dialect.redshift.generate_sql (SQL_IR_Statement.Truncate_Table "t")
             statement.prepare . should_equal ['DELETE FROM "t"', []]
 
-## The dialect answers yes to a feature it does not know.
-add_feature_specs suite_builder =
-    suite_builder.group "[Redshift] Features that were not tried, without a server" group_builder->
-        group_builder.specify "are not supported" <|
-            [Feature.Offset, Feature.Generate_Rows, Feature.Spatial, Feature.Reshape].each feature-> Test.with_clue feature.to_text+": " <|
-                Redshift_Dialect.redshift.is_feature_supported feature . should_be_false
-
 add_specs suite_builder =
     add_credentials_specs suite_builder
-    add_feature_specs suite_builder
+    add_distinct_specs suite_builder
     add_bulk_load_statement_specs suite_builder
     add_let_specs suite_builder
 

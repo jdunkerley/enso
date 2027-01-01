@@ -1204,6 +1204,32 @@ public class EnsoParserTest {
   }
 
   @Test
+  public void threeDotsWithNoFunctionAreAnError() {
+    for (var code :
+        List.of(
+            "x = ...\n",
+            "f a b = ...\n",
+            "x = [...]\n",
+            "x = 1 + ...\n",
+            "main =\n    ...\n",
+            "type T\n    m self = ...\n")) {
+      var errors = new ArrayList<Syntax>();
+      for (var ir : CollectionConverters.asJava(compile(code).preorder())) {
+        if (ir instanceof Syntax error) {
+          errors.add(error);
+        }
+      }
+      assertEquals(code, 1, errors.size());
+      var location = errors.get(0).identifiedLocation();
+      assertEquals(code, "...", code.substring(location.start(), location.end()));
+      assertEquals(
+          code,
+          "`...` must follow a function, as in `f ...`, to leave its default arguments unapplied",
+          errors.get(0).reason().explanation());
+    }
+  }
+
+  @Test
   public void testVectorVector() {
     parseTest(
         """

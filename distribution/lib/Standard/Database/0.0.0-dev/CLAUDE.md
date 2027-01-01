@@ -82,9 +82,6 @@ raw = conn.query (..Raw_SQL "SELECT id, name FROM users WHERE active = true")
     result is ordered by the smallest one of its rows.
   - Inner columns have neutral names: SQLite cannot read a column named `True`
     or `False` from a subquery.
-- `src/Dialects/Feature.enso` — a new feature is supported in every dialect
-  whose answers end in `_ -> True`, Redshift's and Snowflake's too: add a
-  `False` there until it is tried, and a spec for it that needs no server.
 - `src/Internal/DB_Viz_Source.enso` — the conversion of `DB_Table` to
   `Viz_Table` and `SQL_Viz`.
 - `visualizations/SQL_Query.vue` — the SQL Query view of a `DB_Table` or
@@ -104,6 +101,11 @@ raw = conn.query (..Raw_SQL "SELECT id, name FROM users WHERE active = true")
   (`DB_Table_Implementation`) answers
   `Id.Library "Standard.Database" "SQL Query"` to open it. A node saved with the
   old built-in id `SQL Query` still opens it (`movedVisualizations.ts`).
+
+- An operation that keeps a table's rows (row and group numbers, `offset`,
+  `take`) wraps it with `DB_Table.as_ordered_subquery`, not `as_subquery`: a
+  database promises an order only by the `ORDER BY` of the outermost query (SQL
+  Server ignores one in a subquery).
 
 ## Things to avoid in generated code
 

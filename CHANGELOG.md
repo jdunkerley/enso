@@ -49,6 +49,12 @@
   `prices.map`, shows a `+`. Pressing it writes a function that passes its first
   parameter through (`item-> item`) and opens it as a frame, ready for
   components to be added. One undo removes both.][1006]
+- [Long lists are easier to read and edit: on one line a list shows its first
+  three items and how many more there are, and its arrow opens all of them below
+  it, one to a line, to drag, change, remove and add. In a node whose arguments
+  are in rows, a list opens the same way inside the node: its first 200 items,
+  each of which takes a connection of its own, and below them the way to the
+  others.][1171]
 - [A function's output node can be deleted, after which the function returns
   `Nothing`. Inside a function (not `main`), a component's menu has **Use as
   output** to make its value the function's result.][1243]
@@ -103,6 +109,9 @@
   show a small icon for the kind of value; on a selected node it opens a list of
   the kinds, and choosing one writes a value of that kind. Regular-expression
   arguments get their own input.][917]
+- [Paste many values into a list at once: "Paste" below its items, or `Ctrl+V`
+  while the list has the focus, adds each line, cell or comma-separated value of
+  the clipboard as an item.][1172]
 - [Date, time and number pickers and other widgets now come from the argument's
   type in the standard library, so they also appear inside nested calls and for
   optional arguments such as `Integer | Nothing`.][912]
@@ -661,6 +670,11 @@
 - [`cross_tab` and `transpose` work on tables in PostgreSQL, DuckDB, SQLite and
   SQL Server, without reading the table first. The names of the new columns are
   read when the component runs, up to 250 of them.][NNNN]
+- [DuckDB's spatial functions work again, and distances and areas are right:
+  London to Washington is 5,913 km, not 8,574 km. DuckDB and Parquet files need
+  no network: the spatial extension is downloaded when it is first needed.
+  `..GeoJSON` writes one collection, and with `feature_collection=False` one
+  feature on each line.][1308]
 - [SQL Server tables can be merged and cross joined, and values in them
   replaced. Deleting rows and filters with `and` or `or` work, and sums of whole
   numbers no longer overflow.][1272]
@@ -732,6 +746,8 @@
   libraries outside the repository is tracked in #502.][492]
 - [Connection, file format, return type and e-mail dropdowns list the installed
   libraries' choices, even those not imported yet][465]
+- [SQL Server tables support `distinct`, row numbers, `take`, `drop` and
+  `get_row`, and temporary tables there are temporary.][1288]
 - [Redshift connections no longer read the PostgreSQL `.pgpass` file][464]: pass
   credentials explicitly or use AWS credentials.
 - [PostgreSQL][481] and [SQLite][468] are now their own libraries,
@@ -742,6 +758,9 @@
   and `Generic_JDBC` connections to their URLs, need
   `from Standard.Postgres import all` or `from Standard.SQLite import all` added
   by hand.
+- [SQL Server tables support column operations, such as text functions,
+  rounding, date parts, `is_in` and `replace`. Powers, year differences and
+  casts to `Decimal` give the right values there.][1311]
 - [XML is now its own library, `Standard.XML`][521]: `XML_Document`,
   `XML_Element`, `XML_Error`, `XML_Format` and `Table.to_xml` are no longer part
   of `Standard.Base` and `Standard.Table`. `Data.read` and `Data.fetch` of XML
@@ -760,6 +779,8 @@
 - [Database connections and tables can be saved as local datalinks][276]:
   `save_as_data_link` now accepts a local `File` as well as an `Enso_File`. The
   password is stored as a local secret reference, not in the `.datalink` file.
+- [`take` and `drop` of the first rows work on a database table that is not
+  sorted; the database picks the rows.][1248]
 - [Secrets work without Enso Cloud][262]: `Enso_Secret.create` and `get` keep
   secrets in an encrypted local file (`secret://name`), which can be used in
   HTTP headers, database credentials and datalinks. Without a `parent`,
@@ -797,6 +818,7 @@
 [1157]: https://github.com/jdunkerley/enso/pull/1157
 [1247]: https://github.com/jdunkerley/enso/pull/1247
 [1212]: https://github.com/jdunkerley/enso/pull/1212
+[1243]: https://github.com/jdunkerley/enso/pull/1243
 [1012]: https://github.com/jdunkerley/enso/pull/1012
 [1256]: https://github.com/jdunkerley/enso/pull/1256
 [1145]: https://github.com/jdunkerley/enso/pull/1145
@@ -812,8 +834,10 @@
 [1006]: https://github.com/jdunkerley/enso/pull/1006
 [1005]: https://github.com/jdunkerley/enso/pull/1005
 [1272]: https://github.com/jdunkerley/enso/pull/1272
+[1308]: https://github.com/jdunkerley/enso/pull/1308
 [997]: https://github.com/jdunkerley/enso/pull/997
 [977]: https://github.com/jdunkerley/enso/pull/977
+[1171]: https://github.com/jdunkerley/enso/pull/1171
 [1231]: https://github.com/jdunkerley/enso/pull/1231
 [976]: https://github.com/jdunkerley/enso/pull/976
 [1222]: https://github.com/jdunkerley/enso/pull/1222
@@ -830,6 +854,7 @@
 [951]: https://github.com/jdunkerley/enso/pull/951
 [933]: https://github.com/jdunkerley/enso/pull/933
 [926]: https://github.com/jdunkerley/enso/pull/926
+[1172]: https://github.com/jdunkerley/enso/pull/1172
 [917]: https://github.com/jdunkerley/enso/pull/917
 [912]: https://github.com/jdunkerley/enso/pull/912
 [903]: https://github.com/jdunkerley/enso/pull/903
@@ -838,6 +863,7 @@
 [878]: https://github.com/jdunkerley/enso/pull/878
 [895]: https://github.com/jdunkerley/enso/pull/895
 [891]: https://github.com/jdunkerley/enso/pull/891
+[1288]: https://github.com/jdunkerley/enso/pull/1288
 [846]: https://github.com/jdunkerley/enso/pull/846
 [822]: https://github.com/jdunkerley/enso/pull/822
 [1244]: https://github.com/jdunkerley/enso/pull/1244
@@ -902,6 +928,7 @@
 [465]: https://github.com/jdunkerley/enso/pull/465
 [116]: https://github.com/jdunkerley/enso/pull/116
 [276]: https://github.com/jdunkerley/enso/pull/276
+[1248]: https://github.com/jdunkerley/enso/pull/1248
 [262]: https://github.com/jdunkerley/enso/pull/262
 [255]: https://github.com/jdunkerley/enso/pull/255
 [256]: https://github.com/jdunkerley/enso/pull/256
@@ -975,6 +1002,7 @@
 [481]: https://github.com/jdunkerley/enso/pull/481
 [492]: https://github.com/jdunkerley/enso/pull/492
 [521]: https://github.com/jdunkerley/enso/pull/521
+[1311]: https://github.com/jdunkerley/enso/pull/1311
 
 # Enso 2026.1
 
@@ -985,8 +1013,7 @@
   Table.input components.
 - [Text widgets have a fixed maximum size in collapsed mode][14775]
 - [Fixed uploading corrupted projects to the cloud storage][14805]
-- [Drive is now a separate panel instead of tab.][14807] [1243]:
-  https://github.com/jdunkerley/enso/pull/1243
+- [Drive is now a separate panel instead of tab.][14807]
 - [Fixed <kbd>Ctrl</kbd>-clicking enso:// links][14820]
 - [Opened project's Language Server process is restarted after a crash][14832].
 - [Geo Map Visualization may display GeoSpatial data][14859]
