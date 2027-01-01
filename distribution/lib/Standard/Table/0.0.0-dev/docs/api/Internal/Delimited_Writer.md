@@ -2,7 +2,9 @@
 ## module Standard.Table.Internal.Delimited_Writer
 - append_to_file table:(Standard.Table.Table.Table&Standard.Table.In_Memory_Table.In_Memory_Table) format:Standard.Table.Delimited.Delimited_Format.Delimited_Format file:Standard.Base.System.File.Generic.Writable_File.Writable_File match_columns:Standard.Table.Match_Columns.Match_Columns on_problems:Standard.Base.Errors.Problem_Behavior.Problem_Behavior -> Standard.Base.Any.Any
 - append_to_local_file table:(Standard.Table.Table.Table&Standard.Table.In_Memory_Table.In_Memory_Table) format:Standard.Base.Any.Any file:Standard.Base.System.File.File match_columns:Standard.Base.Any.Any on_problems:Standard.Base.Errors.Problem_Behavior.Problem_Behavior -> Standard.Base.Any.Any
+- check_format format:Standard.Table.Delimited.Delimited_Format.Delimited_Format -> Standard.Base.Any.Any
 - default_line_separator_for_writing -> Standard.Base.Any.Any
+- quote_characters_of format:Standard.Table.Delimited.Delimited_Format.Delimited_Format -> Standard.Base.Data.Pair.Pair
 - should_write_headers headers:Standard.Table.Headers.Headers -> Standard.Base.Any.Any
 - write_file table:(Standard.Table.Table.Table&Standard.Table.In_Memory_Table.In_Memory_Table) format:Standard.Table.Delimited.Delimited_Format.Delimited_Format file:Standard.Base.System.File.Generic.Writable_File.Writable_File on_existing_file:Standard.Base.System.File.Existing_File_Behavior.Existing_File_Behavior match_columns:Standard.Table.Match_Columns.Match_Columns on_problems:Standard.Base.Errors.Problem_Behavior.Problem_Behavior -> Standard.Base.Any.Any
 - write_text table:(Standard.Table.Table.Table&Standard.Table.In_Memory_Table.In_Memory_Table) format:Standard.Table.Delimited.Delimited_Format.Delimited_Format -> Standard.Base.Data.Text.Text

@@ -5,6 +5,7 @@ import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 
 from Standard.Table import Table, Data_Formatter, Match_Columns, Delimited_Format
 from Standard.Table.Errors import all
+from Standard.Table.Extensions.Table_Conversions import all
 
 from Standard.Test import all
 
@@ -656,7 +657,115 @@ add_specs suite_builder =
             f.read ..Plain_Text . should_equal "Initial Content"
             f.delete
 
+add_long_delimiter_specs suite_builder =
+    ## Every text of up to four characters from `alphabet`, so that every way a
+       value can hold, start or end a delimiter made of them is covered.
+    texts alphabet =
+        longer shorter = shorter.flat_map text-> alphabet.map (text + _)
+        one = longer ['']
+        two = longer one
+        three = longer two
+        one + two + three + longer three
+
+    suite_builder.group "Delimited Files with a delimiter longer than one character" group_builder->
+        format delimiter = ..Delimited delimiter headers=True value_formatter=Nothing
+
+        group_builder.specify "should be read, with empty fields and parts of the delimiter left in values" <|
+            text = 'a||b||c\n1||x|y||3\n|||||z\n4||||6'
+            table = Table.from text (format "||")
+            table.column_names . should_equal ["a", "b", "c"]
+            table.at "a" . to_vector . should_equal ["1", Nothing, "4"]
+            table.at "b" . to_vector . should_equal ["x|y", Nothing, Nothing]
+            table.at "c" . to_vector . should_equal ["3", "|z", "6"]
+
+        group_builder.specify "should be found where it overlaps its own beginning" <|
+            table = Table.from 'h||i\nxaaaby' (..Delimited "aab" headers=..No_Headers value_formatter=Nothing)
+            table.at 0 . to_vector . should_equal ["h||i", "xa"]
+            table.at 1 . to_vector . should_equal [Nothing, "y"]
+
+        group_builder.specify "should not be split on inside quotes" <|
+            text = 'a||b\n"x||y"||"q""|r"\n"two\nlines||here"||"e|"'
+            table = Table.from text (format "||")
+            table.at "a" . to_vector . should_equal ["x||y", 'two\nlines||here']
+            table.at "b" . to_vector . should_equal ['q"|r', "e|"]
+
+        group_builder.specify "should report the same rows and lines as a one character delimiter" <|
+            text delimiter = 'a' + delimiter + 'b\n"1\n2"' + delimiter + 'x\n3\n4' + delimiter + '5' + delimiter + '6\n7' + delimiter + '8'
+            problems delimiter = Problems.get_attached_warnings (Table.from (text delimiter) (format delimiter)) . map .to_display_text
+            expected = problems ","
+            expected.length . should_equal 2
+            problems "~|~" . should_equal expected
+
+        group_builder.specify "should quote values that hold the delimiter, or run into it" <|
+            table = Table.new [["a|", ["b|", "x||y", "|c", "d|e"]], ["n", [1, 2, 3, 4]]]
+            text = table.to_delimited "||"
+            text . should_equal (join_lines ['"a|"||n', '"b|"||1', '"x||y"||2', '|c||3', 'd|e||4'])
+
+        group_builder.specify "should write back what it reads, whatever the values hold of the delimiter" <|
+            cases = [["||", ["a", "|"]], ["aa", ["a", "b"]], ["|a|", ["a", "|"]], ["a|a", ["a", "|"]], ["::", [":", '"']], ['\t\t', ["x", '\t']]]
+            cases.each case_->
+                delimiter = case_.first
+                # The reader trims unquoted white space, whatever the delimiter.
+                values = texts case_.second . filter v-> v.trim == v
+                table = Table.new [["first", values], ["second", values.reverse]]
+                text = table.to_delimited delimiter value_formatter=Nothing
+                read = Table.from text (format delimiter)
+                Test.with_clue delimiter.pretty+": " <|
+                    read.at "first" . to_vector . should_equal values
+                    read.at "second" . to_vector . should_equal values.reverse
+
+        group_builder.specify "should read and write a file larger than the reader's buffer" <|
+            file = enso_project.data / "transient" / "long_delimiter_large.csv"
+            file.delete_if_exists
+            table = Table.new [["i", 0.up_to 5000 . to_vector . map .to_text], ["v", 0.up_to 5000 . to_vector . map i-> "value<" + i.to_text]]
+            table.write file (..Delimited "<|>" value_formatter=Nothing) on_problems=..Report_Error . should_succeed
+            read = file.read (..Delimited "<|>" value_formatter=Nothing)
+            read.should_equal table
+            file.delete
+
+        group_builder.specify "should append to a file, matching its headers" <|
+            file = enso_project.data / "transient" / "long_delimiter_append.csv"
+            file.delete_if_exists
+            (Table.new [["a", [1, 2]], ["b", ["x", "y||z"]]]) . write file (..Delimited "||") on_problems=..Report_Error . should_succeed
+            (Table.new [["b", ["w|"]], ["a", [3]]]) . write file (..Delimited "||") on_existing_file=Existing_File_Behavior.Append on_problems=..Report_Error . should_succeed
+            Data.read_text file . should_equal (join_lines ['a||b', '1||x', '2||"y||z"', '3||"w|"'])
+            file.read (..Delimited "||") . at "b" . to_vector . should_equal ["x", "y||z", "w|"]
+            file.delete
+
+        group_builder.specify "should refuse a delimiter holding the quote, the quote escape or a line end" <|
+            table = Table.new [["a", ["b"]], ["c", ["d"]]]
+            escape = ..With_Quotes quote_escape='\\'
+            cases = [['|"', ..With_Quotes, "quote character"], ["\|", escape, "quote escape character"], ['|\n', ..With_Quotes, "line end"], ['\r\n', ..With_Quotes, "line end"]]
+            cases.each case_->
+                delimiter = case_.at 0
+                quote_style = case_.at 1
+                reason = case_.at 2
+                Test.with_clue reason+": " <|
+                    read = Table.from "a" (..Delimited delimiter quote_style=quote_style)
+                    read.should_fail_with Illegal_Argument
+                    read.catch.to_display_text . should_contain reason
+                    written = table.to_delimited delimiter quote_style=quote_style
+                    written.should_fail_with Illegal_Argument
+                    written.catch.to_display_text . should_contain reason
+            file = enso_project.data / "transient" / "long_delimiter_refused.csv"
+            file.delete_if_exists
+            "Initial Content".write file on_existing_file=Existing_File_Behavior.Overwrite
+            [..Overwrite, ..Backup, ..Append].each behavior->
+                table.write file (..Delimited '|"') on_existing_file=behavior . should_fail_with Illegal_Argument
+                Data.read_text file . should_equal "Initial Content"
+            file.delete
+            commented = Table.from "a" (..Delimited "##" comment_character="#")
+            commented.should_fail_with Illegal_Argument
+            commented.catch.to_display_text . should_contain "comment character"
+
+        group_builder.specify "should allow the quote in the delimiter without quoting, and warn of values holding it" <|
+            table = Table.new [["a", ["x"]], ["b", ['y"|z']]]
+            result = table.to_delimited '"|' quote_style=..No_Quotes
+            result . should_equal (join_lines ['a"|b', 'x"|y"|z'])
+            Problems.expect_only_warning Unquoted_Characters_In_Output result
+
 main filter=Nothing =
     suite = Test.build suite_builder->
         add_specs suite_builder
+        add_long_delimiter_specs suite_builder
     suite.run_with_filter filter
