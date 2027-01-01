@@ -122,5 +122,11 @@ raw = conn.query (..Raw_SQL "SELECT id, name FROM users WHERE active = true")
   how they behave, its `flagged` answers (`First_Last_Respects_Row_Order`,
   `Reports_Aggregation_Problems`, `Concatenate_Follows_Row_Order`): a new
   `Dialect_Flag` must be answered by every dialect, whose `case` has no default.
+- **A new `Feature`** is `False` in Redshift and Snowflake, whose
+  `is_feature_supported` ends with `_ -> False`: nobody can try it there, as CI
+  has no server of theirs. The other dialects answer it, and it needs a case in
+  the test suite's `Comparison_Cases` and, where one of them denies it, an
+  operation in `Dialect_Contract_Spec` (`test/Table_Internal_Tests`), which also
+  lists the methods of a table that a database does not have yet.
 - `test/SQLite_Tests/`, `test/Postgres_Tests/`, `test/DuckDB_Tests/`,
   `test/Snowflake_Tests/`, `test/Microsoft_Tests/` — one project per backend.

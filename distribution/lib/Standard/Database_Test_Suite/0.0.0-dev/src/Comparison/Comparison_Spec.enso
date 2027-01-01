@@ -1,0 +1,115 @@
+from Standard.Base import all
+import Standard.Base.Runtime.Ref.Ref
+
+from Standard.Table import Table
+
+import Standard.Database.Dialects.Feature.Feature
+
+from Standard.Test import all
+
+import project.Common_Table_Operations.Main.Test_Setup
+import project.Comparison.Comparison_Case.Case_Data
+import project.Comparison.Comparison_Case.Comparison_Case
+import project.Comparison.Comparison_Cases
+import project.Comparison.Known_Difference.Known_Difference
+import project.Comparison.Result_Differences.Result_Differences
+import project.Comparison.Result_Differences.Result_Text
+
+## ---
+   private: true
+   ---
+   Runs every comparison case in memory and in the backend's database: both are
+   to give the same, or exactly the difference that `known_differences` has.
+   A case whose feature the database denies may be refused, too.
+add_specs suite_builder setup:Test_Setup known_differences:(Vector Known_Difference) =
+    groups = Comparison_Cases.all_groups
+    prefix = setup.prefix + "Comparison with memory: "
+    database_table = once_for_each data-> setup.table_builder data.columns
+    memory_table = once_for_each data-> Table.new data.columns
+    groups.each group->
+        data = group.data
+        pending = if data.needs.is_nothing.not && (setup.flagged data.needs . not) then "The database has no such data ("+data.needs.to_text+")." else
+            if data.time_zone.is_nothing.not && data.time_zone != Time_Zone.system.zone_id then "Runs in the time zone "+data.time_zone+" only." else Nothing
+        suite_builder.group prefix+group.title pending=pending group_builder->
+            group.cases.each comparison_case->
+                known = known_differences.filter difference-> difference.case_name == comparison_case.name
+                group_builder.specify comparison_case.name <|
+                    may_refuse = setup.is_feature_supported comparison_case.feature . not
+                    compare comparison_case known may_refuse memory_table database_table
+
+    suite_builder.group prefix+"the lists" group_builder->
+        cases = groups.flat_map .cases
+        names = cases.map .name
+        features = (Meta.meta Feature . constructors).map (_.new []) . filter feature-> without_case.contains feature . not
+        group_builder.specify "every case has a name of its own" <|
+            names.should_equal names.distinct
+
+        group_builder.specify "every known difference is of a case, and there is one at most for each" <|
+            listed = known_differences.map .case_name
+            listed.filter (name-> (names + features.map claim_of).contains name . not) . should_equal []
+            listed.should_equal listed.distinct
+
+        group_builder.specify "every feature has a case" <|
+            features.filter (feature-> cases.any (comparison_case-> comparison_case.feature == feature) . not) . should_equal []
+
+        group_builder.specify "a feature that the dialect claims has a case that works" <|
+            works comparison_case = known_differences.any (difference-> difference.case_name == comparison_case.name && (difference.is_bug || difference.is_refusal)) . not
+            wrong = features.filter feature->
+                setup.is_feature_supported feature && (cases.any (comparison_case-> comparison_case.feature == feature && works comparison_case) . not)
+            known = known_differences.map .case_name . filter name-> features.map claim_of . contains name
+            wrong.map claim_of . sort . should_equal known.sort
+
+## ---
+   private: true
+   ---
+   The name under which `Known_Differences` has a feature that a dialect claims,
+   and no case works with.
+private claim_of feature:Feature -> Text = "claims " + feature.to_text
+
+## ---
+   private: true
+   ---
+   The features that no case can show: one that stands for specs of the suite,
+   and one that the in-memory table does not have.
+private without_case -> Vector Feature = [Feature.Integration_Tests, Feature.Spatial]
+
+## ---
+   private: true
+   ---
+private compare comparison_case:Comparison_Case known:(Vector Known_Difference) may_refuse:Boolean memory_table database_table =
+    memory = Result_Text.of (comparison_case.run memory_table) comparison_case.ordered
+    database = Result_Text.of (comparison_case.run database_table) comparison_case.ordered
+    if memory.failure.is_nothing.not then
+        Test.fail ("The case does not work in memory: " + memory.message)
+    found = if may_refuse && database.failure == refused then Result_Differences.Value "" "" else
+        Result_Differences.between memory database
+    expected = if known.is_empty then Result_Differences.Value "" "" else Result_Differences.Value known.first.memory known.first.database
+    if found != expected then
+        message = if found.is_empty then "The results do not differ any more: take the case out of the known differences." else
+            explanation = if known.is_empty then "The results differ." else "The results differ, but not as the known differences say."
+            in_quotes text = if text.contains '"' then text.pretty else '"' + text + '"'
+            explanation + " If that is right, list: list.append (Known_Difference.Value " + (in_quotes comparison_case.name) + ' ["…"] "…" ' + (in_quotes found.memory) + " " + (in_quotes found.database) + ")" + message_of "In memory" memory + message_of "In the database" database
+        Test.fail message
+
+## ---
+   private: true
+   ---
+   The `failure` of what the database refuses clearly.
+private refused = "error: Unsupported_Database_Operation"
+
+## ---
+   private: true
+   ---
+private message_of where result:Result_Text -> Text =
+    if result.failure.is_nothing then "" else '\n' + where + ": " + result.message
+
+## ---
+   private: true
+   ---
+   A function that makes the table of a `Case_Data` when it is first asked for.
+private once_for_each (make : Case_Data -> Any) =
+    made = Ref.new Dictionary.empty
+    data->
+        if made.get.contains_key data.name . not then
+            made.modify (_.insert data.name (make data))
+        made.get.at data.name

@@ -1,0 +1,391 @@
+## ---
+   private: true
+   ---
+   The cases that run in memory and in a database, and are to give the same. To
+   add one, write one more line in the group of its table and feature. What a
+   database does differently on purpose, or by a bug, goes to
+   `Known_Differences`.
+
+from Standard.Base import all
+
+from Standard.Table import expr
+
+from Standard.Database import all
+import Standard.Database.Dialects.Feature.Feature
+
+import project.Comparison.Comparison_Case.Case_Group
+from project.Comparison.Standard_Data import all
+
+## ---
+   private: true
+   ---
+all_groups -> Vector Case_Group =
+    columns = [arithmetic, division_by_zero, mathematics, decimal_numbers, conditions, missing_values, without_numbers, text_functions, text_comparisons, conversions, date_functions, time_functions, clock_functions]
+    tables = [filters, text_filters, sorting, text_sorting, distinct_rows, row_numbers, group_numbers, offsets, samples, generated_rows, column_selections, cleansing, constant_tables]
+    combining = [joins, range_joins, cross_joins, unions, merges, replacements]
+    columns + tables + aggregates + combining
+
+arithmetic = Case_Group.build "arithmetic" numbers Feature.Column_Operations cases->
+    cases.formula "[i] + [j]"
+    cases.formula "[i] - [j]"
+    cases.formula "[i] * [j]"
+    cases.formula "[i] / [j]"
+    cases.formula "[i] % [j]"
+    cases.formula "[i] ^ 2"
+    cases.formula "[i] ^ [j]"
+    cases.formula "[i] + [g]"
+    cases.formula "[f] / [g]"
+    cases.formula "[f] % [g]"
+    cases.formula "[i] * 2 + 1"
+    cases.formula "abs([i])"
+    cases.formula "abs([f])"
+    cases.formula "round([f])"
+    cases.formula "round([f], 1)"
+    cases.formula "round([i], -1)"
+    cases.column "f rounded half to even" (t-> t.at "f" . round 0 ..Bankers)
+    cases.formula "truncate([f])"
+    cases.formula "ceil([f])"
+    cases.formula "floor([f])"
+    cases.formula "min([i], [j])"
+    cases.formula "max([i], [j])"
+    cases.formula "min([i], [f])"
+    cases.column "a number" (t-> t.at "i" . const 12)
+
+division_by_zero = Case_Group.build "zero and large numbers" extreme_numbers Feature.Column_Operations cases->
+    cases.formula "[i] / [zero]"
+    cases.formula "[i] % [zero]"
+    cases.formula "[f] / [zero]"
+    cases.formula "[i] + 1"
+    cases.formula "[i] / 2"
+    cases.formula "[i] * 4"
+    cases.table "a large sum" (t-> t.filter "i" (..Greater 4000000000000000000) . union t . aggregate [] on_problems=..Report_Error [..Sum "i"])
+
+mathematics = Case_Group.build "mathematics" numbers Feature.Column_Operations cases->
+    cases.formula "sqrt([f])"
+    cases.formula "ln([f])"
+    cases.formula "log10([g])"
+    cases.formula "exp([i])"
+    cases.formula "asin([g])"
+    cases.formula "sin([i])"
+    cases.formula "signum([f])"
+    cases.formula "degrees([g])"
+
+decimal_numbers = Case_Group.build "decimals" decimals Feature.Column_Operations cases->
+    cases.formula "[x] + [y]"
+    cases.formula "[x] * [y]"
+    cases.formula "[x] / [y]"
+    cases.formula "round([x], 2)"
+    cases.formula "[x] > [y]"
+    cases.table "sum of decimals" (t-> t.aggregate [] on_problems=..Report_Error [..Sum "x"])
+
+conditions = Case_Group.build "conditions" numbers Feature.Column_Operations cases->
+    cases.formula "[i] == [j]"
+    cases.formula "[i] != [j]"
+    cases.formula "[i] < [j]"
+    cases.formula "[i] >= [j]"
+    cases.formula "[i] > [f]"
+    cases.formula "[i] between 0 and 7"
+    cases.formula "[b] && [c]"
+    cases.formula "[b] || [c]"
+    cases.formula "not [b]"
+    cases.formula "[b] == [c]"
+    cases.formula "if [b] then [i] else [j]"
+    cases.formula "if [b] then [i] else [f]"
+    cases.column "i is one of some" (t-> t.at "i" . is_in [2, 7])
+    cases.column "i is one of some with Nothing" (t-> t.at "i" . is_in [2, Nothing])
+    cases.column "i is one of none" (t-> t.at "i" . is_in [])
+
+missing_values = Case_Group.build "missing values" numbers Feature.Column_Operations cases->
+    cases.formula "[i] is nothing"
+    cases.formula "fill_nothing([i], 99)"
+    cases.formula "fill_nothing([i], [j])"
+    cases.formula "fill_nothing([i], 0.5)"
+    cases.formula "coalesce([i], [j], 0)"
+    cases.column "is_present" (t-> t.at "i" . is_present)
+    cases.table "fill_nothing in two columns" (t-> t.fill_nothing ["i", "j"] 0)
+    cases.table "blank rows are removed" (t-> t.filter_blank_rows ..Any_Cell)
+
+without_numbers = Case_Group.build "not a number" not_numbers Feature.Column_Operations cases->
+    cases.formula "[f] + 1"
+    cases.formula "[f] * 0"
+    cases.formula "[f] > 1"
+    cases.formula "[f] <= 1"
+    cases.formula "is_nan([f])"
+    cases.formula "is_infinite([f])"
+    cases.formula "is_finite([f])"
+    cases.formula "[f] is nothing"
+    cases.formula "min([f], 1)"
+    cases.formula "max([f], 1)"
+    cases.formula "fill_nothing([f], 0.0)"
+    cases.table "f sorted" (t-> t.sort "f") ordered=True
+    cases.table "f sorted, largest first" (t-> t.sort [..Name "f" ..Descending]) ordered=True
+    cases.table "f filtered, greater" (t-> t.filter "f" (..Greater 0))
+    cases.table "sum, minimum and maximum of f" (t-> t.aggregate [] on_problems=..Report_Error [..Sum "f", ..Minimum "f", ..Maximum "f"])
+
+text_functions = Case_Group.build "text functions" texts Feature.Column_Operations cases->
+    cases.formula "[t] + [u]"
+    cases.formula "[t] + '-' + [u]"
+    cases.formula "text_length([t])"
+    cases.formula "text_left([t], 2)"
+    cases.formula "text_right([t], 2)"
+    cases.formula "text_left([t], [n])"
+    cases.formula "text_right([t], [n])"
+    cases.column "two characters from the second" (t-> t.at "t" . text_mid 1 2)
+    cases.formula "trim([t])"
+    cases.column "trim at the start" (t-> t.at "t" . trim ..Left)
+    cases.column "trim a letter" (t-> t.at "t" . trim ..Both "a")
+    cases.formula "is_empty([t])"
+    cases.formula "fill_empty([t], 'none')"
+    cases.column "replace a text" (t-> t.at "t" . text_replace "p" "%")
+    cases.column "replace a text, ignoring case" (t-> t.at "t" . text_replace "P" "_" case_sensitivity=..Insensitive)
+    cases.column "replace by a column" (t-> t.at "t" . text_replace (t.at "u") "!")
+    cases.column "replace a pattern" (t-> t.at "t" . text_replace "[aeiou]".to_regex "-")
+    cases.column "replace by a group of the pattern" (t-> t.at "t" . text_replace "(a)(.)".to_regex "$2$1")
+    cases.column "two characters from the second to the last" (t-> t.at "t" . text_mid 1 -1)
+    cases.column "no characters from a number" (t-> t.at "t" . text_left Nothing)
+    cases.column "replace the first, ignoring case" (t-> t.at "t" . text_replace "P" "_" case_sensitivity=..Insensitive only_first=True)
+    cases.formula "upper([t])"
+    cases.formula "lower([t])"
+    cases.formula "reverse([t])"
+    cases.formula "char_length([t])"
+    cases.formula "index_of([t], [u])"
+    cases.formula "index_of([t], 'p') * 2"
+    cases.formula "last_index_of([t], 'p')"
+    cases.formula "pad_left([t], 6, '.')"
+    cases.formula "min([t], [u])"
+    cases.formula "max([t], [u])"
+
+text_comparisons = Case_Group.build "text comparisons" texts Feature.Column_Operations cases->
+    cases.formula "[t] == [u]"
+    cases.formula "[t] == 'APPLE'"
+    cases.formula "[t] < [u]"
+    cases.formula "equals_ignore_case([t], 'Apple')"
+    cases.formula "contains([t], [u])"
+    cases.formula "starts_with([t], [u])"
+    cases.formula "ends_with([t], [u])"
+    cases.column "contains, ignoring case" (t-> t.at "t" . contains "PP" ..Insensitive)
+    cases.column "contains a percent sign" (t-> t.at "t" . contains "%")
+    cases.column "contains an underscore" (t-> t.at "t" . contains "_")
+    cases.column "contains a bracket" (t-> t.at "t" . contains "[")
+    cases.column "contains a backslash" (t-> t.at "t" . contains '\\')
+    cases.formula "[t] like 'a%'"
+    cases.formula "[t] like 'a_b'"
+    cases.column "equals ignoring case, with accents" (t-> t.at "t" . equals_ignore_case (t.at "u"))
+    cases.column "matches one of two patterns" (t-> t.at "t" . regex_match "a|apple|x")
+    cases.column "matches a pattern" (t-> t.at "t" . regex_match "[a-z_]+")
+    cases.column "t is one of some" (t-> t.at "t" . is_in ["apple", "", 'é'])
+    cases.column "t is one of another column" (t-> t.at "t" . is_in (t.at "u"))
+
+conversions = Case_Group.build "conversions" texts_to_convert Feature.Column_Operations cases->
+    cases.column "text to an integer" (t-> t.at "integer" . parse ..Integer)
+    cases.column "text to a float" (t-> t.at "float" . parse ..Float)
+    cases.column "text that is no integer" (t-> t.at "bad" . parse ..Integer)
+    cases.column "a float to an integer" (t-> t.at "number" . cast ..Integer)
+    cases.column "a float to text" (t-> t.at "number" . cast ..Char)
+    cases.column "a Boolean to text" (t-> (t.at "id" == 2) . cast ..Char)
+    cases.column "an integer to text" (t-> t.at "id" . cast ..Char)
+    cases.column "an integer to a float" (t-> t.at "id" . cast ..Float)
+    cases.column "text to a shorter text" (t-> t.at "float" . cast (..Char 2 True))
+    cases.column "a Boolean to an integer" (t-> (t.at "id" == 2) . cast ..Integer)
+
+date_functions = Case_Group.build "dates" dates Feature.Column_Operations cases->
+    cases.formula "year([d])"
+    cases.formula "quarter([d])"
+    cases.formula "month([d])"
+    cases.formula "day([d])"
+    cases.column "week of the year" (t-> t.at "d" . week_of_year)
+    cases.column "year of the week" (t-> t.at "d" . year_of_week)
+    cases.column "day of the week" (t-> t.at "d" . day_of_week)
+    cases.column "day of the week, from Sunday" (t-> t.at "d" . day_of_week ..Sunday)
+    cases.column "day of the year" (t-> t.at "d" . day_of_year)
+    cases.column "add days" (t-> t.at "d" . date_add 40 ..Day)
+    cases.column "add months" (t-> t.at "d" . date_add 1 ..Month)
+    cases.column "add months of a column" (t-> t.at "d" . date_add (t.at "n") ..Month)
+    cases.column "add years" (t-> t.at "d" . date_add 1 ..Year)
+    cases.column "days between" (t-> t.at "d" . date_diff (t.at "e") ..Day)
+    cases.column "months between" (t-> t.at "d" . date_diff (t.at "e") ..Month)
+    cases.column "years between" (t-> t.at "d" . date_diff (t.at "e") ..Year)
+    cases.column "weeks between" (t-> t.at "d" . date_diff (t.at "e") ..Week)
+    cases.column "quarters between" (t-> t.at "d" . date_diff (t.at "e") ..Quarter)
+    cases.formula "end_of_month([d])"
+    cases.formula "first_of_week([d])"
+    cases.formula "[d] < [e]"
+    cases.formula "min([d], [e])"
+    cases.column "a date as text" (t-> t.at "d" . cast ..Char)
+
+time_functions = Case_Group.build "times" times Feature.Column_Operations cases->
+    cases.column "the date of a moment" (t-> t.at "dt" . cast ..Date)
+    cases.column "add hours" (t-> t.at "dt" . date_add 2 ..Hour)
+    cases.column "add a day" (t-> t.at "dt" . date_add 1 ..Day)
+    cases.column "add seconds" (t-> t.at "dt" . date_add 90 ..Second)
+    cases.column "hours between" (t-> t.at "dt" . date_diff (t.at "eu") ..Hour)
+    cases.column "days between moments" (t-> t.at "dt" . date_diff (t.at "eu") ..Day)
+    cases.column "milliseconds between" (t-> t.at "dt" . date_diff (t.at "eu") ..Millisecond)
+    cases.column "the milliseconds of a moment" (t-> t.at "dt" . date_part ..Millisecond)
+    cases.formula "hour([time])"
+    cases.formula "minute([time])"
+    cases.formula "second([time])"
+    cases.column "add to a time of day" (t-> t.at "time" . date_add 1 ..Minute)
+    cases.column "add past midnight" (t-> t.at "time" . date_add 2 ..Hour)
+    cases.formula "[dt] < [eu]"
+
+clock_functions = Case_Group.build "when the clocks change" clock_changes Feature.Column_Operations cases->
+    cases.column "add a day, over a change of clocks" (t-> t.at "dt" . date_add 1 ..Day)
+    cases.column "add seconds, in a change of clocks" (t-> t.at "dt" . date_add 90 ..Second)
+    cases.column "hours between, over a change of clocks" (t-> t.at "dt" . date_diff (t.at "eu") ..Hour)
+    cases.column "days between, over a change of clocks" (t-> t.at "dt" . date_diff (t.at "eu") ..Day)
+    cases.column "a date with midnight, in summer time" (t-> t.at "d" . cast (..Date_Time True))
+
+filters = Case_Group.build "filters" numbers Feature.Filter cases->
+    cases.table "filter, equal" (t-> t.filter "i" (..Equal 2))
+    cases.table "filter, not equal" (t-> t.filter "i" (..Not_Equal 2))
+    cases.table "filter, less" (t-> t.filter "i" (..Less 2))
+    cases.table "filter, a column" (t-> t.filter "i" (..Greater (..Name "j")))
+    cases.table "filter, between" (t-> t.filter "f" (..Between -2.5 1.25))
+    cases.table "filter, nothing" (t-> t.filter "i" ..Is_Nothing)
+    cases.table "filter, not nothing" (t-> t.filter "i" ..Not_Nothing)
+    cases.table "filter, true" (t-> t.filter "b" ..Is_True)
+    cases.table "filter, false" (t-> t.filter "b" ..Is_False)
+    cases.table "filter, one of" (t-> t.filter "i" (..Is_In [2, 7, Nothing]))
+    cases.table "filter, none of" (t-> t.filter "i" (..Is_In [2, 7] ..Remove))
+    cases.table "filter, a formula" (t-> t.filter_by_expression "[i] > 1 && [b]")
+    cases.table "filter, one of another type" (t-> t.filter "i" (..Is_In ["2"]))
+    cases.table "filter twice" (t-> t.filter "i" (..Greater 0) . filter "j" (..Less 5))
+
+text_filters = Case_Group.build "filters of texts" texts Feature.Filter cases->
+    cases.table "filter a text, equal" (t-> t.filter "t" (..Equal "apple"))
+    cases.table "filter a text, equal ignoring case" (t-> t.filter "t" (..Equal_Ignore_Case "Apple"))
+    cases.table "filter a text, empty" (t-> t.filter "t" ..Is_Empty)
+    cases.table "filter a text, not empty" (t-> t.filter "t" ..Not_Empty)
+    cases.table "filter a text, contains" (t-> t.filter "t" (..Contains "a"))
+    cases.table "filter a text, does not contain" (t-> t.filter "t" (..Contains "a" keep_or_remove=..Remove))
+    cases.table "filter a text, starts with" (t-> t.filter "t" (..Starts_With "a_"))
+    cases.table "filter a text, like" (t-> t.filter "t" (..Like "%e"))
+
+sorting = Case_Group.build "sorting" groups Feature.Sort cases->
+    cases.table "sort by two columns" (t-> t.sort ["i", "id"]) ordered=True
+    cases.table "sort, largest first" (t-> t.sort [..Name "i" ..Descending, ..Name "id"]) ordered=True
+    cases.table "sort by text" (t-> t.sort ["g", "id"]) ordered=True
+    cases.table "a column sorted" (t-> t.at "i" . sort . to_table) ordered=True
+    cases.table "sort again" (t-> t.sort "id" . sort ["h", "id"]) ordered=True
+
+text_sorting = Case_Group.build "sorting of texts" texts Feature.Sort cases->
+    cases.table "sort texts" (t-> t.select_columns ["t", "id"] . sort ["t", "id"]) ordered=True
+    cases.table "sort texts, ignoring case" (t-> t.select_columns ["t", "id"] . sort ["t", "id"] (..Case_Insensitive)) ordered=True
+
+distinct_rows = Case_Group.build "distinct rows" groups Feature.Distinct cases->
+    cases.table "distinct rows of one column" (t-> t.select_columns ["g"] . distinct)
+    cases.table "distinct rows of two columns" (t-> t.select_columns ["g", "h"] . distinct)
+    cases.table "distinct by a column, the first row" (t-> t.sort "id" . distinct ["g"])
+    cases.table "distinct texts, ignoring case" (t-> k-> t.select_columns ["g"] . union (k.select_columns ["extra"]) match_columns=..By_Position . distinct "g" case_sensitivity=..Insensitive . row_count) other=lookup
+    cases.table "the second row of each" (t-> t.sort "id" . duplicates ["g"])
+
+row_numbers = Case_Group.build "row numbers" groups Feature.Add_Row_Number cases->
+    cases.table "add_row_number" (t-> t.add_row_number order_by="id")
+    cases.table "add_row_number in groups" (t-> t.add_row_number group_by=["g"] order_by=["i", "id"])
+    cases.table "add_row_number in groups, named without a list" (t-> t.add_row_number group_by="g" order_by="id")
+    cases.table "add_row_number from 10 down" (t-> t.add_row_number from=10 step=-2 order_by="id")
+
+group_numbers = Case_Group.build "group numbers" groups Feature.Add_Group_Number cases->
+    cases.table "add_group_number, two groups" (t-> t.add_group_number (..Equal_Count 2 order_by="id"))
+    cases.table "add_group_number, equal sums" (t-> t.add_group_number (..Equal_Sum "h" 3 order_by="id"))
+    cases.table "add_group_number, equal rows" (t-> t.sort "id" . add_group_number (..Unique ["g"]))
+
+offsets = Case_Group.build "offsets" groups Feature.Offset cases->
+    cases.table "offset of a column without empty values" (t-> t.offset "id" -1 order_by="id")
+    cases.table "offset back" (t-> t.offset "i" -1 order_by="id")
+    cases.table "offset on by two" (t-> t.offset "i" 2 order_by="id")
+    cases.table "offset in groups" (t-> t.offset "i" -1 group_by=["g"] order_by="id")
+    cases.table "offset, the closest value" (t-> t.offset "i" -1 ..Closest_Value order_by="id")
+    cases.table "offset, around" (t-> t.offset "i" -1 ..Wrap_Around order_by="id")
+
+samples = Case_Group.build "parts of a table" groups Feature.Sample cases->
+    cases.table "take the first" (t-> t.sort "id" . take 3) ordered=True
+    cases.table "take the last" (t-> t.sort "id" . take (..Last 3)) ordered=True
+    cases.table "drop the first" (t-> t.sort "id" . drop 7) ordered=True
+    cases.table "take a range" (t-> t.sort "id" . take (3.up_to 6)) ordered=True
+    cases.table "take every third" (t-> t.sort "id" . take (..Every 3)) ordered=True
+    cases.table "a row" (t-> t.sort "id" . get_row 2 . to_vector)
+    cases.table "the number of rows" (t-> t.row_count)
+
+generated_rows = Case_Group.build "generated rows" groups Feature.Generate_Rows cases->
+    cases.table "generate_rows" (t-> t.generate_rows (..Integer_Range 0 2))
+
+column_selections = Case_Group.build "columns" groups Feature.Select_Columns cases->
+    cases.table "select_columns" (t-> t.select_columns ["t", "id"] reorder=True)
+    cases.table "select_columns by a pattern" (t-> t.select_columns "[gh]".to_regex)
+    cases.table "select_columns by type" (t-> t.select_columns (..By_Type ..Integer))
+    cases.table "remove_columns" (t-> t.remove_columns ["t", "id"])
+    cases.table "reorder_columns" (t-> t.reorder_columns "id" ..After_Other_Columns)
+    cases.table "sort_columns" (t-> t.sort_columns ..Descending)
+    cases.table "rename_columns" (t-> t.rename_columns [["g", "group"], ["i", "value"]])
+
+cleansing = Case_Group.build "text_cleanse" texts Feature.Text_Cleanse cases->
+    cases.table "text_cleanse, spaces around" (t-> t.text_cleanse ["t"] [..Leading_Whitespace, ..Trailing_Whitespace])
+    cases.table "text_cleanse, letters" (t-> t.text_cleanse ["t"] [..Letters])
+
+constant_tables = Case_Group.build "tables of values" numbers Feature.Make_Table_From cases->
+    cases.table "a table from a dictionary" (t-> t.make_table_from_dictionary (Dictionary.from_vector [["a", 1], ["b", 2]]) "key" "value")
+
+aggregates =
+    counts = Case_Group.build "counts" groups Feature.Aggregate cases->
+        cases.table "count rows" (t-> t.aggregate ["g"] on_problems=..Report_Error [..Count])
+        cases.table "count values" (t-> t.aggregate ["g"] on_problems=..Report_Error [..Count_Not_Nothing "i", ..Count_Nothing "i"])
+        cases.table "count texts" (t-> t.aggregate ["g"] on_problems=..Report_Error [..Count_Empty "t", ..Count_Not_Empty "t"])
+        cases.table "count distinct values" (t-> t.aggregate ["g"] on_problems=..Report_Error [..Count_Distinct "i"])
+        cases.table "count distinct values but Nothing" (t-> t.aggregate ["g"] on_problems=..Report_Error [..Count_Distinct "i" ignore_nothing=True])
+        cases.table "count distinct rows" (t-> t.aggregate [] on_problems=..Report_Error [..Count_Distinct ["g", "h"]])
+    statistics = Case_Group.build "statistics" groups Feature.Aggregate cases->
+        cases.table "sum" (t-> t.aggregate ["g"] on_problems=..Report_Error [..Sum "i", ..Sum "f"])
+        cases.table "average" (t-> t.aggregate ["g"] on_problems=..Report_Error [..Average "i", ..Average "f"])
+        cases.table "weighted average" (t-> t.aggregate ["g"] on_problems=..Report_Error [..Weighted_Average "f" "h"])
+        cases.table "product" (t-> t.aggregate ["g"] on_problems=..Report_Error [..Product "h"])
+        cases.table "minimum and maximum" (t-> t.aggregate ["g"] on_problems=..Report_Error [..Minimum "i", ..Maximum "f"])
+        cases.table "minimum and maximum of texts" (t-> t.aggregate ["g"] on_problems=..Report_Error [..Minimum "t", ..Maximum "t"])
+        cases.table "standard deviation" (t-> t.aggregate ["g"] on_problems=..Report_Error [..Standard_Deviation "i"])
+        cases.table "standard deviation of all" (t-> t.aggregate ["g"] on_problems=..Report_Error [..Standard_Deviation "i" population=True])
+        cases.table "median" (t-> t.aggregate ["g"] on_problems=..Report_Error [..Median "i"])
+        cases.table "percentile" (t-> t.aggregate ["g"] on_problems=..Report_Error [..Percentile 0.25 "f"])
+        cases.table "mode" (t-> t.aggregate ["h"] on_problems=..Report_Error [..Mode "i"])
+        cases.table "sum without groups" (t-> t.aggregate [] on_problems=..Report_Error [..Sum "i"])
+        cases.table "sum of no rows" (t-> t.filter "i" (..Greater 100) . aggregate [] on_problems=..Report_Error [..Sum "i", ..Count])
+        cases.table "groups of two columns" (t-> t.aggregate ["g", "h"] on_problems=..Report_Error [..Count])
+        cases.table "groups of a computed column" (t-> t.set (expr "if [h] > 1 then 'two' else 'one'") "size" . aggregate ["size"] on_problems=..Report_Error [..Count])
+        cases.table "filter the groups" (t-> t.aggregate ["g"] on_problems=..Report_Error [..Sum "i"] . filter "Sum i" (..Greater 5))
+    values = Case_Group.build "values of a group" groups Feature.Aggregate cases->
+        cases.table "first" (t-> t.aggregate ["g"] on_problems=..Report_Error [..First "i" order_by="id"])
+        cases.table "first but Nothing" (t-> t.aggregate ["g"] on_problems=..Report_Error [..First "t" ignore_nothing=True order_by=[..Name "id" ..Descending]])
+        cases.table "last" (t-> t.aggregate ["g"] on_problems=..Report_Error [..Last "i" order_by="id"])
+        cases.table "shortest and longest" (t-> t.filter "g" (..Is_In ["b", "c"]) . aggregate ["g"] on_problems=..Report_Error [..Shortest "t", ..Longest "t"])
+        cases.table "concatenate" (t-> t.sort "id" . aggregate ["g"] on_problems=..Report_Error [..Concatenate "t" separator=", "])
+        cases.table "concatenate with quotes" (t-> t.sort "id" . aggregate ["g"] on_problems=..Report_Error [..Concatenate "t" separator="," prefix="<" suffix=">" quote_char="'"])
+    [counts, statistics, values]
+
+joins = Case_Group.build "joins" groups Feature.Join cases->
+    cases.table "join, inner" (t-> k-> t.join k ..Inner (..Equals "g" "k")) other=keys
+    cases.table "join, left" (t-> k-> t.join k ..Left_Outer (..Equals "g" "k")) other=keys
+    cases.table "join, right" (t-> k-> t.join k ..Right_Outer (..Equals "g" "k")) other=keys
+    cases.table "join, full" (t-> k-> t.join k ..Full (..Equals "g" "k")) other=keys
+    cases.table "join, rows without a match" (t-> k-> t.join k ..Left_Exclusive (..Equals "g" "k")) other=keys
+    cases.table "join, rows of the right without a match" (t-> k-> t.join k ..Right_Exclusive (..Equals "g" "k")) other=keys
+    cases.table "join on two columns" (t-> k-> t.join k ..Inner [..Equals "g" "k", "h"]) other=keys
+    cases.table "join ignoring case" (t-> k-> t.join k ..Inner (..Equals_Ignore_Case "g" "k")) other=keys
+
+range_joins = Case_Group.build "joins on a range" groups Feature.Join cases->
+    cases.table "join on a range" (t-> r-> t.select_columns ["id", "i"] . join r ..Left_Outer (..Between "i" "low" "high")) other=ranges
+    cases.table "join on a range, full" (t-> r-> t.select_columns ["id", "i"] . join r ..Full (..Between "i" "low" "high")) other=ranges
+
+cross_joins = Case_Group.build "cross joins" groups Feature.Cross_Join cases->
+    cases.table "cross_join" (t-> r-> t.select_columns ["id", "g"] . cross_join r) other=ranges
+
+unions = Case_Group.build "unions" groups Feature.Union cases->
+    cases.table "union by name" (t-> k-> t.select_columns ["g", "h"] . union k) other=keys
+    cases.table "union by position" (t-> k-> t.select_columns ["g", "h", "i"] . union k match_columns=..By_Position) other=keys
+    cases.table "union, common columns" (t-> k-> t.select_columns ["g", "h"] . union k columns_to_keep=..In_Any) other=keys
+
+merges = Case_Group.build "merges" groups Feature.Merge cases->
+    cases.table "merge" (t-> l-> t.select_columns ["id", "g", "i"] . merge l "g") other=lookup
+    cases.table "merge with new columns" (t-> l-> t.select_columns ["id", "g", "i"] . merge l "g" add_new_columns=True) other=lookup
+
+replacements = Case_Group.build "replacements" groups Feature.Replace cases->
+    cases.table "replace by a dictionary" (t-> t.select_columns ["id", "g"] . replace (Dictionary.from_vector [["a", "A"], ["b", "B"]]) "g")
