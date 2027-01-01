@@ -284,13 +284,17 @@ class VisualizationHolder {
    * expression if several were asked for (#1135), and whoever takes one out
    * answers it:
    *
-   *  - the evaluation of its expression, which answers also when it is
-   *    interrupted (`ProgramExecutionSupport`);
+   *  - the evaluation of its expression, which answers also when it fails or
+   *    is interrupted (`ProgramExecutionSupport`);
    *  - a run that ends without having come to the expression, for those that
-   *    waited when it started. An interrupted run leaves them to the run that
-   *    follows it;
-   *  - destroying the context, interrupting it or emptying its stack, which
-   *    no run follows.
+   *    waited when it started and only if it runs the frames then shown. A
+   *    request is for the program as it is when a run takes it: it does not
+   *    wait for an edit that would create its node;
+   *  - an interrupted run (an interrupt stops the runs of all contexts and
+   *    asks for none), for those same ones, unless an execution that will
+   *    evaluate them is queued. An aborted run leaves them: whoever aborted it
+   *    asks for the next one;
+   *  - destroying the context or emptying its stack, which no run follows.
    */
 
   /** Keeps a one-shot expression until it is answered. */

@@ -287,6 +287,24 @@ final class JobExecutionEngine(
     }
 
   /** @inheritdoc */
+  override def isExecutionQueued(contextId: UUID): Boolean =
+    synchronized {
+      def isQueued(job: Job[_]): Boolean =
+        job match {
+          case job: ExecuteJob =>
+            job.contextId == contextId && job.coversJobsRequestedNow() &&
+            runtimeContext.contextManager.isShown(contextId, job.stack)
+          case _ => false
+        }
+      runAfter.values().stream().anyMatch(job => isQueued(job)) ||
+      runningJobsRef
+        .get()
+        .exists(running =>
+          !running.future.isCancelled && isQueued(running.job)
+        )
+    }
+
+  /** @inheritdoc */
   override def run[A](job: Job[A]): Future[A] =
     synchronized {
       job match {

@@ -292,8 +292,9 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
         () -> {
           try {
             visualizationResult[0] = info.eval(oneshotExpression.expression());
-          } catch (Exception exception) {
-            visualizationError[0] = exception;
+          } catch (Throwable error) {
+            // a stack overflow too: the request has been taken and needs its answer
+            visualizationError[0] = error;
           }
         });
 
@@ -301,6 +302,10 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
         new ExecutedVisualization(
             visualizationResult[0], visualizationError[0], oneshotExpression.id(), nodeId, result);
     callOnExecutedVisualizationCallback(executedVisualization);
+    // answered, but not to be swallowed: a cancelled context, no memory, a failed assertion
+    if (visualizationError[0] instanceof Error error && !(error instanceof StackOverflowError)) {
+      throw error;
+    }
   }
 
   @CompilerDirectives.TruffleBoundary

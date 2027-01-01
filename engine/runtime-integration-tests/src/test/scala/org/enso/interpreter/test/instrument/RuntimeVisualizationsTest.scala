@@ -6429,53 +6429,317 @@ class RuntimeVisualizationsTest
     )
   }
 
+  /** Sends a request with an id of its own, and receives until its response is
+    * there.
+    *
+    * @return all that was received
+    */
+  private def sendAndAwaitResponse(
+    context: TestContext,
+    request: Api.ApiRequest
+  ): List[Api.Response] = {
+    val requestId = UUID.randomUUID()
+    context.send(Api.Request(requestId, request))
+    var received = List.empty[Api.Response]
+    while (!received.exists(_.correlationId.contains(requestId))) {
+      val response = context.receiveWithTimeout(30)
+      response shouldBe defined
+      received = received ++ response
+    }
+    received
+  }
+
   it should "answer the one-shot expressions waiting in a destroyed context (#1135)" in withContext(
     sequentialExecution = false
   ) { context =>
     val idMainZ = context.Main.idMainZ
-    val (requestId, visualizationIds) =
-      try {
-        val (contextId, requestId, visualizationIds) =
-          attachWhileTheFirstExecutionIsHeld(
-            context,
-            Seq(idMainZ, idMainZ),
-            inFrame = Seq("x.to_text", "x.to_text")
-          )
-        context.send(
-          Api.Request(requestId, Api.DestroyContextRequest(contextId))
-        )
-        (requestId, visualizationIds)
-      } finally context.executionGate.release()
+    val (contextId, _, visualizationIds) =
+      attachWhileTheFirstExecutionIsHeld(
+        context,
+        Seq(idMainZ, idMainZ),
+        inFrame = Seq(isSix, isTwelve)
+      )
+    // the destroy ends the held run, so it takes effect while it is held
+    val destroyed =
+      try sendAndAwaitResponse(context, Api.DestroyContextRequest(contextId))
+      finally context.executionGate.release()
 
-    val responses = receiveUntilQuiet(context, 5)
-    responses.map(_.correlationId) should contain(Some(requestId))
+    val responses = destroyed ++ receiveUntilQuiet(context, 5)
     visualizationIds.foreach { id =>
-      oneShotAnswers(responses, id) should have size 1
+      oneShotAnswers(responses, id) shouldEqual Seq(
+        Left("The execution context was destroyed.")
+      )
     }
   }
 
-  it should "answer the one-shot expressions waiting when the run is interrupted (#1135)" in withContext(
+  it should "answer the one-shot expressions waiting when the last frame is popped (#1135)" in withContext(
     sequentialExecution = false
   ) { context =>
     val idMainZ = context.Main.idMainZ
-    val visualizationIds =
-      try {
-        val (contextId, requestId, visualizationIds) =
-          attachWhileTheFirstExecutionIsHeld(
-            context,
-            Seq(idMainZ, idMainZ),
-            inFrame = Seq("x.to_text", "x.to_text")
+    val (contextId, _, visualizationIds) =
+      attachWhileTheFirstExecutionIsHeld(
+        context,
+        Seq(idMainZ, idMainZ),
+        inFrame = Seq(isSix, isTwelve)
+      )
+    val popped =
+      try sendAndAwaitResponse(context, Api.PopContextRequest(contextId))
+      finally context.executionGate.release()
+
+    val responses = popped ++ receiveUntilQuiet(context, 5)
+    visualizationIds.foreach { id =>
+      oneShotAnswers(responses, id) shouldEqual Seq(
+        Left("The execution stack is empty.")
+      )
+    }
+  }
+
+  it should "leave the one-shot expressions to a queued run when interrupted (#1135)" in withContext(
+    sequentialExecution = false
+  ) { context =>
+    val idMainZ = context.Main.idMainZ
+    val (contextId, _, Seq(first, second)) =
+      attachWhileTheFirstExecutionIsHeld(
+        context,
+        Seq(idMainZ, idMainZ),
+        inFrame = Seq(isSix, isTwelve)
+      )
+    val interrupted =
+      try sendAndAwaitResponse(context, Api.InterruptContextRequest(contextId))
+      finally context.executionGate.release()
+
+    val responses = interrupted ++ receiveUntilQuiet(context, 5)
+    oneShotAnswers(responses, first) shouldEqual Seq(Right("six"))
+    oneShotAnswers(responses, second) shouldEqual Seq(Right("twelve"))
+  }
+
+  /** Runs `start`, holds the run it asks for before that one has started the
+    * program, and runs `whileHeld`.
+    */
+  private def holdingTheNextRunAtItsStart(
+    start: => Unit
+  )(whileHeld: => Unit): Unit = {
+    val logger = LoggerFactory.getLogger(
+      "org.enso.interpreter.instrument.job.ExecuteJob"
+    ) match {
+      case logger: ch.qos.logback.classic.Logger => logger
+      case other =>
+        fail(s"Expected a logback logger, got ${other.getClass}")
+    }
+    val previousLevel = logger.getLevel
+    val armed         = new java.util.concurrent.atomic.AtomicBoolean(true)
+    val held          = new CountDownLatch(1)
+    val released      = new CountDownLatch(1)
+    val observing = ObservedMessage.observe(
+      logger,
+      { message: ObservedMessage =>
+        if (
+          message.getFormattedMessage.startsWith("Hooks are run") &&
+          armed.compareAndSet(true, false)
+        ) {
+          held.countDown()
+          val _ = released.await(60, TimeUnit.SECONDS)
+        }
+      }
+    )
+    logger.setLevel(ch.qos.logback.classic.Level.TRACE)
+    try {
+      start
+      held.await(30, TimeUnit.SECONDS) shouldBe true
+      whileHeld
+    } finally {
+      released.countDown()
+      logger.setLevel(previousLevel)
+      observing.close()
+    }
+  }
+
+  /** Attaches a one-shot expression to a run, interrupts a context while that
+    * run computes, and gives the answers.
+    *
+    * @param other whether to interrupt a context other than the run's
+    */
+  private def answersWhenInterrupted(
+    context: TestContext,
+    other: Boolean
+  ): Seq[Either[String, String]] = {
+    val metadata = new Metadata
+    val code =
+      """main =
+        |    x = 6
+        |    y = Main.count x
+        |    y
+        |
+        |count n = if n == 0 then 0 else Main.count n-1
+        |""".stripMargin.linesIterator.mkString("\n")
+    val idMainX  = metadata.addItem(code.indexOf("6"), 1)
+    val idMainY  = metadata.addItem(code.indexOf("Main.count x"), 12)
+    val contents = metadata.appendToCode(code)
+    val mainFile = context.writeMain(contents)
+
+    val contextId      = UUID.randomUUID()
+    val otherContextId = UUID.randomUUID()
+    sendAndAwaitResponse(context, Api.CreateContextRequest(contextId))
+    sendAndAwaitResponse(context, Api.CreateContextRequest(otherContextId))
+    sendAndAwaitResponse(context, Api.OpenFileRequest(mainFile, contents))
+
+    val visualizationId = UUID.randomUUID()
+    holdingTheNextRunAtItsStart {
+      context.send(
+        Api.Request(
+          UUID.randomUUID(),
+          Api.PushContextRequest(
+            contextId,
+            Api.StackItem.ExplicitCall(
+              Api.MethodPointer(
+                "Enso_Test.Test.Main",
+                "Enso_Test.Test.Main",
+                "main"
+              ),
+              None,
+              Vector()
+            )
           )
-        context.send(
-          Api.Request(requestId, Api.InterruptContextRequest(contextId))
         )
-        visualizationIds
+      )
+    } {
+      // the held run covers this one: nothing else is queued
+      awaitScheduled(Seq(decidedOnExecuteJob)) {
+        context.send(
+          Api.Request(
+            UUID.randomUUID(),
+            Api.AttachVisualization(
+              visualizationId,
+              idMainY,
+              Api.VisualizationConfiguration(
+                contextId,
+                Api.VisualizationExpression.InFrame(isSix),
+                "Enso_Test.Test.Main"
+              )
+            )
+          )
+        )
+      }
+      context.executionGate.arm {
+        case Api.Response(_, Api.ExpressionUpdates(_, updates)) =>
+          updates.exists(_.expressionId == idMainX)
+        case _ => false
+      }
+    }
+    val interrupted =
+      try {
+        context.executionGate.awaitReached() shouldBe true
+        sendAndAwaitResponse(
+          context,
+          Api.InterruptContextRequest(
+            if (other) otherContextId else contextId
+          )
+        )
       } finally context.executionGate.release()
 
-    val responses = receiveUntilQuiet(context, 5)
-    visualizationIds.foreach { id =>
-      oneShotAnswers(responses, id) should have size 1
+    oneShotAnswers(
+      interrupted ++ receiveUntilQuiet(context, 5),
+      visualizationId
+    )
+  }
+
+  it should "answer the one-shot expressions of a run that is interrupted with none queued (#1135)" in withContext(
+    sequentialExecution = false
+  ) { context =>
+    answersWhenInterrupted(context, other = false) shouldEqual Seq(
+      Left("The execution was interrupted.")
+    )
+  }
+
+  it should "answer the one-shot expressions of a run that another context's interrupt stops (#1135)" in withContext(
+    sequentialExecution = false
+  ) { context =>
+    answersWhenInterrupted(context, other = true) shouldEqual Seq(
+      Left("The execution was interrupted.")
+    )
+  }
+
+  it should "not answer a one-shot expression from a Live run of frames not shown (#1135)" in withContext(
+    sequentialExecution = false
+  ) { context =>
+    val (contextId, _, _) =
+      try attachWhileTheFirstExecutionIsHeld(context, Seq())
+      finally context.executionGate.release()
+    receiveUntilQuiet(context, 5)
+
+    val visualizationId = UUID.randomUUID()
+    var received        = List.empty[Api.Response]
+    holdingTheNextRunAtItsStart {
+      received = sendAndAwaitResponse(
+        context,
+        Api.RecomputeContextRequest(
+          contextId,
+          None,
+          Some(Api.ExecutionEnvironment.Live()),
+          Seq()
+        )
+      )
+    } {
+      // the run of the entered function waits for the held Live run of `main`
+      awaitScheduled(Seq(decidedOnExecuteJob)) {
+        received ++= sendAndAwaitResponse(
+          context,
+          Api.PushContextRequest(
+            contextId,
+            Api.StackItem.LocalCall(context.Main.idMainY)
+          )
+        )
+      }
+      awaitScheduled(Seq(decidedOnExecuteJob)) {
+        context.send(
+          Api.Request(
+            UUID.randomUUID(),
+            Api.AttachVisualization(
+              visualizationId,
+              context.Main.idFooZ,
+              Api.VisualizationConfiguration(
+                contextId,
+                Api.VisualizationExpression
+                  .InFrame("if x == 5 then 'five' else 'other'"),
+                "Enso_Test.Test.Main"
+              )
+            )
+          )
+        )
+      }
     }
+
+    val responses = received ++ receiveUntilQuiet(context, 5)
+    oneShotAnswers(responses, visualizationId) shouldEqual Seq(Right("five"))
+  }
+
+  it should "answer a one-shot expression that overflows the stack (#1135)" in withContext(
+    sequentialExecution = false
+  ) { context =>
+    val metadata = new Metadata
+    val code =
+      """main =
+        |    x = 6
+        |    y = x + 1
+        |    y
+        |
+        |deep n = 1 + Main.deep n
+        |""".stripMargin.linesIterator.mkString("\n")
+    val idMainY = metadata.addItem(code.indexOf("x + 1"), 5)
+    val (_, _, Seq(first, second)) =
+      try attachWhileTheFirstExecutionIsHeld(
+        context,
+        Seq(idMainY, idMainY),
+        Some(metadata.appendToCode(code)),
+        inFrame = Seq("Main.deep x", isSix)
+      )
+      finally context.executionGate.release()
+
+    val responses = receiveUntilQuiet(context, 5)
+    oneShotAnswers(responses, first) should matchPattern {
+      case Seq(Left(_)) =>
+    }
+    oneShotAnswers(responses, second) shouldEqual Seq(Right("six"))
   }
 
   it should "answer the one-shot expressions of a node whose value is an error (#1135)" in withContext(
