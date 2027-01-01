@@ -1,5 +1,6 @@
 package org.enso.compiler.core.ir;
 
+import java.util.function.Predicate;
 import scala.collection.immutable.List;
 import scala.collection.immutable.Seq;
 
@@ -37,6 +38,16 @@ public final class DiagnosticStorage {
   @SuppressWarnings("unchecked")
   public void add(Seq<Diagnostic> newDiagnostics) {
     diagnostics = diagnostics.prependedAll(newDiagnostics).toSeq();
+  }
+
+  /**
+   * Removes the diagnostics that match.
+   *
+   * @param predicate says which diagnostics to remove
+   */
+  @SuppressWarnings("unchecked")
+  public void removeIf(Predicate<Diagnostic> predicate) {
+    diagnostics = (Seq<Diagnostic>) diagnostics.filterNot(predicate::test);
   }
 
   /**

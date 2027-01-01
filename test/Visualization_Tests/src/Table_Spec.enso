@@ -75,6 +75,13 @@ add_specs suite_builder =
             json = make_json header=["A", "B", "C"] data=[['a'], [2], [3]] all_rows=3 value_type=[value_type_char, value_type_int, value_type_int] has_index_col=True get_child_node="get_row" is_ssrm=False requires_number_format=[False, False, False] use_bottom_status_bar=False is_using_multi_filter=[False, False, False]
             without_actions vis.parse_json . should_equal json
 
+        group_builder.specify "should show no more rows of a database table than its limit" <|
+            limited = Visualization.prepare_visualization (data.t.limit 2) 1000 . parse_json
+            limited.get "row_count" . should_equal 2
+            limited.get "data" . first . should_equal ["a", "a"]
+            column = Visualization.prepare_visualization (data.t.limit 2 . at "A") 1000 . parse_json
+            column.get "data" . first . should_equal ["a", "a"]
+
         group_builder.specify "should visualize database columns" <|
             vis = Visualization.prepare_visualization (data.t.at "A") 2
             value_type_char = JS_Object.from_pairs [["constructor", "Char"], ["display_text", "Char (variable length, max_size=unlimited)"]]

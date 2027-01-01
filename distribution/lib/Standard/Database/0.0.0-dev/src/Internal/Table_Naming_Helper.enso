@@ -4,6 +4,7 @@ import Standard.Base.Errors.Illegal_State.Illegal_State
 import Standard.Table.Internal.Naming_Properties.Naming_Properties
 import Standard.Table.Internal.Unique_Name_Strategy.Unique_Name_Strategy
 from Standard.Table.Errors import Name_Too_Long
+import project.Dialects.Dialect.Temp_Table_Style
 
 ## ---
    private: true
@@ -75,15 +76,21 @@ type Table_Naming_Helper
     generate_dry_run_table_name self table_name =
         naming_properties = self.naming_properties
         max_size = naming_properties.size_limit
+        ## Where a temporary table is marked by its name, the mark goes in front of
+           the prefix, and the name does not depend on whether the table asked for
+           is temporary.
+        hash_prefixed = self.connection.dialect.temp_table_style == Temp_Table_Style.Hash_Prefix
+        base_name = if hash_prefixed && table_name.starts_with "#" then table_name.drop 1 else table_name
+        mark = if hash_prefixed then "#" else ""
         go ix =
-            prefix = "enso-dry-run-" + if ix == 0 then "" else ix.to_text + "-"
+            prefix = mark + "enso-dry-run-" + if ix == 0 then "" else ix.to_text + "-"
             ## This check ensures that if all possible names are taken, the
                method will not loop forever but report an error. It should never
                occur in practice - it would mean that the Database contains
                unimaginable amounts of dry run tables or has impractically small
                table name length limit.
             if max_size.is_nothing.not && (naming_properties.encoded_size prefix > max_size) then Error.throw (Illegal_State.Error "Reached the table name length limit ("+max_size.to_text+") while trying to find a unused table name. It seems that all possible names are already taken. The Database may need to be cleaned up for dry run to work.") else
-                name = self.truncate_if_needed (prefix + table_name)
+                name = self.truncate_if_needed (prefix + base_name)
                 ## The dry run name is ok if it is already registered (that means it
                    may exist in the Database, but it was created by other dry runs
                    and is safe to overwrite) or if it does not exist in the database.

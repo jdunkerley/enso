@@ -158,8 +158,7 @@ public class LocalAuditedConnectionTest {
 
   @Test
   public void aPlainConnectionIsWrappedOnce() throws Exception {
-    try (var connection =
-        JDBCProxy.getConnectionWithCatalogSchema(URL, Map.of(), null, null, null)) {
+    try (var connection = JDBCProxy.getConnectionWithCatalogSchema(URL, Map.of(), null, null)) {
       assertWrappedOnce(connection);
     }
   }
@@ -167,24 +166,8 @@ public class LocalAuditedConnectionTest {
   @Test
   public void aDataLinkConnectionIsWrappedOnce() throws Exception {
     var properties = Map.of(JDBCProxy.AUDITED_KEY, plain("local"));
-    try (var connection =
-        JDBCProxy.getConnectionWithCatalogSchema(URL, properties, null, null, null)) {
+    try (var connection = JDBCProxy.getConnectionWithCatalogSchema(URL, properties, null, null)) {
       assertWrappedOnce(connection);
-    }
-  }
-
-  @Test
-  public void anInitScriptRunsOnTheWrappedConnection() throws Exception {
-    // This also logs through the engine's SLF4J backend, which throws here (no Truffle context):
-    // the statement must still run.
-    try (var connection =
-        JDBCProxy.getConnectionWithCatalogSchema(
-            URL, Map.of(), null, null, "CREATE TABLE created_by_init (a INTEGER)")) {
-      assertWrappedOnce(connection);
-      try (var statement = connection.createStatement();
-          var rs = statement.executeQuery("SELECT count(*) FROM created_by_init")) {
-        assertTrue(rs.next());
-      }
     }
   }
 
