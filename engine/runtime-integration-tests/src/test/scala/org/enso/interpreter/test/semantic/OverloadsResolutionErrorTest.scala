@@ -78,7 +78,7 @@ class OverloadsResolutionErrorTest extends InterpreterTest {
       )
     }
 
-    // neither a module nor a type without constructors has instances
+    // these have no instances, or, as Nothing, one that is the type itself
     for (
       (kind, code, error) <- Seq(
         (
@@ -90,6 +90,11 @@ class OverloadsResolutionErrorTest extends InterpreterTest {
           "type without constructors",
           "type T\n    foo = 1\n    foo self = 2\n",
           "Test:3:5: error: Method overloads are not supported: T.foo is defined multiple times in this module."
+        ),
+        (
+          "builtin type with one place for methods",
+          "import Standard.Base.Nothing.Nothing\nNothing.foo = 1\nNothing.foo self = 2\n",
+          "Test:3:1: error: Method overloads are not supported: Nothing.foo is defined multiple times in this module."
         )
       )
     )

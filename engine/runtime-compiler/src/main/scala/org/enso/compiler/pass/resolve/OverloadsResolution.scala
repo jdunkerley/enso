@@ -52,7 +52,6 @@ case object OverloadsResolution extends IRPass {
     ir: Module,
     moduleContext: ModuleContext
   ): Module = {
-    var seenTypes: Set[String]                                   = Set()
     var seenMethods: Map[Option[String], Set[(String, Boolean)]] = Map()
 
     val types = ir.bindings.collect { case tp: Definition.Type =>
@@ -66,17 +65,8 @@ case object OverloadsResolution extends IRPass {
       mutable.Map()
 
     val newBindings = ir.bindings.map {
-      case tp: Definition.Type =>
-        if (seenTypes.contains(tp.name.name)) {
-          errors.Redefined.Type
-            .builder()
-            .typeName(tp.name)
-            .location(tp.identifiedLocation())
-            .build()
-        } else {
-          seenTypes += tp.name.name
-          tp
-        }
+      // BindingAnalysis has reported the types defined twice
+      case tp: Definition.Type => tp
 
       case method: definition.Method.Explicit =>
         if (
@@ -163,9 +153,9 @@ case object OverloadsResolution extends IRPass {
   }
 
   /** Whether a method is static and kept apart from the instance methods of the
-    * same name. Only a type with constructors has instances, and so a place for
-    * each kind. In a module, or a type without constructors, `foo` and
-    * `foo self` are the same method, defined twice.
+    * same name. Only a type with instances has a place for each kind. In a
+    * module, or a type without constructors, `foo` and `foo self` are the same
+    * method, defined twice.
     */
   private def isStaticApart(method: definition.Method.Explicit): Boolean =
     method.isStatic && method.methodReference.typePointer.exists { pointer =>
@@ -177,7 +167,7 @@ case object OverloadsResolution extends IRPass {
         .map(_.target)
         .forall {
           case BindingsMap.ResolvedType(_, tp) =>
-            tp.members.nonEmpty || tp.builtinType
+            MethodDefinitions.hasInstancesApart(tp)
           case _: BindingsMap.ResolvedModule => false
           case _                             => true
         }

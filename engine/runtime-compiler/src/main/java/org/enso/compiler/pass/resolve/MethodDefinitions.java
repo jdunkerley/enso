@@ -85,6 +85,15 @@ public final class MethodDefinitions implements MiniPassFactory {
     return CollectionConverters.asScala(java.util.List.of(item)).toList();
   }
 
+  /**
+   * Whether a type has instances that are not the type itself, and so a place for instance methods
+   * beside the one for static methods. Some builtin types have none either, but only the runtime
+   * knows which.
+   */
+  static boolean hasInstancesApart(Type tp) {
+    return tp.members().nonEmpty() || (tp.builtinType() && !"Nothing".equals(tp.name()));
+  }
+
   private static boolean computeIsStatic(IR body) {
     return Function.computeIsStatic(body);
   }
@@ -178,7 +187,7 @@ public final class MethodDefinitions implements MiniPassFactory {
       }
       if (resolution.target() instanceof ResolvedType resType
           && method.body() instanceof Function.Lambda body
-          && canAddSelfParameterTypeAscription(resType.tp())) {
+          && hasInstancesApart(resType.tp())) {
         var bodyDup = body.duplicate(true, true, true, false);
         // Here we add the type ascription ensuring that the 'proper' self argument only
         // accepts _instances_ of the type (or triggers conversions)
@@ -186,10 +195,6 @@ public final class MethodDefinitions implements MiniPassFactory {
         return method.copyBuilder().bodyReference(newBodyRef).build();
       }
       return method;
-    }
-
-    private static boolean canAddSelfParameterTypeAscription(Type tp) {
-      return tp.members().nonEmpty() || (tp.builtinType() && !"Nothing".equals(tp.name()));
     }
 
     private static Expression addTypeAscriptionToSelfParameter(Function.Lambda lambda) {
@@ -204,12 +209,16 @@ public final class MethodDefinitions implements MiniPassFactory {
         var newSelfArg = selfArg.copyWithAscribedType(Option.apply(selfType));
         return lambdaWithNewSelfArg(lambda, newSelfArg);
       } else {
-        return lambda.copyWithBody(
-            Redefined.SelfArg.createFromLocation(misplacedSelf(lambda).identifiedLocation()));
+        var misplaced = misplacedSelf(lambda);
+        // none in `main x = x`
+        return misplaced == null
+            ? lambda
+            : lambda.copyWithBody(
+                Redefined.SelfArg.createFromLocation(misplaced.identifiedLocation()));
       }
     }
 
-    /** The {@code self} that is not the first argument, or the first argument if there is none. */
+    /** The {@code self} that is not the first argument, or {@code null} if there is none. */
     private static DefinitionArgument misplacedSelf(Function.Lambda lambda) {
       for (Expression next = lambda; next instanceof Function.Lambda inner; next = inner.body()) {
         for (var arg : CollectionConverters.asJava(inner.arguments())) {
@@ -218,7 +227,7 @@ public final class MethodDefinitions implements MiniPassFactory {
           }
         }
       }
-      return lambda.arguments().head();
+      return null;
     }
 
     private static Function.Lambda lambdaWithNewSelfArg(

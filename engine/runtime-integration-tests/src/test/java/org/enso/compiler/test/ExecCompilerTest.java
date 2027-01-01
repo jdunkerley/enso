@@ -86,6 +86,71 @@ public class ExecCompilerTest {
   }
 
   @Test
+  public void mainWithAnArgumentInATypeWithConstructors() {
+    var code =
+        """
+        type T
+            Value
+            main x = x
+
+        bar = 2
+        """;
+    assertBarOfModule(code);
+    assertEquals("", ctxRule.getOut());
+  }
+
+  @Test
+  public void thisOfJsThatIsNotTheFirstArgument() {
+    var code =
+        """
+        type T
+            Value
+            foreign js foo a this = \"""
+                return a;
+
+        bar = 2
+        """;
+    assertBarOfModule(code);
+    assertThat(
+        ctxRule.getOut(),
+        containsString(
+            "3:22: error: Methods must have only one definition of the `self` argument, and it must"
+                + " be the first."));
+  }
+
+  /** The first type is an error itself: the second one must not take its place. */
+  @Test
+  public void typeDefinedAgainAfterAnErrorInTheFirst() {
+    var code =
+        """
+        type T
+            private A
+            B
+
+        type T
+            C
+
+        bar = 2
+        """;
+    assertBarOfModule(code);
+    assertThat(
+        ctxRule.getOut(),
+        containsString(
+            "5:1-6:5]: error: Redefining atoms is not supported: T is defined multiple times in"
+                + " this module."));
+    assertThat(
+        ctxRule.getOut(),
+        containsString("Private and public constructors cannot be mixed within a single type"));
+  }
+
+  /** The rest of the module is there. */
+  private static void assertBarOfModule(String code) {
+    var module = ctxRule.eval(LanguageInfo.ID, code);
+    var type = module.invokeMember(Module.GET_ASSOCIATED_TYPE);
+    assertEquals(2, module.invokeMember(Module.GET_METHOD, type, "bar").execute(type).asInt());
+  }
+
+  @Test
   public void selfThatIsNotTheFirstArgument() {
     var code =
         """
@@ -95,10 +160,7 @@ public class ExecCompilerTest {
 
         bar = 2
         """;
-    var module = ctxRule.eval(LanguageInfo.ID, code);
-    var type = module.invokeMember(Module.GET_ASSOCIATED_TYPE);
-    // the rest of the module is there
-    assertEquals(2, module.invokeMember(Module.GET_METHOD, type, "bar").execute(type).asInt());
+    assertBarOfModule(code);
     assertThat(
         ctxRule.getOut(),
         containsString(
