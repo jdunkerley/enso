@@ -2453,6 +2453,27 @@ type Table
         self.implementation.take self.underlying range
 
     ## ---
+       group: Standard.Base.Selections
+       icon: select_row
+       ---
+       Returns a new Table with at most the first `max_rows` rows of the table.
+
+       In memory this is `take`. A database table limits its query instead, so a
+       workflow with `limit` runs on both.
+
+       ## Arguments
+        - `max_rows`: The maximum number of rows to keep.
+
+       ## Examples
+       ### Keep the first 10 rows of the table.
+
+       ```
+           table.limit 10
+       ```
+    limit self max_rows:Integer=1000 -> Table & Any =
+        self.implementation.limit self.underlying max_rows
+
+    ## ---
        aliases: [remove, skip]
        group: Standard.Base.Selections
        icon: select_row

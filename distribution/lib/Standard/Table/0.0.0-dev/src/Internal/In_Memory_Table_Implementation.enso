@@ -394,6 +394,8 @@ type In_Memory_Table_Implementation
     drop (this_table : Table & In_Memory_Table) (range : Index_Sub_Range | Range | Integer) =
         drop_helper (this_table : Table & In_Memory_Table).row_count (this_table.rows.at _) this_table.slice (slice_ranges this_table) range
 
+    limit (this_table : Table & In_Memory_Table) (max_rows : Integer) = this_table.take max_rows
+
     remove_all_rows (this_table : Table & In_Memory_Table) = this_table.take 0
 
     add_row_number (this_table : Table & In_Memory_Table) name:Text from:Integer step:Integer (group_by : Vector (Text | Integer | Regex) | Text | Integer | Regex) (order_by : Vector | Text) on_problems:Problem_Behavior =

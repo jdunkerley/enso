@@ -686,6 +686,12 @@ add_specs suite_builder =
             c.sort.to_vector . should_equal ['a', 'ą', 'b', 'd', 'e\u0301', 'f', 's', 's\u0301', 'ś', 'w', 'z']
 
     suite_builder.group "Slicing Tables" group_builder->
+        group_builder.specify "limit is take, as for a database table" <|
+            t = Table.new [["x", 1.up_to 2000 . to_vector]]
+            t.limit 3 . at "x" . to_vector . should_equal [1, 2, 3]
+            t.limit . row_count . should_equal 1000
+            t.limit 0 . row_count . should_equal 0
+
         group_builder.specify 'should allow taking first n rows' <|
             i_1 = ['ix', [1, 2, 3]]
             c_1 = ['col', [5, 6, 7]]
