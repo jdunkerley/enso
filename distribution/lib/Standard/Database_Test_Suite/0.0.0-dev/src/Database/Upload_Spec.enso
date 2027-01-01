@@ -748,6 +748,14 @@ add_specs suite_builder setup make_new_connection persistent_connector=True =
                 r1 = data.connection.execute_update "CREATE TEMPORARY TABLE foo (x INTEGER)"
                 r1.should_fail_with Forbidden_Operation
 
+        group_builder.specify "should forbid `execute`, and run nothing" <|
+            name = Name_Generator.random_name "forbidden"
+            quoted = data.connection.dialect.wrap_identifier name . build . prepare . first
+            r1 = Context.Output.with_disabled <|
+                data.connection.execute "CREATE TABLE "+quoted+" (x INTEGER)"
+            data.connection.query (..Table_Name name) . should_fail_with Table_Not_Found
+            r1.should_fail_with Forbidden_Operation
+
         group_builder.specify "should return a temporary table for Connection.create_table" <|
             Context.Output.with_disabled <|
                 name = Name_Generator.random_name "table-foo"

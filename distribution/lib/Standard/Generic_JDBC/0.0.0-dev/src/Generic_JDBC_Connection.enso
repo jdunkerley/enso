@@ -160,6 +160,10 @@ type Generic_JDBC_Connection
 
        ## Arguments
         - `sql`: The SQL query or statement to execute.
+        - `write_operation`: if set to `True`, the statement is expected to be a
+          write operation and will only run if the output context is enabled. If
+          set to `False`, it is expected to write nothing and will run
+          regardless of the output context. Defaults to `True`.
 
        ## Returns
        - the row count for a SQL DML statement, or 0 for SQL statements that
@@ -172,10 +176,10 @@ type Generic_JDBC_Connection
              connection = Generic_JDBC_Connection.connect "jdbc:h2:~/my_database"
              connection.execute "create table foo (a int)"
        ```
-    execute self (sql : Text = (Missing_Argument.throw "sql")) -> Integer =
-        Context.Output.with_enabled <|
-            self.jdbc_connection.with_prepared_statement sql statement_setter stmt->
-                stmt.executeUpdate
+    execute self (sql : Text = (Missing_Argument.throw "sql")) (write_operation : Boolean = True) -> Integer =
+        if write_operation then Context.Output.check_enabled disabled_message="As writing is disabled, cannot execute an update query. Press the Write button ▶ to perform the operation."
+        self.jdbc_connection.with_prepared_statement sql statement_setter stmt->
+            stmt.executeUpdate
 
     ## ---
        aliases: [import, load]
