@@ -57,6 +57,7 @@ test.each`
 test('deleting an output is one undo step', async () => {
   const code = 'f a =\n    foo 0\n    a + 1\n'
   const { module, remove } = setup(code, true)
+  assert('doc' in module)
   const manager = module.undoManager.manager
   await remove('line1')
   expect(module.root.code()).toBe('f a =\n    node1 = foo 0\n')
@@ -85,6 +86,7 @@ test('use as output keeps the output node, and is one undo step', async () => {
   const code = 'f a =\n    x = foo 0\n    y = a\n    y\n'
   const { module, store, id, use } = setup(code, true)
   const output = id('line2')
+  assert('doc' in module)
   const manager = module.undoManager.manager
   expect(store.methodResultName).toBe('y')
   await use('x')
