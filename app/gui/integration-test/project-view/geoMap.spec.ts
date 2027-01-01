@@ -83,8 +83,11 @@ const DATA = {
 }
 
 test.use({
-  // MapLibre draws with WebGL 2, which a headless Chromium has only in software.
-  launchOptions: { args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'] },
+  // MapLibre draws with WebGL 2, which a headless Chromium has only in software, and only if allowed.
+  // Do not add `--use-angle=swiftshader`: it draws the whole page that way, and one screenshot then
+  // took longer than an assertion waits on CI. A small window is for the same reason.
+  launchOptions: { args: ['--enable-unsafe-swiftshader'] },
+  viewport: { width: 1280, height: 800 },
   setupApi: {
     local: () => {
       setMockLibraryVisualizations({
