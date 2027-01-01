@@ -594,7 +594,7 @@ private _with_temporary_tables connection name_like listed =
     statement = SQL_Builder.code "SELECT LEFT(t.name, n.size) AS name FROM tempdb.sys.tables AS t CROSS JOIN (SELECT TOP 128 ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS size FROM sys.all_objects) AS n WHERE t.name LIKE '#%' AND OBJECT_ID('tempdb..' + QUOTENAME(LEFT(t.name, n.size))) = t.object_id AND LEFT(t.name, n.size) LIKE " ++ SQL_Builder.interpolation (if name_like == "" then "%" else name_like)
     hidden = connection.hidden_table_registry.list_hidden_tables
     names = connection.read_statement statement.build . at "name" . to_vector . filter (name-> hidden.contains name . not)
-    permanent = listed.filter "Name" (Filter_Condition.Starts_With "#" keep_or_remove=..Remove)
+    permanent = listed.filter "Name" (name-> name.starts_with "#" . not)
     if names.is_empty then permanent else
         value column name = case column of
             "Database" -> "tempdb"
