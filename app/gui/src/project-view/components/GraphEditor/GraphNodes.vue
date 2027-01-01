@@ -89,6 +89,7 @@ const layerStyle = computed(() => ({
       @update:edited="graph.setEditedNode(id, $event)"
       @update:rect="graph.updateNodeRect(id, $event)"
       @update:height="graph.setNodeHeight(id, $event)"
+      @update:width="graph.setNodeWidth(id, $event)"
       @update:visualizationId="
         graph.setNodeVisualization(id, $event != null ? { identifier: $event } : {})
       "

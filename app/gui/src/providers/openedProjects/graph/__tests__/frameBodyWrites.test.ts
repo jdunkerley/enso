@@ -192,6 +192,8 @@ test('height, colour and display mode are set on a body node', () => {
   ctx.store.overrideNodeColor(ctx.nodeId('grossExpr'), '#ff0000')
   ctx.store.setNodeDisplayMode(ctx.nodeId('grossExpr'), 'expanded')
   expect(metadata().get('position')).toEqual({ x: 10, y: 20, h: 300 })
+  ctx.store.setNodeWidth(ctx.nodeId('grossExpr'), 500)
+  expect(metadata().get('position')).toEqual({ x: 10, y: 20, h: 300, w: 500 })
   expect(metadata().get('colorOverride')).toBe('#ff0000')
   expect(metadata().get('displayMode')).toBe('expanded')
   // An ordinary node takes them too.
