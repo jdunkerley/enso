@@ -62,7 +62,7 @@ public final class InterruptingConnection implements AutoCloseable {
   }
 
   private interface AfterCall {
-    Object apply(String method, Object[] args, Object result);
+    Object apply(String method, Object[] args, Object result) throws ReflectiveOperationException;
   }
 
   private static <T> T delegate(Class<T> type, T target, AfterCall afterCall) {
