@@ -51,9 +51,6 @@
   it, one to a line, to drag, change, remove and add. In a node whose arguments
   are in rows, a list opens the same way inside the node, and each item takes a
   connection of its own.][1171]
-- [Paste many values into a list at once: "Paste" below its items, or `Ctrl+V`
-  while the list has the focus, adds each line, cell or comma-separated value of
-  the clipboard as an item.][1172]
 - [Components can be added inside an open function frame with the component
   browser, by the same gestures as on the graph: the `+` under a component,
   Enter, or an edge dragged from a component or a parameter to empty space in
@@ -102,6 +99,9 @@
   show a small icon for the kind of value; on a selected node it opens a list of
   the kinds, and choosing one writes a value of that kind. Regular-expression
   arguments get their own input.][917]
+- [Paste many values into a list at once: "Paste" below its items, or `Ctrl+V`
+  while the list has the focus, adds each line, cell or comma-separated value of
+  the clipboard as an item.][1172]
 - [Date, time and number pickers and other widgets now come from the argument's
   type in the standard library, so they also appear inside nested calls and for
   optional arguments such as `Integer | Nothing`.][912]
@@ -776,7 +776,6 @@
 [997]: https://github.com/jdunkerley/enso/pull/997
 [977]: https://github.com/jdunkerley/enso/pull/977
 [1171]: https://github.com/jdunkerley/enso/pull/1171
-[1172]: https://github.com/jdunkerley/enso/pull/1172
 [1231]: https://github.com/jdunkerley/enso/pull/1231
 [976]: https://github.com/jdunkerley/enso/pull/976
 [967]: https://github.com/jdunkerley/enso/pull/967
@@ -791,6 +790,7 @@
 [951]: https://github.com/jdunkerley/enso/pull/951
 [933]: https://github.com/jdunkerley/enso/pull/933
 [926]: https://github.com/jdunkerley/enso/pull/926
+[1172]: https://github.com/jdunkerley/enso/pull/1172
 [917]: https://github.com/jdunkerley/enso/pull/917
 [912]: https://github.com/jdunkerley/enso/pull/912
 [903]: https://github.com/jdunkerley/enso/pull/903
