@@ -18,6 +18,8 @@ vi.mock('@/providers/visualizationConfig', () => ({
   useVisualizationConfig: () => ({
     size: { x: 600, y: 400 },
     preprocessorArguments: [],
+    getSetting: () => undefined,
+    setSetting: vi.fn(),
     createNodes: vi.fn(),
     setPreprocessor: vi.fn(),
     setToolbar: vi.fn(),

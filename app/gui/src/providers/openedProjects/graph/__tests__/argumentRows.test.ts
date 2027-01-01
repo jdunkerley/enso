@@ -3,6 +3,7 @@ import {
   assignLanes,
   holderOf,
   inRows,
+  itemsDrawn,
   savedOpen,
 } from '$/providers/openedProjects/graph/argumentRows'
 import type { PortId } from '@/providers/portInfo'
@@ -94,4 +95,15 @@ test('lanes: ports on one line share its lane, and a line not measured yet has n
     [rowAt(1).id, 0],
     [rowAt(2).id, 1],
   ])
+})
+
+test.each([
+  [0, 0],
+  [2, 2],
+  [3, 3],
+  [4, 4],
+  [5, 3],
+  [1000, 3],
+])('of %i items %i are drawn in the place of three: never all but one', (count, drawn) => {
+  expect(itemsDrawn(count, 3)).toBe(drawn)
 })
