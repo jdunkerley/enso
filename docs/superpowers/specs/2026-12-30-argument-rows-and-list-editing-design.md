@@ -93,6 +93,14 @@ A saved choice is kept while something further out keeps it from showing.
 - This is the one place where a node does not show all of its code. The owner
   accepted it on 2026-12-30. The items shown are always the real first three.
 - Its arrow always shows, since it is the way to what is hidden.
+- The count is a button: it opens the pop-up at the first item that is not
+  shown, also where the arrow would open rows. (Added after the owner tried it,
+  2027-01-01, as are the next two.)
+- It is never `… +1`: when only one item would be left over, that one is shown.
+  This goes for the rows and the pop-up too.
+- The user can make the node wider by dragging its right edge. The line then
+  shows as many items as fit. The width is kept with the node's height, and
+  applies on one line only, as the height does.
 - Only vector literals are cut. A variable or `0.up_to 10` is one value, and is
   shown as today.
 
@@ -111,12 +119,14 @@ The pop-up hangs below the list, shows eight rows and scrolls. It closes on
 Escape or a click outside, and each edit in it applies at once. Escape first
 gives up what is being edited, or closes the menu that is open, in it.
 
-In an open node a list has at most 200 rows. A longer one ends with a `… +N`
-row, which opens the pop-up at the first item after them. The pop-up draws 200
-at a time, with a "Show 200 more" row at its end and a "Show 200 before" row at
-its start: the page it is on is local to it and not saved. So the size of a node
-never depends on how far someone has paged. No widget is created for an item
-that is not drawn.
+In an open node a list has at most 16 rows (200 until the owner tried it). A
+longer one ends with a `… +N` row, which opens the pop-up at the first item
+after them. "Add item" and "Paste" add after the last item of the list, and an
+item dropped at the end of the rows goes after the last row; when that is not
+drawn, the pop-up opens at it. The pop-up draws 200 at a time, with a "Show 200
+more" row at its end and a "Show 200 before" row at its start: the page it is on
+is local to it and not saved. So the size of a node never depends on how far
+someone has paged. No widget is created for an item that is not drawn.
 
 ### Pasting many values
 
@@ -175,7 +185,7 @@ edit and one undo step. Duplicates are kept.
   edge can be dropped only on an item whose own row or place in the node is
   drawn: rows in the pop-up take no edges. For most cut lists, opening the list
   in the node is the way to connect one particular item. A list inside an
-  operator chain cannot open there, and items after the 200th are never drawn
+  operator chain cannot open there, and items after the 16th are never drawn
   there; those are connected by editing the code.
 - Dragging an edge onto a row, disconnecting by clicking near its end, and
   popping out an argument work as they do today. While an edge is dragged over a
@@ -354,7 +364,7 @@ Each step is a PR of its own, with screenshots, and waits for the owner's test.
   names: names aligned, row heights, the top-left corner fixed, edge ends on
   their row and lanes apart. Also open and close by arrow, menu and shortcut;
   undo; reload; displacement and return; a frame opened on an open node;
-  dragging, removing, adding and pasting items, also in a list of more than 200;
+  dragging, removing, adding and pasting items, also in a list of hundreds;
   keyboard use and axe. Edges: from a parameter to a row, between body nodes,
   from outside a frame, and to a body node at the frame's left edge;
   disconnecting the lowest and the highest row of a selected node; an edge to a
