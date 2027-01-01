@@ -10,6 +10,7 @@ from Standard.SQLite import all
 
 from Standard.AWS import Redshift_Details, AWS_Credential
 import Standard.AWS.Database.Redshift.Internal.Redshift_Dialect
+import Standard.Database.Dialects.Feature.Feature
 
 from Standard.Test import all
 import Standard.Test.Test_Environment
@@ -157,8 +158,16 @@ add_bulk_load_statement_specs suite_builder =
             statement = Redshift_Dialect.redshift.generate_sql (SQL_IR_Statement.Truncate_Table "t")
             statement.prepare . should_equal ['DELETE FROM "t"', []]
 
+## The dialect answers yes to a feature it does not know.
+add_feature_specs suite_builder =
+    suite_builder.group "[Redshift] Features that were not tried, without a server" group_builder->
+        group_builder.specify "are not supported" <|
+            [Feature.Offset, Feature.Generate_Rows, Feature.Spatial, Feature.Reshape].each feature-> Test.with_clue feature.to_text+": " <|
+                Redshift_Dialect.redshift.is_feature_supported feature . should_be_false
+
 add_specs suite_builder =
     add_credentials_specs suite_builder
+    add_feature_specs suite_builder
     add_bulk_load_statement_specs suite_builder
     add_let_specs suite_builder
 

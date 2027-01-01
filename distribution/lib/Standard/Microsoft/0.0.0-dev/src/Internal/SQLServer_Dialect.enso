@@ -346,6 +346,7 @@ type SQLServer_Dialect
             Feature.Replace -> True
             Feature.Merge -> True
             Feature.Cross_Join -> True
+            Feature.Reshape -> True
             # Off: rounding, text, regex, `is_in` and numeric operations still write SQL that SQL Server rejects.
             Feature.Column_Operations -> False
             # Off: `prepare_distinct` writes `DISTINCT ON`, which SQL Server does not have.

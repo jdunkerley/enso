@@ -872,6 +872,14 @@ add_table_specs suite_builder =
                                 table_link.should_succeed
                                 table_data = Data.read (temp_dir / "pg-table.datalink")
                                 table_data.at "B" . to_vector . should_equal [2]
+                                Problems.assume_no_problems table_link
+
+                                # The columns of a cross_tab are those of the data at that time.
+                                names = connection.query (..Raw_SQL 'SELECT \'x\' AS "N" UNION ALL SELECT \'y\'')
+                                pivot_link = (names.cross_tab [] "N").save_as_data_link (temp_dir / "pg-pivot")
+                                pivot_link.should_succeed
+                                Problems.expect_only_warning Illegal_State pivot_link . to_display_text . should_contain "leaves out what is added later"
+                                (Data.read (temp_dir / "pg-pivot.datalink")).column_names . should_equal ["x", "y"]
 
 with_secret name value callback =
     secret = Enso_Secret.create name+Random.uuid value

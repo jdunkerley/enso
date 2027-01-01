@@ -482,6 +482,7 @@ type Redshift_Dialect
             Feature.Offset -> False
             Feature.Generate_Rows -> False
             Feature.Spatial -> False
+            Feature.Reshape -> False
             _ -> True
 
     ## ---

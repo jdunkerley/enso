@@ -1,0 +1,186 @@
+## `cross_tab` and `transpose` of a database, compared with what the same
+   operation does with the same data in memory. A case is its data and an
+   operation, and states no result.
+
+from Standard.Base import all
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
+
+from Standard.Table import all
+from Standard.Table.Errors import all
+
+from Standard.Database import all
+
+from Standard.Test import all
+
+import project.Database.Helpers.Name_Generator
+from project.Common_Table_Operations.Util import run_default_backend
+
+main filter=Nothing = run_default_backend add_specs filter
+
+## The data: groups and names with empty values, ties and repeated values.
+sales =
+    region = ["Region", ["North", "South", Nothing, "North", "South", "North", Nothing, "East"]]
+    kind = ["Kind", ["fruit", "fruit", "nuts", "nuts", "fruit", "fruit", "fruit", "tea"]]
+    year = ["Year", [2024, 2023, 2024, 2024, 2024, 2023, 2023, 2022]]
+    amount = ["Amount", [10, -20, 30, Nothing, 50, 60, 60, Nothing]]
+    price = ["Price", [1.5, 2.25, Nothing, 0.5, -1.0, 2.25, 8.0, Nothing]]
+    note = ["Note", ["a", "", Nothing, "ą", "it's", 'say "b"', "b", Nothing]]
+    sold = ["Sold", [True, False, Nothing, True, False, False, True, Nothing]]
+    ids = ["Id", [1, 2, 3, 4, 5, 6, 7, 8]]
+    [ids, region, kind, year, amount, price, note, sold]
+
+add_specs suite_builder setup =
+    if setup.is_database && (setup.is_feature_supported ..Reshape) then
+        add_cross_tab_specs suite_builder setup
+        add_transpose_specs suite_builder setup
+
+## Runs the operation on both, and compares the names and kinds of the columns,
+   the rows, and the kinds of the warnings. The order of rows and columns counts
+   only if the data is `ordered`: a table of a database has no order else.
+compare setup columns operation ordered=False =
+    in_memory = operation (Table.new columns)
+    from_database = operation (setup.table_builder columns)
+    actual = from_database.read ..All_Rows
+    actual.column_names.sort . should_equal in_memory.column_names.sort
+    expected = if ordered then in_memory else in_memory.select_columns actual.column_names reorder=True
+    actual.column_names . should_equal expected.column_names
+    (actual.columns.map (c-> kind_of c.value_type)) . should_equal (expected.columns.map (c-> kind_of c.value_type))
+    in_order rows = if ordered then rows else rows.sort on=(row-> row.map (value-> [value.is_nothing, value.to_text]) . to_text)
+    rows_of table = in_order (table.rows ..All_Rows . map row-> row.to_vector.map comparable)
+    (rows_of actual) . should_equal (rows_of expected)
+    kinds_of_warnings table = Warning.get_all table . map (w-> Meta.type_of w.value . to_text) . distinct . sort
+    (kinds_of_warnings from_database) . should_equal (kinds_of_warnings in_memory)
+
+## The width of a number, and whether a sum is an integer or a decimal, are the
+   database's.
+private kind_of value_type = if value_type.is_numeric then "number" else if value_type.is_text then "text" else value_type.to_text
+
+private comparable value = case value of
+    _ : Number -> value.to_float.round 9
+    _ -> value
+
+private add_cross_tab_specs suite_builder setup =
+    suite_builder.group setup.prefix+"Table.cross_tab compared with memory" group_builder->
+        same name columns operation ordered=False =
+            group_builder.specify name <| compare setup columns operation ordered
+
+        aggregates =
+            all = [..Count, ..Count_Distinct "Note", ..Count_Distinct "Note" ignore_nothing=True, ..Count_Nothing "Amount", ..Count_Not_Nothing "Amount", ..Count_Empty "Note", ..Count_Not_Empty "Note", ..Sum "Amount", ..Average "Price", ..Median "Price", ..Percentile 0.25 "Price", ..Standard_Deviation "Price", ..Standard_Deviation "Price" population=True, ..Product "Amount", ..Weighted_Average "Price" "Id", ..Minimum "Amount", ..Maximum "Price", ..Minimum "Note", ..Shortest "Note", ..Longest "Note", ..First "Note" order_by="Id" ignore_nothing=False, ..Last "Sold" order_by="Id" ignore_nothing=False, ..First "Amount" order_by="Id", ..Last "Note" order_by="Id"]
+            all.map value-> (value : Aggregate_Column)
+        aggregates.each_with_index i-> aggregate->
+            pending = if setup.is_aggregate_supported aggregate . not then "The database does not support the aggregate."
+            group_builder.specify "with "+aggregate.to_text+" ("+i.to_text+")" pending=pending <|
+                compare setup sales (_.cross_tab "Region" "Kind" aggregate)
+
+        same "with several aggregates of one column" sales <|
+            _.cross_tab "Region" "Kind" [..Count, ..Sum "Amount", ..Maximum "Amount"]
+        same "with several aggregates of several columns, and names of their own" sales <|
+            _.cross_tab "Region" "Kind" [..Sum "Amount", ..Maximum "Price", ..Count as="how many"]
+        same "without groups" sales (_.cross_tab [] "Kind" (..Sum "Amount"))
+        same "with several groups" sales (_.cross_tab ["Region", "Year"] "Kind")
+        same "with the column of the names among the groups" sales (_.cross_tab ["Kind", "Year"] "Kind")
+        same "with an expression" sales (_.cross_tab "Region" "Kind" (..Sum (expr "[Amount] * 2")))
+        same "without values" sales (_.cross_tab "Region" "Kind" [])
+        same "of a filter" sales (t-> t.filter "Year" (..Equal 2024) . cross_tab "Region" "Kind")
+        same "of an aggregate" sales <|
+            t-> t.aggregate ["Region", "Kind"] [..Sum "Amount" as="S"] . cross_tab "Region" "Kind" (..Maximum "S")
+        same "and then a filter, a sort and another column" sales <|
+            t-> t.cross_tab "Region" "Kind" (..Sum "Amount") . filter "fruit" (..Greater 30) . sort "fruit" . set (expr "[fruit] + 1") as="more"
+
+        same "of numbers as names" sales (_.cross_tab "Region" "Year")
+        same "of numbers with a fraction as names, and the warning" sales (t-> t.filter "Price" ..Not_Nothing . cross_tab "Region" "Price")
+        same "of large and negative numbers as names" [["N", [-5, 9007199254740993, 0, -5]], ["V", [1, 2, 3, 4]]] (_.cross_tab [] "N" (..Maximum "V"))
+        same "of names with quotes, patterns, accents and emoji" [["N", ["it's", 'say "x"', "50%_", "żółć", "😊 a", "a\b", "--", "?"]], ["V", [1, 2, 3, 4, 5, 6, 7, 8]]] (_.cross_tab [] "N" (..Maximum "V"))
+        if setup.flagged ..Date_Time then
+            same "of dates as names" [["N", [Date.new 2024 2 29, Date.new 1999 12 31, Date.new 2024 2 29]], ["V", [1, 2, 3]]] (_.cross_tab [] "N" (..Maximum "V"))
+            same "of times as names" [["N", [Time_Of_Day.new 1 2 3, Time_Of_Day.new 23 59 59]], ["V", [1, 2]]] (_.cross_tab [] "N" (..Maximum "V"))
+            same "of dates as values" [["N", ["a", "b"]], ["V", [Date.new 2024 2 29, Nothing]]] (_.cross_tab [] "N" (..Maximum "V"))
+
+        first = Aggregate_Column.First "Id" ignore_nothing=False
+        if setup.is_aggregate_supported first then
+            same "in the order of the table: names, groups, and First" sales ordered=True <|
+                t-> t.sort [..Name "Id" ..Descending] . cross_tab "Region" "Kind" first
+        same "in the order of several columns" sales ordered=True <|
+            t-> t.sort ["Year", "Id"] . cross_tab "Region" "Kind"
+        if setup.is_feature_supported ..Sample then
+            same "of the first rows of an order" sales <|
+                t-> t.sort [..Name "Id" ..Descending] . take 4 . cross_tab "Region" "Kind"
+
+        group_builder.specify "follows the primary key, where the table has no other order" <|
+            source = Table.new sales
+            connection = setup.default_connection.get
+            name = Name_Generator.random_name "pivot-key"
+            # (SQL Server does not tell the key of a temporary table.)
+            table = source.sort [..Name "Year"] . select_into_database_table connection name primary_key=["Id"]
+            Panic.with_finalizer (connection.drop_table name if_exists=True) <|
+                pivot = table.cross_tab "Region" "Kind"
+                expected = source.cross_tab "Region" "Kind"
+                pivot.column_names . should_equal expected.column_names
+                pivot.at "Region" . to_vector . should_equal (expected.at "Region" . to_vector)
+
+        group_builder.specify "sorts the names as Enso does, where the table has no order" <|
+            table = setup.table_builder [["N", ["b", "a", "ą", "c"]], ["V", [1, 2, 3, 4]]]
+            table.cross_tab [] "N" . column_names . should_equal (["b", "a", "ą", "c"].sort)
+            numbers = setup.table_builder [["N", [10, 9, -1]], ["V", [1, 2, 3]]]
+            numbers.cross_tab [] "N" . column_names . should_equal ["-1", "9", "10"]
+
+        group_builder.specify "writes Booleans as Enso does, as names and as values" <|
+            table = setup.table_builder sales
+            named = table.filter "Sold" ..Not_Nothing . cross_tab [] "Sold"
+            named.column_names . should_equal ["False", "True"]
+            named.read.rows.first.to_vector . should_equal [3, 3]
+
+        group_builder.specify "of no rows has no new columns" <|
+            nothing = setup.table_builder sales . filter "Id" (..Greater 100)
+            nothing.cross_tab "Region" "Kind" . column_names . should_equal ["Region"]
+            nothing.cross_tab "Region" "Kind" . row_count . should_equal 0
+            nothing.cross_tab [] "Kind" . should_fail_with No_Output_Columns
+
+        group_builder.specify "makes at most 250 columns" <|
+            names count = setup.table_builder [["N", 0.up_to count . to_vector]]
+            names 250 . cross_tab [] "N" . read . column_count . should_equal 250
+            too_many = names 251 . cross_tab [] "N"
+            too_many.should_fail_with Illegal_Argument
+            too_many.catch.to_display_text . should_contain "This would make more than 250 columns. Filter the names first, or use `.read`."
+            # Two for each name.
+            names 125 . cross_tab [] "N" [..Count, ..Maximum "N"] . column_count . should_equal 250
+            names 126 . cross_tab [] "N" [..Count, ..Maximum "N"] . should_fail_with Illegal_Argument
+
+private add_transpose_specs suite_builder setup =
+    suite_builder.group setup.prefix+"Table.transpose compared with memory" group_builder->
+        same name columns operation ordered=False =
+            group_builder.specify name <| compare setup columns operation ordered
+
+        same "of columns of one type" sales (t-> t.select_columns ["Region", "Id", "Year", "Amount"] . transpose ["Region"])
+        same "of whole numbers and fractions" sales (t-> t.select_columns ["Region", "Id", "Price"] . transpose ["Region"])
+        same "of texts" sales (t-> t.select_columns ["Id", "Kind", "Note"] . transpose "Id")
+        same "of Booleans" sales (t-> t.select_columns ["Id", "Sold"] . transpose "Id")
+        same "of one column" sales (t-> t.select_columns ["Id", "Year"] . transpose "Id")
+        same "without key columns" sales (t-> t.select_columns ["Id", "Year"] . transpose)
+        same "with several key columns" sales (t-> t.select_columns ["Id", "Region", "Year", "Amount"] . transpose ["Id", "Region"])
+        same "with every column a key" sales (t-> t.select_columns ["Id", "Region"] . transpose ["Id", "Region"])
+        same "of a filter, and then a filter" sales <|
+            t-> t.select_columns ["Id", "Year", "Amount"] . filter "Id" (..Greater 2) . transpose "Id" . filter "Name" (..Equal "Amount")
+        same "of columns with names that need quotes" [["it's", [1, 2]], ['say "x"', [3, Nothing]], ["?", [5, 6]]] (_.transpose)
+        if setup.flagged ..Date_Time then
+            same "of dates" [["Id", [1, 2]], ["A", [Date.new 2024 2 29, Nothing]], ["B", [Date.new 1999 12 31, Date.new 2000 1 1]]] (_.transpose "Id")
+        same "in the order of the table, and then of its columns" sales ordered=True <|
+            t-> t.select_columns ["Id", "Year", "Amount"] . sort [..Name "Id" ..Descending] . transpose "Id"
+        if setup.is_feature_supported ..Sample then
+            same "of the first rows of an order" sales <|
+                t-> t.select_columns ["Id", "Year", "Amount"] . sort [..Name "Id" ..Descending] . take 3 . transpose "Id"
+
+        group_builder.specify "makes text of columns of different types, with a warning" <|
+            table = setup.table_builder [["Id", [1, 2]], ["A", ["x", Nothing]], ["B", [True, False]], ["C", [7, 8]]] . sort "Id"
+            result = table.transpose "Id"
+            warning = Problems.expect_only_warning No_Common_Type result
+            warning.to_display_text . should_contain "converted to text"
+            result.at "Value" . value_type . is_text . should_be_true
+            result.at "Value" . to_vector . should_equal ["x", "True", "7", Nothing, "False", "8"]
+
+        group_builder.specify "turns at most 250 columns into rows" <|
+            wide count = setup.table_builder (0.up_to count . map i-> ["c"+i.to_text, [i]])
+            wide 250 . transpose . row_count . should_equal 250
+            too_many = wide 251 . transpose
+            too_many.should_fail_with Illegal_Argument
+            too_many.catch.to_display_text . should_contain "Select fewer columns first, or use `.read`."

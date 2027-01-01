@@ -658,6 +658,9 @@
   `cross_tab` its new columns, in the order in which they first appear in the
   table. Before, they came in no useful order, so a workflow that takes a group
   by its position gives another one. Databases still promise no order.][1290]
+- [`cross_tab` and `transpose` work on tables in PostgreSQL, DuckDB, SQLite and
+  SQL Server, without reading the table first. The names of the new columns are
+  read when the component runs, up to 250 of them.][NNNN]
 - [SQL Server tables can be merged and cross joined, and values in them
   replaced. Deleting rows and filters with `and` or `or` work, and sums of whole
   numbers no longer overflow.][1272]
@@ -789,6 +792,7 @@
 [1201]: https://github.com/jdunkerley/enso/pull/1201
 [1307]: https://github.com/jdunkerley/enso/pull/1307
 [1290]: https://github.com/jdunkerley/enso/pull/1290
+[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
 [1234]: https://github.com/jdunkerley/enso/pull/1234
 [1157]: https://github.com/jdunkerley/enso/pull/1157
 [1247]: https://github.com/jdunkerley/enso/pull/1247

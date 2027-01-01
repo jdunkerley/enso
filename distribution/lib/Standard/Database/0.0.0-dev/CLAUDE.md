@@ -69,6 +69,22 @@ raw = conn.query (..Raw_SQL "SELECT id, name FROM users WHERE active = true")
   (`DB_Table.schema_of_trivial_query`): without it, it would change the table of
   the same name in the connection's own schema. `drop_table`, `truncate_table`
   and the uploads take a name, which the database resolves as `query` does.
+- `src/Internal/Common/Reshape_Helpers.enso` — `cross_tab` and `transpose`, for
+  every dialect that answers yes to `Feature.Reshape`. It is plain SQL, with no
+  `PIVOT` or `UNPIVOT`, and adds no operation to a dialect.
+  - `cross_tab` queries the names of its columns at once, when it is called, and
+    at most 250 of them. Names are made in Enso from the values read, never by a
+    cast in the database, by the rule of `CrossTabIndex.java` in memory.
+  - It aggregates by group and name with `Aggregate_Helper.build_aggregates`,
+    and picks each value with `MAX(CASE …)` around that. So a new aggregate
+    works by itself. One that gives 0 for no rows has to be in `_is_count`.
+  - The order of the table is a row number in the innermost query, and the
+    result is ordered by the smallest one of its rows.
+  - Inner columns have neutral names: SQLite cannot read a column named `True`
+    or `False` from a subquery.
+- `src/Dialects/Feature.enso` — a new feature is supported in every dialect
+  whose answers end in `_ -> True`, Redshift's and Snowflake's too: add a
+  `False` there until it is tried, and a spec for it that needs no server.
 - `src/Internal/DB_Viz_Source.enso` — the conversion of `DB_Table` to
   `Viz_Table` and `SQL_Viz`.
 - `visualizations/SQL_Query.vue` — the SQL Query view of a `DB_Table` or

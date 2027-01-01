@@ -159,13 +159,8 @@ aggregate table:DB_Table group_by:(Vector | Text | Integer | Regex) columns:Vect
                 False -> []
         on_problems.attach_problems_before validated.problems+key_problems <|
             resolved_aggregates = validated.valid_columns
-            dialect = base_table.connection.dialect
-
             problem_builder = Problem_Builder.new
-            # If the dialect defines `custom_build_aggregate` we will use it, falling back to the default implementation if not defined.
-            aggregate_builder = Panic.catch No_Such_Method (dialect.custom_build_aggregate) _->
-                default_build_aggregate make_aggregate_column dialect
-            result = aggregate_builder base_table key_columns resolved_aggregates problem_builder
+            result = build_aggregates base_table key_columns resolved_aggregates problem_builder
             new_ctx = result.first
             built_aggregates = result.second
             partitioned = built_aggregates.partition (_.is_a DB_Wrapped_Error)
@@ -183,6 +178,19 @@ aggregate table:DB_Table group_by:(Vector | Text | Integer | Regex) columns:Vect
                         result = base_table.updated_context_and_columns new_ctx new_columns subquery=True
                         if validated.old_style.not then result else
                             Warning.attach (Deprecated.Warning "Standard.Table.Aggregate_Column.Aggregate_Column" "Group_By" "Deprecated: `Group_By` constructor has been deprecated, use the `group_by` argument instead.") result
+
+## ---
+   private: true
+   ---
+   Builds the columns of resolved aggregates, grouped by `key_columns`. Returns
+   the context they are valid in, and a column or a `DB_Wrapped_Error` for each of
+   `resolved_aggregates`, which are pairs of a name and an aggregate.
+build_aggregates base_table key_columns resolved_aggregates problem_builder =
+    dialect = base_table.connection.dialect
+    # If the dialect defines `custom_build_aggregate` we will use it, falling back to the default implementation if not defined.
+    aggregate_builder = Panic.catch No_Such_Method (dialect.custom_build_aggregate) _->
+        default_build_aggregate make_aggregate_column dialect
+    aggregate_builder base_table key_columns resolved_aggregates problem_builder
 
 ## ---
    private: true

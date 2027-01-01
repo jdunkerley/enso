@@ -3497,6 +3497,33 @@ type Table
             B  | Country   | Germany
        ```
 
+       ### Turn the quarters of a table in a database into rows.
+
+       ```
+             from Standard.Database import all
+             from Standard.DuckDB import all
+
+             example_transpose =
+                 connection = Database.connect DuckDB.In_Memory
+                 targets = Table.new [['Region', ['North', 'South']], ['Q1', [10, 20]], ['Q2', [15, 25]]]
+                 in_database = targets.select_into_database_table connection 'targets'
+                 in_database.sort 'Region' . transpose 'Region' 'Quarter' 'Target'
+       ```
+
+       ## Remarks
+
+       ### In a Database
+       PostgreSQL, DuckDB, SQLite and SQL Server transpose a table without
+       reading it. The result is the same as in memory, except that:
+
+       - A column of a database has one type. Numbers of different types become
+         the wider one. Columns of other different types become text, as the
+         database writes it, with a `No_Common_Type` warning; in memory they keep
+         their values.
+       - The rows follow the last `sort` of the table, or its primary key. Without
+         either they come in no order.
+       - At most 250 columns can become rows.
+
        ## Errors
         - If there are no columns in the output table, a `No_Output_Columns` is
           raised as an error regardless of the problem behavior, because it is
@@ -3527,8 +3554,8 @@ type Table
        aggregating the rows within each value as specified. Optionally, a set of
        fields can be used to group the rows.
        For the in-memory table, the new columns and the groups will be in the
-       order they first occurred in the input (this is not guaranteed for
-       database operations).
+       order they first occurred in the input. For a table in a database see
+       below.
 
        ## Arguments
         - `group_by`: Set of fields to group by. If not provided, a single row
@@ -3559,6 +3586,38 @@ type Table
            ----|---------|---------
             A  | Example | France
        ```
+
+       ### The sales of each region by year, in a database.
+
+       ```
+             from Standard.Database import all
+             from Standard.DuckDB import all
+
+             example_cross_tab =
+                 connection = Database.connect DuckDB.In_Memory
+                 sales = Table.new [['Region', ['North', 'South', 'North']], ['Year', [2023, 2024, 2024]], ['Amount', [10, 20, 30]]]
+                 in_database = sales.select_into_database_table connection 'sales'
+                 in_database.cross_tab 'Region' 'Year' (..Sum 'Amount')
+       ```
+
+       ## Remarks
+
+       ### In a Database
+       PostgreSQL, DuckDB, SQLite and SQL Server make the cross tab without
+       reading the table, with every aggregation that the database supports. The
+       result is the same as in memory, except that:
+
+       - The names of the new columns are read from the data once, when this
+         component runs. If the data changes later, a new name is left out until
+         the component runs again. A Data Link to the result keeps its columns.
+       - At most 250 columns can be made. Filter the names first, or use `.read`
+         for more.
+       - The new columns and the groups follow the last `sort` of the table, or its
+         primary key. Without either the columns are sorted by name, and the groups
+         come in no order. `First` and `Last` need such an order, or an `order_by`.
+       - Values that the database takes for equal are one name: in SQL Server `a`
+         and `A` are. Where they are two values but columns ignore case, as in
+         DuckDB and SQLite, it is an error.
 
        ## Errors
         - If a column in `group_by` or `name_column` is not in the input table, a

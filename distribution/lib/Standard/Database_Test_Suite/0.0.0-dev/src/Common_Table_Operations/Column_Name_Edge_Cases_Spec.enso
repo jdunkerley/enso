@@ -137,11 +137,10 @@ add_column_name_edge_cases_specs suite_builder setup =
 
         group_builder.specify "case insensitive name collisions - cross_tab" <|
             t0 = table_builder [["X", ["a", "A", "b"]], ["Y", [4, 5, 6]]]
-            t1 = t0.cross_tab group_by=[] names="X" values=[Aggregate_Column.First "Y"] . sort_columns
-            case setup.is_database of
-                # TODO remove this check once implemented
-                True -> t1.should_fail_with Unsupported_Database_Operation
-                False ->
+            t1 = t0.cross_tab group_by=[] names="X" values=[Aggregate_Column.Maximum "Y"] . sort_columns
+            case setup.is_feature_supported ..Reshape of
+                False -> t1.should_fail_with Unsupported_Database_Operation
+                True ->
                     case is_case_sensitive of
                         True ->
                             t1.column_names . should_equal ["A", "a", "b"]
@@ -149,23 +148,22 @@ add_column_name_edge_cases_specs suite_builder setup =
                             t1.at "A" . to_vector . should_equal [5]
                             t1.at "a" . to_vector . should_equal [4]
                             t1.at "b" . to_vector . should_equal [6]
-                        False ->
-                            # TODO possibly ensure a more detailed error message is included here so that the user knows the column names come from cross_tab
-                            t1.should_fail_with Clashing_Column_Name
+                        False -> case setup.flagged ..Case_Sensitive_Text_Comparison of
+                            True -> t1.should_fail_with Clashing_Column_Name
+                            # The database takes the two for one value too.
+                            False -> t1.column_count . should_equal 2
 
         group_builder.specify "case insensitive name collisions - transpose" <|
             t0 = table_builder [["X", [1, 2, 3]], ["Y", [4, 5, 6]]]
             t1 = t0.transpose attribute_column_name="a" value_column_name="A"
-            case setup.is_database of
-                # TODO remove this check once implemented
-                True -> t1.should_fail_with Unsupported_Database_Operation
-                False ->
+            case setup.is_feature_supported ..Reshape of
+                False -> t1.should_fail_with Unsupported_Database_Operation
+                True ->
                     case is_case_sensitive of
                         True ->
                             t1.column_names . should_equal ["a", "A"]
                             Problems.assume_no_problems t1
                         False ->
-                            # TODO specify a more generic error once this is implemented
                             t1.column_names . should_equal ["a", "A 1"]
                             Problems.expect_only_warning Duplicate_Output_Column_Names t1
 

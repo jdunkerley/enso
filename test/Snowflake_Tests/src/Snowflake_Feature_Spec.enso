@@ -1,0 +1,19 @@
+from Standard.Base import all
+
+import Standard.Database.Dialects.Feature.Feature
+
+import Standard.Snowflake.Snowflake_Connection.Snowflake_Connection
+
+from Standard.Test import all
+
+## The dialect answers yes to a feature it does not know. This needs no account.
+add_specs suite_builder =
+    suite_builder.group "[Snowflake] Features that were not tried" group_builder->
+        group_builder.specify "are not supported" <|
+            [Feature.Generate_Rows, Feature.Add_Group_Number, Feature.Spatial, Feature.Reshape].each feature-> Test.with_clue feature.to_text+": " <|
+                Snowflake_Connection.get_dialect.is_feature_supported feature . should_be_false
+
+main filter=Nothing =
+    suite = Test.build suite_builder->
+        add_specs suite_builder
+    suite.run_with_filter filter

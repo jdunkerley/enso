@@ -281,6 +281,7 @@ type Snowflake_Dialect
             Feature.Generate_Rows -> False
             Feature.Add_Group_Number -> False
             Feature.Spatial -> False
+            Feature.Reshape -> False
             _ -> True
 
     ## ---

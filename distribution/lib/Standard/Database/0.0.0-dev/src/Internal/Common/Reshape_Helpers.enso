@@ -1,0 +1,393 @@
+## The SQL of `cross_tab` and `transpose`, the same for every dialect with
+   `Feature.Reshape`: it uses no `PIVOT` or `UNPIVOT`, which take few aggregates
+   and drop empty values.
+private
+
+from Standard.Base import all
+import Standard.Base.Data.Vector.No_Wrap
+import Standard.Base.Errors.Common.Floating_Point_Equality
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
+
+import Standard.Table.Internal.Aggregate_Column_Helper
+import Standard.Table.Internal.Aggregate_Column_Helper.Internal_Order_By_Column_Reference
+import Standard.Table.Internal.Column_Naming_Helper.Column_Naming_Helper
+import Standard.Table.Internal.Problem_Builder.Problem_Builder
+import Standard.Table.Internal.Value_Type_Helpers
+from Standard.Table import Aggregate_Column, Table, Value_Type
+from Standard.Table.Errors import No_Common_Type, No_Output_Columns
+
+import project.DB_Table as DB_Table_Module
+import project.DB_Table.DB_Table
+import project.Internal.Aggregate_Helper
+import project.Internal.Common.Row_Number_Helpers
+import project.Internal.DB_Wrapped_Error.DB_Wrapped_Error
+import project.Internal.IR.Internal_Column.Internal_Column
+from project.Internal.IR.Operation_Metadata import Column_From_Data_Metadata
+import project.Internal.IR.Order_Descriptor.Order_Descriptor
+import project.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
+import project.Internal.IR.SQL_IR_From_Part.SQL_IR_From_Part
+import project.Internal.IR.SQL_IR_Source.SQL_IR_Source
+import project.Internal.IR.SQL_Join_Kind.SQL_Join_Kind
+import project.Internal.SQL_Type_Reference.SQL_Type_Reference
+import project.SQL.SQL_Type
+
+polyglot java import java.math.BigDecimal
+polyglot java import java.sql.Types
+
+## ---
+   private: true
+   ---
+   The most columns that `cross_tab` makes from the data, and that `transpose`
+   turns into rows: below the limits of every database on the columns of a table
+   and the parameters of a query.
+max_columns = 250
+
+## ---
+   private: true
+   ---
+   Implementation of `cross_tab`. It runs one query at once, for the names of the
+   new columns: SQL has no columns that are not known in advance.
+
+   The result has two levels. The inner one aggregates each group and name, as
+   `aggregate` does, so every aggregate of the dialect works. The outer one puts
+   the values of a group into one row:
+
+   ```
+       SELECT g, MAX(CASE WHEN n = ? THEN v ELSE NULL END) AS "x", …
+       FROM (SELECT g, n, SUM(v) AS v FROM t GROUP BY g, n) GROUP BY g
+   ```
+cross_tab (table : Table & DB_Table) group_by names values on_problems:Problem_Behavior =
+    columns_helper = table.columns_helper
+    problem_builder = Problem_Builder.new error_on_missing_columns=True
+    name_selector = case names of
+        _ : Integer -> [names]
+        _ : Text -> [names]
+        _ -> Error.throw (Illegal_Argument.Error "name_column must be a column index or name.")
+    name_columns = columns_helper.select_columns_helper name_selector Case_Sensitivity.Default True problem_builder
+    grouping = columns_helper.select_columns_helper (_columns_to_group_by group_by) Case_Sensitivity.Default True problem_builder
+
+    source = Reshape_Source.prepare table
+    aggregates = Vector.unify_vector_or_element values . map on_problems=No_Wrap.Value value->
+        Aggregate_Column_Helper.resolve_aggregate source.table problem_builder value
+    checked_aggregates = if aggregates.any _is_group_by then Error.throw (Illegal_Argument.Error "Cannot use group_by for a cross_tab value.") else
+        aggregates.filter Filter_Condition.Not_Nothing
+
+    problem_builder.attach_problems_before on_problems <|
+        name_column = source.column name_columns.first
+        keys = grouping.map source.column
+        names_found = _query_names source name_column (max_columns.div (checked_aggregates.length.max 1))
+        names_found.if_not_error <|
+            result_problems = Problem_Builder.new
+            keys+[name_column] . each key-> if source.table.make_column key . value_type . is_floating_point then
+                result_problems.report_other_warning (Floating_Point_Equality.Error key.name)
+            result = _pivot source keys name_column names_found checked_aggregates result_problems
+            result.if_not_error <| result_problems.attach_problems_before on_problems result
+
+## ---
+   private: true
+   ---
+   Implementation of `transpose`: the table, once for each column that becomes a
+   row, and the value of that column.
+
+   ```
+       SELECT t.g, CASE WHEN c.i = 0 THEN ? … END AS "Name", CASE WHEN c.i = 0 THEN t.a … END AS "Value"
+       FROM t CROSS JOIN (VALUES (0), (1)) AS c(i)
+   ```
+transpose (table : Table & DB_Table) key_columns attribute_column_name:Text value_column_name:Text error_on_missing_columns:Boolean on_problems:Problem_Behavior =
+    columns_helper = table.columns_helper
+    unique = table.column_naming_helper.create_unique_name_strategy
+    problem_builder = Problem_Builder.new error_on_missing_columns=error_on_missing_columns
+    key_selection = columns_helper.select_columns_helper key_columns Case_Sensitivity.Default False problem_builder
+    key_names = key_selection.map .name
+    unique.mark_used key_names
+    new_names = [attribute_column_name, value_column_name].map unique.make_unique
+
+    problem_builder.attach_problems_before on_problems <|
+        source = Reshape_Source.prepare table
+        keys = key_selection.map source.column
+        others = source.table.internal_columns.filter column-> key_names.contains column.name . not
+        if others.length > max_columns then _too_many_columns "This would turn more than "+max_columns.to_text+" columns into rows. Select fewer columns first, or use `.read`." else
+            result_problems = Problem_Builder.new
+            result_problems.report_unique_name_strategy unique
+            result = if others.is_empty then _without_values source keys new_names else
+                _unpivot source keys others new_names result_problems
+            result.if_not_error <| result_problems.attach_problems_before on_problems result
+
+## ---
+   private: true
+   ---
+   Whether the columns of the query were found in the data when it was built, as
+   those of `cross_tab` are: they do not follow the data when it changes.
+has_columns_from_data (context : SQL_IR_Source) -> Boolean =
+    marks = Vector.build builder->
+        context.traverse x-> case x of
+            SQL_IR_Expression.Operation _ _ metadata ->
+                if metadata.is_a Column_From_Data_Metadata then builder.append True
+                x
+            _ -> x
+    marks.not_empty
+
+## ---
+   private: true
+   ---
+   The table as the source of a query that reshapes it.
+
+   ## Arguments
+    - `table`: The table as a subquery, without an order.
+    - `row_order`: A number for each row, in the order of the table: that of its
+      last `sort`, or of its primary key. `Nothing` if it has none.
+type Reshape_Source
+    private Value (table : DB_Table) (row_order : Internal_Column | Nothing)
+
+    prepare (table : Table & DB_Table) -> Reshape_Source =
+        orders = table.default_ordering
+        naming = table.column_naming_helper.create_unique_name_strategy
+        naming.mark_used table.column_names
+        row_order = if orders.is_nothing then [] else
+            integer_type = table.connection.type_mapping.value_type_to_sql Value_Type.Integer Problem_Behavior.Ignore
+            [Internal_Column.Value (naming.make_unique "row_order") (SQL_Type_Reference.from_constant integer_type) (Row_Number_Helpers.make_row_number 1 1 orders [])]
+        # The order says which rows a limited table has.
+        context = if table.context.limit.is_nothing then table.context.set_orders [] else table.context
+        setup = context.as_subquery table.name [table.internal_columns, row_order]
+        source = DB_Table.new table.name table.connection setup.new_columns.first (SQL_IR_Source.for_subquery setup.subquery)
+        Reshape_Source.Value source (setup.new_columns.second.get 0)
+
+    ## The column of the source for a column of the original table.
+    column self (original : Internal_Column) -> Internal_Column =
+        self.table.internal_columns.find column-> column.name == original.name
+
+    connection self = self.table.connection
+
+    ## Names for columns inside of the query, which the user does not see.
+    inner_names self (used : Vector Text) =
+        naming = (self.table : Table).column_naming_helper.create_unique_name_strategy
+        naming.mark_used used
+        naming
+
+    ## The table that selects `columns` from `context`, in the order of `orders`.
+    result self (context : SQL_IR_Source) (columns : Vector Internal_Column) (orders : Vector Internal_Column) =
+        setup = context.as_subquery self.table.name [columns, orders]
+        ordered = SQL_IR_Source.for_subquery setup.subquery . set_orders <|
+            setup.new_columns.second.map column-> Order_Descriptor.Value column.expression Sort_Direction.Ascending
+        DB_Table.new self.table.name self.connection setup.new_columns.first ordered
+
+private _columns_to_group_by input = case input of
+    Aggregate_Column.Group_By column _ -> column
+    _ : Aggregate_Column -> Error.throw (Illegal_Argument.Error "Only Aggregate_Column.Group_By can be used for cross_tab group_by clause.")
+    _ : Vector -> input.map on_problems=No_Wrap.Value _columns_to_group_by
+    _ -> input
+
+private _is_group_by aggregate = case aggregate of
+    Aggregate_Column.Group_By _ _ -> True
+    _ -> False
+
+private _too_many_columns message = Error.throw (Illegal_Argument.Error message)
+
+## ---
+   private: true
+   ---
+   The distinct values of the name column: in the order in which they come first,
+   if the table has an order, and else sorted here, so that the collation of the
+   database does not decide.
+private _query_names source name_column limit -> Vector =
+    connection = source.connection
+    order_naming = source.inner_names [name_column.name]
+    first_row = if source.row_order.is_nothing then [] else
+        [Internal_Column.Value (order_naming.make_unique "row_order") source.row_order.sql_type_reference (SQL_IR_Expression.Operation "MIN" [source.row_order.expression])]
+    context = source.table.context.set_groups [name_column.expression] . set_orders <|
+        first_row.map column-> Order_Descriptor.Value column.expression Sort_Direction.Ascending
+    query = DB_Table.new source.table.name connection [name_column]+first_row context
+    found = query.read (..First limit+1) . at 0 . to_vector
+    checked = found.map on_problems=No_Wrap.Value value->
+        text = _name_of value
+        Column_Naming_Helper.in_memory.ensure_name_is_valid text [value, text]
+    checked.if_not_error <|
+        if checked.length > limit then _too_many_columns "This would make more than "+max_columns.to_text+" columns. Filter the names first, or use `.read`." else
+            in_order = if source.row_order.is_nothing then checked.sort on=.first else checked
+            # Two names that the database takes for one column would be one value.
+            naming = (source.table : Table).column_naming_helper
+            unambiguous = in_order.fold [] seen-> pair->
+                naming.check_ambiguity seen pair.second seen+[pair.second]
+            unambiguous.if_not_error in_order
+
+## ---
+   private: true
+   ---
+   The name of a column for a value: as Enso writes it, but a number without an
+   exponent.
+private _name_of value = case value of
+    Nothing -> Nothing
+    _ : Number ->
+        text = value.to_text
+        if text.contains "E" . not then text else BigDecimal.new text . stripTrailingZeros . toPlainString
+    _ -> value.to_text
+
+private _pivot source keys name_column names_found aggregates problem_builder =
+    if keys.is_empty && (names_found.is_empty || aggregates.is_empty) then Error.throw (No_Output_Columns.Error) else
+        inner_naming = source.inner_names (keys.map .name)
+        name_alias = inner_naming.make_unique name_column.name
+        value_aliases = aggregates.map _-> inner_naming.make_unique "value"
+        inner_row_order = if source.row_order.is_nothing then [] else
+            [Pair.new (inner_naming.make_unique "row_order") (Aggregate_Column.Minimum source.row_order)]
+
+        key_parts = keys.map key-> Pair.new key.name (Aggregate_Column.Group_By key)
+        name_part = Pair.new name_alias (Aggregate_Column.Group_By name_column)
+        value_parts = value_aliases.zip (aggregates.map (_in_row_order source)) Pair.new
+        parts = key_parts + [name_part] + value_parts + inner_row_order
+        built = Aggregate_Helper.build_aggregates source.table (keys + [name_column]) parts problem_builder
+        # A value that the database cannot aggregate leaves nothing to show.
+        built.second.each column-> case column of
+            DB_Wrapped_Error.Value error -> Panic.throw error
+            _ -> Nothing
+
+        inner = built.first.as_subquery source.table.name [built.second]
+        inner_columns = inner.new_columns.first
+        inner_keys = inner_columns.take keys.length
+        inner_name = inner_columns.at keys.length
+        inner_values = inner_columns.drop keys.length+1 . take aggregates.length
+        outer_order = inner_columns.drop keys.length+1+aggregates.length . map column->
+            Internal_Column.Value column.name column.sql_type_reference (SQL_IR_Expression.Operation "MIN" [column.expression])
+
+        unique = (source.table : Table).column_naming_helper.create_unique_name_strategy
+        unique.mark_used (keys.map .name)
+        suffixes = _name_suffixes aggregates
+        cells = names_found.flat_map pair->
+            is_name = SQL_IR_Expression.Operation "==" [inner_name.expression, SQL_IR_Expression.Constant pair.first]
+            0.up_to aggregates.length . map i->
+                suffix = suffixes.at i
+                name = if suffix == "" then pair.second else pair.second + " " + suffix
+                Column_Naming_Helper.in_memory.ensure_name_is_valid name <|
+                    value = inner_values.at i
+                    picked = _pick_one source is_name value
+                    filled = if _is_count (aggregates.at i) then SQL_IR_Expression.Operation "COALESCE" [picked, SQL_IR_Expression.Literal "0"] Column_From_Data_Metadata.Value else picked
+                    Internal_Column.Value (unique.make_unique name) value.sql_type_reference filled
+        cells.if_not_error <|
+            problem_builder.report_unique_name_strategy unique
+            # (Without groups it is one row, also if the data has changed and nothing has the names any more.)
+            outer_context = SQL_IR_Source.for_subquery inner.subquery . set_groups (inner_keys.map .expression)
+            # SQLite cannot read a column named "True" or "False" from a subquery: the names come last.
+            hidden = cells.map cell-> cell.rename (inner_naming.make_unique "cell")
+            result = source.result outer_context inner_keys+hidden outer_order
+            result.updated_columns <|
+                result.internal_columns.zip inner_keys+cells column-> named-> column.rename named.name
+
+## ---
+   private: true
+   ---
+   `First` and `Last` without an order of their own follow that of the table.
+private _in_row_order source aggregate =
+    order = if source.row_order.is_nothing then Nothing else
+        [Internal_Order_By_Column_Reference.Value (source.table.make_column source.row_order) Sort_Direction.Ascending]
+    case aggregate of
+        Aggregate_Column.First column as ignore_nothing Nothing -> Aggregate_Column.First column as ignore_nothing order
+        Aggregate_Column.Last column as ignore_nothing Nothing -> Aggregate_Column.Last column as ignore_nothing order
+        _ -> aggregate
+
+## ---
+   private: true
+   ---
+   What follows the value in the name of each column, as in memory.
+private _name_suffixes aggregates =
+    is_only_one = aggregates.length == 1
+    include_column = Aggregate_Column_Helper.all_same_column aggregates . not
+    aggregates.map aggregate->
+        if aggregate.as != "" then aggregate.as else
+            if is_only_one then "" else Aggregate_Column_Helper.default_aggregate_column_name aggregate include_column
+
+private _is_count aggregate = case aggregate of
+    Aggregate_Column.Count _ -> True
+    Aggregate_Column.Count_Distinct _ _ _ -> True
+    Aggregate_Column.Count_Not_Nothing _ _ -> True
+    Aggregate_Column.Count_Nothing _ _ -> True
+    Aggregate_Column.Count_Not_Empty _ _ -> True
+    Aggregate_Column.Count_Empty _ _ -> True
+    _ -> False
+
+## ---
+   private: true
+   ---
+   The one value of the group for which `condition` is true. `MAX` picks it, but
+   not every database has a `MAX` of Booleans, or of types it cannot compare.
+private _pick_one source condition (value : Internal_Column) =
+    null = SQL_IR_Expression.Literal "NULL"
+    when condition result otherwise = SQL_IR_Expression.Operation "CASE" [condition, result, otherwise]
+    max expression = SQL_IR_Expression.Operation "MAX" [expression] Column_From_Data_Metadata.Value
+    sql_type = value.sql_type_reference.get
+    case source.connection.type_mapping.sql_type_to_value_type sql_type of
+        Value_Type.Boolean ->
+            one = SQL_IR_Expression.Literal "1"
+            zero = SQL_IR_Expression.Literal "0"
+            number = max (when condition (when value.expression one (when (SQL_IR_Expression.Operation "NOT" [value.expression]) zero null)) null)
+            is expected = SQL_IR_Expression.Operation "==" [number, expected]
+            SQL_IR_Expression.Operation "CASE" [is one, SQL_IR_Expression.Literal "TRUE", is zero, SQL_IR_Expression.Literal "FALSE", null]
+        value_type ->
+            can_compare = value_type.is_numeric || value_type.is_text || value_type.is_date_or_time || sql_type.typeid == Types.ARRAY
+            first_not_null = "FIRST_NOT_NULL"
+            if can_compare || (source.connection.dialect.is_operation_supported first_not_null . not) then max (when condition value.expression null) else
+                SQL_IR_Expression.Operation first_not_null [when condition value.expression null, condition] Column_From_Data_Metadata.Value
+
+private _unpivot source keys others new_names problem_builder =
+    connection = source.connection
+    dialect = connection.dialect
+    mapping = connection.type_mapping
+    table_naming = connection.base_connection.table_naming_helper.create_unique_name_strategy
+    table_naming.mark_used source.table.name
+    numbers = DB_Table_Module.make_literal_table connection [0.up_to others.length . to_vector] ["i"] (table_naming.make_unique "columns")
+    number = numbers.internal_columns.first
+    context = SQL_IR_Source.for_subquery <|
+        SQL_IR_From_Part.Join SQL_Join_Kind.Cross source.table.context.from_spec numbers.context.from_spec []
+    infer_type expression = SQL_Type_Reference.new connection context expression
+
+    by_number expressions = if expressions.length == 1 then expressions.first else
+        cases = expressions.drop (..Last 1) . map_with_index i-> expression->
+            [SQL_IR_Expression.Operation "==" [number.expression, SQL_IR_Expression.Literal i.to_text], expression]
+        SQL_IR_Expression.Operation "CASE" cases.flatten+[expressions.last]
+
+    text_type = mapping.value_type_to_sql Value_Type.Char Problem_Behavior.Ignore
+    name_column = Internal_Column.Value new_names.first (SQL_Type_Reference.from_constant text_type) <|
+        by_number (others.map column-> SQL_IR_Expression.Constant column.name)
+
+    typed = _to_one_type source others new_names.second problem_builder
+    typed.if_not_error <|
+        value_expression = by_number typed.second
+        value = Internal_Column.Value new_names.second (infer_type value_expression) value_expression
+        adapted = dialect.adapt_unified_column value typed.first infer_type mapping
+        value_column = Internal_Column.Value new_names.second adapted.sql_type_reference adapted.expression
+
+        naming = source.inner_names (keys.map .name)+new_names
+        column_order = Internal_Column.Value (naming.make_unique "column_order") number.sql_type_reference number.expression
+        orders = if source.row_order.is_nothing then [] else [source.row_order, column_order]
+        source.result context keys+[name_column, value_column] orders
+
+## ---
+   private: true
+   ---
+   The type that the values of all the columns have, and the expressions that
+   give them in it. Numbers are widened, and other columns of different types
+   become text, with a warning: a column of a database has one type.
+private _to_one_type source others value_name problem_builder =
+    columns = others.map source.table.make_column
+    types = columns.map .value_type
+    common_type = Value_Type_Helpers.find_common_type types strict=True
+    is_mixed = common_type.is_nothing || common_type == Value_Type.Mixed
+    if is_mixed then problem_builder.report_other_warning (No_Common_Type.Warning_Convert_To_Text types.distinct value_name)
+    target = if is_mixed then Value_Type.Char else common_type
+    expressions = columns.map on_problems=No_Wrap.Value column->
+        if column.value_type == target then Internal_Column.from column . expression else
+            converted = if is_mixed && column.value_type.is_boolean then column.iif "True" "False" else column.cast target ..Ignore
+            Internal_Column.from converted . expression
+    expressions.if_not_error [target, expressions]
+
+## ---
+   private: true
+   ---
+   With no column left to turn into rows, every row stays, with nothing in the
+   new columns.
+private _without_values source keys new_names =
+    mapping = source.connection.type_mapping
+    text_type = mapping.value_type_to_sql Value_Type.Char Problem_Behavior.Ignore
+    nothing = new_names.map name->
+        null = Internal_Column.Value name (SQL_Type_Reference.from_constant SQL_Type.null) (SQL_IR_Expression.Literal "NULL")
+        cast = source.connection.dialect.make_cast null mapping text_type (_ -> SQL_Type_Reference.null)
+        Internal_Column.Value name (SQL_Type_Reference.from_constant text_type) cast.expression
+    source.result source.table.context keys+nothing (if source.row_order.is_nothing then [] else [source.row_order])
