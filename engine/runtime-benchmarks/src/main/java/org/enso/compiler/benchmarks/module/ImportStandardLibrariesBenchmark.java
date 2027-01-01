@@ -63,7 +63,7 @@ public class ImportStandardLibrariesBenchmark {
           "Postgres",
           "SQLite.connect",
           "Credentials.Username_And_Password",
-          "Connection_Options.Connection_Options");
+          "Connection_Options");
 
   private static final String IMPORTS =
 """
