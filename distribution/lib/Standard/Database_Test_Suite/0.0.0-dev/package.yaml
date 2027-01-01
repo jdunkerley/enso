@@ -2,5 +2,14 @@ name: Database_Test_Suite
 namespace: Standard
 version: 0.0.0-dev
 license: Apache-2.0
-public-types: [Backend, Known_Issue, Pending, Suite_Part, Test_Setup]
+public-types:
+  [
+    Backend,
+    Known_Difference,
+    Known_Differences,
+    Known_Issue,
+    Pending,
+    Suite_Part,
+    Test_Setup,
+  ]
 catalogue: false

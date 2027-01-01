@@ -1,0 +1,117 @@
+## What every database dialect of this repository must have, checked without a
+   server: also for Redshift and Snowflake, which CI has none of. It needs the
+   dialects and the implementations of `Table` and `Column`, which are private:
+   hence it is in an "_Internal_" project.
+
+from Standard.Base import all
+import Standard.Base.Internal.Meta_Helpers
+
+from Standard.Table import all
+import Standard.Table.Internal.In_Memory_Column_Implementation.In_Memory_Column_Implementation
+import Standard.Table.Internal.In_Memory_Table_Implementation.In_Memory_Table_Implementation
+
+from Standard.Database import all
+import Standard.Database.Connection.Connection.Connection
+import Standard.Database.Dialects.Dialect_Flag.Dialect_Flag
+import Standard.Database.Dialects.Feature.Feature
+from Standard.Database.Errors import Unsupported_Database_Operation
+import Standard.Database.Internal.DB_Column_Implementation.DB_Column_Implementation
+import Standard.Database.Internal.DB_Table_Implementation.DB_Table_Implementation
+import Standard.Database.Postgres_Family.Postgres_Dialect
+
+import Standard.AWS.Database.Redshift.Internal.Redshift_Dialect
+import Standard.DuckDB.Internal.DuckDB_Dialect
+import Standard.Microsoft.Internal.SQLServer_Dialect
+import Standard.SQLite.Internal.SQLite_Dialect
+import Standard.Snowflake.Internal.Snowflake_Dialect
+from Standard.SQLite import SQLite
+
+from Standard.Test import all
+
+## The six dialects. PostgreSQL's library uses the one of `Postgres_Family`.
+dialects = [Postgres_Dialect.postgres, DuckDB_Dialect.duckdb, SQLite_Dialect.sqlite, SQLServer_Dialect.sqlserver, Redshift_Dialect.redshift, Snowflake_Dialect.snowflake]
+
+## The methods that the in-memory table or column has, and a database's does not:
+   they end in an internal error (`No_Such_Method`), not in one that says what to
+   do. Take a method out of the list when a database has it, or refuses it with
+   `Unsupported_Database_Operation`.
+missing_table_methods = ["auto_value_types", "make_constant_column_from_vector", "reverse", "slice", "table_version_hash", "to_csv"]
+missing_column_methods = ["compute", "compute_bulk", "duplicate_count", "last", "naming_helper", "pretty_implementation", "reverse_rows", "running", "slice", "table_version_hash"]
+
+## The features that Redshift and Snowflake are known to have. CI has no server of
+   theirs, so a new feature is one they do not have, until someone tried it.
+redshift_features = ["Select_Columns", "Filter", "Aggregate", "Sort", "Join", "Union", "Distinct", "Text_Cleanse", "Integration_Tests", "Add_Group_Number", "Add_Row_Number", "Make_Table_From", "Column_Operations", "Sample", "Replace", "Merge", "Cross_Join"]
+snowflake_features = ["Select_Columns", "Filter", "Aggregate", "Sort", "Join", "Union", "Distinct", "Text_Cleanse", "Integration_Tests", "Add_Row_Number", "Make_Table_From", "Column_Operations", "Sample", "Replace", "Merge", "Cross_Join", "Offset"]
+
+## An operation for each feature that a dialect denies. One that denies another
+   feature needs a line here.
+private operation feature:Feature = case feature of
+    Feature.Distinct -> _.distinct
+    Feature.Text_Cleanse -> (_.text_cleanse ["t"] [..Letters])
+    Feature.Add_Group_Number -> (_.add_group_number (..Equal_Count 2))
+    Feature.Add_Row_Number -> _.add_row_number
+    Feature.Column_Operations -> (_.get_value 0 0)
+    Feature.Sample -> (_.take 1)
+    Feature.Offset -> (_.offset "i")
+    Feature.Generate_Rows -> (_.generate_rows (..Integer_Range 0 2))
+    _ -> Nothing
+
+private features -> Vector Feature = Meta.meta Feature . constructors . map (_.new [])
+
+private flags -> Vector Dialect_Flag = Meta.meta Dialect_Flag . constructors . map (_.new [])
+
+private methods implementation -> Vector Text =
+    Meta_Helpers.get_type_methods_builtin implementation . distinct . sort
+
+add_specs suite_builder =
+    suite_builder.group "Every method of a table is there for a database, too" group_builder->
+        check in_memory database missing =
+            there = methods database
+            methods in_memory . filter (name-> there.contains name . not) . should_equal missing
+
+        group_builder.specify "but for the ones that are known to be missing" <|
+            check In_Memory_Table_Implementation DB_Table_Implementation missing_table_methods
+
+        group_builder.specify "and so is every method of a column, but for these" <|
+            check In_Memory_Column_Implementation DB_Column_Implementation missing_column_methods
+
+    suite_builder.group "Every dialect" group_builder->
+        sqlite = Database.connect SQLite.In_Memory
+        sqlite.execute_update 'CREATE TABLE "t" ("i" INTEGER, "t" TEXT)'
+        group_builder.teardown sqlite.close
+
+        ## An operation is refused before the database sees it: so the table of a
+           connection to SQLite can have any dialect.
+        table_of dialect =
+            base = sqlite.base_connection
+            connection = Connection.new base.jdbc_connection dialect base.type_mapping base.entity_naming_properties
+            table = sqlite.query (..Table_Name "t")
+            DB_Table.new "t" connection table.internal_columns table.context
+
+        dialects.each dialect->
+            group_builder.specify "answers every feature: "+dialect.name <|
+                features.each feature-> Test.with_clue feature.to_text+": " <|
+                    dialect.is_feature_supported feature . should_be_a Boolean
+
+            group_builder.specify "answers every flag: "+dialect.name <|
+                flags.each flag-> Test.with_clue flag.to_text+": " <|
+                    dialect.flagged flag . should_be_a Boolean
+
+            group_builder.specify "refuses what it denies with a clear error: "+dialect.name <|
+                table = table_of dialect
+                denied = features.filter feature-> dialect.is_feature_supported feature . not
+                # The spatial functions are methods of `Spatial_Table` and `Spatial_Column`, which a table of such a dialect never is.
+                denied.filter (!= Feature.Spatial) . each feature-> Test.with_clue feature.to_text+": " <|
+                    run = operation feature
+                    run.should_not_equal Nothing
+                    run table . should_fail_with Unsupported_Database_Operation
+
+        check_claims dialect known =
+            claimed = features.filter dialect.is_feature_supported . map .to_text
+            claimed.sort . should_equal known.sort
+
+        group_builder.specify "without a server in CI claims only what someone tried: Redshift" <|
+            check_claims Redshift_Dialect.redshift redshift_features
+
+        group_builder.specify "without a server in CI claims only what someone tried: Snowflake" <|
+            check_claims Snowflake_Dialect.snowflake snowflake_features
