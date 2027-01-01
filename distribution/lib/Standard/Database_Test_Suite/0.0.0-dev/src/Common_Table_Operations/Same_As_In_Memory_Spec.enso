@@ -280,6 +280,32 @@ private add_table_specs suite_builder setup =
             t2.aggregate ["k"] [] . sort "k" . at "k" . to_vector . should_equal [2, 3, 4, 5]
             t2.aggregate ["k"] [..Maximum "k" "m"] . sort "k" . at "m" . to_vector . should_equal [2, 3, 4, 5]
 
+        group_builder.specify "should work for an expression given as the key" <|
+            t = table.get
+            r = t.aggregate [expr "[V] % 2"] [..Sum "V" "s", ..Count "n"]
+            r.column_names . should_equal ["[V] % 2", "s", "n"]
+            r.sort 0 . rows . map .to_vector . should_equal [[0, 6, 2], [1, 7, 3]]
+
+            r2 = t.aggregate ["T", expr "left([T], 1)", expr "round([F], 1)"] [..Maximum (expr "[V] * 10") "m", ..Maximum "V" "v"]
+            r2.sort "T" . rows . map .to_vector . should_equal [["ab", "a", 1.2, 10, 1], ["ac", "a", 1.2, 20, 2], ["bb", "b", 2.5, 30, 3], ["bc", "b", 2.5, 40, 4], ["bd", "b", 2.5, 30, 3]]
+
+            # An expression without a constant, and on a sorted and filtered table.
+            r3 = t.filter "V" (..Less 4) . sort "V" . aggregate [expr "[V] + [V]"] [..Count "n"]
+            r3.sort 0 . rows . map .to_vector . should_equal [[2, 1], [4, 1], [6, 2]]
+
+        group_builder.specify "should work for an expression whose name is that of a column" <|
+            t = table.get
+            # The column of that name has other values.
+            t2 = t.set (t.at "V" * 100) as="[V] % 2"
+            r = t2.aggregate [expr "[V] % 2"] [..Sum "[V] % 2" "s", ..Sum "V" "v"]
+            r.column_names . should_equal ["[V] % 2", "s", "v"]
+            r.sort 0 . rows . map .to_vector . should_equal [[0, 600, 6], [1, 700, 7]]
+
+        group_builder.specify "should work for an aggregate that is ordered" <|
+            if setup.is_aggregate_supported (Aggregate_Column.First "T" ignore_nothing=False order_by="V") then
+                r = table.get.aggregate [expr "[V] % 2"] [..First "T" "f" ignore_nothing=False order_by="V"]
+                r.sort 0 . at "f" . to_vector . should_equal ["ac", "ab"]
+
     suite_builder.group prefix+"(Same_As_In_Memory) sorting a column" group_builder->
         group_builder.specify "should put missing values last, in either direction" <|
             c = setup.table_builder [["X", [3, Nothing, 1, 2]]] . at "X"

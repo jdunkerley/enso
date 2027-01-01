@@ -153,9 +153,10 @@ final class EnsoDateTimeFormatterImpl implements EnsoDateTimeFormatter {
       return;
     }
 
-    int lastDay = date.lengthOfMonth();
-    boolean maybeMovedDay = date.getDayOfMonth() == lastDay && lastDay < 31;
-    boolean maybeMovedWeek = date.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR) == 1;
+    int day = date.getDayOfMonth();
+    boolean maybeMovedDay = day == 1 || (day >= 28 && day < 31 && day == date.lengthOfMonth());
+    // The end of the first week, as 24:00 of its last day, is in the second one.
+    boolean maybeMovedWeek = date.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR) <= 2;
     if (!maybeMovedDay && !maybeMovedWeek) {
       return;
     }
@@ -165,9 +166,13 @@ final class EnsoDateTimeFormatterImpl implements EnsoDateTimeFormatter {
       return;
     }
 
+    // `24:00` is the start of the next day, so the text may name the day before.
+    var dayBefore = date.minusDays(1);
     for (var field :
         new TemporalField[] {ChronoField.DAY_OF_MONTH, IsoFields.WEEK_OF_WEEK_BASED_YEAR}) {
-      if (parsed.isSupported(field) && parsed.getLong(field) != date.getLong(field)) {
+      if (parsed.isSupported(field)
+          && parsed.getLong(field) > date.getLong(field)
+          && parsed.getLong(field) != dayBefore.getLong(field)) {
         throw new DateTimeParseException(
             "Text '"
                 + text
