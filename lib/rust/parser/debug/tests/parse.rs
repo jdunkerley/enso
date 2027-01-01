@@ -1776,6 +1776,20 @@ fn nonsense_inputs() {
         @"Unexpected expression annotation: (BodyBlock #((ExpressionStatement () (Invalid))))");
 }
 
+#[test]
+fn argument_block_after_an_operator_block() {
+    test_module!("x = a\n    + 1\ny = foo\n    bar",
+        @r#"(BodyBlock #((Function () #() () () (Ident x) #() () (OperatorBlockApplication (Call (Ident a)) #(((Ok "+") (Number () "1" ()))) #())) (Function () #() () () (Ident y) #() () (ArgumentBlockApplication (Ident foo) #((Call (Ident bar)))))))"#);
+    test_module!("main =\n    x = a\n        + 1\n    foo\n        bar\n    x",
+        @r#"(BodyBlock #((Function () #() () () (Ident main) #() () (BodyBlock #((Assignment () (Ident x) (OperatorBlockApplication (Call (Ident a)) #(((Ok "+") (Number () "1" ()))) #())) (ExpressionStatement () (ArgumentBlockApplication (Ident foo) #((Call (Ident bar))))) (ExpressionStatement () (Call (Ident x))))))))"#);
+}
+
+#[test]
+fn line_without_an_operator_in_an_operator_block() {
+    test_block!("a\n    + 1\n    foo\n    + 2",
+        @r#"(BodyBlock #((ExpressionStatement () (OperatorBlockApplication (Call (Ident a)) #(((Ok "+") (Number () "1" ()))) #((Call (Ident foo)) (OprApp () (Ok "+") (Number () "2" ())))))))"#);
+}
+
 // ==========================================
 // === Texts that the parser panicked on ===
 // ==========================================

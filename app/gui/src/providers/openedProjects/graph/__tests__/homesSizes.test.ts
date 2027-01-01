@@ -1,5 +1,5 @@
 /**
- * @file The sizes saved with the option `savesHomes`, for the picture before nodes are measured: when
+ * @file The sizes saved for the picture before nodes are measured: when
  * they are written, by whom, and what the first picture makes of them.
  */
 import {
@@ -8,7 +8,7 @@ import {
   setupHomes,
   type HomesCtx,
 } from '$/providers/openedProjects/graph/__tests__/homesHarness'
-import { ARRIVAL_MS } from '$/providers/openedProjects/graph/rowsRelayout'
+import { ARRIVAL_MS } from '$/providers/openedProjects/graph/nodePlaces'
 import { SIZES_SETTLE_MS, useNodeAppearanceCache } from '@/composables/nodeAppearanceCache'
 import { Vec2 } from '@/util/data/vec2'
 import type { Identifier } from '@/util/qualifiedName'
@@ -348,15 +348,6 @@ describe('what is written', () => {
     await vi.advanceTimersByTimeAsync(5 * SIZES_SETTLE_MS)
     expect(writes).toEqual([])
   })
-
-  test('with the option off, nothing', async () => {
-    const ctx = await setup({ a: { x: 0, y: 0 }, b: { x: 0, y: 100 } }, { savesHomes: false })
-    await ctx.toggle('a', true)
-    await ctx.show('b', true)
-    await ctx.toggle('a', false)
-    expect(ctx.writes).toEqual([])
-    expect(ctx.cached()).toEqual({})
-  })
 })
 
 test('two clients whose sizes differ by 5 px do not write in turn', async () => {
@@ -508,13 +499,6 @@ other =
     expect(ctx.store.areSizesKnown).toBe(false)
     await ctx.settle()
     expect(ctx.store.db.getIdentDefiningNode('q')).toBeDefined()
-    expect(ctx.store.areSizesKnown).toBe(true)
-  })
-
-  test('with the option off every size counts as known', async () => {
-    const ctx = setupHomes({}, { savesHomes: false })
-    onTestFinished(() => ctx.scope.stop())
-    ctx.store.nodeBareSizes.delete(ctx.nodeId('a'))
     expect(ctx.store.areSizesKnown).toBe(true)
   })
 })

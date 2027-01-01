@@ -5,6 +5,8 @@
     - check_moments self statistic:Standard.Base.Any.Any ~action:Standard.Base.Any.Any -> Standard.Base.Any.Any
     - check_product self -> Standard.Base.Any.Any
     - compute self statistic:Standard.Base.Any.Any -> Standard.Base.Any.Any
+    - float_mean self -> Standard.Base.Any.Any
+    - float_total self -> Standard.Base.Any.Any
     - increment self value:Standard.Base.Any.Any -> Standard.Base.Any.Any
     - kurtosis self -> Standard.Base.Any.Any
     - new min_max:Standard.Base.Any.Any= moments:Standard.Base.Any.Any= calc_product:Standard.Base.Any.Any= -> Standard.Base.Any.Any
@@ -46,6 +48,7 @@
     - spearman_correlation data:Standard.Base.Any.Any -> Standard.Base.Any.Any
     - to_java self -> Standard.Base.Any.Any
     - to_text self -> Standard.Base.Any.Any
+- as_float v:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - calculate_correlation_statistics x_data:Standard.Base.Any.Any y_data:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - calculate_correlation_statistics_matrix data:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - calculate_spearman_rank x_data:Standard.Base.Any.Any y_data:Standard.Base.Any.Any -> Standard.Base.Any.Any
@@ -53,6 +56,7 @@
 - check_running_support statistics:Standard.Base.Any.Any ~action:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - compute_fold current:Standard.Base.Any.Any value:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - empty_value statistic:Standard.Base.Any.Any -> Standard.Base.Any.Any
+- is_numeric v:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - is_valid v:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - with_ignored_nothing_warning data:Standard.Base.Any.Any statistics:Standard.Base.Any.Any column:Standard.Base.Any.Any ~action:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - wrap_java_call ~function:Standard.Base.Any.Any -> Standard.Base.Any.Any

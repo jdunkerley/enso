@@ -4,6 +4,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import org.enso.interpreter.node.callable.FunctionCallInstrumentationNode;
 import org.enso.interpreter.service.ExecutionService;
 
@@ -150,6 +151,23 @@ public abstract class RuntimeCache {
 
     /** Clears the content of the cache. */
     public abstract void clear();
+
+    /** See {@link Immutable#invalidations}. */
+    public abstract long invalidations();
+
+    /**
+     * Writes to the cache, unless the key was invalidated after the cache had the given number of
+     * {@link #invalidations}: what the writer has computed may be of what was there before. The
+     * check and the write are one step, which no invalidation comes between.
+     *
+     * @param key the key written
+     * @param invalidations the number when the writer began
+     * @param write the write
+     * @param skipped the result when nothing is written
+     * @return the result of {@code write}, or of {@code skipped}
+     */
+    public abstract <T> T writeUnlessInvalidated(
+        UUID key, long invalidations, Supplier<T> write, Supplier<T> skipped);
 
     /**
      * Checks whether this key is associated with a binding expression.

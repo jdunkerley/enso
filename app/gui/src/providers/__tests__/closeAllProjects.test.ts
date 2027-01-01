@@ -4,7 +4,7 @@ import { effectScope } from 'vue'
 
 const mocks = vi.hoisted(() => ({
   openProject: vi.fn(),
-  closeProject: vi.fn(async (state: { info: unknown }) => ({
+  closeProject: vi.fn(async (state: { info: unknown }, _options: { offer: boolean }) => ({
     ok: true,
     value: { status: 'not-opened', info: state.info },
   })),

@@ -2,7 +2,9 @@
  * @file The ydoc control channel: a JSON channel on a project's index doc between the GUI and the
  * ydoc server, beside the visualization bridge's `vis:control`. Its one request is `flush`: write
  * the named modules to disk once each contains the edits the GUI had made, so that a version of
- * the project is not taken before the last edit is on disk.
+ * the project is not taken before the last edit is on disk. With `save: false` nothing is written:
+ * the answer says that the edits have reached the Language Server, so that a run that the GUI asks
+ * for next is one of the code it shows.
  *
  * The GUI describes the whole of each module doc it has: its full state vector and its full delete
  * set. Both are needed: a deletion (such as `Y.Map.delete`) advances no clock, so a last edit that
@@ -43,6 +45,8 @@ export type YdocControlMessage =
       readonly id: string
       /** Each module doc's guid, with what the GUI's copy contained. */
       readonly modules: Readonly<Record<string, ModuleState>>
+      /** `false` to leave the files as they are. */
+      readonly save?: false
     }
   | { readonly type: 'flushed'; readonly id: string; readonly ok: true }
   | { readonly type: 'flushed'; readonly id: string; readonly ok: false; readonly error: string }
@@ -152,7 +156,12 @@ export function parseControlMessage(raw: string): YdocControlMessage | null {
   if (value.type === 'flush') {
     const modules = value.modules
     if (!isRecord(modules) || !Object.values(modules).every(isModuleState)) return null
-    return { type: 'flush', id: value.id, modules: modules as Record<string, ModuleState> }
+    return {
+      type: 'flush',
+      id: value.id,
+      modules: modules as Record<string, ModuleState>,
+      ...(value.save === false && { save: false }),
+    }
   }
   if (value.type === 'flushed') {
     if (value.ok === true) return { type: 'flushed', id: value.id, ok: true }

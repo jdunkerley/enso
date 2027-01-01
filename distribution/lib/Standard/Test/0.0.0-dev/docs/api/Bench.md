@@ -1,7 +1,7 @@
 ## Enso Signatures 1.0
 ## module Standard.Test.Bench
 - type Bench
-    - build fn:(Standard.Test.Bench.Bench_Builder -> Standard.Base.Any.Any) -> Standard.Test.Bench.Bench
+    - build fn:((builder:Standard.Test.Bench.Bench_Builder) -> Standard.Base.Any.Any) -> Standard.Test.Bench.Bench
     - estimated_runtime self -> Standard.Base.Data.Time.Duration.Duration
     - filter self match_name:(Standard.Base.Data.Text.Text -> Standard.Base.Data.Boolean.Boolean) -> (Standard.Test.Bench.Bench|Standard.Base.Nothing.Nothing)
     - options -> Standard.Test.Bench.Bench_Options
@@ -9,7 +9,7 @@
     - run_main self filter:(Standard.Base.Data.Text.Text|Standard.Base.Nothing.Nothing)= -> Standard.Base.Any.Any
     - total_specs self -> Standard.Base.Data.Numbers.Integer
 - type Bench_Builder
-    - group self name:Standard.Base.Data.Text.Text configuration:Standard.Test.Bench.Bench_Options fn:(Standard.Test.Bench.Group_Builder -> Standard.Base.Any.Any) -> Standard.Base.Any.Any
+    - group self name:Standard.Base.Data.Text.Text configuration:Standard.Test.Bench.Bench_Options fn:((group_builder:Standard.Test.Bench.Group_Builder) -> Standard.Base.Any.Any) -> Standard.Base.Any.Any
 - type Bench_Options
     - set_measure self meas:Standard.Test.Bench.Phase_Conf -> Standard.Test.Bench.Bench_Options
     - set_warmup self warm:Standard.Test.Bench.Phase_Conf -> Standard.Test.Bench.Bench_Options

@@ -2500,7 +2500,7 @@ type Column
                  my_compare a b = Ordering.compare a.abs b.abs
                  Examples.decimal_column.sort by=my_compare
        ```
-    sort self order:Sort_Direction=..Ascending missing_last:Boolean=True (by : (Any -> Any -> Ordering) | Nothing = Nothing) -> Column & Any =
+    sort self order:Sort_Direction=..Ascending missing_last:Boolean=True (by : ((left : Any) -> (right : Any) -> Ordering) | Nothing = Nothing) -> Column & Any =
         self.implementation.sort self order missing_last by
 
     ## ---

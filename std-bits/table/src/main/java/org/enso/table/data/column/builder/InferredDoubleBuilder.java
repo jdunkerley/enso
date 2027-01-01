@@ -39,10 +39,29 @@ final class InferredDoubleBuilder extends DoubleBuilder implements BuilderWithRe
   }
 
   /**
+   * Converts the builder of decimals to one of floats, for a value no decimal can be: an infinite
+   * number or none. The precision the decimals lose is reported, as it is for large integers.
+   */
+  static InferredDoubleBuilder retypeFromBigDecimalBuilder(
+      BigDecimalBuilder decimals, ProblemAggregator problemAggregator) {
+    int size = Builder.checkSize(decimals.getCurrentSize());
+    var newBuilder = new InferredDoubleBuilder(size, problemAggregator);
+    Context context = Context.getCurrent();
+    for (int i = 0; i < size; i++) {
+      newBuilder.append(decimals.data[i]);
+      context.safepoint();
+    }
+    return newBuilder;
+  }
+
+  /**
    * Stores the raw data as passed to append, in order to be able to reconstruct the original values
    * when retyping to mixed.
    */
   private Number[] rawData;
+
+  /** Whether a value is infinite or not a number, so that these cannot all be decimals. */
+  private boolean hasNonFinite = false;
 
   /**
    * Specifies at which indices we encountered integers that can be reconstructed from double
@@ -113,12 +132,17 @@ final class InferredDoubleBuilder extends DoubleBuilder implements BuilderWithRe
     }
 
     if (NumericConverter.isFloatLike(o)) {
-      appendDouble(NumericConverter.coerceToDouble(o));
+      double value = NumericConverter.coerceToDouble(o);
+      hasNonFinite |= !Double.isFinite(value);
+      appendDouble(value);
     } else if (NumericConverter.isCoercibleToLong(o)) {
       appendLong(NumericConverter.coerceToLong(o));
     } else if (o instanceof BigInteger bigInteger) {
       setRaw(currentSize, bigInteger);
       appendDouble(convertBigIntegerToDouble(bigInteger));
+    } else if (o instanceof BigDecimal bigDecimal) {
+      setRaw(currentSize, bigDecimal);
+      appendDouble(convertBigDecimalToDouble(bigDecimal));
     } else {
       throw new ValueTypeMismatchException(FloatType.FLOAT_64, o);
     }
@@ -148,12 +172,12 @@ final class InferredDoubleBuilder extends DoubleBuilder implements BuilderWithRe
 
   @Override
   public boolean accepts(Object o) {
-    return NumericConverter.isCoercibleToDouble(o);
+    return NumericConverter.isCoercibleToDouble(o) || (o instanceof BigDecimal && hasNonFinite);
   }
 
   @Override
   public boolean canRetypeTo(StorageType<?> type) {
-    return type instanceof BigDecimalType;
+    return type instanceof BigDecimalType && !hasNonFinite;
   }
 
   @Override
