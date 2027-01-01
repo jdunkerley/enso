@@ -14,10 +14,6 @@
   limit, and sorted only those.][1126] [The same goes for dictionaries, sets and
   JSON objects, and a large sorted table scrolls without being sorted again for
   each page.][1202]
-- ["Write All" and a component's "Write" now write what the graph shows, also
-  when pressed right after a change. Before, they could write the result from
-  before the change. If the last changes cannot reach the engine, nothing is
-  written, and a message says so.][1258]
 - [Settings are shorter to read: each setting's explanation is now behind an (i)
   beside its name, which opens on hover, keyboard focus or click. Warnings and
   costs stay in view, searching Settings also finds the words of an explanation
@@ -42,6 +38,10 @@
   wide as the frame, rather than hanging separately below it.][1012]
 - [A type name that does not fit in a visualization's toolbar is no longer cut
   short: it is hidden, and shown when the pointer is over its place.][1225]
+- ["Write All" and a component's "Write" now write what the graph shows, also
+  when pressed right after a change. Before, they could write the result from
+  before the change. If the last changes cannot reach the engine, nothing is
+  written, and a message says so.][1258]
 - [An empty argument that takes a function, such as the `function` of
   `prices.map`, shows a `+`. Pressing it writes a function that passes its first
   parameter through (`item-> item`) and opens it as a frame, ready for
@@ -731,7 +731,6 @@
 
 [1211]: https://github.com/jdunkerley/enso/pull/1211
 [1201]: https://github.com/jdunkerley/enso/pull/1201
-[1258]: https://github.com/jdunkerley/enso/pull/1258
 [1234]: https://github.com/jdunkerley/enso/pull/1234
 [1157]: https://github.com/jdunkerley/enso/pull/1157
 [1212]: https://github.com/jdunkerley/enso/pull/1212
@@ -740,6 +739,7 @@
 [1126]: https://github.com/jdunkerley/enso/pull/1126
 [1225]: https://github.com/jdunkerley/enso/pull/1225
 [1202]: https://github.com/jdunkerley/enso/pull/1202
+[1258]: https://github.com/jdunkerley/enso/pull/1258
 [1064]: https://github.com/jdunkerley/enso/pull/1064
 [1147]: https://github.com/jdunkerley/enso/pull/1147
 [1006]: https://github.com/jdunkerley/enso/pull/1006
