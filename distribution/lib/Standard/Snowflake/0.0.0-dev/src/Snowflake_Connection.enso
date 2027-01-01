@@ -7,6 +7,7 @@ import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 import Standard.Base.Metadata.File_Type
 import Standard.Base.Metadata.Widget
 import Standard.Base.Runtime.Context as Execution_Context
+import Standard.Base.Runtime.Managed_Resource.Managed_Resource
 from Standard.Base.Enso_Cloud.Enso_Secret import as_credential_reference
 from Standard.Base.Metadata.Choice import Option
 from Standard.Base.Metadata.Widget import File_Browse, Folder_Browse, Single_Choice, Text_Input
@@ -38,6 +39,7 @@ import project.Connection.Key_Pair_Credentials.Key_Pair_Credentials
 import project.Errors.File_Format_Not_Found
 import project.Errors.Snowflake_Error
 import project.Errors.Stage_Not_Found
+import project.Internal.Bulk_Load_SQL
 import project.File_Format.Snowflake_File_Format
 import project.Identifier.Identifier
 import project.Internal.Snowflake_Dialect
@@ -778,6 +780,11 @@ type Snowflake_Connection
        ---
        Upload a Table to a new table in the database in the current schema.
 
+       If the load fails or is interrupted, an existing table is left as it was.
+       With `Drop_Table` the rows are loaded into another table, which then
+       takes the old one's place; Snowflake refuses that between a temporary
+       table and a permanent one.
+
        ## Arguments:
        - `table`: The input table to upload.
        - `table_name`: The name of the table to create.
@@ -815,30 +822,39 @@ type Snowflake_Connection
             temp_file = File.create_temporary_file "snowflake_bulk_load" ".csv"
             table.write temp_file (..Delimited value_formatter=self.default_formatter)
 
-            ## Drop existing table if needed and then create new table
-            created_table = if exists.not then self.create_table table_name table temporary=temporary else case if_exists of
-                Bulk_Load_Exists.Drop_Table ->
-                    self.drop_table table_name if_exists=True
-                    self.create_table table_name table temporary=temporary
-                Bulk_Load_Exists.Truncate_Table ->
-                    self.truncate_table table_name
-                    self.query (..Table_Name table_name)
-                Bulk_Load_Exists.Append_To_Table ->
-                    self.query (..Table_Name table_name)
+            ## Upload to the stage
+            put_result = self.put_to_stage temp_file (..Name "~") overwrite=True
+            put_result.if_not_error <|
+                copy_into name = self.copy_into_table name (..Name "~") put_result ..CSV
+                create_and_copy name =
+                    created = self.create_table name table temporary=temporary
+                    created.if_not_error <|
+                        copy_into name . if_not_error created
+                append _ = copy_into table_name . if_not_error (self.query (..Table_Name table_name))
 
-            ## Assuming we managed to create the table, proceed with upload
-            created_table.if_not_error <|
-                ## Upload to the stage
-                put_result = self.put_to_stage temp_file (..Name "~") overwrite=True
-                put_result.if_not_error <|
-                    ## Copy into the table
-                    copy_result = self.copy_into_table table_name (..Name "~") put_result ..CSV
+                ## The old rows stay unless the new ones are loaded.
+                loaded = if exists.not then create_and_copy table_name else case if_exists of
+                    Bulk_Load_Exists.Drop_Table ->
+                        ## Snowflake commits on DDL, so a transaction cannot undo
+                           the drop. The rows are loaded into a table of another
+                           name, which then swaps places with the old one. The
+                           table of that name is dropped at the end: after the
+                           swap it is the old one, and before it the new one.
+                        staging = table_name + "_enso_load_" + Random.uuid
+                        Managed_Resource.bracket Nothing (_-> self.drop_table staging if_exists=True) _->
+                            create_and_copy staging . if_not_error <|
+                                swapped = self.execute (Bulk_Load_SQL.swap_tables self.dialect staging table_name)
+                                swapped.if_not_error (self.query (..Table_Name table_name))
+                    Bulk_Load_Exists.Truncate_Table ->
+                        ## `DELETE` and `COPY` are undone by a rollback.
+                        self.jdbc_connection.run_within_transaction <|
+                            emptied = self.execute (Bulk_Load_SQL.delete_all self.dialect table_name)
+                            emptied.if_not_error (append Nothing)
+                    Bulk_Load_Exists.Append_To_Table -> append Nothing
 
-                    ## Remove file regardless of copy_result
-                    self.remove_from_stage (..Name "~") put_result
-
-                    ## Return the copy result if an error or the created table
-                    copy_result.if_not_error created_table
+                ## Remove file regardless of the result
+                self.remove_from_stage (..Name "~") put_result
+                loaded
 
 private make_stage_selector connection include_home:Boolean=True =
     stages = (if include_home then [Option "~" "..Name '~'"] else [])

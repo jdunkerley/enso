@@ -21,6 +21,12 @@ Tests run with Java assertions on (`-ea`), so Truffle's own checks, such as
 
 ## Writing tests
 
+- An instrument test whose context sets
+  `RuntimeOptions.INTERPRETER_RANDOM_DELAYED_COMMAND_EXECUTION` has every other
+  edit and visualization attach held up, the first included, and each
+  compilation after an edit: Note [Delays That A Test Asks For] in
+  `HandlerFactoryMock` (`runtime-instrument-common`, test sources). Sequential
+  execution leaves the order as it is, so turn it off too.
 - `ContextUtils.createDefault()` (from `lib/java/test-utils`) as a `@ClassRule`
   gives a context that is already entered, so a test can call language-side
   nodes directly, including `SomeNode.getUncached()`.

@@ -187,6 +187,12 @@ object ProgramExecutionSupport {
           .await()
       }
 
+    // Note [A Run Writes Nothing That Changed Since It Started] in
+    // CallSampleGuard: here, as no edit is compiled before the program starts
+    callSamples.guardCache.apply(
+      executionFrame.cache.asInstanceOf[RuntimeCache.Mutable]
+    )
+
     val pendingResult = executionFrame match {
       case ExecutionFrame(
             ExecutionItem.Method(module, cons, function),

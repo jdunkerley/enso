@@ -167,6 +167,9 @@ public class DuckDBUtils {
 
         appender.endRow();
       }
+      // `close` swallows what goes wrong when it writes the rows, such as a duplicate key: the rows
+      // would be lost, and the load would look successful.
+      appender.flush();
     }
 
     return rowCount;
