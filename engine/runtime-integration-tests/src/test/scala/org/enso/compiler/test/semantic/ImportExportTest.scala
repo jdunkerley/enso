@@ -99,6 +99,11 @@ class ImportExportTest
     }
   }
 
+  private def duplicatedSymbols(imp: Import): List[String] =
+    imp.getDiagnostics.toList.collect({ case w: Warning.DuplicatedImport =>
+      w.symbolName
+    })
+
   private def buildExportsGraph(
     modules: List[org.enso.interpreter.runtime.Module]
   ): List[Node] = {
@@ -789,6 +794,64 @@ class ImportExportTest
       warn.foreach(_.originalImport shouldEqual origImport)
       warn.exists(_.symbolName == "A_Type") shouldEqual true
       warn.exists(_.symbolName == "AA_Type") shouldEqual true
+    }
+
+    "warn when importing the same method twice, by any import" in {
+      s"""
+         |type A_Type
+         |type B_Type
+         |
+         |A_Type.extension_method self = 1
+         |B_Type.other_method self = 2
+         |module_method = 3
+         |""".stripMargin
+        .createModule(packageQualifiedName.createChild("A_Module"))
+      val module  = s"$namespace.$packageName.A_Module"
+      val all     = s"from $module import all"
+      val methods = Set("extension_method", "other_method", "module_method")
+      val types   = Set("A_Type", "B_Type")
+      val cases = List(
+        (all, all, methods ++ types),
+        (all, s"from $module import extension_method", Set("extension_method")),
+        (all, s"from $module import module_method", Set("module_method")),
+        (s"from $module import extension_method", all, Set("extension_method")),
+        (s"from $module import module_method", all, Set("module_method"))
+      )
+      cases.zipWithIndex.foreach { case ((first, second, duplicated), i) =>
+        val mainIr = s"$first\n$second\n"
+          .createModule(packageQualifiedName.createChild(s"Main_Module_$i"))
+          .getIr
+        mainIr.imports.size shouldEqual 2
+        duplicatedSymbols(mainIr.imports()(0)) shouldEqual List()
+        val symbols = duplicatedSymbols(mainIr.imports()(1))
+        symbols.toSet shouldEqual duplicated
+        symbols.size shouldEqual duplicated.size
+      }
+    }
+
+    "import methods of the same name that are defined on several types" in {
+      s"""
+         |type A_Type
+         |type B_Type
+         |
+         |A_Type.extension_method self = 1
+         |B_Type.extension_method self = 2
+         |""".stripMargin
+        .createModule(packageQualifiedName.createChild("A_Module"))
+      val imp =
+        s"from $namespace.$packageName.A_Module import extension_method"
+      val once = s"$imp\n"
+        .createModule(packageQualifiedName.createChild("Once_Module"))
+        .getIr
+      once.imports.size shouldEqual 1
+      once.imports.head.isInstanceOf[errors.ImportExport] shouldBe false
+      duplicatedSymbols(once.imports.head) shouldEqual List()
+
+      val twice = s"$imp\n$imp\n"
+        .createModule(packageQualifiedName.createChild("Twice_Module"))
+        .getIr
+      duplicatedSymbols(twice.imports()(0)) shouldEqual List()
+      duplicatedSymbols(twice.imports()(1)) shouldEqual List("extension_method")
     }
 
     "work when importing two different types with hiding" in {

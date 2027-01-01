@@ -147,10 +147,6 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
     Object result = info.getResult();
     TypeInfo resultType = typeOf(result);
     UUID nodeId = info.getId();
-    // here for every function on the stack: the updates are sent for the shown one only, and a node
-    // below it that is to run once in Live did so in each run (#1220)
-    expressionExecutionState.setExpressionExecuted(nodeId);
-
     if (progressObserver instanceof ExecutionProgressObserver o && nodeId.equals(o.nodeId())) {
       refreshObserver(null);
     }
@@ -233,7 +229,7 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
   @Override
   @CompilerDirectives.TruffleBoundary
   public Object getExecutionEnvironment(IdExecutionService.Info info) {
-    return expressionExecutionState.getExecutionEnvironment(info.getId());
+    return expressionExecutionState.takeExecutionEnvironment(info.getId());
   }
 
   @CompilerDirectives.TruffleBoundary
