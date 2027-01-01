@@ -662,6 +662,8 @@
 - [The period and amount dropdowns of `Date` and `Date_Time` (`+`, `-`, `up_to`,
   `start_of` and so on) write `..Day`, `..Month`, `..Hour` rather than
   `Date_Period.Day`, like `Time_Of_Day`'s.][846]
+- [`take` and `drop` of the first rows work on a database table that is not
+  sorted; the database picks the rows.][1248]
 - [Date_Time's functions have typed arguments with working widgets, including
   period dropdowns for start_of, end_of, + and -.][832]
 - [`Time_Of_Day`'s functions have typed arguments with working widgets: `+` and
@@ -776,6 +778,7 @@
 [997]: https://github.com/jdunkerley/enso/pull/997
 [977]: https://github.com/jdunkerley/enso/pull/977
 [976]: https://github.com/jdunkerley/enso/pull/976
+[1248]: https://github.com/jdunkerley/enso/pull/1248
 [967]: https://github.com/jdunkerley/enso/pull/967
 [1130]: https://github.com/jdunkerley/enso/pull/1130
 [960]: https://github.com/jdunkerley/enso/pull/960

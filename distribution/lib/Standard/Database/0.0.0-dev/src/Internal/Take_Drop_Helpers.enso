@@ -9,6 +9,11 @@ from Standard.Base.Data.Index_Sub_Range import drop_helper, take_helper
 from Standard.Table import Column, Set_Mode, Table
 
 import project.DB_Table.DB_Table
+import project.Internal.IR.Internal_Column.Internal_Column
+import project.Internal.IR.Order_Descriptor.Order_Descriptor
+import project.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
+import project.Internal.Common.Row_Number_Helpers
+import project.Internal.SQL_Type_Reference.SQL_Type_Reference
 from project.Errors import Unsupported_Database_Operation
 
 ## ---
@@ -50,6 +55,53 @@ take_drop_helper take_drop:Take_Drop table selector:(Index_Sub_Range | Range | I
                 combined = subqueries.reduce (a-> b-> a.union b)
                 sorted = combined.sort [..Name range_column_name, ..Name row_column_name]
                 sorted.remove_columns [range_column_name, row_column_name]
+
+## ---
+   private: true
+   ---
+   The number of first rows that `selector` names, or `Nothing` when it
+   selects rows by their positions, which needs an ordering.
+first_rows_count (selector : Index_Sub_Range | Range | Integer) -> Integer | Nothing =
+    case selector of
+        count : Integer -> count
+        Index_Sub_Range.First count -> count
+        _ -> Nothing
+
+## ---
+   private: true
+   ---
+   The first `count` rows, with `LIMIT`: by the ordering of the table if it
+   has one, and otherwise whichever the database picks. A subquery, so that
+   later operations see only these rows.
+take_first_rows (table : Table & DB_Table) (count : Integer) -> Table & DB_Table =
+    context = table.context
+    ordering = table.default_ordering
+    ordered = if ordering.is_nothing then context else context.set_orders ordering
+    ## A negative `LIMIT` is no limit in some databases, so a negative count is
+       none of the rows, and a negative limit the table already has is ignored.
+    wanted = count.max 0
+    existing = context.limit.if_nothing wanted
+    limit = if existing < 0 then wanted else wanted.min existing
+    (table.updated_context (ordered.set_limit limit)).as_ordered_subquery
+
+## ---
+   private: true
+   ---
+   All but `count` rows of a table with no ordering: the database numbers
+   the rows in the order it happens to read them.
+drop_first_rows_unordered (table : Table & DB_Table) (count : Integer) -> Table & DB_Table =
+    if count <= 0 then table else
+        name = table.make_temp_column_name
+        ## `ROW_NUMBER` must have an `ORDER BY` in some databases; this one
+           orders by nothing.
+        any_order = [Order_Descriptor.Value (SQL_IR_Expression.Literal "(SELECT NULL)") Sort_Direction.Ascending]
+        expression = Row_Number_Helpers.make_row_number 0 1 any_order []
+        infer_from_database expression =
+            SQL_Type_Reference.new table.connection table.context expression
+        type_reference = table.connection.type_mapping.infer_return_type infer_from_database "ROW_NUMBER" [] expression
+        number_column = Internal_Column.Value name type_reference expression
+        numbered = (table.updated_columns (table.internal_columns + [number_column])).as_subquery
+        numbered.filter name (Filter_Condition.Greater than=count-1) . remove_columns name
 
 ## ---
    private: true
