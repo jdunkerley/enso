@@ -367,7 +367,13 @@ Picking a dropdown choice keeps the arguments the new constructor or method also
 has, by parameter name (`WidgetSelection/keepArguments.ts`): the old one's
 positional arguments take their names from its definition, the choice's own
 arguments win, a value whose type cannot fit is dropped and one of unknown type
-is kept. The values are moved, not copied, so connections and metadata stay.
+is kept. The values are moved, not copied, so connections and metadata stay. One
+value may also change its name (`mainRename`): a constructor's **main argument**
+is the one it requires, or its only one when it requires none. Between two
+constructors of one type whose main arguments are declared with the same type,
+and neither of which has the other's name, it moves over (`..Equal to=x` to
+`..Less than=x`). So `Between` (two required) and `Is_In` (none required, two
+arguments) take nothing this way.
 
 ## Kind picker
 
