@@ -71,9 +71,11 @@ take_first_rows (table : Table & DB_Table) (count : Integer) -> Table & DB_Table
     context = table.context
     ordering = table.default_ordering
     ordered = if ordering.is_nothing then context else context.set_orders ordering
-    ## A negative `LIMIT` is no limit in some databases.
+    ## A negative `LIMIT` is no limit in some databases, so a negative count is
+       none of the rows, and a negative limit the table already has is ignored.
     wanted = count.max 0
-    limit = wanted.min (context.limit.if_nothing wanted)
+    existing = context.limit.if_nothing wanted
+    limit = if existing < 0 then wanted else wanted.min existing
     (table.updated_context (ordered.set_limit limit)).as_subquery
 
 ## ---

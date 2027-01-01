@@ -288,14 +288,17 @@ add_take_drop_specs suite_builder setup =
         group_builder.specify "unordered table: rows by their position" <|
             unordered_table =
                 table_builder [["alpha", [1,2,3,4,5,6,7,8]]]
+            # The results are not put in a list: a list with an error in it is that error.
+            check result =
+                case setup.is_database of
+                    True ->
+                        result.should_fail_with Illegal_Argument
+                        result.catch . message . should_contain "The table has no existing ordering"
+                    False -> result.row_count . should_be_a Integer
             positional = [Index_Sub_Range.Last 2, 2.up_to 4, Index_Sub_Range.By_Index 1, Index_Sub_Range.Every 2]
             positional.each range->
-                [["take", unordered_table.take range], ["drop", unordered_table.drop range]].each pair->
-                    case setup.is_database of
-                        True ->
-                            pair.at 1 . should_fail_with Illegal_Argument
-                            pair.at 1 . catch . message . should_contain "The table has no existing ordering"
-                        False -> pair.at 1 . row_count . should_be_a Integer
+                check (unordered_table.take range)
+                check (unordered_table.drop range)
 
         group_builder.specify "later operations see only the rows taken" <|
             unordered_table =
@@ -307,6 +310,12 @@ add_take_drop_specs suite_builder setup =
 
             data.table.take 3 . filter "alpha" (..Greater than=1) . at "alpha" . to_vector . should_equal [2, 3]
             data.table.sort [..Name "alpha" ..Descending] . take 3 . at "alpha" . to_vector . should_equal [8, 7, 6]
+
+        if setup.is_database then
+            group_builder.specify "should take no more than asked after a negative limit, which some databases read as none" <|
+                t = table_builder [["alpha", [1,2,3,4,5,6,7,8]]]
+                t.limit -1 . take 3 . row_count . should_equal 3
+                t.sort "alpha" . limit -1 . take 3 . at "alpha" . to_vector . should_equal [1, 2, 3]
 
         group_builder.specify "Should work correctly after aggregation" <|
             t0 = table_builder [["X", ["a", "b", "a", "c"]], ["Y", [1, 2, 4, 8]]]
