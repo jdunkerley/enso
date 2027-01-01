@@ -487,6 +487,10 @@
 
 #### Enso Language & Runtime
 
+- [A list with an error in it, such as `[1, x, 3]` when `x` is an error, now
+  shows the error on its component, with the index of the item:
+  `Error at index 1: …`, as `map` does. Before, the list was made with the error
+  inside, and nothing showed it until the item was used.][NNNN]
 - [A function's parameters can be named in a type][976]:
   `(function : (index : Integer) -> (item : Any) -> Any)`. The names only
   describe what the function is given: they change no check, and the IDE shows
@@ -722,6 +726,7 @@
 
 [1211]: https://github.com/jdunkerley/enso/pull/1211
 [1201]: https://github.com/jdunkerley/enso/pull/1201
+[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
 [1157]: https://github.com/jdunkerley/enso/pull/1157
 [1212]: https://github.com/jdunkerley/enso/pull/1212
 [1012]: https://github.com/jdunkerley/enso/pull/1012

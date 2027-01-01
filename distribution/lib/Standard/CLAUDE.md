@@ -129,6 +129,10 @@ notable files, not these universal entries.
 
 Patterns that come up in more than one library:
 
+- **A list with an error in it is that error** (`[1, x]` when `x` is one): as it
+  is in a library's own code, in a `Map_Error` with the index of the item in a
+  user's. To hold an error in a list on purpose, make it over an `Array_Proxy`.
+  See Note [Whose List Has The Error] in the engine's `SequenceLiteralNode`.
 - **Credentials.** Connectors that take credentials accept
   `Enso_Secret.get "name"` (Enso Cloud secret) — prefer that over literal
   keys/passwords.

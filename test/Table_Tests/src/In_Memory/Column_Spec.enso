@@ -1,4 +1,5 @@
 from Standard.Base import all
+from Standard.Base.Data.Array_Proxy import Array_Proxy
 import Standard.Base.Runtime.Debug
 
 import Standard.Database_Test_Suite.Util
@@ -98,6 +99,10 @@ add_specs suite_builder =
             col = Column.from_vector "Test" [foo 0, foo 1, foo 2]
             col . should_fail_with Text
             col.catch . should_equal (Map_Error.Error 1 'X')
+
+            # A vector over a proxy may hold the error.
+            with_error = Vector.from_polyglot_array (Array_Proxy.new 3 foo)
+            Column.from_vector "Test" with_error . catch . should_equal (Map_Error.Error 1 'X')
 
         group_builder.specify "should not allow invalid column names" <|
             c1 = Column.from_vector "" [1, 2, 3]
