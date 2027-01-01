@@ -6,6 +6,7 @@ import project.Internal.View_Json
 import project.Internal.View_Source.View_Source
 from project.Internal.View_Json import View_Column, View_Link, missing_cell
 import project.Viz_Cell.Viz_Cell
+from project.Helpers import safe_display_text
 
 polyglot java import org.enso.base.cache.RecentValues
 
@@ -256,7 +257,7 @@ private _cells rows (cell : Integer -> Any) -> Text = rows.map cell . to_vector 
 
 ## An item of a list; the text of the error when it is one, which would
    otherwise take the place of the whole view.
-private _item items (i : Integer) = items.at i . catch Any e-> e.to_display_text
+private _item items (i : Integer) = items.at i . catch Any e-> safe_display_text e
 
 ## The width of the widest item from place `i`, at least `width`; `Nothing` when
    one is no list, an error when one is an error.

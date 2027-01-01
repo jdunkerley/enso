@@ -146,11 +146,12 @@ export interface Warnings {
   /** The number of attached warnings. */
   count: number
   /**
-   * If the value has a single warning attached, this field contains textual
-   * representation of the attached warning. In general, warning values should
-   * be obtained by attaching an appropriate visualization to a value.
+   * Textual representation of the first (oldest) attached warning. All of them
+   * are obtained by attaching an appropriate visualization to the value.
    */
   value?: string
+  /** Whether the engine's limit of warnings is reached: there may be more. */
+  reachedMaxCount?: boolean
 }
 
 /**

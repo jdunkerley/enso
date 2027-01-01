@@ -46,6 +46,9 @@ components and workflows should not.
 - `src/Preprocessor.enso` — default visualization preprocessor.
 - `src/Tree.enso` — the JSON visualization's entry points over `Viz_Tree`.
 - `src/Helpers.enso` — display utilities (truncation, formatting, timing).
+  **Never call `to_display_text` on a value of any type directly:** it is the
+  type's own method, and may panic or give no text. `safe_display_text` then
+  gives "<Type>: its text could not be read".
 - `src/Internal/Columns_Source.enso`, `src/Internal/View_Source.enso`,
   `src/Internal/Names.enso` — the in-memory sources and name matching behind
   `Viz_Table`.
