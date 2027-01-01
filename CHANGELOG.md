@@ -2,9 +2,6 @@
 
 #### Enso IDE
 
-- [A tall component, such as a table being typed in or a text of several lines,
-  no longer hides what is below it: a component under it is shown just below,
-  also in a project you only open. Where you put it is not changed.][NNNN]
 - [A component that something open moves aside keeps the place you gave it, and
   goes back there when that is closed, in whatever order things were opened,
   moved and closed. Undo and redo around function frames, visualizations and
@@ -30,6 +27,9 @@
   `on` and `by` of `Vector.sort`, can have its function created too: a
   component's `+` menu of further arguments has "Create function for on", which
   writes the function and opens it as a frame.][1145]
+- [A tall component, such as a table being typed in or a text of several lines,
+  no longer hides what is below it: a component under it is shown just below,
+  also in a project you only open. Where you put it is not changed.][1291]
 - [Typing a comment no longer runs the program again: neither the comment of a
   component nor the documentation of a function. A program that is running goes
   on.][1130]
@@ -742,7 +742,6 @@
   respectively). Strava's `stats` function keeps its own `statistics` tag, which
   now has a real bar-chart icon rather than falling back to the logo too.
 
-[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
 [1246]: https://github.com/jdunkerley/enso/pull/1246
 [1211]: https://github.com/jdunkerley/enso/pull/1211
 [1201]: https://github.com/jdunkerley/enso/pull/1201
@@ -750,6 +749,7 @@
 [1157]: https://github.com/jdunkerley/enso/pull/1157
 [1212]: https://github.com/jdunkerley/enso/pull/1212
 [1012]: https://github.com/jdunkerley/enso/pull/1012
+[1291]: https://github.com/jdunkerley/enso/pull/1291
 [1256]: https://github.com/jdunkerley/enso/pull/1256
 [1145]: https://github.com/jdunkerley/enso/pull/1145
 [1126]: https://github.com/jdunkerley/enso/pull/1126
