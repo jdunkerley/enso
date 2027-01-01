@@ -353,11 +353,17 @@ function useSelectionImpl<T, PackedT>(
   }
 }
 
+/** An element that stands for a port when an edge is over it, besides the port itself: its id. */
+export const PORT_AREA_ATTRIBUTE = 'data-port-area'
+/** An element that takes no edge where nothing inside it does; nor does the port around it. */
+export const REFUSES_EDGES_ATTRIBUTE = 'data-refuses-edges'
+const PORT_SELECTOR = `[data-port], [${PORT_AREA_ATTRIBUTE}], [${REFUSES_EDGES_ATTRIBUTE}]`
+
 /**
  * Hover tracking for nodes and ports. The port under the pointer is the innermost one that is drawn
  * (`isPortDrawn`); it is `hoveredPort` if it takes the value being dragged (`isPortEnabled`), and
- * `refusedPort` if it does not. A refusing port is never passed over for a port around it: the value
- * would land somewhere else than where it is dropped.
+ * `isDropRefused` if it does not, as it is on an element that refuses edges. Neither is passed over
+ * for a port around it: the value would land somewhere else than where it is dropped.
  */
 export function useGraphHover(
   isPortDrawn: (port: PortId) => boolean,
@@ -369,20 +375,20 @@ export function useGraphHover(
     hoveredElement.value = event.target instanceof Element ? event.target : undefined
   })
 
-  const portUnderPointer = computed<{ port: PortId; enabled: boolean } | undefined>(() => {
+  const portUnderPointer = computed<{ port?: PortId; enabled: boolean } | undefined>(() => {
     if (!hoveredElement.value) return undefined
-    for (const element of selectorHierarchy(hoveredElement.value, '[data-port]')) {
-      const port = dataAttribute<PortId>(element, 'port')
+    for (const element of selectorHierarchy(hoveredElement.value, PORT_SELECTOR)) {
+      const port =
+        dataAttribute<PortId>(element, 'port') ?? dataAttribute<PortId>(element, 'portArea')
       if (port && isPortDrawn(port)) return { port, enabled: isPortEnabled(port) }
+      if (element.hasAttribute(REFUSES_EDGES_ATTRIBUTE)) return { enabled: false }
     }
     return undefined
   })
   const hoveredPort = computed(() =>
     portUnderPointer.value?.enabled ? portUnderPointer.value.port : undefined,
   )
-  const refusedPort = computed(() =>
-    portUnderPointer.value?.enabled === false ? portUnderPointer.value.port : undefined,
-  )
+  const isDropRefused = computed(() => portUnderPointer.value?.enabled === false)
 
   const hoveredNode = computed<NodeId | undefined>(() => {
     const element = hoveredElement.value?.closest('.GraphNode')
@@ -390,5 +396,5 @@ export function useGraphHover(
     return dataAttribute<NodeId>(element, 'nodeId')
   })
 
-  return { hoveredNode, hoveredPort, refusedPort }
+  return { hoveredNode, hoveredPort, isDropRefused }
 }

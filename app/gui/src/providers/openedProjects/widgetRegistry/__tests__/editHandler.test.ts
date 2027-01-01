@@ -166,3 +166,38 @@ test.each`
     expect([...handlersCalled].sort()).toEqual([...expectedHandlerCallsSet].sort())
   },
 )
+
+test('Canceling inside a widget that outlives its children leaves it active', () => {
+  const interactionHandler = new InteractionHandler()
+  const handlers = editHandlerTree(
+    ['A', 'A1', 'A11', 'A111'],
+    interactionHandler,
+    (name) => ({
+      cancel: vi.fn(),
+      childEnded: vi.fn(),
+      ...(name === 'A' || name === 'A11' ? { outlivesChildren: true as never } : {}),
+    }),
+    undefined,
+  )
+  const active = () =>
+    [...handlers].filter(([, { handler }]) => handler.isActive()).map(([name]) => name)
+  const handler = (name: string) => handlers.get(name)!.handler
+  handler('A111').start()
+  expect(active()).toEqual(['A', 'A1', 'A11', 'A111'])
+  // By a widget inside: up to the nearest that outlives it.
+  handler('A111').cancel()
+  expect(active()).toEqual(['A', 'A1', 'A11'])
+  handler('A11').cancel()
+  expect(active()).toEqual(['A'])
+  // By Escape: the innermost first, one at a time.
+  handler('A111').start()
+  expect(interactionHandler.cancelAll()).toBe(true)
+  expect(active()).toEqual(['A', 'A1', 'A11'])
+  expect(interactionHandler.cancelAll()).toBe(true)
+  expect(active()).toEqual(['A'])
+  expect(handlers.get('A')!.interaction.cancel).not.toHaveBeenCalled()
+  expect(interactionHandler.cancelAll()).toBe(true)
+  expect(active()).toEqual([])
+  expect(handlers.get('A')!.interaction.cancel).toHaveBeenCalledOnce()
+  expect(interactionHandler.cancelAll()).toBe(false)
+})
