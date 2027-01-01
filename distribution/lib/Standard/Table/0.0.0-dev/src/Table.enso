@@ -2653,7 +2653,10 @@ type Table
 
        - `Unique`: Group rows by the specified columns.
        - `Equal_Count`: Create the specified number of groups with the same
-          number of rows in each group.
+          number of rows in each group, as near as the number of rows allows: the
+          sizes differ by at most one, and the larger groups come first, as with
+          `NTILE` in SQL. 9 rows in 4 groups make groups of 3, 2, 2 and 2 rows.
+          With fewer rows than groups, each row is a group of its own.
        - `Equal_Sum`: Create the specified number of groups with the same
           sum of values in the specified column in each group.
        - `Standard_Deviation`: Group rows based on values deviation from

@@ -632,6 +632,10 @@
 
 - [A table in memory has `limit`, as a database table does, so a workflow with
   it runs on both.][NNNN]
+- [`add_group_number ..Equal_Count` makes the number of groups you ask for in
+  memory too, their sizes differing by at most one, the larger first, as
+  databases do: 9 rows in 4 groups are 3, 2, 2 and 2, where memory made three
+  groups of 3. Existing workflows can get other group numbers.][NNNN]
 - [A function written in place for `by` of `sort`, or for `Vector.build` or a
   test group, gets parameters named for what they hold, such as `left` and
   `right`.][1246]
