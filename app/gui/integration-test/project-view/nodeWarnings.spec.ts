@@ -38,6 +38,8 @@ test('the number opens the Warnings visualization, and one undo gives back the p
   await page.getByText('JSON').click()
   await expect(locate.jsonVisualization(page)).toExist()
   await page.mouse.click(1000, 100)
+  // Ends the undo step. Without it, the next change joins this one when it comes within 500 ms.
+  await page.keyboard.press('Escape')
   await setWarnings(page, 3)
 
   // Beside the node, without selecting it.
