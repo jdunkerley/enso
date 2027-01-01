@@ -108,14 +108,14 @@ export class InteractionHandler {
   }
 
   /**
-   * Cancel all interactions.
+   * Cancel all interactions; or only a part of the current one, if that is what it cancels.
    * @returns `true` if the current interaction was cancelled.
    */
   cancelAll(): boolean {
     const hasCurrent = this.currentInteraction.value != null
     let interaction = this.currentInteraction.value
     while (interaction != null) {
-      interaction.cancel?.()
+      if (interaction.cancel?.() === false) return true
       interaction = interaction.parentInteraction
     }
     this.currentInteraction.value = undefined
@@ -163,8 +163,11 @@ function search(
 type InteractionEventHandler = (event: PointerEvent) => boolean | void
 
 export interface Interaction {
-  /** Called when the interaction is explicitly canceled, e.g. with the `Esc` key. */
-  cancel?(): void
+  /**
+   * Called when the interaction is explicitly canceled, e.g. with the `Esc` key. Returns `false` when
+   * only a part of it was: the interaction goes on, and so do those it is nested in.
+   */
+  cancel?(): boolean | void
   /** Called when the interaction is ended due to activity elsewhere. */
   end?(): void
   /** Uses a `capture` event handler to allow an interaction to respond to clicks over any element. */
