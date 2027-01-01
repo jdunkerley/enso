@@ -846,9 +846,9 @@ type Table
        ```
        Returns a Table
 
-             | bar  | foo | buzz |
-             |------|-----|------|
-             | John | 25  | abc  |
+             | bizz |
+             |------|
+             | ""   |
 
        ## Errors
         - If there are no columns in the output table, a `No_Output_Columns` is
@@ -1232,9 +1232,8 @@ type Table
        ```
        Returns a Table
 
-               | bar | foo | buzz | bizz |
-               |-----|-----|------|------|
-               | John| 25  | abc  | 123  |
+               | John | 25 | abc | 123 |
+               |------|----|-----|-----|
 
        ## Errors
         - If any of the new names are invalid (e.g. `Nothing` or ``""`), an
@@ -1249,7 +1248,9 @@ type Table
        macros:
         - count: columns=[..Count]
         - sum: columns=[..Sum]
+        - product: columns=[..Product]
         - average: columns=[..Average]
+        - weighted average: columns=[..Weighted_Average]
         - mean: columns=[..Mean]
         - maximum: columns=[..Maximum]
         - minimum: columns=[..Minimum]
@@ -1434,8 +1435,8 @@ type Table
 
                 | Name | Quantity | Rating |
                 |------|----------|--------|
-                | John | 5        | 3      |
                 | Paul | 3        | 5      |
+                | John | 5        | 3      |
 
        ## Errors
         - If a column in `columns` is not in the input table, a
@@ -1509,10 +1510,10 @@ type Table
        ```
        Returns a Table
 
-                | Name |
-                |------|
-                | John |
-                | Paul |
+                | Name | Location      |
+                |------|---------------|
+                | John | Massachusetts |
+                | Paul | London        |
 
        ### Select distinct by name and location
 
@@ -2955,10 +2956,10 @@ type Table
        ```
        Returns a Table
 
-                | Name | Location      | Right Name | Age |
-                |------|---------------|------------|-----|
-                | John | Massachusetts | John       | 20  |
-                | Paul | London        | Paul       | 30  |
+                | Name | Location      | Age |
+                |------|---------------|-----|
+                | John | Massachusetts | 20  |
+                | Paul | London        | 30  |
 
        ### Left Outer Join on Name from a table with Name and Location to a table
          with Name and Age.

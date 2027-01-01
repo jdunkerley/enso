@@ -909,6 +909,8 @@ pub enum SyntaxError {
     ImportsNoAllInExport,
     ImportsNoHidingInExport,
     ImportsExpectedNameInExport,
+    ImportsNoAsAfterFromInExport,
+    ImportsNoAsAfterFromInImport,
     AnnotationOpMustBeAppliedToIdent,
     PatternUnexpectedExpression,
     PatternUnexpectedDot,
@@ -966,6 +968,10 @@ impl From<SyntaxError> for Cow<'static, str> {
             ExprUnclosedParen => "Unclosed parenthesis in expression",
             UnexpectedExpressionInTypeBody => "Expression unexpected in type definition",
             ImportsExpectedNameInExport => "Expected name following \"export\" keyword",
+            ImportsNoAsAfterFromInExport =>
+                "\"as\" not allowed after \"from\"; write \"export X.Z\", or \"export X.Z as Y\" to give Z another name",
+            ImportsNoAsAfterFromInImport =>
+                "\"as\" not allowed after \"from\"; write \"from X import Z\", or \"import X.Z as Y\" to give Z another name",
             ImportsNoAllInExport => "\"all\" not allowed in export statement",
             ImportsNoHidingInExport => "\"hiding\" not allowed in export statement",
             PatternUnexpectedExpression => "Expression invalid in a pattern",

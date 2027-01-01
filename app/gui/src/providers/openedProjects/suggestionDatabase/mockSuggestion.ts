@@ -159,7 +159,7 @@ function makeDocumentation({
 /** Mock a module method suggestion entry. */
 export function makeModuleMethod(
   fqn: string,
-  opts: Omit<MakeMethodOptions, 'module' | 'isStatic'> = {},
+  opts: Omit<MakeMethodOptions, 'module' | 'isStatic'> & { reexport?: string } = {},
 ): MethodSuggestionEntry {
   assert(isQualifiedName(fqn))
   const [module, name] = qnSplit(fqn)
@@ -171,6 +171,7 @@ export function makeModuleMethod(
       module,
       arguments: opts.args ?? [],
       selfType: module,
+      ...(opts.reexport ? { reexport: opts.reexport } : {}),
       returnType: opts.returnType ?? ANY_TYPE_QN,
       isStatic: true,
       annotations: opts.annotations ?? [],

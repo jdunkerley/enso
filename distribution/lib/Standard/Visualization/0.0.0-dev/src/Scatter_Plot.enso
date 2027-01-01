@@ -25,6 +25,18 @@ x_column_name vt = if vt.column_names.length == 1 then Nothing else
 ## ---
    private: true
    ---
+   The columns the user can choose for x: the numbers, dates and times whose
+   choice leaves a numeric column for y. A plot draws no other kind of x.
+x_options : Viz_Table -> Vector Text
+x_options vt =
+    columns = vt.column_names.zip vt.column_kinds
+    not_y = ["shape", "label", "size", "color", "colour", "row_number"]
+    ys = columns.filter (p-> p.second.is_numeric && not_y.any (n-> n.equals_ignore_case p.first) . not) . map .first
+    columns.filter (p-> (p.second.is_numeric || p.second.is_date_or_time) && ys.any (!= p.first)) . map .first
+
+## ---
+   private: true
+   ---
    The JSON of a scatter plot with nothing to draw.
 no_numeric_json : Text
 no_numeric_json = '{"data":[],"axis":{},"is_multi_series":false,"x_value_type":"Integer","error_message":"At least one numeric (other than X) must be provided for a scatter plot."}'
@@ -48,45 +60,58 @@ rows_by_field vt sources fields =
 ## ---
    private: true
    ---
-json_from_viz_table : Viz_Table -> Vector Integer | Nothing -> Integer | Nothing -> Text
-json_from_viz_table vt bounds limit =
+   The plot of a table. `x_column` is the user's choice for x; without one, or
+   when the table no longer offers it, the choice is automatic and `bounds`,
+   which were of the chosen column, are dropped.
+json_from_viz_table : Viz_Table -> Vector Integer | Nothing -> Integer | Nothing -> Text | Nothing -> Text
+json_from_viz_table vt bounds limit x_column =
     names = vt.column_names
-    if names.length == 1 && names.first.equals_ignore_case "x" then json_from_viz_table (vt.rename_columns ["Value"] . add_row_number "Index" . select_columns ["Index", "Value"]) bounds limit else
-        x = x_column_name vt
-        if Nothing == x then json_from_viz_table (vt.add_row_number "x") bounds limit else
-            kinds = vt.column_kinds
-            x_kind = kinds.at (names.index_of x)
-            ## The same columns `Table.select_columns … . get 1` found: the second
-               match in table order, which is not always the colour column.
-            color = Names.select_insensitive names [x, "color", "colour"] False . get 1
-            row_number = Names.select_insensitive names [x, "row_number"] False . get 1
-            base_names = Names.select_insensitive names [x, "shape", "label", "size"] True
-            with_row_number = if Nothing == row_number then vt.add_row_number "row_number" else vt
-            row_number_name = row_number.if_nothing "row_number"
-            core_names = base_names + (if Nothing == color then [] else ["color"]) + [row_number_name]
-            core_sources = base_names + (if Nothing == color then [] else [color]) + [row_number_name]
-            data_names = names.zip kinds . filter (p-> core_names.contains p.first . not && p.second.is_numeric) . map .first
-            if data_names.length == 0 then no_numeric_json else
-                ## One column can feed two fields (a numeric colour column is also a data column), so each source column is selected once.
-                merged = with_row_number.select_columns (core_sources+data_names).distinct
-                ## Bound Data
-                bounded = if bounds.is_nothing then merged else
-                    x_filtered = merged.filter_between x (bounds.at 0) (bounds.at 1)
-                    if data_names.length != 1 then x_filtered else
-                        x_filtered.filter_between data_names.first (bounds.at 2) (bounds.at 3)
-                ## Limit the number of rows to be visualized.
-                limited = if limit.is_nothing || bounded.row_count<=limit then bounded else
-                    bounded.sample limit Chart_Limits.chart_sample_seed
-                ## Create the JSON for the data rows
-                field_names = ["x"] + (core_names.drop 1 . map c-> c.to_case ..Lower) + ["y"] + (1.up_to data_names.length . map i-> "(y_multi " + (i-1).to_text + ")")
-                merged_names = [x] + core_names.drop 1 + data_names
-                field_sources = core_sources + data_names
-                name_map = merged_names.zip field_names
-                filtered = name_map.take 1 + name_map.drop core_names.length
-                axes_json = '{' + ((filtered.map p-> p.second.to_json + ':{"label":' + p.first.to_json + '}') . join ',') + '}'
-                data_json = "[" + (rows_by_field limited field_sources field_names . join ',') + "]"
-                '{"data":' + data_json + ',"axis":' + axes_json + ',"is_multi_series":' + (data_names.length > 1).to_json + ',"x_value_type":"' + x_kind.display_name + '","error_message":null}'
+    if names.length == 1 && names.first.equals_ignore_case "x" then plot_json (vt.rename_columns ["Value"] . add_row_number "Index" . select_columns ["Index", "Value"]) "Index" Nothing [] bounds limit else
+        options = x_options vt
+        chosen = options.contains x_column
+        x = if chosen then x_column else x_column_name vt
+        x_bounds = if chosen || x_column.is_nothing then bounds else Nothing
+        if Nothing == x then plot_json (vt.add_row_number "x") "x" Nothing options x_bounds limit else
+            plot_json vt x x options x_bounds limit
 
+## ---
+   private: true
+   ---
+   The JSON of `vt` plotted against its column `x`. `x_source` is `Nothing` when
+   `x` is a column of row numbers added here, not one of the value's own.
+plot_json : Viz_Table -> Text -> Text | Nothing -> Vector Text -> Vector Integer | Nothing -> Integer | Nothing -> Text
+plot_json vt x x_source options bounds limit =
+    names = vt.column_names
+    kinds = vt.column_kinds
+    x_kind = kinds.at (names.index_of x)
+    color = names.find (n-> n != x && (n.equals_ignore_case "color" || n.equals_ignore_case "colour")) if_missing=Nothing
+    row_number = names.find (n-> n.equals_ignore_case "row_number") if_missing=Nothing
+    base_names = [x] + (Names.select_insensitive names ["shape", "label", "size"] True . filter (!= x))
+    with_row_number = if Nothing == row_number then vt.add_row_number "row_number" else vt
+    row_number_name = row_number.if_nothing "row_number"
+    core_names = base_names + (if Nothing == color then [] else ["color"]) + [row_number_name]
+    core_sources = base_names + (if Nothing == color then [] else [color]) + [row_number_name]
+    data_names = names.zip kinds . filter (p-> core_names.contains p.first . not && p.second.is_numeric) . map .first
+    if data_names.length == 0 then no_numeric_json else
+        ## One column can feed two fields (a numeric colour column is also a data column), so each source column is selected once.
+        merged = with_row_number.select_columns (core_sources+data_names).distinct
+        ## Bound Data
+        bounded = if bounds.is_nothing then merged else
+            x_filtered = merged.filter_between x (bounds.at 0) (bounds.at 1)
+            if data_names.length != 1 then x_filtered else
+                x_filtered.filter_between data_names.first (bounds.at 2) (bounds.at 3)
+        ## Limit the number of rows to be visualized.
+        limited = if limit.is_nothing || bounded.row_count<=limit then bounded else
+            bounded.sample limit Chart_Limits.chart_sample_seed
+        ## Create the JSON for the data rows
+        field_names = ["x"] + (core_names.drop 1 . map c-> c.to_case ..Lower) + ["y"] + (1.up_to data_names.length . map i-> "(y_multi " + (i-1).to_text + ")")
+        merged_names = [x] + core_names.drop 1 + data_names
+        field_sources = core_sources + data_names
+        name_map = merged_names.zip field_names
+        filtered = name_map.take 1 + name_map.drop core_names.length
+        axes_json = '{' + ((filtered.map p-> p.second.to_json + ':{"label":' + p.first.to_json + '}') . join ',') + '}'
+        data_json = "[" + (rows_by_field limited field_sources field_names . join ',') + "]"
+        '{"data":' + data_json + ',"axis":' + axes_json + ',"is_multi_series":' + (data_names.length > 1).to_json + ',"x_value_type":"' + x_kind.display_name + '","x_column":' + x_source.to_json + ',"x_columns":' + options.to_json + ',"error_message":null}'
 
 ## ---
    private: true
@@ -121,8 +146,11 @@ json_from_vector vec bounds limit =
 
    ## Arguments
     - `value`: the value to be visualized.
-process_to_json_text : Any -> Integer | Nothing -> Integer | Nothing -> Text
-process_to_json_text value bounds=Nothing limit=Nothing = time_visualization Scatter_Plot ("process_to_json_text: " + (short_display value)) <|
+    - `bounds`: `[x_min, x_max, y_min, y_max]` to show only the points within.
+    - `limit`: the number of points to sample down to.
+    - `x_column`: the column of a table to use for x, chosen by the user.
+process_to_json_text : Any -> Integer | Nothing -> Integer | Nothing -> Text | Nothing -> Text
+process_to_json_text value bounds=Nothing limit=Nothing x_column=Nothing = time_visualization Scatter_Plot ("process_to_json_text: " + (short_display value)) <|
     case value of
         _ : Vector -> Viz_Actions.items.add_to_json (json_from_vector value bounds limit)
         _ : Array -> Viz_Actions.items.add_to_json (json_from_vector value bounds limit)
@@ -137,7 +165,7 @@ process_to_json_text value bounds=Nothing limit=Nothing = time_visualization Sca
                 ## A database reads at most `limit` rows (15000 when there is no limit) before anything else, as before.
                 rows = Chart_Limits.local_rows vt (limit.if_nothing Chart_Limits.chart_row_bound)
                 ## A source made of columns only (a connection, a workbook) cannot work on rows: show the chart's empty state.
-                json = if rows.supports "rows" then json_from_viz_table rows bounds limit else no_numeric_json
+                json = if rows.supports "rows" then json_from_viz_table rows bounds limit x_column else no_numeric_json
                 (Viz_Actions.for value).add_to_json json
 
 ## ---

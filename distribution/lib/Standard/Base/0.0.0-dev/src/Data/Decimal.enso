@@ -522,7 +522,7 @@ type Decimal
              a = Decimal.new "10.22"
              b = Decimal.new "20.33"
              a.add b (Math_Context.new 3)
-             # => Decimal.new 30.5
+             # => Decimal.new 30.6
        ```
        TODO: restore checked return type (here and elsewhere) after https://github.com/enso-org/enso/issues/10736
     add : Decimal -> Math_Context | Nothing -> Decimal ! Arithmetic_Error
@@ -1202,7 +1202,7 @@ type Decimal
 
        ```
              Decimal.new "-12.34" . floor
-             # => Decimal.new "13"
+             # => Decimal.new "-13"
        ```
     floor : Integer
     floor self -> Integer = Decimal_Utils.floor self.big_decimal

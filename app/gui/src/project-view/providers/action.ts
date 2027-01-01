@@ -147,6 +147,10 @@ const displayableActions = {
     description: 'Add New Component',
     shortcut: () => graphBindings.bindings['graph.openComponentBrowser'],
   },
+  'component.useAsOutput': {
+    icon: 'data_output',
+    description: 'Use as Output',
+  },
   'component.toggleDocPanel': {
     icon: 'help',
     description: 'Help',

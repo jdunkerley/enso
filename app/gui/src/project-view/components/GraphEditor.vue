@@ -664,7 +664,7 @@ const SAVE_SHORTCUTS: Partial<Record<keyof typeof graphBindings.bindings, boolea
   'graph.saveVersionWithComment': true,
 }
 
-/** The Delete key with only input or output nodes selected, so that its action is disabled. */
+/** The Delete key with only input nodes selected, so that its action is disabled. */
 function explainRefusedDelete() {
   // A selected edge is deleted instead.
   if (toValue(actionHandlers['graph.deleteSelectedEdge'].enabled)) return

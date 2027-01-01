@@ -11,7 +11,6 @@ import com.oracle.truffle.api.profiles.BranchProfile;
 import org.enso.interpreter.Constants;
 import org.enso.interpreter.dsl.BuiltinMethod;
 import org.enso.interpreter.node.expression.foreign.HostValueToEnsoNode;
-import org.enso.interpreter.runtime.EnsoContext;
 import org.enso.interpreter.runtime.data.vector.ArrayLikeCoerceToArrayNode;
 
 @BuiltinMethod(
@@ -35,10 +34,15 @@ public abstract class ExecuteNode extends Node {
       Object callable, Object arguments, @Cached("build()") ArrayLikeCoerceToArrayNode coerce) {
     try {
       return hostValueToEnsoNode.execute(library.execute(callable, coerce.execute(arguments)));
-    } catch (UnsupportedMessageException | ArityException | UnsupportedTypeException e) {
+    } catch (UnsupportedMessageException e) {
       err.enter();
-      var ctx = EnsoContext.get(this);
-      throw ctx.raiseAssertionPanic(this, null, e);
+      throw InteropPanics.notInvokable(this, callable);
+    } catch (ArityException e) {
+      err.enter();
+      throw InteropPanics.arity(this, e);
+    } catch (UnsupportedTypeException e) {
+      err.enter();
+      throw InteropPanics.unsupportedArguments(this, e);
     }
   }
 }
