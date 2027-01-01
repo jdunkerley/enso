@@ -5269,6 +5269,9 @@ lazy val `std-database-test-suite` = project
   .settings(
     frgaalJavaCompilerSetting,
     autoScalaLibrary := false,
+    libraryDependencies ++= Seq(
+      "org.graalvm.polyglot" % "polyglot" % graalMavenPackagesVersion % "provided"
+    ),
     Compile / packageBin / artifactPath :=
       `database-test-suite-polyglot-root` / "std-database-test-suite.jar",
     clean := Def.task {
