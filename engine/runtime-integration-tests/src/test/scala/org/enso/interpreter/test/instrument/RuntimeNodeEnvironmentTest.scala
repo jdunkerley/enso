@@ -3,17 +3,24 @@ package org.enso.interpreter.test.instrument
 import org.apache.commons.io.output.TeeOutputStream
 import org.enso.common.{LanguageInfo, RuntimeOptions}
 import org.enso.interpreter.test.Metadata
+import org.enso.logger.ObservedMessage
 import org.enso.polyglot.RuntimeServerInfo
 import org.enso.polyglot.runtime.Runtime.{Api, ApiRequest}
+import org.enso.polyglot.runtime.serde.ApiSerde
 import org.enso.text.editing.model
 import org.graalvm.polyglot.Context
+import org.graalvm.polyglot.io.{MessageEndpoint, MessageTransport}
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
+import org.slf4j.LoggerFactory
 
 import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
 import java.util.UUID
+import java.util.concurrent.{CountDownLatch, TimeUnit}
+import scala.util.Success
 
 /** A node that is to run once in an execution environment of its own leaves no
   * trace of it, however it ends (Note [A Node's Execution Environment Ends With
@@ -62,8 +69,32 @@ class RuntimeNodeEnvironmentTest
         .option(RuntimeServerInfo.ENABLE_OPTION, "true")
         .option(RuntimeOptions.INTERACTIVE_MODE, "true")
         .out(new TeeOutputStream(out, System.err))
-        .serverTransport(runtimeServerEmulator.makeServerTransport)
+        .serverTransport(observedTransport)
         .build()
+
+    /** Called with each message of the engine, on the thread that sends it. */
+    @volatile var onResponse: Api.Response => Unit = _ => ()
+
+    private def observedTransport: MessageTransport = { (uri, peer) =>
+      val endpoint = runtimeServerEmulator.makeServerTransport.open(uri, peer)
+      if (endpoint == null) null
+      else
+        new MessageEndpoint {
+          override def sendText(text: String): Unit = endpoint.sendText(text)
+          override def sendBinary(data: ByteBuffer): Unit = {
+            ApiSerde.deserializeApiEnvelope(data.duplicate()) match {
+              case Success(response: Api.Response) => onResponse(response)
+              case _                               =>
+            }
+            endpoint.sendBinary(data)
+          }
+          override def sendPing(data: ByteBuffer): Unit =
+            endpoint.sendPing(data)
+          override def sendPong(data: ByteBuffer): Unit =
+            endpoint.sendPong(data)
+          override def sendClose(): Unit = endpoint.sendClose()
+        }
+    }
   }
 
   override protected def afterEach(): Unit = {
@@ -219,6 +250,14 @@ class RuntimeNodeEnvironmentTest
       request(payload)
       received.exists(answer) shouldBe true
     }
+    push(contextId)
+    val lines = printed()
+    lines should not be empty
+    all(lines) should endWith(":design")
+    contextId
+  }
+
+  private def push(contextId: UUID): Unit =
     request(
       Api.PushContextRequest(
         contextId,
@@ -229,11 +268,6 @@ class RuntimeNodeEnvironmentTest
         )
       )
     )
-    val lines = printed()
-    lines should not be empty
-    all(lines) should endWith(":design")
-    contextId
-  }
 
   /** Runs expressions once in Live, as the button of a node does. */
   private def runInLive(contextId: UUID, expressions: UUID*): Unit =
@@ -445,6 +479,88 @@ class RuntimeNodeEnvironmentTest
       .dropWhile(_ == "node:design") shouldEqual
     Seq("node:live")
     lines should contain("OTHER:design")
+    theProjectDecides(contextId)
+  }
+
+  /** Runs `body` while the first thread that logs a message which `holdsAt`
+    * accepts is held there, and then lets it go on.
+    */
+  private def whileHeld(logger: String)(holdsAt: String => Boolean)(
+    body: (() => Unit) => Unit
+  ): Unit = {
+    val held     = new CountDownLatch(1)
+    val released = new CountDownLatch(1)
+    val log = LoggerFactory.getLogger(logger) match {
+      case log: ch.qos.logback.classic.Logger => log
+      case other                              => fail(s"Expected a logback logger, got ${other.getClass}")
+    }
+    val previousLevel = log.getLevel
+    val observing = ObservedMessage.observe(
+      log,
+      { message: ObservedMessage =>
+        if (held.getCount > 0 && holdsAt(message.getFormattedMessage)) {
+          held.countDown()
+          released.await(60, TimeUnit.SECONDS)
+          ()
+        }
+      }
+    )
+    log.setLevel(ch.qos.logback.classic.Level.TRACE)
+    try body(() => held.await(60, TimeUnit.SECONDS) shouldBe true: Unit)
+    finally {
+      released.countDown()
+      log.setLevel(previousLevel)
+      observing.close()
+    }
+  }
+
+  // A hook is there until it has run, for the runs of all contexts. The run of
+  // the other context takes both hooks, its own and that of the node, and is
+  // held after the first. The run of the node does all of them meanwhile.
+  it should "run a node once although the run of another context has taken its hook" in {
+    val program   = new Program(Seq("node = say 'node'", "node"))
+    val node      = program.id("say 'node'")
+    val contextId = start(program, parallelism = 2)
+    val other     = UUID.randomUUID()
+    request(Api.CreateContextRequest(other))
+    received.exists(
+      _.payload == Api.CreateContextResponse(other)
+    ) shouldBe true
+    push(other)
+    printed() shouldEqual Seq("node:design")
+
+    val inFirstHook = new CountDownLatch(1)
+    val goOn        = new CountDownLatch(1)
+    context.onResponse = {
+      case Api.Response(_, Api.ExpressionUpdates(`other`, _))
+          if inFirstHook.getCount > 0 =>
+        inFirstHook.countDown()
+        goOn.await(60, TimeUnit.SECONDS): Unit
+      case _ =>
+    }
+    try {
+      // no run starts while this compiles, so both hooks are there by then
+      whileHeld("org.enso.interpreter.instrument.CacheInvalidation")(
+        _.contains("clear set preferences")
+      ) { awaitHeld =>
+        request(
+          Api.RecomputeContextRequest(
+            other,
+            Some(Api.InvalidatedExpressions.Expressions(Vector(node), "test")),
+            None,
+            Seq()
+          )
+        )
+        awaitHeld()
+        runInLive(contextId, node)
+        received.exists(
+          _.payload == Api.RecomputeContextResponse(contextId)
+        ) shouldBe true
+      }
+      inFirstHook.await(60, TimeUnit.SECONDS) shouldBe true
+      awaitPrinted("node:live")
+    } finally goOn.countDown()
+    printed() shouldEqual Seq("node:live", "node:design")
     theProjectDecides(contextId)
   }
 
