@@ -3,7 +3,10 @@
  * clock: the session is the real one, the Language Server is {@link textServer}, and the GUI gets the
  * server's changes late. Every line is written once, so the lines that must be in the file are known.
  */
+import * as decoding from 'lib0/decoding'
+import * as encoding from 'lib0/encoding'
 import { vi } from 'vitest'
+import { readSyncMessage, writeSyncStep1, writeUpdate } from 'y-protocols/sync'
 import * as Ast from 'ydoc-shared/ast'
 import { answerChanges } from 'ydoc-shared/changesSeen'
 import { splitFileContents } from 'ydoc-shared/ensoFile'
@@ -11,7 +14,7 @@ import { NodesUndoManager } from 'ydoc-shared/nodesUndoManager'
 import { moduleState } from 'ydoc-shared/ydocControl'
 import * as Y from 'yjs'
 import { withUnixLineEnds } from '../outsideChange'
-import type { WSSharedDoc } from '../ydoc'
+import { YjsConnection, type WSSharedDoc, type YjsSocket } from '../ydoc'
 import { seedCrypto, seededRandom } from './seededRandom'
 import { openWithGui } from './sessionTestKit'
 import { textServer } from './textServer'
@@ -32,6 +35,11 @@ export interface FuzzOptions {
   refuse?: boolean
   /** The GUI loses its connection at times. */
   reconnect?: boolean
+  /**
+   * The GUI and the server are on the two ends of a socket, as they really are: when it opens, each
+   * asks the other for what it missed, which takes a round trip.
+   */
+  hasSocket?: boolean
   /** How long it takes to apply an update, in ms. */
   cost?: number
   /** The session ends with the last edit, instead of after everything has settled. */
@@ -54,6 +62,47 @@ const INDENT = '    '
 const isDeletable = (line: string) => /^[mgo]\d/.test(line)
 
 let sessions = 0
+
+const syncMessage = (write: (encoder: encoding.Encoder) => void) =>
+  encoding.encode((encoder) => {
+    encoding.writeVarUint(encoder, 0)
+    write(encoder)
+  })
+
+/** Take in a message about `doc`. What is to be sent back, if anything. */
+function answerSyncMessage(doc: Y.Doc, message: Uint8Array, origin: unknown) {
+  const decoder = decoding.createDecoder(message)
+  // The others are of who is there.
+  if (decoding.readVarUint(decoder) !== 0) return
+  const reply = syncMessage((encoder) => readSyncMessage(decoder, encoder, doc, origin))
+  return reply.length > 1 ? reply : undefined
+}
+
+/** The server's end of a socket. */
+class FakeSocket implements YjsSocket {
+  binaryType = 'arraybuffer' as const
+  readyState: YjsSocket['readyState'] = WebSocket.OPEN
+  private readonly listeners: [event: string, listener: (...args: any[]) => void][] = []
+  constructor(readonly send: (message: Uint8Array) => void) {}
+  on(event: string, listener: (...args: any[]) => void): this {
+    this.listeners.push([event, listener])
+    return this
+  }
+  private emit(event: string, ...args: unknown[]) {
+    for (const [of, listener] of this.listeners) if (of === event) listener(...args)
+  }
+  receive(message: Uint8Array) {
+    this.emit('message', message)
+  }
+  ping() {
+    this.emit('pong')
+  }
+  close() {
+    if (this.readyState === WebSocket.CLOSED) return
+    this.readyState = WebSocket.CLOSED
+    this.emit('close')
+  }
+}
 
 /** A GUI in which nobody types, which gets every change at once and says so. */
 function openWatcher(wsDoc: WSSharedDoc) {
@@ -179,21 +228,40 @@ export async function fuzz(seed: number, options: FuzzOptions = {}): Promise<str
       },
     }
   }
+  let socket: FakeSocket | undefined
   const toGui = connect(
     () => (options.jitter ? below(down + 1) : down),
-    (update) => Y.applyUpdate(doc, update, 'server'),
+    (message) => {
+      if (!options.hasSocket) Y.applyUpdate(doc, message, 'server')
+      else {
+        const reply = answerSyncMessage(doc, message, 'server')
+        if (reply) toServer.send(reply)
+      }
+    },
   )
   const toServer = connect(
     () => up,
-    (update) => Y.applyUpdate(serverDoc, update, 'gui'),
+    (message) =>
+      options.hasSocket ? socket!.receive(message) : Y.applyUpdate(serverDoc, message, 'gui'),
   )
+  /** As `y-websocket` does it in the GUI. */
+  const openSocket = () => {
+    socket = new FakeSocket((message) => toGui.send(message))
+    new YjsConnection(socket, session.getYDoc(serverDoc.guid)!, 'gui')
+    toServer.send(syncMessage((encoder) => writeSyncStep1(encoder, doc)))
+  }
   /** Connect the GUI's document with the server's. */
   const link = () => {
-    serverDoc.on('update', (update: Uint8Array, origin: unknown) => {
-      if (origin !== 'gui') toGui.send(update)
-    })
+    if (options.hasSocket) openSocket()
+    else
+      serverDoc.on('update', (update: Uint8Array, origin: unknown) => {
+        if (origin !== 'gui') toGui.send(update)
+      })
     doc.on('update', (update: Uint8Array, origin: unknown) => {
-      if (origin !== 'server') toServer.send(update)
+      if (origin === 'server') return
+      toServer.send(
+        options.hasSocket ? syncMessage((encoder) => writeUpdate(encoder, update)) : update,
+      )
     })
     if (!isSilent) answerChanges(doc)
     if (options.isWatched) openWatcher(session.getYDoc(serverDoc.guid)!)
@@ -207,6 +275,7 @@ export async function fuzz(seed: number, options: FuzzOptions = {}): Promise<str
   }
   const restart = async () => {
     // What becomes of an edit that is not saved is up to the GUI (`carryOver.ts` there).
+    ls.touch()
     await pass(20_000)
     if (shown() !== ls.code()) problems.push('not saved before the server starts again')
     checkFlushes()
@@ -221,8 +290,14 @@ export async function fuzz(seed: number, options: FuzzOptions = {}): Promise<str
     connection += 1
     toGui.drop()
     toServer.drop()
+    socket?.close()
   }
   const reconnect = () => {
+    if (options.hasSocket) {
+      isConnected = true
+      openSocket()
+      return
+    }
     const missing = Y.encodeStateAsUpdate(serverDoc, Y.encodeStateVector(doc))
     const missed = Y.encodeStateAsUpdate(doc, Y.encodeStateVector(serverDoc))
     // The GUI's repair of the merged tree comes after what the server missed.
@@ -286,6 +361,7 @@ export async function fuzz(seed: number, options: FuzzOptions = {}): Promise<str
     Ast.visitRecursive(edit.root()!, (ast) => {
       if (ast instanceof Ast.MutableAssignment) nodes.push(ast)
     })
+    if (nodes.length === 0) return
     pick(nodes).setNodeMetadata({ position: { x: below(10_000), y: 0 } })
     module.applyEdit(edit, 'local:userAction')
   }
