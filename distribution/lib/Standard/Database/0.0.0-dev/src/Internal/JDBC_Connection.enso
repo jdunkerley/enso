@@ -36,7 +36,9 @@ type JDBC_Connection
         - `operation_synchronizer`: a helper for synchronizing access to the
           underlying Connection.
         - `sql_error_handler`: a function wrapper to catch SQL errors.
-    private Value connection_resource operation_synchronizer sql_error_handler jdbc_batch_insert
+        - `before_statement`: called with the Java Connection and the SQL text
+          before a statement is prepared.
+    private Value connection_resource operation_synchronizer sql_error_handler jdbc_batch_insert before_statement
 
     ## ---
        private: true
@@ -97,6 +99,7 @@ type JDBC_Connection
     with_prepared_statement self query:(Text | SQL_Statement) statement_setter action skip_log=False = _profile_sql_if_enabled self query.to_text skip_log=skip_log <|
         prepared = if query.is_a Text then [query, []] else query.prepare
         self.with_connection related_query=prepared.first java_connection->
+            self.before_statement java_connection prepared.first
             stmt = java_connection.prepareStatement prepared.first
 
             handle_any caught_panic =
@@ -121,6 +124,7 @@ type JDBC_Connection
            seems to trigger logic for figuring out types of the holes.
            In some of our generated queries, the driver is unable to
            figure out the types and fails with an exception.
+        self.before_statement java_connection raw_sql
         stmt = java_connection.prepareStatement raw_sql
         expected_parameter_count = stmt.getParameterMetaData.getParameterCount
         if expected_parameter_count != 0 then
@@ -172,9 +176,9 @@ type JDBC_Connection
     - `properties`: The connection properties, as a vector of key-value pairs.
     - `catalog`: The catalog to set on the connection; empty to leave it as is.
     - `schema`: The schema to set on the connection; empty to leave it as is.
-    - `init_script`: A SQL script to run on the new connection; empty to run
-      none.
-create url:Text properties:Vector catalog:Text="" schema:Text="" init_script:Text="" =
+    - `before_statement`: A function that gets the Java connection and the SQL
+      text before each statement is prepared.
+create url:Text properties:Vector catalog:Text="" schema:Text="" (before_statement = _->_->Nothing) =
     ## ---
        private: true
        ---
@@ -198,9 +202,9 @@ create url:Text properties:Vector catalog:Text="" schema:Text="" init_script:Tex
     ## Resolving a local secret among the properties can fail (a locked store,
        another key, a deleted secret): that is an `Enso_Secret_Error`.
     java_connection = handle_local_secret_panics <| sql_error_handler <|
-        JDBCProxy.getConnectionWithCatalogSchema url java_props catalog schema init_script
+        JDBCProxy.getConnectionWithCatalogSchema url java_props catalog schema
     resource = Managed_Resource.register java_connection close_connection
-    JDBC_Connection.Value resource OperationSynchronizer.new sql_error_handler JDBCBatchInsert.new
+    JDBC_Connection.Value resource OperationSynchronizer.new sql_error_handler JDBCBatchInsert.new before_statement
 
 ## ---
    private: true

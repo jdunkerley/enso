@@ -51,8 +51,8 @@ final class MethodLookup {
    * itself (its associated type, which module methods are defined on); {@code null} when neither is
    * loaded. The type is looked for first. A loaded type cannot share its qualified name with a
    * loaded module: a module exports its submodules, so a module {@code X.Y} that defined a type
-   * {@code Z} beside the module {@code X.Y.Z} would not compile ({@code
-   * ConflictingResolutionsError}). A module method's lookup therefore finds the module.
+   * {@code Z} beside the module {@code X.Y.Z} has an error ({@code
+   * ImportExport.ConflictingExport}). A module method's lookup therefore finds the module.
    */
   @TruffleBoundary
   static Type findType(EnsoContext ctx, String qualifiedName) {

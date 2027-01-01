@@ -1,6 +1,7 @@
 import type { WidgetInput, WidgetTypeId } from '$/providers/openedProjects/widgetRegistry'
 import type { Interaction, InteractionHandler } from '@/providers/interactionHandler'
 import { injectInteractionHandler } from '@/providers/interactionHandler'
+import { injectListPopup } from '@/providers/listPopup'
 import type { PortId } from '@/providers/portInfo'
 import { injectWidgetTree, type CurrentEdit } from '@/providers/widgetTree'
 import type { Ast } from '@/util/ast'
@@ -70,6 +71,30 @@ export abstract class WidgetEditHandlerParent {
     this.activeChild.value?.onCancel()
     this.hooks.cancel?.()
     this.parent?.unsetActiveChild(this)
+  }
+
+  /**
+   * Cancel the edit this handler is a part of: up to the root, or to the child of an ancestor that
+   * outlives its children.
+   */
+  protected cancelEdit() {
+    if (this.parent == null) this.onCancel()
+    else if (this.parent.hooks.outlivesChildren) this.parent.cancelChild()
+    else this.parent.cancelEdit()
+  }
+
+  private cancelChild() {
+    this.activeChild.value?.onCancel()
+  }
+
+  /** Cancel the innermost edit inside a widget that outlives it. Returns whether there was one. */
+  protected cancelInnermost(): boolean {
+    const child = this.activeChild.value
+    if (child == null) return false
+    if (child.cancelInnermost()) return true
+    if (!this.hooks.outlivesChildren) return false
+    child.onCancel()
+    return true
   }
 
   protected onEdit(origin: PortId, value: Ast.Owned<Ast.MutableExpression> | string): void {
@@ -171,9 +196,11 @@ export class WidgetEditHandlerRoot extends WidgetEditHandlerParent implements In
     }
   }
 
-  /** TODO: Add docs */
-  cancel() {
+  /** Cancel the edit; or only what is being edited in a widget that outlives it, which goes on. */
+  cancel(): boolean {
+    if (this.cancelInnermost()) return false
     this.onCancel()
+    return true
   }
 
   /** TODO: Add docs */
@@ -249,7 +276,8 @@ export class WidgetEditHandler extends WidgetEditHandlerParent {
     const widgetTree = injectWidgetTree(true)
     const interactionHandler = injectInteractionHandler()
     const portId = computed(() => props.input.portId)
-    const parent = computed(() => props.input.editHandler)
+    const popup = injectListPopup(true)
+    const parent = computed(() => props.input.editHandler ?? popup?.interaction.value)
     const stableInstanceId = newWidgetInstanceId()
     const instanceId = computed(() => {
       const argInfo = props.input[ArgumentInfoKey]
@@ -267,7 +295,11 @@ export class WidgetEditHandler extends WidgetEditHandlerParent {
     )
   }
 
-  /** Create {@link WidgetEditHandler} by manually providing a port and parent interaction. */
+  /**
+   * Create {@link WidgetEditHandler} by manually providing a port and parent interaction. (Without a
+   * parent, what is drawn in a list's pop-up is still a part of it: an interaction of its own would
+   * end the pop-up's.)
+   */
   static NewNested(
     portId: WatchSource<PortId>,
     parent: WatchSource<WidgetEditHandlerParent | undefined>,
@@ -275,11 +307,12 @@ export class WidgetEditHandler extends WidgetEditHandlerParent {
   ): ShallowRef<WidgetEditHandler> {
     const widgetTree = injectWidgetTree(true)
     const interactionHandler = injectInteractionHandler()
+    const popup = injectListPopup(true)
     const instanceId = newWidgetInstanceId()
     return WidgetEditHandler.NewRaw(
       () => instanceId,
       portId,
-      parent,
+      () => toValue(parent) ?? popup?.interaction.value,
       myInteraction,
       widgetTree,
       interactionHandler,
@@ -329,7 +362,7 @@ export class WidgetEditHandler extends WidgetEditHandlerParent {
 
   /** TODO: Add docs */
   cancel() {
-    this.root().cancel()
+    this.cancelEdit()
   }
 
   /** TODO: Add docs */
@@ -352,6 +385,8 @@ export interface WidgetEditHooks extends Interaction {
   start?(origin: PortId): void
   end?(origin?: PortId | undefined): void
   childEnded?(origin?: PortId | undefined): void
+  /** Canceling a child's edit leaves this widget's own active: a list's pop-up stays open. */
+  outlivesChildren?: boolean
   /** Hook called when a child widget provides an updated value. */
   edit?(origin: PortId, value: Ast.Owned<Ast.MutableExpression> | string): void
   /**

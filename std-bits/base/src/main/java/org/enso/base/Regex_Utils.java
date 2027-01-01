@@ -49,6 +49,6 @@ public class Regex_Utils {
   }
 
   public static String regexQuote(String pattern) {
-    return pattern.replaceAll("[.*+?^${}()|\\[\\]]", "\\\\$0");
+    return pattern.replaceAll("[.*+?^${}()|\\[\\]\\\\]", "\\\\$0");
   }
 }

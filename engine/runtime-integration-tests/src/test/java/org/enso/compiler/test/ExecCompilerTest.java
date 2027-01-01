@@ -143,6 +143,56 @@ public class ExecCompilerTest {
         containsString("Private and public constructors cannot be mixed within a single type"));
   }
 
+  @Test
+  public void constructorDefinedTwice() {
+    var code =
+        """
+        type T
+            V a
+            W
+            V a b
+
+        bar = T.V 2 . a
+        """;
+    assertBarOfModule(code);
+    assertThat(
+        ctxRule.getOut(),
+        containsString(
+            "4:5: error: Redefining constructors is not supported: T.V is defined multiple"
+                + " times."));
+  }
+
+  @Test
+  public void fieldDefinedTwiceInAConstructor() {
+    var code =
+        """
+        type T
+            V a b a
+
+        bar = 2
+        """;
+    assertBarOfModule(code);
+    assertThat(
+        ctxRule.getOut(),
+        containsString(
+            "2:11: error: Redefining arguments is not supported: a is defined multiple times."));
+  }
+
+  @Test
+  public void builtinAnnotationInAType() {
+    var code =
+        """
+        type T
+            @N
+
+        bar = 2
+        """;
+    assertBarOfModule(code);
+    assertThat(
+        ctxRule.getOut(),
+        containsString("2:5: error: Unexpected declaration in the body of a type"));
+  }
+
   /** The rest of the module is there. */
   private static void assertBarOfModule(String code) {
     var module = ctxRule.eval(LanguageInfo.ID, code);

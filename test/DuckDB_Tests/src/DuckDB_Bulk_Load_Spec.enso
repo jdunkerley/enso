@@ -4,6 +4,8 @@ import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 from Standard.Table import Table
 
 from Standard.Database import all
+import Standard.Database.Bulk_Load_Exists.Bulk_Load_Exists
+from Standard.Database.Errors import Table_Already_Exists, Table_Not_Found
 
 from Standard.DuckDB import all
 
@@ -13,6 +15,45 @@ polyglot java import org.enso.database_test_suite.GuestInterrupt
 polyglot java import org.enso.database_test_suite.InterruptingConnection
 
 add_specs suite_builder =
+    suite_builder.group "[DuckDB] a table that only another schema has" group_builder->
+        file = File.create_temporary_file "other-schema" ".duckdb"
+        file.delete
+        main_connection = Database.connect (DuckDB.From_File file)
+        main_connection.execute_update 'CREATE SCHEMA "other"'
+        main_connection.execute_update 'CREATE TABLE "t" ("x" INTEGER)'
+        main_connection.execute_update 'INSERT INTO "t" VALUES (1), (2)'
+        connection = Database.connect (DuckDB.From_File file schema="other")
+        group_builder.teardown <|
+            connection.close
+            main_connection.close
+            file.delete_if_exists
+
+        rows schema = connection.query (..Table_Name "t" schema) . read . at "x" . to_vector . sort
+
+        group_builder.specify "should not be dropped or emptied" <|
+            connection.schema . should_equal "other"
+            connection.truncate_table "t" . should_fail_with Table_Not_Found
+            connection.drop_table "t" . should_fail_with Table_Not_Found
+            connection.drop_table "t" if_exists=True . should_equal Nothing
+            rows "main" . should_equal [1, 2]
+
+        group_builder.specify "should not be replaced by bulk_load" <|
+            new_rows = Table.new [["x", [7]]]
+            [Bulk_Load_Exists.Raise_Error, Bulk_Load_Exists.Drop_Table, Bulk_Load_Exists.Truncate_Table, Bulk_Load_Exists.Append_To_Table].each if_exists->
+                # `create_table` takes no name that any schema has.
+                connection.bulk_load new_rows "t" if_exists=if_exists . should_fail_with Table_Already_Exists
+                rows "main" . should_equal [1, 2]
+
+        group_builder.specify "should not hide the connection's own table" <|
+            connection.execute_update 'CREATE TABLE "other"."t" ("x" INTEGER)'
+            connection.bulk_load (Table.new [["x", [7]]]) "t" if_exists=..Append_To_Table . should_succeed
+            rows "other" . should_equal [7]
+            rows "main" . should_equal [1, 2]
+            connection.truncate_table "T" . should_succeed
+            rows "other" . should_equal []
+            rows "main" . should_equal [1, 2]
+            connection.drop_table "t" . should_succeed
+
     suite_builder.group "[DuckDB] bulk_load keeps the old rows unless the new ones are loaded" group_builder->
         connection = Database.connect DuckDB.In_Memory
         group_builder.teardown connection.close

@@ -569,3 +569,59 @@ head on the first line and each argument as a row: the name, then `.value`.
 - What a widget draws beside the value (a query note, a kind's button) must fit
   the row's height of 24 px, or grow the row downwards: `entryY` is the first
   line's middle.
+
+## Lists
+
+`WidgetVector` draws a list on one line (cut after three items), in rows, or in
+a pop-up below it (see `project-view/CLAUDE.md`, "Arguments in rows", "Lists").
+
+- **What is edited in the pop-up is a part of its interaction**, also in a
+  widget that has no parent handler (`WidgetEditHandler` finds the pop-up's).
+  The pop-up `outlivesChildren`: a widget's `cancel()` stops below it, and
+  Escape cancels the innermost edit or menu first, then the pop-up. A press
+  outside goes to the widget being edited before the pop-up closes, so typed
+  text is kept.
+- **The pop-up has the keyboard while it is open**, also when the focus falls to
+  the page's body (an edit that ends, a button that goes) or is on a control of
+  the node: `ListPopup.vue` takes the keys before the graph, and passes on undo
+  and redo only. Tab goes round in it. Take back a lost focus only after the
+  key's own action (`keepFocus`): Tab ends an edit, which blurs the field, and
+  then goes on from there.
+- The pop-up is no part of the node for a modified click
+  (`APART_FROM_NODE_ATTRIBUTE`): `isNodeClick` is false in it.
+- A new item of a list of unknown type is like the others, a text or a number
+  (`itemLikeOthers`), since `_` cannot be typed into.
+- It draws `MAX_ITEM_ROWS` items at most, from `start` on, with "Show 200
+  before" and "more". `ListRows.vue` takes and emits indexes of the whole list.
+  It goes to what this user adds at the end (`showLast`, called after the edit),
+  never to what another client adds: an item that is being edited would go out
+  of it, and what was typed with it.
+- **An edge over a list** is for the item it is over (`data-port-area`, on all
+  of the item's line) or for none (`data-refuses-edges`, on the list): dropped
+  on a bracket, the count or a button it would replace the whole list. An empty
+  list takes it. See `useGraphHover`.
+- Disconnecting an edge at the count (`disconnectHidden.ts`) does only what the
+  code says by itself, since no widget of the call is there to know its
+  parameters: an argument goes if no other can take its place
+  (`takesPositionalArgument`), any other value becomes `_` where it is.
+- **Edit a list with `listItems.ts`**: `[1,, 2,]` has two items and four slots,
+  so an item's index is not its slot in the AST.
+- While the pop-up is open nothing is dragged from or to the node's copy of the
+  list (`noDragging`): `DraggableList` moves an item between two lists by
+  removing it from one, and these are the same one. It finds the dragged item
+  again by its key, since the list may change under the drag.
+- The pop-up provides a popover root of its own, so menus opened in it are drawn
+  in it. The rules for a token's padding hold in any `.widgetPaddingRoot`
+  (`WidgetTreeRoot.vue`), the pop-up included.
+- **"Paste"** (`WidgetVector/pasteItems.ts`, pure) adds the clipboard's values
+  after the last item in one edit, so one undo step; at most
+  `MAX_PASTED_VALUES`. What the list holds (`listContent`) decides whether they
+  are written as texts or as numbers, or are refused with a reason; an
+  annotation counts more than the type, and a column picker always means texts.
+  What is written as a list (a JSON array first, else an Enso vector) gives its
+  items as they are, whatever the list holds, and is refused when it cannot be
+  read: **never change silently what was pasted**, nor guess (`1,25` is one
+  number or two). `Mod+V` does the same while the focus is on the list (its
+  arrow, rows or pop-up), but not in a text field (`listPaste.ts`).
+- "Add item" asks the widget around the list first (`editHandler.addItem()`):
+  the column picker opens, and takes the place of the pop-up.
