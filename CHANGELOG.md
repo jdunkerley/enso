@@ -36,6 +36,9 @@
   uses it, and the inputs' connections are drawn as smooth curves. The
   component's visualization stays attached to the bottom of the open frame, as
   wide as the frame, rather than hanging separately below it.][1012]
+- [Choosing another option in a dropdown keeps the arguments the new option also
+  has. Changing `filter`'s condition from `..Equal` to `..Not_Equal` keeps the
+  value, or the connection, you gave it.][1222]
 - [A type name that does not fit in a visualization's toolbar is no longer cut
   short: it is hidden, and shown when the pointer is over its place.][1225]
 - ["Write All" and a component's "Write" now write what the graph shows, also
@@ -46,6 +49,12 @@
   `prices.map`, shows a `+`. Pressing it writes a function that passes its first
   parameter through (`item-> item`) and opens it as a frame, ready for
   components to be added. One undo removes both.][1006]
+- [Long lists are easier to read and edit: on one line a list shows its first
+  three items and how many more there are, and its arrow opens all of them below
+  it, one to a line, to drag, change, remove and add. In a node whose arguments
+  are in rows, a list opens the same way inside the node: its first 200 items,
+  each of which takes a connection of its own, and below them the way to the
+  others.][1171]
 - [A function's output node can be deleted, after which the function returns
   `Nothing`. Inside a function (not `main`), a component's menu has **Use as
   output** to make its value the function's result.][1243]
@@ -100,6 +109,9 @@
   show a small icon for the kind of value; on a selected node it opens a list of
   the kinds, and choosing one writes a value of that kind. Regular-expression
   arguments get their own input.][917]
+- [Paste many values into a list at once: "Paste" below its items, or `Ctrl+V`
+  while the list has the focus, adds each line, cell or comma-separated value of
+  the clipboard as an item.][1172]
 - [Date, time and number pickers and other widgets now come from the argument's
   type in the standard library, so they also appear inside nested calls and for
   optional arguments such as `Integer | Nothing`.][912]
@@ -121,11 +133,15 @@
   of that call's other arguments, and a call inside another call's argument is
   outlined with its own ＋. Every argument now shows its name, even when its
   value is given by position][850]
+- [In a narrow visualization, the toolbar buttons and pickers that do not fit
+  are in a menu at its end, rather than cut off.][1244]
 - [The JSON and tree view can be used from the keyboard: Tab enters it, the
   arrow keys move between entries and open or close branches, Enter adds a
   component for the entry (Shift+Enter for every entry beside it), and the
   context-menu key or Shift+F10 opens the entry's menu, which the arrow keys and
   Escape drive too.][822]
+- [The scatter plot of a table has an "X Axis" picker in its toolbar, to choose
+  which column of numbers, dates or times it plots along the bottom.][1224]
 - [The SQL Query view colours keywords, strings, numbers and comments.][840]
 - [The Component Browser's AI prompt and AI nodes are removed, with the local
   `claude` agent behind them. AI agents work with the IDE through its MCP server
@@ -723,6 +739,8 @@
   libraries outside the repository is tracked in #502.][492]
 - [Connection, file format, return type and e-mail dropdowns list the installed
   libraries' choices, even those not imported yet][465]
+- [SQL Server tables support `distinct`, row numbers, `take`, `drop` and
+  `get_row`, and temporary tables there are temporary.][1288]
 - [Redshift connections no longer read the PostgreSQL `.pgpass` file][464]: pass
   credentials explicitly or use AWS credentials.
 - [PostgreSQL][481] and [SQLite][468] are now their own libraries,
@@ -751,6 +769,8 @@
 - [Database connections and tables can be saved as local datalinks][276]:
   `save_as_data_link` now accepts a local `File` as well as an `Enso_File`. The
   password is stored as a local secret reference, not in the `.datalink` file.
+- [`take` and `drop` of the first rows work on a database table that is not
+  sorted; the database picks the rows.][1248]
 - [Secrets work without Enso Cloud][262]: `Enso_Secret.create` and `get` keep
   secrets in an encrypted local file (`secret://name`), which can be used in
   HTTP headers, database credentials and datalinks. Without a `parent`,
@@ -787,6 +807,7 @@
 [1157]: https://github.com/jdunkerley/enso/pull/1157
 [1247]: https://github.com/jdunkerley/enso/pull/1247
 [1212]: https://github.com/jdunkerley/enso/pull/1212
+[1243]: https://github.com/jdunkerley/enso/pull/1243
 [1012]: https://github.com/jdunkerley/enso/pull/1012
 [1256]: https://github.com/jdunkerley/enso/pull/1256
 [1145]: https://github.com/jdunkerley/enso/pull/1145
@@ -804,8 +825,10 @@
 [1272]: https://github.com/jdunkerley/enso/pull/1272
 [997]: https://github.com/jdunkerley/enso/pull/997
 [977]: https://github.com/jdunkerley/enso/pull/977
+[1171]: https://github.com/jdunkerley/enso/pull/1171
 [1231]: https://github.com/jdunkerley/enso/pull/1231
 [976]: https://github.com/jdunkerley/enso/pull/976
+[1222]: https://github.com/jdunkerley/enso/pull/1222
 [967]: https://github.com/jdunkerley/enso/pull/967
 [1130]: https://github.com/jdunkerley/enso/pull/1130
 [960]: https://github.com/jdunkerley/enso/pull/960
@@ -819,6 +842,7 @@
 [951]: https://github.com/jdunkerley/enso/pull/951
 [933]: https://github.com/jdunkerley/enso/pull/933
 [926]: https://github.com/jdunkerley/enso/pull/926
+[1172]: https://github.com/jdunkerley/enso/pull/1172
 [917]: https://github.com/jdunkerley/enso/pull/917
 [912]: https://github.com/jdunkerley/enso/pull/912
 [903]: https://github.com/jdunkerley/enso/pull/903
@@ -827,9 +851,12 @@
 [878]: https://github.com/jdunkerley/enso/pull/878
 [895]: https://github.com/jdunkerley/enso/pull/895
 [891]: https://github.com/jdunkerley/enso/pull/891
+[1288]: https://github.com/jdunkerley/enso/pull/1288
 [846]: https://github.com/jdunkerley/enso/pull/846
 [822]: https://github.com/jdunkerley/enso/pull/822
+[1244]: https://github.com/jdunkerley/enso/pull/1244
 [840]: https://github.com/jdunkerley/enso/pull/840
+[1224]: https://github.com/jdunkerley/enso/pull/1224
 [841]: https://github.com/jdunkerley/enso/pull/841
 [844]: https://github.com/jdunkerley/enso/pull/844
 [850]: https://github.com/jdunkerley/enso/pull/850
@@ -889,6 +916,7 @@
 [465]: https://github.com/jdunkerley/enso/pull/465
 [116]: https://github.com/jdunkerley/enso/pull/116
 [276]: https://github.com/jdunkerley/enso/pull/276
+[1248]: https://github.com/jdunkerley/enso/pull/1248
 [262]: https://github.com/jdunkerley/enso/pull/262
 [255]: https://github.com/jdunkerley/enso/pull/255
 [256]: https://github.com/jdunkerley/enso/pull/256
@@ -972,8 +1000,7 @@
   Table.input components.
 - [Text widgets have a fixed maximum size in collapsed mode][14775]
 - [Fixed uploading corrupted projects to the cloud storage][14805]
-- [Drive is now a separate panel instead of tab.][14807] [1243]:
-  https://github.com/jdunkerley/enso/pull/1243
+- [Drive is now a separate panel instead of tab.][14807]
 - [Fixed <kbd>Ctrl</kbd>-clicking enso:// links][14820]
 - [Opened project's Language Server process is restarted after a crash][14832].
 - [Geo Map Visualization may display GeoSpatial data][14859]

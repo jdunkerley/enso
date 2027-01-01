@@ -847,9 +847,9 @@ type Table
        ```
        Returns a Table
 
-             | bar  | foo | buzz |
-             |------|-----|------|
-             | John | 25  | abc  |
+             | bizz |
+             |------|
+             | ""   |
 
        ## Errors
         - If there are no columns in the output table, a `No_Output_Columns` is
@@ -1233,9 +1233,8 @@ type Table
        ```
        Returns a Table
 
-               | bar | foo | buzz | bizz |
-               |-----|-----|------|------|
-               | John| 25  | abc  | 123  |
+               | John | 25 | abc | 123 |
+               |------|----|-----|-----|
 
        ## Errors
         - If any of the new names are invalid (e.g. `Nothing` or ``""`), an
@@ -1437,8 +1436,8 @@ type Table
 
                 | Name | Quantity | Rating |
                 |------|----------|--------|
-                | John | 5        | 3      |
                 | Paul | 3        | 5      |
+                | John | 5        | 3      |
 
        ## Errors
         - If a column in `columns` is not in the input table, a
@@ -1512,10 +1511,10 @@ type Table
        ```
        Returns a Table
 
-                | Name |
-                |------|
-                | John |
-                | Paul |
+                | Name | Location      |
+                |------|---------------|
+                | John | Massachusetts |
+                | Paul | London        |
 
        ### Select distinct by name and location
 
@@ -2448,6 +2447,13 @@ type Table
        ### While
        For the purposes of the `Index_Sub_Range.While` predicate a single
        "element" of the table is represented by the `Row` type.
+
+       ### Database Tables with No Ordering
+       A database table has an ordering if it was sorted, or has a primary
+       key. Without one, `..First` (or a number) still works, but the
+       database picks the rows, and two runs can give different ones. The
+       other range types select rows by their position, so they are an error:
+       sort the table first.
     @range (self-> Widget.from Index_Sub_Range count=self.row_count)
     take self (range : Index_Sub_Range | Range | Integer = ..First) -> Table & Any =
         self.implementation.take self.underlying range
@@ -2507,6 +2513,14 @@ type Table
        ### Supported Range Types
        Database backends support all range types except `While` and `Sample`
        In-memory tables support all range types.
+
+       ### Database Tables with No Ordering
+       A database table has an ordering if it was sorted, or has a primary
+       key. Without one, `..First` (or a number) still removes that many
+       rows, but the database picks which, and two runs can differ. So
+       `take` and `drop` of the same number need not split the table between
+       them: sort the table first to page through it. The other range types
+       select rows by their position, so they are an error.
     @range (self-> Widget.from Index_Sub_Range count=self.row_count)
     drop self (range : Index_Sub_Range | Range | Integer = ..First) -> Table & Any =
         self.implementation.drop self.underlying range
@@ -2982,10 +2996,10 @@ type Table
        ```
        Returns a Table
 
-                | Name | Location      | Right Name | Age |
-                |------|---------------|------------|-----|
-                | John | Massachusetts | John       | 20  |
-                | Paul | London        | Paul       | 30  |
+                | Name | Location      | Age |
+                |------|---------------|-----|
+                | John | Massachusetts | 20  |
+                | Paul | London        | 30  |
 
        ### Left Outer Join on Name from a table with Name and Location to a table
          with Name and Age.

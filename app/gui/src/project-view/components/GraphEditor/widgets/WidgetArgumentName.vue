@@ -251,7 +251,7 @@ export const ArgumentNameShownKey: unique symbol = Symbol.for('WidgetInput:Argum
     background-color: color-mix(in srgb, currentColor 12%, transparent);
     /* Nothing to show (a connected argument, a required one not set), or a call in rows itself. */
     &:empty,
-    &:has(.argumentRows) {
+    &:has(.argumentRows, .listRows) {
       background: none;
     }
   }

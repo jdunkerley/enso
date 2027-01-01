@@ -194,10 +194,11 @@ public class LibraryCacheDigestTest {
 
   /**
    * The mirror image of the above: a module `Shapes/Thing.enso` is added next to the type `Thing`
-   * in an unchanged `Shapes.enso`, which `Main`'s cached IR resolved its import to. Compiled
-   * afresh, that is a conflict; from the caches it used to run the old `Thing.answer` silently.
-   * `Shapes`'s digest covers the modules in its directory (Note [A Cached Module Follows Its
-   * Directory] in {@code ModuleCache}), so `Shapes` is compiled and reports the conflict.
+   * in an unchanged `Shapes.enso`, which `Main`'s cached IR resolved its import to. From the caches
+   * it used to run the old `Thing.answer` silently. `Shapes`'s digest covers the modules in its
+   * directory (Note [A Cached Module Follows Its Directory] in {@code ModuleCache}), so `Main` is
+   * compiled again and runs the module's, as it does from source. That `Shapes` exports `Thing` as
+   * two things is an error where `Shapes` itself is compiled.
    */
   @Test
   public void aModuleThatNowShadowsAnImportedTypeIsNotHiddenByTheCache() throws IOException {
@@ -210,8 +211,11 @@ public class LibraryCacheDigestTest {
         createLibrary(
             "second",
             Map.of("Main", SHADOWING_MAIN, "Shapes", shapes, "Shapes.Thing", "answer = 2\n"));
-    var error = assertThrows(RuntimeException.class, () -> run(second, ctx -> {}));
-    assertTrue(error.getMessage(), error.getMessage().contains("Conflicting resolutions"));
+    assertEquals("the module, not the type of the cache", 2L, run(second, ctx -> {}));
+    deleteIrCaches();
+    assertEquals("as from source", 2L, run(second, ctx -> {}));
+    var error = assertThrows(RuntimeException.class, () -> compile(second));
+    assertTrue(error.getMessage(), error.getMessage().contains("is exported as two things"));
   }
 
   /**

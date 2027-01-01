@@ -2,7 +2,7 @@ import {
   ARGUMENT_ROWS_KEY,
   assignLanes,
   lanesWidth,
-  savedCallOpen,
+  savedOpen,
 } from '$/providers/openedProjects/graph/argumentRows'
 import { parameterFilledBy } from '$/providers/openedProjects/graph/frameCall'
 import {
@@ -36,6 +36,7 @@ import {
   type NodeBlock,
   type NodeId,
 } from '$/providers/openedProjects/graph/graphDatabase'
+import { drawnPort } from '$/providers/openedProjects/graph/hiddenItems'
 import { isReference, isWrittenNothing } from '$/providers/openedProjects/graph/methodResult'
 import {
   ARRIVAL_MS,
@@ -498,7 +499,7 @@ export function createGraphStore(
 
           // A use with no editing widget (inside a closed function frame's lambda, drawn as a
           // summary) is blanked directly, as a widget would.
-          if (isAstId(usage) && getPortPrimaryInstance(usage) == null) {
+          if (isAstId(usage) && getPortPrimaryInstance(getDrawnPort(usage)) == null) {
             edit.replaceValue(usage, Ast.Wildcard.new(edit))
             continue
           }
@@ -738,7 +739,7 @@ export function createGraphStore(
       editExpr.syncToCode(content)
       if (withImports) {
         // TODO: substituting conflicting names does not work (enso-org/enso#9356).
-        module.addMissingImports(edit, withImports)
+        module.addMissingImports(edit, withImports, editExpr)
       }
       module.addDetectedImports(edit, editExpr)
       return Ok()
@@ -1510,7 +1511,7 @@ export function createGraphStore(
    */
   function setCallRows(nodeId: NodeId, call: AstId, open: boolean) {
     const ast = module.ast?.tryGet(call)
-    if (ast == null || savedCallOpen(ast) === open) return
+    if (ast == null || savedOpen(ast) === open) return
     // Closed, it is written rather than removed: Yjs may not bring a removed key back on undo.
     changingRows([nodeId], isInRows(nodeId), () =>
       module.setWidgetMetadata(call, ARGUMENT_ROWS_KEY, { open }),
@@ -2004,6 +2005,11 @@ export function createGraphStore(
     return instances && set.first(instances)
   }
 
+  /** The port where an edge into `id` is drawn (see `hiddenItems.ts`). */
+  function getDrawnPort(id: PortId): PortId {
+    return drawnPort(id, module.ast, (port) => portInstances.has(port))
+  }
+
   /**
    * Get the bounding rectangle of a port view, within the coordinate system of the node it belongs
    * to. If the port is currently not connected or interacted with, `undefined` may be returned.
@@ -2025,7 +2031,7 @@ export function createGraphStore(
     const nodes = new Map<NodeId, { rows: Map<PortId, RowEnd>; lanes: Map<PortId, number> }>()
     if (!hasRows.value) return nodes
     const add = (port: PortId, edge: ConnectedEdge | undefined) => {
-      const row = getPortRow(port)
+      const row = getPortRow(getDrawnPort(port))
       const nodeId = row && getPortNodeId(port)
       if (row == null || nodeId == null) return
       const { rows } = map.setIfUndefined(nodes, nodeId, () => ({
@@ -2268,7 +2274,7 @@ export function createGraphStore(
     edit?: MutableModule,
     directInteraction: boolean = true,
   ): UpdateResult | Promise<UpdateResult> {
-    const update = getPortPrimaryInstance(id)?.onUpdate
+    const update = getPortPrimaryInstance(getDrawnPort(id))?.onUpdate
     if (!update) return Err('Port not registered')
     return update({
       edit,
@@ -2644,6 +2650,7 @@ export function createGraphStore(
     addPortInstance,
     removePortInstance,
     getPortRelativeRect,
+    getDrawnPort,
     getPortRow,
     draggedOverPort,
     rowLane,

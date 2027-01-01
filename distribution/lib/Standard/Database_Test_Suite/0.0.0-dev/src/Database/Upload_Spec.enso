@@ -114,7 +114,7 @@ add_specs suite_builder setup make_new_connection persistent_connector=True =
                 r1 = data.connection.create_table name structure=structure temporary=True
                 r1.should_fail_with Table_Already_Exists
 
-            preexisting2 = data.connection.query name
+            preexisting2 = data.connection.query preexisting.name
             preexisting2.column_names . should_equal ["X", "Y"]
             preexisting2.at "X" . to_vector . should_equal [42]
             preexisting2.at "Y" . to_vector . should_equal ["a"]
@@ -129,7 +129,7 @@ add_specs suite_builder setup make_new_connection persistent_connector=True =
                 ## Even in dry-run mode, if the table already exists - it is
                    returned itself, not its temporary dry-run counterpart - as
                    there is no need to create one.
-                r1.name . should_equal name
+                r1.name . should_equal preexisting.name
                 r1.column_names . should_equal ["X", "Y"]
                 # The preexisting data is preserved.
                 r1.at "X" . to_vector . should_equal [42]
@@ -202,9 +202,9 @@ add_specs suite_builder setup make_new_connection persistent_connector=True =
 
         if persistent_connector then
             group_builder.specify "should drop the temporary table after the connection is closed" <|
-                name = Name_Generator.random_name "temporary_table 2"
+                requested_name = Name_Generator.random_name "temporary_table 2"
                 tmp_connection = make_new_connection Nothing
-                tmp_connection.create_table name [Column_Description.Value "X" Value_Type.Integer] temporary=True
+                name = tmp_connection.create_table requested_name [Column_Description.Value "X" Value_Type.Integer] temporary=True . name
                 tmp_connection.query (SQL_Query.Table_Name name) . column_names . should_equal ["X"]
                 tmp_connection.close
 
@@ -468,11 +468,13 @@ add_specs suite_builder setup make_new_connection persistent_connector=True =
             run_with_and_without_output <|
                 r1 = t.select_into_database_table data.connection name temporary=True
                 r1.should_fail_with Table_Already_Exists
-                r2 = t.select_into_database_table data.connection name temporary=False
-                r2.should_fail_with Table_Already_Exists
+                # A temporary table marked by its name leaves the name itself free.
+                if preexisting.name == name then
+                    r2 = t.select_into_database_table data.connection name temporary=False
+                    r2.should_fail_with Table_Already_Exists
 
             # Ensure that the table was not modified.
-            preexisting2 = data.connection.query name
+            preexisting2 = data.connection.query preexisting.name
             preexisting2.column_names . should_equal ["X"]
             preexisting2.at "X" . to_vector . should_equal [42]
 
@@ -680,10 +682,12 @@ add_specs suite_builder setup make_new_connection persistent_connector=True =
             run_with_and_without_output <|
                 r1 = db_table_2.select_into_database_table data.connection name temporary=True
                 r1.should_fail_with Table_Already_Exists
-                r2 = db_table_2.select_into_database_table data.connection name temporary=False
-                r2.should_fail_with Table_Already_Exists
+                # A temporary table marked by its name leaves the name itself free.
+                if preexisting.name == name then
+                    r2 = db_table_2.select_into_database_table data.connection name temporary=False
+                    r2.should_fail_with Table_Already_Exists
 
-            preexisting2 = data.connection.query name
+            preexisting2 = data.connection.query preexisting.name
             preexisting2.column_names . should_equal ["X"]
             preexisting2.at "X" . to_vector . should_equal [42]
 
@@ -711,10 +715,10 @@ add_specs suite_builder setup make_new_connection persistent_connector=True =
             name = Name_Generator.random_name "table-to-truncate"
             t = (Table.new [["X", [1, 2, 3]]]).select_into_database_table data.connection name temporary=True primary_key=[]
             t.at "X" . to_vector . should_equal_ignoring_order [1, 2, 3]
-            data.connection.truncate_table name
+            data.connection.truncate_table t.name
             t.at "X" . to_vector . should_equal []
             # The table still exists
-            t2 = data.connection.query (SQL_Query.Table_Name name)
+            t2 = data.connection.query (SQL_Query.Table_Name t.name)
             t2.at "X" . to_vector . should_equal []
 
         group_builder.specify "should allow to delete rows based on another query" <|
@@ -818,7 +822,7 @@ add_specs suite_builder setup make_new_connection persistent_connector=True =
 
                 src = Table.new [["X", [1, 2, 3]]]
                 # Create a table that has the same name as the dry run table normally would have.
-                pre_existing_table = src.select_into_database_table data.connection dry_run_name temporary=False . should_succeed
+                pre_existing_table = src.select_into_database_table data.connection dry_run_name temporary=(dry_run_name.starts_with "#") . should_succeed
                 pre_existing_table.column_names . should_equal ["X"]
                 pre_existing_table.at "X" . to_vector . should_equal_ignoring_order [1, 2, 3]
                 Panic.with_finalizer (data.connection.drop_table pre_existing_table.name if_exists=True) <|
@@ -833,7 +837,9 @@ add_specs suite_builder setup make_new_connection persistent_connector=True =
                         name
 
                     # Ensure that the created dry run table changed the name to avoid clash.
-                    new_dry_run_name . should_not_equal dry_run_name
+                    # A temporary table marked by its name is its session's own, so another session's cannot clash with it.
+                    if dry_run_name.starts_with "#" . not then
+                        new_dry_run_name . should_not_equal dry_run_name
 
                     # The pre-existing table should not have been overwritten.
                     pre_existing_table.at "X" . to_vector . should_equal_ignoring_order [1, 2, 3]
@@ -1100,7 +1106,7 @@ test_table_append setup group_builder (data : Data) source_table_builder target_
         expected_rows = [[42, 1], [42, 2], [42, 3]]
         rows1 = r1.rows.to_vector.map .to_vector
         rows1.should_equal_ignoring_order expected_rows
-        data.connection.drop_table dest_name
+        data.connection.drop_table dest.name
 
     group_builder.specify "should use defaults when inserting new values in upsert, but retain existing values" <|
         dest_name = Name_Generator.random_name "table-defaults"
@@ -1115,7 +1121,7 @@ test_table_append setup group_builder (data : Data) source_table_builder target_
         expected_rows = [[1000, 1, 100], [42, 2, 200], [42, 3, 300]]
         rows1 = r1.rows.to_vector.map .to_vector
         rows1.should_equal_ignoring_order expected_rows
-        data.connection.drop_table dest_name
+        data.connection.drop_table dest.name
 
     group_builder.specify "should use defaults for missing input columns for newly inserted rows when Aligning the tables, but keep existing values for existing rows" <|
         dest_name = Name_Generator.random_name "table-defaults-align"
@@ -1130,7 +1136,7 @@ test_table_append setup group_builder (data : Data) source_table_builder target_
         expected_rows = [[10, 100, -1], [2, 42, -2], [3, 42, -3]]
         rows1 = r1.rows.to_vector.map .to_vector
         rows1.should_equal_ignoring_order expected_rows
-        data.connection.drop_table dest_name
+        data.connection.drop_table dest.name
 
     group_builder.specify "should fail if the source table is missing some columns and the column in the target has no default value" <|
         dest_name = Name_Generator.random_name "table-notnull"
@@ -1143,7 +1149,7 @@ test_table_append setup group_builder (data : Data) source_table_builder target_
         # No rows should have been inserted:
         dest.row_count . should_equal 0
 
-        data.connection.drop_table dest_name
+        data.connection.drop_table dest.name
 
     group_builder.specify "should fail if the source table is missing some columns, if asked to" <|
         dest = target_table_builder [["X", [0, 10, 100]], ["Y", ['a', 'b', 'c']]] connection=data.connection
@@ -1482,7 +1488,7 @@ tests group_builder (data : Data) make_new_connection source_table_builder (suff
 
             pre_existing_src = Table.new [["X", [4, 5, 6]]]
             # Create a table that has the same name as the dry run table normally would have.
-            pre_existing_table = pre_existing_src.select_into_database_table data.connection dry_run_name temporary=False . should_succeed
+            pre_existing_table = pre_existing_src.select_into_database_table data.connection dry_run_name temporary=(dry_run_name.starts_with "#") . should_succeed
             pre_existing_table.column_names . should_equal ["X"]
             pre_existing_table.at "X" . to_vector . should_equal_ignoring_order [4, 5, 6]
             Panic.with_finalizer (data.connection.drop_table pre_existing_table.name if_exists=True) <|
@@ -1499,7 +1505,9 @@ tests group_builder (data : Data) make_new_connection source_table_builder (suff
                     name
 
                 # Ensure that the created dry run table changed the name to avoid clash.
-                new_dry_run_name . should_not_equal dry_run_name
+                # A temporary table marked by its name is its session's own, so another session's cannot clash with it.
+                if dry_run_name.starts_with "#" . not then
+                    new_dry_run_name . should_not_equal dry_run_name
 
                 # The pre-existing table should not have been overwritten.
                 pre_existing_table.at "X" . to_vector . should_equal_ignoring_order [4, 5, 6]

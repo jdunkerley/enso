@@ -20,12 +20,15 @@ add_specs suite_builder =
     ## A call short of an argument returns a function, and asserts nothing.
     expect_text text axis_expected_text data_expected_text (is_multi='false') =
         json = without_actions (Json.parse text)
-        json.field_names.should_equal ['data', 'axis', 'is_multi_series', 'x_value_type', 'error_message']
+        ## The choice of x has its own specs.
+        of_choice = ['x_column', 'x_columns']
+        plotted = JS_Object.from_pairs (json.field_names.filter (n-> of_choice.contains n . not) . map n-> [n, json.get n])
+        plotted.field_names.should_equal ['data', 'axis', 'is_multi_series', 'x_value_type', 'error_message']
 
         expect_text = '{"axis": ' + axis_expected_text + ', "data": ' + data_expected_text + ', "is_multi_series": ' + is_multi + ', "x_value_type": "Integer"' + ', "error_message":null}'
         expected_result = Json.parse expect_text
 
-        json.should_equal expected_result
+        plotted.should_equal expected_result
 
     expect value axis_expected_text data_expected_text (is_multi='false') =
         text = Scatter_Plot.process_to_json_text value
@@ -103,6 +106,53 @@ add_specs suite_builder =
             table = Table.from_rows header [row_1, row_2, row_3]
             expect table (labels 'u' 's') '[{"x":10,"y":3,"color":"red", "size":40,"row_number": 0},{"x":20,"y":4,"color":"white", "size":50,"row_number": 1}, {"x":30,"y":5,"color":"blue", "size":50,"row_number": 2}]'
             
+        abc = Table.new [["a", [1, 2, 3]], ["b", [30, 20, 10]], ["name", ["p", "q", "r"]], ["c", [7, 8, 9]]]
+        plot_of value bounds=Nothing x_column=Nothing = Json.parse (Scatter_Plot.process_to_json_text value bounds x_column=x_column)
+        series_of json = json.get "axis" . field_names . filter (!= "x") . map (key-> json.get "axis" . get key . get "label")
+
+        group_builder.specify "offers its numbers, dates and times for x" <|
+            json = plot_of abc
+            json.get "x_column" . should_equal "a"
+            json.get "x_columns" . should_equal ["a", "b", "c"]
+            dated = Table.new [["day", [Date.new 2024 1 1]], ["n", [1]]]
+            (plot_of dated).get "x_columns" . should_equal ["day"]
+
+        group_builder.specify "plots the chosen column as x, and the others as y" <|
+            json = plot_of abc x_column="b"
+            json.get "x_column" . should_equal "b"
+            json.get "axis" . get "x" . get "label" . should_equal "b"
+            series_of json . should_equal ["a", "c"]
+            json.get "data" . map (p-> p.get "x") . should_equal [30, 20, 10]
+
+        group_builder.specify "takes a date column as x" <|
+            table = Table.new [["n", [1, 2]], ["day", [Date.new 2024 1 1, Date.new 2024 1 2]], ["m", [3, 4]]]
+            json = plot_of table x_column="day"
+            json.get "x_value_type" . should_equal "Date"
+            series_of json . should_equal ["n", "m"]
+
+        group_builder.specify "keeps the colour column when x comes after it" <|
+            table = Table.new [["color", ["red", "blue"]], ["n", [1, 2]], ["m", [3, 4]]]
+            json = plot_of table x_column="m"
+            json.get "data" . map (p-> p.get "color") . should_equal ["red", "blue"]
+            json.get "data" . map (p-> p.get "row_number") . should_equal [0, 1]
+
+        group_builder.specify "filters the bounds by the chosen column" <|
+            json = plot_of abc [15, 35, 0, 100] x_column="b"
+            json.get "data" . map (p-> p.get "x") . should_equal [30, 20]
+
+        group_builder.specify "chooses by itself when the chosen column cannot be x, and drops its bounds" <|
+            json = plot_of abc [100, 200, 0, 100] x_column="gone"
+            json.get "x_column" . should_equal "a"
+            json.get "data" . length . should_equal 3
+            (plot_of abc x_column="name").get "x_column" . should_equal "a"
+
+        group_builder.specify "says when x is a row number" <|
+            table = Table.new [["y", [5, 6]], ["z", [7, 8]]]
+            json = plot_of table
+            json.get "x_column" . should_equal Nothing
+            json.get "x_columns" . should_equal ["y", "z"]
+            (plot_of table x_column="z").get "x_column" . should_equal "z"
+
         group_builder.specify "using indices for x if given a vector" <|
             vector = [0,10,20]
             expect vector no_labels '[{"x":0,"y":0, "row_number": 0},{"x":1,"y":10, "row_number": 1},{"x":2,"y":20, "row_number": 2}]'

@@ -31,7 +31,7 @@ create_table_implementation connection table_name structure primary_key temporar
             True -> on_exists
             False ->
                 dry_run = Context.Output.is_enabled.not
-                effective_table_name = if dry_run.not then table_name else table_naming_helper.generate_dry_run_table_name resolved_table_name
+                effective_table_name = if dry_run.not then resolved_table_name else table_naming_helper.generate_dry_run_table_name resolved_table_name
                 effective_temporary = temporary || dry_run
                 created_table_name = Context.Output.with_enabled <|
                     if dry_run then

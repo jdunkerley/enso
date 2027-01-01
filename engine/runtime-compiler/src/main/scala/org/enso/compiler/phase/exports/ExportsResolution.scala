@@ -5,20 +5,24 @@ import org.enso.compiler.data.BindingsMap.ModuleReference.Concrete
 import org.enso.compiler.data.BindingsMap.{
   ExportedModule,
   ImportTarget,
+  ResolvedConstructor,
   ResolvedConversionMethod,
   ResolvedExtensionMethod,
   ResolvedImport,
+  ResolvedMethod,
   ResolvedModule,
   ResolvedModuleMethod,
-  ResolvedName
+  ResolvedName,
+  ResolvedType
 }
 import org.enso.compiler.context.CompilerContext
 import org.enso.compiler.context.CompilerContext.Module
-import org.enso.compiler.core.CompilerError
-import org.enso.compiler.core.ir.module.scope.Export
+import org.enso.compiler.core.{CompilerError, IR}
+import org.enso.compiler.core.ir.Name
+import org.enso.compiler.core.ir.expression.errors.ImportExport
+import org.enso.compiler.core.ir.module.scope.{definition, Definition, Export}
 
 import scala.collection.mutable
-import scala.jdk.CollectionConverters._
 
 /** An exception signaling a loop in the export statements.
   * @param modules the modules forming the cycle.
@@ -148,33 +152,43 @@ class ExportsResolution(private val context: CompilerContext) {
       val ownEntities =
         bindings.definedEntities
           .filter(_.canExport)
-          .map(e => (e.name, e.resolvedIn(module)))
-      val expSymbolsFromResolvedImps: List[(String, ResolvedName)] =
-        bindings.resolvedImports
-          .collect { case ResolvedImport(_, exports, targets) =>
-            exports.flatMap { export =>
-              targets.flatMap(namesExportedFrom(export, _))
-            }
-          }
-          .flatten
-          .distinct
+          .map(e => ExportedName(e.name, e.resolvedIn(module), None))
+      val exportedEntities = for {
+        ResolvedImport(_, exports, targets) <- bindings.resolvedImports
+        exp                                 <- exports
+        target                              <- targets
+        exportedName                        <- namesExportedFrom(exp, target)
+      } yield exportedName
 
-      val newSymbols = List(
-        ownEntities,
-        expSymbolsFromResolvedImps
-      ).flatten.distinct
-        .groupBy(_._1)
-        .map { case (symbolName, duplicateResolutions) =>
-          val resolvedNames = duplicateResolutions.map(_._2)
-          if (!areResolvedNamesConsistent(resolvedNames)) {
-            throw ConflictingResolutionsError
-              .create(module.getName, resolvedNames.asJava)
+      val conflicts = List.newBuilder[ImportExport]
+      val symbols = (ownEntities ++ exportedEntities).groupBy(_.name).map {
+        case (name, exportedNames) =>
+          val resolvedNames = exportedNames.map(_.resolved).distinct
+          if (areResolvedNamesConsistent(resolvedNames)) {
+            (name, resolvedNames)
+          } else {
+            val (kept, errors) = resolveConflict(module, exportedNames)
+            conflicts ++= errors
+            (name, kept)
           }
-          (symbolName, resolvedNames)
-        }
-      bindings.exportedSymbols(newSymbols)
+      }
+      bindings.exportedSymbols(symbols)
+      reportConflicts(module, conflicts.result())
     }
   }
+
+  /** A name that a module exports.
+    *
+    * @param name the name
+    * @param resolved what it means
+    * @param source the export and the place of the name in it, or `None` for
+    *               what the module itself defines
+    */
+  private case class ExportedName(
+    name: String,
+    resolved: ResolvedName,
+    source: Option[(Export.Module, Name)]
+  )
 
   /** The names that an export gives other modules, each with what it means.
     *
@@ -187,16 +201,116 @@ class ExportsResolution(private val context: CompilerContext) {
   private def namesExportedFrom(
     exp: Export.Module,
     target: ImportTarget
-  ): List[(String, ResolvedName)] =
+  ): List[ExportedName] =
     exp.onlyNames match {
       case Some(onlyNames) =>
         for {
           name     <- onlyNames
           resolved <- target.findExportedSymbolsFor(name.name)
-        } yield (name.name, resolved)
+        } yield ExportedName(name.name, resolved, Some((exp, name)))
       case None =>
-        List((exp.rename.getOrElse(exp.name.parts.last).name, target))
+        val name = exp.rename.getOrElse(exp.name.parts.last)
+        List(ExportedName(name.name, target, Some((exp, name))))
     }
+
+  /* Note [Two Exports Of One Name]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A name that a module exports as two things that cannot share it keeps the
+   * first meaning, and each further export is an error. So other modules see
+   * the same meaning whatever order the imports were resolved in. First is what
+   * the module defines, then its submodules (the compiler exports them), then
+   * the exports in the order of the source.
+   *
+   * The error is added to the diagnostics of the module's IR, and does not
+   * replace the export, as those of ExportSymbolAnalysis do. In the IDE another
+   * module's edit can bring a conflict about, and a later one can end it, while
+   * the module with the exports is not parsed again. So each resolution removes
+   * the errors of the one before.
+   */
+
+  /** Finds the meaning a name keeps, and the errors for its others. See Note
+    * [Two Exports Of One Name].
+    */
+  private def resolveConflict(
+    module: Module,
+    exportedNames: List[ExportedName]
+  ): (List[ResolvedName], List[ImportExport]) = {
+    val inOrder = exportedNames.sortBy(_.source match {
+      case None                              => (0, 0)
+      case Some((exp, _)) if exp.isSynthetic => (1, 0)
+      case Some((exp, name)) =>
+        (2, name.location.orElse(exp.location).map(_.start).getOrElse(0))
+    })
+    inOrder.foldLeft((List[ResolvedName](), List[ImportExport]())) {
+      case ((kept, errors), next) =>
+        if (kept.contains(next.resolved)) (kept, errors)
+        else if (areResolvedNamesConsistent(kept :+ next.resolved))
+          (kept :+ next.resolved, errors)
+        else if (isMethodNamedAsType(kept.head, next)) (kept, errors)
+        else {
+          val reason = new ImportExport.ConflictingExport(
+            next.name,
+            describe(kept.head),
+            describe(next.resolved)
+          )
+          (kept, errors :+ ImportExport.create(placeOf(module, next), reason))
+        }
+    }
+  }
+
+  /** The IR at which to report a conflicting export: the exported name. The
+    * export of a submodule is not in the source, but the definition that has the
+    * same name is. If the module defines both, it is the second definition.
+    */
+  private def placeOf(module: Module, exportedName: ExportedName): IR = {
+    def isNamed(name: Name) = name.name == exportedName.name
+    def types = module.getIr.bindings.collect {
+      case tp: Definition.Type if isNamed(tp.name) => tp.name
+    }
+    def methods = module.getIr.bindings.collect {
+      case method: definition.Method if isNamed(method.methodName) =>
+        method.methodName
+    }
+    exportedName.source match {
+      case None => methods.headOption.getOrElse(module.getIr)
+      case Some((exp, _)) if exp.isSynthetic =>
+        (types ++ methods).headOption.getOrElse(exp)
+      case Some((exp, name)) => if (name.location.isDefined) name else exp
+    }
+  }
+
+  /** OverloadsResolution reports a method of a module named as one of its types. */
+  private def isMethodNamedAsType(first: ResolvedName, next: ExportedName) =
+    next.source.isEmpty && first.isInstanceOf[ResolvedType] &&
+    next.resolved.isInstanceOf[ResolvedModuleMethod]
+
+  private def describe(resolved: ResolvedName): String = {
+    val kind = resolved match {
+      case _: ResolvedType        => "type"
+      case _: ResolvedConstructor => "constructor"
+      case _: ResolvedModule      => "module"
+      case _: ResolvedMethod      => "method"
+      case _                      => "polyglot symbol"
+    }
+    s"the $kind `${resolved.qualifiedName}`"
+  }
+
+  /** See Note [Two Exports Of One Name]. */
+  private def reportConflicts(
+    module: Module,
+    conflicts: List[ImportExport]
+  ): Unit = {
+    val ir = module.getIr
+    if (ir != null && (conflicts.nonEmpty || ir.diagnostics() != null)) {
+      val diagnostics = ir.getDiagnostics
+      diagnostics.removeIf {
+        case err: ImportExport =>
+          err.reason.isInstanceOf[ImportExport.ConflictingExport]
+        case _ => false
+      }
+      conflicts.foreach(diagnostics.add(_))
+    }
+  }
 
   /** If there are multiple resolved names for one exported symbol, they must be consistent.
     * I.e., either they are all static (extension) and module methods, or all conversion methods.

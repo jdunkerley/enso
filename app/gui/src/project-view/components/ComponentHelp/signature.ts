@@ -1,5 +1,6 @@
+import { staticEntryCode } from '$/providers/openedProjects/module/imports'
+import type { SuggestionDb } from '$/providers/openedProjects/suggestionDatabase'
 import {
-  entryDisplayPath,
   entryIsStatic,
   type CallableSuggestionEntry,
 } from '$/providers/openedProjects/suggestionDatabase/entry'
@@ -13,7 +14,7 @@ export { unqualifiedType } from '@/util/typeText'
  * and its arguments (but `self`), the optional ones apart.
  */
 export interface Signature {
-  /** A static method or constructor is named with its type (`Date.new`), as a node calls it. */
+  /** A static method or constructor is named as a node calls it, usually with its type (`Date.new`). */
   name: string
   params: DocArgument[]
   /** The unqualified return type. */
@@ -23,10 +24,14 @@ export interface Signature {
 }
 
 /** The {@link Signature} of a callable entry, given its return type. */
-export function entrySignature(entry: CallableSuggestionEntry, returnType: string): Signature {
+export function entrySignature(
+  db: SuggestionDb,
+  entry: CallableSuggestionEntry,
+  returnType: string,
+): Signature {
   const params = docArguments(entry)
   const returns = unqualifiedType(returnType)
-  const name = entryIsStatic(entry) ? entryDisplayPath(entry) : entry.name
+  const name = entryIsStatic(entry) ? staticEntryCode(db, entry) : entry.name
   const detail = (p: DocArgument) => (p.default != null ? `${p.type} = ${p.default}` : p.type)
   return {
     name,

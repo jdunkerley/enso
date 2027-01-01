@@ -2,6 +2,7 @@ package org.enso.interpreter.caches;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import java.io.DataInputStream;
@@ -20,6 +21,7 @@ import org.enso.interpreter.runtime.EnsoContext;
 import org.enso.polyglot.PolyglotContext;
 import org.enso.test.utils.ContextUtils;
 import org.enso.test.utils.ProjectUtils;
+import org.graalvm.polyglot.PolyglotException;
 import org.junit.After;
 import org.junit.Rule;
 import org.junit.Test;
@@ -413,6 +415,35 @@ public class CrossLibraryCacheTest {
     assertEquals("again", 1L, run(root, ctx -> {}));
   }
 
+  /**
+   * A library that exports one name as two things: an error there, and where errors do not stop the
+   * run, its name means the first one, from its source as from the caches.
+   */
+  @Test
+  public void aConflictInALibraryIsReportedThere() throws IOException {
+    var root = createTree(Map.of());
+    writeLibrary(
+        root,
+        "Beta",
+        Map.of(
+            "Main", "export project.One.Thing\nexport project.Two.Thing\n",
+            "One", "type Thing\n    answer = 1\n",
+            "Two", "type Thing\n    answer = 2\n"));
+    writeLibrary(root, "Alpha", Map.of("Main", "from %s.Beta export Thing\n".formatted(ns)));
+    var proj = root.resolve("Proj");
+    var main = proj.resolve("src").resolve("Main.enso");
+    Files.writeString(main, "from %s.Alpha import all\nmain = Thing.answer\n".formatted(ns));
+
+    var error = assertThrows(PolyglotException.class, () -> run(root, ctx -> {}));
+    assertTrue(error.getMessage(), error.getMessage().contains("Main.enso:2:20: error:"));
+    assertTrue(error.getMessage(), error.getMessage().contains(ns + ".Beta.One.Thing`"));
+    assertTrue(error.getMessage(), error.getMessage().contains(ns + ".Beta.Two.Thing`"));
+
+    strict = false;
+    assertEquals("from source", 1L, run(root, ctx -> {}));
+    assertEquals("with the caches of what has no error", 1L, run(root, ctx -> {}));
+  }
+
   private void writeFromExports(Path root, String library, String from, String dir, int answer)
       throws IOException {
     var main = "from %s export answer, Box\nfrom %s export Leaf\n".formatted(from, dir);
@@ -519,18 +550,21 @@ public class CrossLibraryCacheTest {
     }
   }
 
-  private static ContextUtils.Builder builder(Path projectRoot) {
+  /** Whether errors stop a run. */
+  private boolean strict = true;
+
+  private ContextUtils.Builder builder(Path projectRoot) {
     return ContextUtils.newBuilder()
         .withModifiedContext(
             bldr ->
                 bldr.option(RuntimeOptions.DISABLE_IR_CACHES, "false")
                     .option(RuntimeOptions.WAIT_FOR_PENDING_SERIALIZATION_JOBS, "true")
-                    .option(RuntimeOptions.STRICT_ERRORS, "true"))
+                    .option(RuntimeOptions.STRICT_ERRORS, Boolean.toString(strict)))
         .withProjectRoot(projectRoot);
   }
 
   /** `enso --compile` of a library: writes its bindings and suggestions caches. */
-  private static void compile(Path libraryRoot) {
+  private void compile(Path libraryRoot) {
     try (var ctx = builder(libraryRoot).build()) {
       new PolyglotContext(ctx.context()).getTopScope().compile(true);
     }

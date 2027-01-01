@@ -16,7 +16,7 @@ import org.enso.compiler.core.ir.{
 }
 import org.enso.compiler.core.ir.module.scope.Definition
 import org.enso.compiler.core.ir.module.scope.definition
-import org.enso.compiler.core.ir.expression.Error
+import org.enso.compiler.core.ir.expression.{errors, Error}
 import org.enso.compiler.core.CompilerError
 import org.enso.compiler.pass.IRPass
 import org.enso.compiler.pass.IRProcessingPass
@@ -112,7 +112,7 @@ case object ComplexType extends IRPass {
       typ.getMetadata(ModuleAnnotations, classOf[ModuleAnnotations.Metadata])
     var lastAnnotations = Seq.empty[Name.GenericAnnotation]
     var seenAnnotations = Set.empty[Name.GenericAnnotation]
-    val atomDefs = typ.body
+    val allAtomDefs = typ.body
       .flatMap {
         case ann: Name.GenericAnnotation =>
           lastAnnotations :+= ann
@@ -146,6 +146,19 @@ case object ComplexType extends IRPass {
             )
           })
           .getOrElse(atom)
+      )
+
+    // the first constructor of a name is the one; each later one is an error
+    val atomDefs = allAtomDefs.distinctBy(_.name.name)
+    val redefinedAtoms = allAtomDefs
+      .filterNot(atom => atomDefs.exists(_ eq atom))
+      .map(atom =>
+        errors.Redefined.Constructor
+          .builder()
+          .typeName(typ.name)
+          .constructorName(atom.name)
+          .location(atom.identifiedLocation)
+          .build()
       )
 
     val remainingEntities = typ.body.filterNot {
@@ -236,7 +249,7 @@ case object ComplexType extends IRPass {
       )
       .getOrElse(sumType)
 
-    withDoc :: allEntities
+    withDoc :: redefinedAtoms ::: allEntities
   }
 
   /** Generates a method definition from a definition in complex type def body.

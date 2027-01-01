@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { isNodeClick } from '@/bindings'
-import { useCurrentProject } from '$/components/WithCurrentProject.vue'
+import { useCurrentProject, useGraphStore } from '$/components/WithCurrentProject.vue'
 import {
   Score,
   WidgetInput,
@@ -16,6 +16,11 @@ import {
   booleanExpressionTags,
   isBooleanArgument,
 } from '@/components/GraphEditor/widgets/WidgetBoolean/booleanValue'
+import { isBarePosition } from '@/components/GraphEditor/widgets/WidgetPicker/parentheses'
+import {
+  choiceKeepingArguments,
+  type ChoiceContext,
+} from '@/components/GraphEditor/widgets/WidgetSelection/keepArguments'
 import SelectionArrow from '@/components/GraphEditor/widgets/WidgetSelection/SelectionArrow.vue'
 import SelectionSubmenu from '@/components/GraphEditor/widgets/WidgetSelection/SelectionSubmenu.vue'
 import { activityDropdownStyles } from '@/components/GraphEditor/widgets/WidgetSelection/styles'
@@ -39,13 +44,15 @@ import { useTopLevelArgument } from '@/providers/topLevelArgument'
 import { injectWidgetTree } from '@/providers/widgetTree'
 import { Ast } from '@/util/ast'
 import { targetIsOutside } from '@/util/autoBlur'
-import { ArgumentInfoKey, WidgetSearchKey } from '@/util/callTree'
+import { ArgumentInfoKey, getMethodCallInfoRecursively, WidgetSearchKey } from '@/util/callTree'
+import { Ok } from 'enso-common/src/utilities/data/result'
 import { computed, ref, shallowRef, toRef, toValue, useTemplateRef, type VNode } from 'vue'
 
 const props = defineProps(widgetProps(widgetDefinition))
 const { module, projectNames: projectNames, suggestionDb: suggestionDbStore } = useCurrentProject()
 
 const tree = injectWidgetTree()
+const graph = useGraphStore()
 
 const widgetRoot = useTemplateRef<HTMLElement>('widgetRoot')
 const submenuRef = useTemplateRef('submenuRef')
@@ -252,12 +259,39 @@ function onClick(clickedEntry: Entry, keepOpen: boolean) {
   }
 }
 
+function choiceContext(): ChoiceContext {
+  const db = graph.db
+  return {
+    suggestionDb: suggestionDbStore.value.entries,
+    projectNames: projectNames.value,
+    methodCallSuggestion: (call) => getMethodCallInfoRecursively(call, db)?.suggestion,
+    valueTypes: (value) => {
+      const type = db.getExpressionInfo(value.id)?.typeInfo
+      return type ? [...type.visibleTypes, ...type.hiddenTypes] : []
+    },
+    expectedType: props.input.expectedType ?? props.input[ArgumentInfoKey]?.info?.reprType,
+  }
+}
+
 function expressionTagClicked(tag: ExpressionTag) {
   module.value.edit((edit) => {
     const tagValue = tag.resolveExpression(edit, module.value)
+    const current = props.input.value
+    // The arguments the new choice also has keep their values.
+    const kept =
+      current instanceof Ast.Ast && current.isExpression() ?
+        choiceKeepingArguments(edit, current, tagValue, choiceContext())
+      : undefined
+    if (kept === 'unchanged') return Ok()
+    let value: Ast.Owned<Ast.MutableExpression> | string = tagValue
+    if (kept) {
+      // Parentheses that were written stay.
+      const bare = !(current instanceof Ast.Group) && isBarePosition(current, props.input.portId)
+      value = bare ? kept : Ast.Group.new(edit, kept)
+    }
     return props.updateCallback({
       edit,
-      portUpdate: { value: tagValue, origin: props.input.portId },
+      portUpdate: { value, origin: props.input.portId },
       directInteraction: true,
     })
   })

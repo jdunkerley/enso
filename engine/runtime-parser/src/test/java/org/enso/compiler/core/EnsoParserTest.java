@@ -1204,6 +1204,32 @@ public class EnsoParserTest {
   }
 
   @Test
+  public void threeDotsWithNoFunctionAreAnError() {
+    for (var code :
+        List.of(
+            "x = ...\n",
+            "f a b = ...\n",
+            "x = [...]\n",
+            "x = 1 + ...\n",
+            "main =\n    ...\n",
+            "type T\n    m self = ...\n")) {
+      var errors = new ArrayList<Syntax>();
+      for (var ir : CollectionConverters.asJava(compile(code).preorder())) {
+        if (ir instanceof Syntax error) {
+          errors.add(error);
+        }
+      }
+      assertEquals(code, 1, errors.size());
+      var location = errors.get(0).identifiedLocation();
+      assertEquals(code, "...", code.substring(location.start(), location.end()));
+      assertEquals(
+          code,
+          "`...` must follow a function, as in `f ...`, to leave its default arguments unapplied",
+          errors.get(0).reason().explanation());
+    }
+  }
+
+  @Test
   public void testVectorVector() {
     parseTest(
         """
@@ -1751,6 +1777,76 @@ public class EnsoParserTest {
   @Test
   public void toStringOfAnExpressionWithAWarning() {
     assertThat(compile("main = 1+2 * 3").toString(), containsString("syntaxMessage="));
+  }
+
+  @Test
+  public void aBuiltinAnnotationInATypeIsAnError() {
+    for (var annotation :
+        List.of("@N", "@N A", "@Tail_Call A", "@Builtin_Method \"a\"", "(@N)", "@N\n    foo = 1")) {
+      var code = "type C\n    D\n    " + annotation + "\nafter = 3\n";
+      var ir = compile(code);
+      assertEquals(code, 2, ir.bindings().size());
+      assertSyntaxError(
+          code,
+          ir,
+          annotation.replaceAll("[()]", ""),
+          "Unexpected declaration in the body of a type");
+    }
+  }
+
+  @Test
+  public void aMissingTypeIsNamed() {
+    for (var code :
+        List.of(
+            "foo -> = 1\n",
+            "foo -> =\n    1\n",
+            "foo : \nfoo = 1\n",
+            "foo (x : ) = 1\n",
+            "type T\n    foo -> = 1\n",
+            "type T\n    A (x : )\n")) {
+      assertSyntaxError(code, compile(code), "", "Expected type");
+    }
+    for (var notAType : List.of("1", "'a'", "if a then b", "..A", "@N")) {
+      var code = "foo : " + notAType + "\nfoo = 1\n";
+      assertSyntaxError(code, compile(code), notAType, "Expected type");
+    }
+  }
+
+  @Test
+  public void asAfterFromIsAnError() {
+    for (var as : List.of("as B", "as", "as B as C")) {
+      var export = "from project.A " + as + " export C, D\nx = 1\n";
+      assertSyntaxError(
+          export,
+          compile(export),
+          as,
+          "Invalid Export: \"as\" not allowed after \"from\"; write \"export X.Z\", or"
+              + " \"export X.Z as Y\" to give Z another name");
+      for (var names : List.of("C, D", "all", "all hiding C")) {
+        var code = "from project.A " + as + " import " + names + "\nx = 1\n";
+        assertSyntaxError(
+            code,
+            compile(code),
+            as,
+            "Invalid Import: \"as\" not allowed after \"from\"; write \"from X import Z\", or"
+                + " \"import X.Z as Y\" to give Z another name");
+      }
+    }
+  }
+
+  private static void assertSyntaxError(String code, Module ir, String at, String explanation) {
+    var errors = new ArrayList<Syntax>();
+    IR.preorder(
+        ir,
+        node -> {
+          if (node instanceof Syntax error) {
+            errors.add(error);
+          }
+        });
+    assertEquals(code, 1, errors.size());
+    var location = errors.get(0).identifiedLocation();
+    assertEquals(code, at, code.substring(location.start(), location.end()));
+    assertEquals(code, explanation, errors.get(0).reason().explanation());
   }
 
   @Test
