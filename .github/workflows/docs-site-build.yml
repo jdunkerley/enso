@@ -21,7 +21,9 @@ on:
         required: true
         type: string
       distribution-artifact:
-        description: "The engine distribution artifact, for `source: distribution`."
+        description: >-
+          The engine distribution artifact of this run, for `source: distribution` and
+          `check-examples`.
         required: false
         type: string
         default: Engine Distribution (GraalVM CE) (linux, amd64)
@@ -30,6 +32,13 @@ on:
           Also typecheck, lint and unit-test `docs-site/` (`docs-site.yml`, for pull requests that
           change only the site; the GUI checks do not run for those). The engine checks leave them
           to the GUI checks.
+        required: false
+        type: boolean
+        default: false
+      check-examples:
+        description: >-
+          `source: catalogues` only: check the examples too, on the engine distribution the caller
+          uploaded into this run. `source: distribution` always does.
         required: false
         type: boolean
         default: false
@@ -82,15 +91,17 @@ jobs:
         if: inputs.static-checks
         run: corepack pnpm --filter docs-site run test:unit
       - name: Download the engine distribution
-        if: inputs.source == 'distribution'
+        if: inputs.source == 'distribution' || inputs.check-examples
         uses: actions/download-artifact@v5
         with:
           name: ${{ inputs.distribution-artifact }}
-      # The whole distribution is kept too, for the example check below.
       - name: Extract the catalogues
         if: inputs.source == 'distribution'
+        run: bash docs-site/scripts/extract-catalogues.sh built-distribution.tar docs-site-input
+      # The whole distribution, for the example check below.
+      - name: Unpack the engine distribution
+        if: inputs.source == 'distribution' || inputs.check-examples
         run: |
-          bash docs-site/scripts/extract-catalogues.sh built-distribution.tar docs-site-input
           mkdir engine-dist
           tar -xf built-distribution.tar -C engine-dist
           rm built-distribution.tar
@@ -114,18 +125,19 @@ jobs:
         run: >-
           corepack pnpm --filter docs-site run generate -- --lib "$GITHUB_WORKSPACE/docs-site-input/lib"
           ${{ inputs.source == 'catalogues' && '--no-style-gate' || '' }}
-      # `check-examples` compiles every example of Base and Table on this run's distribution, runs
-      # the self-contained ones and fails when one breaks or a stated result differs (#801). Its
+      # `check-examples` compiles every example of Base and Table on the distribution, runs the
+      # self-contained ones and fails when one breaks or a stated result differs (#801). Its
       # `bin/enso` needs a GraalVM `java` (the distribution bundles none), as the API check does.
-      # Develop's catalogues (`source: catalogues`) come without an engine, so those runs skip it.
+      # With develop's catalogues it runs only when `docs-site.yml` says so (Note [The Example Check
+      # Needs Develop's Engine]).
       - name: Set up the JVM toolchain
-        if: inputs.source == 'distribution'
+        if: inputs.source == 'distribution' || inputs.check-examples
         uses: ./.github/actions/setup-jvm
         with:
           cache-key: engine
           cache-save: "false"
       - name: Check the examples
-        if: inputs.source == 'distribution'
+        if: inputs.source == 'distribution' || inputs.check-examples
         run: corepack pnpm --filter docs-site run check-examples -- --dist "$(ls -d "$GITHUB_WORKSPACE"/engine-dist/built-distribution/*/*)"
       - name: Build the site
         run: |

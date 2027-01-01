@@ -84,13 +84,16 @@ Three routes (`.github/CLAUDE.md` has the workflow notes):
   changes it. It also keeps the whole distribution, sets up GraalVM
   (`setup-jvm`, restoring the `engine` cache without saving it) and runs
   `check-examples` on it before the site build, so a broken example fails the PR
-  too. Route B has no engine and skips it.
+  too.
 - **B. Site-only pull requests.** `docs-site.yml` runs when a PR touches
   `docs-site/` or the GUI code the generator loads. It takes the catalogues of
   the newest `develop` run that has them and whose commit is an ancestor of the
   PR's merge commit (Note [Docs Site Catalogues]), then calls the same build
   with `static-checks` (typecheck, lint, unit tests). These PRs do not run the
-  GUI checks.
+  GUI checks. One that changes `docs-site/generator/` or these workflows also
+  runs `check-examples`, on the engine distribution of that `develop` run, as
+  long as the engine and libraries are the same there as in the merge commit
+  (Note [The Example Check Needs Develop's Engine] in `docs-site.yml`).
 - **C. Deploy.** `docs-site-deploy.yml` publishes a `develop` engine run's
   `docs-site` artifact with `actions/deploy-pages`, only when the repository
   variable `DOCS_SITE_DEPLOY` is `true`.
