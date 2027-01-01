@@ -110,6 +110,15 @@ add_specs suite_builder =
                     bmp.columns.should_equal 320
 
 
+        group_builder.specify "should create the data folder of a project that has none" <|
+            with_rgba_file \rgba_file ->
+                data = enso_project.data
+                data.exists . should_be_false
+                Panic.with_finalizer (data.delete_if_exists recursive=True) <|
+                    out = data / "out.png"
+                    Image.read rgba_file . write out . should_succeed
+                    out.exists . should_be_true
+
         group_builder.specify "should not write if Context.Output is disabled." <|
             with_rgba_file \rgba_file ->
                 with_tmp_file "out_alpha" ".bmp" \out ->

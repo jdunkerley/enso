@@ -167,6 +167,11 @@ from the **latest committed graph**, without the drafts. A dragged node that was
 deleted meanwhile, or whose saved position was changed by someone else, is left
 out of the move.
 
+**A known limit.** When something open gets smaller by a new height, by typing
+or by closing rows inside it, a pushed node can come back onto one that was
+dropped in its way, until one of them is moved; nothing is saved wrongly. The
+new size is known only when it is measured, and a measurement writes nothing.
+
 ## Measured
 
 A scratch prototype next to today's `relayout`, on random columns (nodes about
@@ -277,27 +282,32 @@ took 200 ms in this one.
 - **A contact is written with the whole position.** So one client's drop beside
   N can beat another client's move of N at the same moment, and N goes back.
   That is the price of one value.
-- **Undo after both clients wrote the same node at the same moment** can remove
-  the key: `Y.UndoManager` deletes this client's value and does not restore the
-  older one past the other's. (In a small model a position was missing at some
-  time in 326 of 1,500 runs.) Such a node is then **drawn at its last known
-  place, which the client keeps in memory**, and the next layout edit of the
-  client that undid writes it. Another client only draws the node there: were
-  its edit to write the place, the redo of the one who undid would do nothing.
-  Writing it back at once would be an untracked write of a position: a redo can
-  then find its own step without effect, skip it, and redo the one after it as
-  well, which is #1003 again. If the project is closed before the next layout
-  edit, the node is placed as a new one when it is opened. The option
-  `ignoreRemoteMapChanges` avoids the missing position, but undo then overwrites
-  the other client's work, in the code too, which the same undo manager holds.
+- **Undo after both clients wrote the same node at the same moment.**
+  `Y.UndoManager` deletes this client's value and does not restore the older one
+  past the other's: the position would be gone. The first edit of an old method
+  writes the positions of all its nodes, so two clients that make it at once,
+  and one undo, would leave the method with no places. So `NodesUndoManager`
+  puts back the value before the undone edit, for `position` and `displaced`, as
+  it does for the parts of the tree.
+- **An older version may edit the project at the same time,** and its undo still
+  takes a position away. Such a node is then **drawn at its last known place,
+  which the client keeps in memory**. Nothing writes it back by itself: an
+  untracked write of a position would make a redo find its own step without
+  effect, skip it, and redo the one after it as well, which is #1003 again.
+- **Two first edits of an old method at the same moment (a known limit).** Each
+  writes the homes of all nodes. For every node one value stays, so a move that
+  one client made can be replaced by the home that the other only found for that
+  node. The client that moved it sees it go back and can move it again. The two
+  values look alike: to tell them apart, the file or the document would have to
+  say why a position was written.
 
 ## The first picture
 
 The function needs sizes, and they are known only after drawing. So the last
 bare size of each open or pushed node is saved with `cachedAppearance`, and the
-open size of a node with a function frame: derived data, off the undo stack,
-read only until the node is measured. The size of a visualization follows from
-the bare size and its own metadata.
+open size of a node with a function frame, or with its arguments in rows:
+derived data, off the undo stack, read only until the node is measured. The size
+of a visualization follows from the bare size and its own metadata.
 
 The saved view and the first fit wait until every node has a size, measured or
 cached. They do not wait when nothing is open, since then nothing is pushed, nor
@@ -312,6 +322,9 @@ So sizes are written once the method has run, or the user has edited the layout,
 and once they have stayed the same for a second. The width that a node has only
 while it is selected does not count, for the layout either. None are written of
 a method that is still saved with places.
+
+Until nodes have arrived, a frame or rows are laid out for the saved size at
+least, whatever is measured: they fill in as the engine answers.
 
 A size goes when the node is neither open nor pushed. When the project is closed
 within that second, the last sizes are not written. A size can then stay on a
@@ -352,18 +365,26 @@ user or by MCP, in the same undo step. Nothing is written by a measurement.
   the layout before that, it solves with the nodes that are measured; the others
   keep their saved places as homes. Nodes that are already marked keep their
   homes; only the others are solved.
-- The result is kept while the unmarked nodes have the same saved values and the
-  same things are open. If one of these differs, it is solved again. An unmarked
-  node that is deleted changes nothing for the others, and neither does a marked
-  node that comes, goes or moves.
-- When only sizes change, it is solved again if the graph, with the new sizes,
-  still draws the saved picture with the kept result. Otherwise the kept result
-  stays. So a frame that is first measured too tall and then smaller ends with
-  homes for its real size, while a frame that has grown since keeps what it
-  pushed: solving again would take the saved places for the grown size, and the
-  nodes would jump back under it.
+- The result is kept while the unmarked nodes have the same saved values (their
+  heights aside), also while the user is in another method. If these differ, it
+  is solved again. An unmarked node that is deleted changes nothing for the
+  others, and neither does a marked node that comes, goes or moves.
+- When only sizes change, or what is open, it is solved again if the graph, with
+  the new sizes, still draws the saved picture with the kept result. Otherwise
+  the kept result stays. So a frame that is first measured too tall and then
+  smaller ends with homes for its real size, while a frame that has grown since
+  keeps what it pushed: solving again would take the saved places for the grown
+  size, and the nodes would jump back under it.
+- While nodes arrive, growth is not a change since: rows and widgets fill in as
+  the engine answers, into the sizes they were saved with. So it is solved again
+  for every change of size until 5 seconds after the method's first run ended
+  and all was measured, or until the user edits the method.
 - So two clients that measured in another order can hold different homes. Each
   writes homes that draw what it shows, and the first to write decides.
+- **The code counts too.** What the user writes into an open node of an old
+  method makes room, which nothing would save. So an edit of the code by the
+  user, in an old method where something is open, writes the homes as well, in
+  the same step. So does a height.
 - The first layout edit writes the solved values of all unmarked nodes, marked,
   and then does its own work. Undoing it brings the old values back, and the
   method is old again.
@@ -447,8 +468,10 @@ size (#879, #1029) needs the same care.
 3. **The switch:** the meaning of `position`, the derivation in the store, the
    solver, the old code removed. Closes #1003 and #1000.
 4. **The height set by hand** is saved and part of the open size. Closes #1029.
-5. **Argument rows (#879)** give their box as an open size. The "Making room"
-   part of that design is then to be shortened.
+5. **Argument rows (#879)** give their box as an open size. Their bare size is
+   the first line, as wide as the node was on one line, here or when it was
+   saved. (Done with the switch: the "Making room" part of that design no longer
+   holds.)
 
 #1020 is not merged. Its random test and store cases go into step 3.
 

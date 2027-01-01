@@ -1185,3 +1185,42 @@ test('a switch to Design while a step is acknowledged goes out before the next r
   const stepTo3 = wire.lastIndexOf('executionContext/setCallSamples')
   expect(design).toBeLessThan(stepTo3)
 })
+
+describe('whether the engine has run the method that is shown', () => {
+  const states = ({ context }: ReturnType<typeof setup>) => [
+    context.isStackSynced(),
+    context.hasRunStack(),
+  ]
+
+  test.each(['executionComplete', 'executionFailed'])('with %s', async (event) => {
+    const ctx = setup()
+    const end = async (contextId: ContextId = ctx.context.id) => {
+      ctx.notify(`executionContext/${event}`, { contextId, message: '' })
+      await elapse(1)
+    }
+    expect(states(ctx)).toEqual([false, false])
+    await elapse(100)
+    expect(states(ctx)).toEqual([true, false])
+    // A run of another context, of this project too, says nothing about this one.
+    await end(crypto.randomUUID() as ContextId)
+    expect(states(ctx)).toEqual([true, false])
+    await end()
+    expect(states(ctx)).toEqual([true, true])
+    // Another method is entered. The run of the first ends before the engine knows.
+    ctx.context.push(LAMBDA)
+    ctx.context.emit('executionComplete', [])
+    expect(states(ctx)).toEqual([false, false])
+    await elapse(100)
+    expect(states(ctx)).toEqual([true, false])
+    await end()
+    expect(states(ctx)).toEqual([true, true])
+    ctx.context.pop()
+    expect(states(ctx)).toEqual([false, false])
+    // The engine is there again, with a context made anew.
+    await elapse(100)
+    await end()
+    ctx.ls.emit('transport/closed', [])
+    await elapse(100)
+    expect(states(ctx)).toEqual([true, false])
+  })
+})
