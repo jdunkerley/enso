@@ -754,3 +754,15 @@ test('a small move of one of 500 nodes, 10 open, takes no more than five times t
   // The median: a busy machine can hold up any one of them.
   expect(times.sort((a, b) => a - b)[20]).toBeLessThan(50)
 })
+
+test('a settled node that is not measured does not go back: what it would lie on is not known', () => {
+  const unmeasured = { bare: at(0, 0), size: at(0, 0) }
+  const [a, n, m] = [
+    opened(node('a', 0, 0), CONTENT),
+    { ...node('n', 0, 256), earlier: at(0, 70) },
+    node('m', 900, 0),
+  ]
+  const graph = new Graph([a, { ...n, ...unmeasured }, m])
+  expect(graph.move({ m: at(900, 90) })).toEqual(['m'])
+  expect(graph.node('n').home).toEqual(at(0, 256))
+})

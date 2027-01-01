@@ -30,3 +30,4 @@
 - select_indices_reordering vector:Standard.Base.Any.Any indices:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - sort_columns internal_columns:Standard.Base.Any.Any order:Standard.Base.Any.Any text_ordering:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - unify_result_type_for_union column_set:Standard.Table.Internal.Match_Columns_Helpers.Column_Set all_tables:Standard.Base.Data.Vector.Vector problem_builder:Standard.Table.Internal.Problem_Builder.Problem_Builder -> Standard.Table.Internal.Table_Helpers.Union_Result_Type
+- unify_types_for_union types:Standard.Base.Data.Vector.Vector column_name:Standard.Base.Data.Text.Text problem_builder:Standard.Table.Internal.Problem_Builder.Problem_Builder -> Standard.Table.Internal.Table_Helpers.Union_Result_Type
