@@ -55,7 +55,10 @@ class RuntimeVisualizationsTest
       * accepts. A gate holds once: its latches stay counted down.
       */
     def arm(at: Api.Response => Boolean = isExecutionComplete): Unit = {
-      require(reachedLatch.getCount > 0, "This gate has held a response already")
+      require(
+        reachedLatch.getCount > 0,
+        "This gate has held a response already"
+      )
       holdAt = at
       armed  = true
     }
