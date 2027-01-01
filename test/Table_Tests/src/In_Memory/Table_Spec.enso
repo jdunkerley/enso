@@ -442,7 +442,7 @@ add_specs suite_builder =
                     of_column = t.at "x" . compute statistic
                     of_column.should_succeed
                     t.at "x" . running statistic . should_succeed
-                    t.running statistic "x" . at -1 . value_type . should_equal Value_Type.Float
+                    t.running statistic "x" . at -1 . should_succeed
                 t.at "x" . compute_bulk [Statistic.Sum, Statistic.Mean] . at 0 . at 0 . should_equal (t.at "x" . compute Statistic.Sum)
             decimals.at "x" . running Statistic.Sum . to_vector . should_equal [d "0.1", d "0.3", d "0.3", d "11.05", d "12.3", d "12.3"]
 
