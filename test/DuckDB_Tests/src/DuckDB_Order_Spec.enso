@@ -1,0 +1,76 @@
+from Standard.Base import all
+
+from Standard.Database import all
+
+from Standard.Test import all
+
+import Standard.DuckDB.DuckDB.DuckDB
+
+## The rows of the table: enough for DuckDB to give each thread a part. A small
+   table comes back in order even where nothing asks for one.
+row_count = 1000000
+
+## A table whose rows are stored in another order than that of `id` (0 to
+   `row_count`): `g` is one of 1,000 groups, and the lowest `id` of a group is the
+   number of the group. The database makes the rows, and checks most results, as
+   that takes it milliseconds.
+type Data
+    Value ~connection
+
+    setup = Data.Value <|
+        connection = Database.connect DuckDB.In_Memory
+        connection.execute_update "SET threads = 4"
+        connection.execute_update ('CREATE TABLE "big" AS SELECT i * 7919 % '+row_count.to_text+' AS "id", i * 7919 % '+row_count.to_text+' % 1000 AS "g" FROM range('+row_count.to_text+') t(i)')
+        connection
+
+    table self = self.connection.query "big"
+
+    teardown self = self.connection.close
+
+add_specs suite_builder =
+    suite_builder.group "[DuckDB] The order of a million rows, with several threads" group_builder->
+        data = Data.setup
+
+        group_builder.teardown data.teardown
+
+        group_builder.specify "a sorted table is read in order" <|
+            ids = data.table.sort "id" . at "id" . read ..All_Rows
+            ids.row_count . should_equal row_count
+            in_order = ids.to_table.add_row_number "row" from=0
+            in_order.filter (in_order.at "id" != in_order.at "row") . row_count . should_equal 0
+
+        group_builder.specify "and so are its first, last and every so many rows" <|
+            sorted = data.table.sort "id"
+            sorted.take 3 . at "id" . read . to_vector . should_equal [0, 1, 2]
+            sorted.take (..Last 3) . at "id" . read . to_vector . should_equal [999997, 999998, 999999]
+            sorted.take (..Every 250000) . at "id" . read . to_vector . should_equal [0, 250000, 500000, 750000]
+            sorted.drop 999998 . at "id" . read . to_vector . should_equal [999998, 999999]
+
+        group_builder.specify "rows are numbered in order" <|
+            numbered = data.table.sort "id" . add_row_number "row" from=0
+            numbered.filter (numbered.at "id" != numbered.at "row") . row_count . should_equal 0
+
+        group_builder.specify "a row gets the value of the one before it" <|
+            shifted = data.table.offset "id" -1 order_by="id"
+            before = shifted.column_names.last
+            shifted.filter (shifted.at before != shifted.at "id" - 1) . row_count . should_equal 0
+
+        group_builder.specify "distinct keeps the first row of a group" <|
+            first = data.table.sort "id" . distinct "g"
+            first.row_count . should_equal 1000
+            first.filter (first.at "id" != first.at "g") . row_count . should_equal 0
+
+        group_builder.specify "the first and the last value of a group follow the order" <|
+            ends = data.table.aggregate ["g"] [..First "id" order_by="id", ..Last "id" order_by="id"]
+            ends.row_count . should_equal 1000
+            ends.filter (ends.at "First id" != ends.at "g") . row_count . should_equal 0
+            ends.filter (ends.at "Last id" != ends.at "g" + 999000) . row_count . should_equal 0
+
+        group_builder.specify "texts are joined in order" <|
+            joined = data.table.filter "g" (..Equal 7) . sort "id" . cast "id" ..Char . aggregate ["g"] [..Concatenate "id" separator=" "]
+            joined.at "Concatenate id" . at 0 . split " " . take 3 . should_equal ["7", "1007", "2007"]
+
+main filter=Nothing =
+    suite = Test.build suite_builder->
+        add_specs suite_builder
+    suite.run_with_filter filter

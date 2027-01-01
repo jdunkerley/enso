@@ -1,0 +1,134 @@
+from Standard.Base import all
+import Standard.Base.Runtime.Context
+
+from Standard.Table import Table
+
+from Standard.Database import all
+import Standard.Database.Internal.Data_Link_Setup.DB_Data_Link_Type
+from Standard.Database.Internal.DB_Data_Link_Helpers import link_type_of_table
+
+from Standard.Test import all
+import Standard.Test.Suite.Suite_Builder
+
+import project.Database.Helpers.Name_Generator
+
+
+## Two tables of one name: one in the connection's own schema and one in
+   another. Their key columns differ, and so do their rows.
+type Data
+    Value ~data
+
+    connection self = self.data.at 0
+    schema self = self.data.at 1
+    name self = self.data.at 2
+
+    setup create_connection_fn = Data.Value <|
+        connection = create_connection_fn Nothing
+        schema = Name_Generator.random_name "other-schema"
+        name = Name_Generator.random_name "same-name"
+        data = [connection, schema, name]
+        connection.execute_update ("CREATE SCHEMA " + quoted connection schema)
+        connection.execute_update ("CREATE TABLE " + quoted connection name + ' ("K" BIGINT NOT NULL PRIMARY KEY, "V" VARCHAR(20))')
+        connection.execute_update ("CREATE TABLE " + quoted connection schema + "." + quoted connection name + ' ("K" BIGINT NOT NULL, "V" VARCHAR(20) NOT NULL, PRIMARY KEY ("V", "K"))')
+        data
+
+    teardown self =
+        self.connection.execute_update ("DROP TABLE " + quoted self.connection self.schema + "." + quoted self.connection self.name)
+        self.connection.execute_update ("DROP TABLE " + quoted self.connection self.name)
+        self.connection.execute_update ("DROP SCHEMA " + quoted self.connection self.schema)
+        self.connection.close
+
+    ## Puts the rows back that a spec starts with.
+    reset self =
+        [quoted self.connection self.name, quoted self.connection self.schema + "." + quoted self.connection self.name].each_with_index ix-> table->
+            self.connection.execute_update ("DELETE FROM " + table)
+            owner = if ix == 0 then "own" else "other"
+            [1, 2].each k->
+                self.connection.execute_update ("INSERT INTO " + table + " VALUES (" + k.to_text + ", '" + owner + k.to_text + "')")
+
+    own self = self.connection.query (..Table_Name self.name)
+
+    ## Not every connection's `query` takes a schema, but every one knows
+       tables that have one.
+    other self = (SQL_Query_With_Schema.Table_Name self.name self.schema).to_db_table self.connection ""
+
+    rows self table = table.read . sort "K" . rows . map .to_vector
+
+    own_rows self = self.rows self.own
+    other_rows self = self.rows self.other
+
+quoted connection name =
+    connection.dialect.wrap_identifier name . build . unsafe_to_raw_sql
+
+untouched_own = [[1, "own1"], [2, "own2"]]
+untouched_other = [[1, "other1"], [2, "other2"]]
+
+## Adds specs for tables of another schema, for a database that has schemas.
+
+   Arguments:
+   - suite_builder: A Suite_Builder in which a new group will be created
+   - prefix: The prefix of the group's name.
+   - create_connection_fn: A function that creates an appropriate Connection to the database backend.
+   - default_connection: A connection to ask about the database.
+add_specs (suite_builder : Suite_Builder) (prefix : Text) (create_connection_fn : Any) default_connection =
+    pending = if default_connection.get.schemas.all (_ == Nothing) then "The database has no schemas." else Nothing
+    suite_builder.group prefix+"Tables of another schema with a table of the same name" pending=pending group_builder->
+        data = Data.setup create_connection_fn
+
+        group_builder.teardown data.teardown
+
+        source = Table.new [["K", [2, 3]], ["V", ["new2", "new3"]]]
+
+        ## Runs the action on the table of each schema, and checks that only that table has the new rows.
+        check_both (action : Table -> Any) own_expected other_expected =
+            data.reset
+            result = action data.other
+            result.should_succeed
+            data.other_rows . should_equal other_expected
+            data.own_rows . should_equal untouched_own
+
+            data.reset
+            action data.own . should_succeed
+            data.own_rows . should_equal own_expected
+            data.other_rows . should_equal untouched_other
+            result
+
+        group_builder.specify "update_rows should update only the table it was called on" <|
+            result = check_both (t-> t.update_rows (Table.new [["K", [2]], ["V", ["new2"]]]) ..Update ["K"]) [[1, "own1"], [2, "new2"]] [[1, "other1"], [2, "new2"]]
+            (result:DB_Table).is_trivial_query . should_be_true
+
+        group_builder.specify "update_rows should insert only into the table it was called on" <|
+            check_both (t-> t.update_rows (Table.new [["K", [3]], ["V", ["new3"]]]) ..Insert ["K"]) [[1, "own1"], [2, "own2"], [3, "new3"]] [[1, "other1"], [2, "other2"], [3, "new3"]]
+
+        group_builder.specify "update_rows should update and insert only in the table it was called on" <|
+            check_both (t-> t.update_rows source ..Update_Or_Insert ["K"]) [[1, "own1"], [2, "new2"], [3, "new3"]] [[1, "other1"], [2, "new2"], [3, "new3"]]
+
+        group_builder.specify "update_rows should align only the table it was called on" <|
+            check_both (t-> t.update_rows source ..Align_Records ["K"]) [[2, "new2"], [3, "new3"]] [[2, "new2"], [3, "new3"]]
+
+        group_builder.specify "delete_rows should delete only from the table it was called on" <|
+            check_both (t-> t.delete_rows (Table.new [["K", [2, 5]]]) ["K"]) [[1, "own1"]] [[1, "other1"]] . should_equal 1
+
+        group_builder.specify "a dry run should check the table it was called on and change nothing" <|
+            data.reset
+            data.connection.execute_update ("DELETE FROM " + quoted data.connection data.name)
+            Context.Output.with_disabled <|
+                data.other.delete_rows (Table.new [["K", [1, 2]]]) ["K"] . should_equal 2
+                data.other.update_rows source ..Update_Or_Insert ["K"] . should_succeed
+            data.other_rows . should_equal untouched_other
+            data.own_rows . should_equal []
+
+        group_builder.specify "should find the primary key of the table it was called on" <|
+            data.other.get_primary_key . should_equal ["V", "K"]
+            data.own.get_primary_key . should_equal ["K"]
+            data.connection.fetch_primary_key data.name . should_equal ["K"]
+            data.connection.fetch_primary_key data.name data.schema . should_equal ["V", "K"]
+
+        group_builder.specify "a data link should name the schema of the table" <|
+            js_of table =
+                js = link_type_of_table table . to_js_object
+                # as a data link reads it
+                DB_Data_Link_Type.from_js js . to_js_object . should_equal js
+                js
+            js_of data.other . should_equal (JS_Object.from_pairs [["name", data.name], ["schema", data.schema]])
+            js_of data.own . should_equal data.name

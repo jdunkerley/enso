@@ -64,6 +64,11 @@ raw = conn.query (..Raw_SQL "SELECT id, name FROM users WHERE active = true")
   `SQL_Type_Reference.known`, which is `Nothing` for a type not fetched yet
   (kind `Other`, type name `""`), where `get` would run a query
   (`src/Internal/SQL_Type_Reference.enso`).
+- `src/Internal/IR/SQL_IR_Statement.enso` — a statement that changes a table a
+  user gave (`update_rows`, `delete_rows`) carries that table's schema
+  (`DB_Table.schema_of_trivial_query`): without it, it would change the table of
+  the same name in the connection's own schema. `drop_table`, `truncate_table`
+  and the uploads take a name, which the database resolves as `query` does.
 - `src/Internal/DB_Viz_Source.enso` — the conversion of `DB_Table` to
   `Viz_Table` and `SQL_Viz`.
 - `visualizations/SQL_Query.vue` — the SQL Query view of a `DB_Table` or
@@ -107,5 +112,11 @@ raw = conn.query (..Raw_SQL "SELECT id, name FROM users WHERE active = true")
   how they behave, its `flagged` answers (`First_Last_Respects_Row_Order`,
   `Reports_Aggregation_Problems`, `Concatenate_Follows_Row_Order`): a new
   `Dialect_Flag` must be answered by every dialect, whose `case` has no default.
+- **A new `Feature`** is `False` in Redshift and Snowflake, whose
+  `is_feature_supported` ends with `_ -> False`: nobody can try it there, as CI
+  has no server of theirs. The other dialects answer it, and it needs a case in
+  the test suite's `Comparison_Cases` and, where one of them denies it, an
+  operation in `Dialect_Contract_Spec` (`test/Table_Internal_Tests`), which also
+  lists the methods of a table that a database does not have yet.
 - `test/SQLite_Tests/`, `test/Postgres_Tests/`, `test/DuckDB_Tests/`,
   `test/Snowflake_Tests/`, `test/Microsoft_Tests/` — one project per backend.

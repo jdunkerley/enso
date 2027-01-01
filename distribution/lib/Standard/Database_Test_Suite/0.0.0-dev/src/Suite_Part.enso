@@ -20,6 +20,10 @@ type Suite_Part
     ## Transactions (`Transaction_Spec`).
     Transactions
 
+    ## Operations that are to give the same as in memory, or a difference that
+       is known (`Comparison_Spec`).
+    Comparison
+
     ## Every part: what a new backend runs.
     all -> Vector Suite_Part =
-        [Suite_Part.Common, Suite_Part.Table_Operations, Suite_Part.Upload, Suite_Part.IR, Suite_Part.Transactions]
+        [Suite_Part.Common, Suite_Part.Table_Operations, Suite_Part.Upload, Suite_Part.IR, Suite_Part.Transactions, Suite_Part.Comparison]

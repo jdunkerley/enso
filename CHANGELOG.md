@@ -652,6 +652,8 @@
   memory too, their sizes differing by at most one, the larger first, as
   databases do: 9 rows in 4 groups are 3, 2, 2 and 2, where memory made three
   groups of 3. Existing workflows can get other group numbers.][NNNN]
+- [`REGEXP` works in your own SQL on a SQLite database][1314]:
+  `name REGEXP '^A'` finds a regular expression anywhere in the text.
 - [A function written in place for `by` of `sort`, or for `Vector.build` or a
   test group, gets parameters named for what they hold, such as `left` and
   `right`.][1246]
@@ -673,6 +675,15 @@
   `cross_tab` its new columns, in the order in which they first appear in the
   table. Before, they came in no useful order, so a workflow that takes a group
   by its position gives another one. Databases still promise no order.][1290]
+- [DuckDB's spatial functions work again, and distances and areas are right:
+  London to Washington is 5,913 km, not 8,574 km. DuckDB and Parquet files need
+  no network: the spatial extension is downloaded when it is first needed.
+  `..GeoJSON` writes one collection, and with `feature_collection=False` one
+  feature on each line.][1308]
+- [DuckDB is version 2.0. It opens database files made before, but DuckDB 1.5
+  and older cannot open files it creates. SQL you write yourself may need a
+  change: a lambda is now `lambda x: x + 1`, `~` finds a part of a text, and `%`
+  or `//` by zero is an error.][1319]
 - [SQL Server tables can be merged and cross joined, and values in them
   replaced. Deleting rows and filters with `and` or `or` work, and sums of whole
   numbers no longer overflow.][1272]
@@ -697,6 +708,11 @@
   multiplies the values of a column. Weights that add up to 0 give `Nothing`,
   with a warning on an in-memory table. Database tables support
   `Weighted_Average`; only DuckDB can compute a `Product`.
+- [`update_rows` and `delete_rows` on a database table of another schema change
+  that table. Before, they changed the table of the same name in the
+  connection's own schema.][1307]
+- [A `limit` on a database table is kept when the table is read or viewed.
+  Before, `table.limit 2 . read` gave every row.][1307]
 - [`Date_Time`'s functions are documented with examples you can copy into the
   graph][903]
 - [`Time_Of_Day`'s functions are documented with examples you can copy into the
@@ -751,6 +767,9 @@
   and `Generic_JDBC` connections to their URLs, need
   `from Standard.Postgres import all` or `from Standard.SQLite import all` added
   by hand.
+- [SQL Server tables support column operations, such as text functions,
+  rounding, date parts, `is_in` and `replace`. Powers, year differences and
+  casts to `Decimal` give the right values there.][1311]
 - [XML is now its own library, `Standard.XML`][521]: `XML_Document`,
   `XML_Element`, `XML_Error`, `XML_Format` and `Table.to_xml` are no longer part
   of `Standard.Base` and `Standard.Table`. `Data.read` and `Data.fetch` of XML
@@ -800,8 +819,10 @@
 
 [NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
 [1246]: https://github.com/jdunkerley/enso/pull/1246
+[1314]: https://github.com/jdunkerley/enso/pull/1314
 [1211]: https://github.com/jdunkerley/enso/pull/1211
 [1201]: https://github.com/jdunkerley/enso/pull/1201
+[1307]: https://github.com/jdunkerley/enso/pull/1307
 [1290]: https://github.com/jdunkerley/enso/pull/1290
 [1234]: https://github.com/jdunkerley/enso/pull/1234
 [1157]: https://github.com/jdunkerley/enso/pull/1157
@@ -823,6 +844,8 @@
 [1006]: https://github.com/jdunkerley/enso/pull/1006
 [1005]: https://github.com/jdunkerley/enso/pull/1005
 [1272]: https://github.com/jdunkerley/enso/pull/1272
+[1319]: https://github.com/jdunkerley/enso/pull/1319
+[1308]: https://github.com/jdunkerley/enso/pull/1308
 [997]: https://github.com/jdunkerley/enso/pull/997
 [977]: https://github.com/jdunkerley/enso/pull/977
 [1171]: https://github.com/jdunkerley/enso/pull/1171
@@ -990,6 +1013,7 @@
 [481]: https://github.com/jdunkerley/enso/pull/481
 [492]: https://github.com/jdunkerley/enso/pull/492
 [521]: https://github.com/jdunkerley/enso/pull/521
+[1311]: https://github.com/jdunkerley/enso/pull/1311
 
 # Enso 2026.1
 
