@@ -374,8 +374,8 @@ type DuckDB_Dialect
        ---
     needs_literal_table_cast : Value_Type -> Boolean
     needs_literal_table_cast self value_type =
-        _ = value_type
-        False
+        # A geometry goes to the database as text.
+        value_type.is_geometry
 
     ## ---
        private: true

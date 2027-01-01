@@ -663,6 +663,12 @@
   no network: the spatial extension is downloaded when it is first needed.
   `..GeoJSON` writes one collection, and with `feature_collection=False` one
   feature on each line.][1308]
+- [A column can hold geometries: points, lines and polygons, of the type
+  `Value_Type.Geometry` with its coordinate system. Geometries read from DuckDB
+  or a Parquet file can be seen in the table and on the map, compared, grouped
+  and joined, written to CSV as text, and loaded into DuckDB again.
+  `Geometry.point` makes one. Two coordinate systems in one column or join are
+  an error.][NNNN]
 - [SQL Server tables can be merged and cross joined, and values in them
   replaced. Deleting rows and filters with `and` or `or` work, and sums of whole
   numbers no longer overflow.][1272]
@@ -808,6 +814,7 @@
 [1005]: https://github.com/jdunkerley/enso/pull/1005
 [1272]: https://github.com/jdunkerley/enso/pull/1272
 [1308]: https://github.com/jdunkerley/enso/pull/1308
+[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
 [997]: https://github.com/jdunkerley/enso/pull/997
 [977]: https://github.com/jdunkerley/enso/pull/977
 [1231]: https://github.com/jdunkerley/enso/pull/1231

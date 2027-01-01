@@ -50,9 +50,17 @@ file_conn = Database.connect (DuckDB.From_File "/tmp/mydb.duckdb")
   built in; no other extension is loaded by us. SQL that uses the extension in a
   new way may need a word in `SpatialExtension.SPATIAL`.
 - **Longitude first, everywhere.** `geometry_always_xy` is set with the load.
-- **Recognise a geometry by the name of its type, before the bracket.** The JDBC
-  type of `GEOMETRY` is BLOB, and of `GEOMETRY('EPSG:4326')`, which files and
-  `ST_Transform` give, OTHER (`is_spatial_column` in `Standard.Database`).
+- **A geometry is recognised by the name of its type.** The JDBC type of
+  `GEOMETRY` is BLOB, and of `GEOMETRY('EPSG:27700')`, which files and
+  `ST_Transform` give, OTHER. `DuckDB_Type_Mapping` makes both a
+  `Value_Type.Geometry`, without a label in longitude and latitude. A label that
+  is not an EPSG number stays an `Unsupported_Data_Type`, and reading it is an
+  error. A box (`BOX_2D`) is no geometry.
+- **Geometries go in and out as WKB**, and as WKT for a query's parameter, which
+  DuckDB casts by itself. None of that needs the extension, but creating a
+  column with a label does.
+- **DuckDB compares the coordinates of two geometries and not their systems**,
+  so we check those before a comparison or a join.
 - **The functions that give meters (`ST_*_Spheroid`) take any number for a
   degree**, whatever the coordinate system of the column says. So
   `expect_longitude_latitude` makes a column in another one an error.

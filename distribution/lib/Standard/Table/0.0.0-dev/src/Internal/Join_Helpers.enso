@@ -51,7 +51,7 @@ type Join_Condition_Resolver
             left = resolve_left left_selector
             right = resolve_right right_selector
             if is_nothing left || is_nothing right then Nothing else
-                Value_Type_Checks.are_comparable left right
+                Value_Type_Checks.can_be_equal left right
                 if left.name == right.name then
                     redundant_names.append right.name
                 self.make_equals problem_builder left right

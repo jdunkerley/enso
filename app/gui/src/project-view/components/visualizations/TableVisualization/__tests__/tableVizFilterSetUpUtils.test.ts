@@ -19,6 +19,10 @@ describe('getFilterType', () => {
     expect(getFilterType('Integer', false)).toBe('agNumberColumnFilter')
     expect(getFilterType('Date', false)).toBe('agDateColumnFilter')
   })
+
+  test('a column of geometries has no filter: two shapes can look the same in a cell', () => {
+    expect(getFilterType('Geometry', false)).toBeNull()
+  })
 })
 
 describe('getFilterParams', () => {

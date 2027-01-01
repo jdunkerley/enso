@@ -110,7 +110,9 @@ Visualization and not on each data library.
   - Capability `"server_rows"`:
     `server_rows_json start sort_columns sort_directions filter_columns filter_conditions`,
     `distinct_values_json column_index filter_columns filter_conditions`.
-  - Capability `"spatial"`: `spatial_layers_json`.
+  - Capability `"spatial"`: `spatial_layers_json`, an error for a coordinate
+    system that is not longitude and latitude. An in-memory table has it if it
+    has a column of geometries.
   - Capability `"view_pieces"`: `column_cells_json index start count` (a JSON
     array of cells; `index` is the column's position in `column_names`, read by
     position because a lookup by name cost ~100 ms on 2,500 columns) and

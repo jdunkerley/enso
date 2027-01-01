@@ -29,9 +29,10 @@ public final class SpatialExtension {
   private static final Pattern NOT_CODE =
       Pattern.compile("--[^\n]*|/\\*.*?\\*/|'[^']*'|\"[^\"]*\"", Pattern.DOTALL);
 
+  /** Without the functions that read and write a geometry, which DuckDB itself has since 1.5. */
   private static final Pattern SPATIAL =
       Pattern.compile(
-          "\\bst_\\w+\\s*\\(|\\b(?:spatial|gdal|rtree)\\b"
+          "\\bst_(?!(?:astext|aswkt|aswkb|asbinary|geomfromwkb|crs)\\b)\\w+\\s*\\(|\\b(?:spatial|gdal|rtree)\\b"
               + "|\\b(?:point|linestring|polygon|box)_[234]df?\\b|\\bgeometry\\s*\\(",
           Pattern.CASE_INSENSITIVE);
 

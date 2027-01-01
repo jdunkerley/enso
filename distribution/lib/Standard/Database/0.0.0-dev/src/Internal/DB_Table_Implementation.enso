@@ -40,6 +40,7 @@ import Standard.Table.Internal.Table_Helpers.Table_Column_Helper
 import Standard.Table.Internal.Table_Helpers.Union_Result_Type
 import Standard.Table.Internal.Table_Ref.Table_Ref
 import Standard.Table.Internal.Value_Type_Checks
+import Standard.Table.Internal.Viz_Helpers
 import Standard.Table.Internal.Value_Type_Helpers
 import Standard.Table.Prefix_Name.Prefix_Name
 import Standard.Table.Refined_Types.Spatial_Column.Spatial_Column
@@ -966,7 +967,7 @@ type DB_Table_Implementation
 
     spatial_extent (this_table : Table & DB_Table) (column : Column) (as : Text) =
         Feature.Spatial.if_supported_else_throw this_table.connection.dialect "st_extent" <| expect_spatial_type column this_table.connection.dialect <|
-            new_column = _resolve_sql_function this_table (SQL_Function.SQL "ST_Extent" [column])
+            new_column = _resolve_sql_function this_table (SQL_Function.SQL "ST_Envelope" [column])
             new_name = if as!="" then as else this_table.column_naming_helper.function_name "st_extent" [column]
             this_table.set new_column as=new_name
 
@@ -1177,9 +1178,11 @@ _full_join_by_union connection name result_columns left_setup right_setup on_exp
 ## ---
    private: true
    ---
-   The name of a spatial type may say the coordinate system of its values, as in
-   `GEOMETRY('EPSG:4326')`.
+   A spatial type of the database that is not a `Value_Type.Geometry` may be a
+   box, or have a coordinate system without an EPSG number:
+   `GEOMETRY('ESRI:54030')`.
 private is_spatial_column column:Column dialect -> Boolean = case column.value_type of
+    Value_Type.Geometry _ -> True
     Value_Type.Unsupported_Data_Type type_name _ -> dialect.spatial_types.contains (type_name.take (..Before "("))
     _ -> False
 
@@ -1190,18 +1193,13 @@ private expect_spatial_type column:Column dialect ~action =
 ## ---
    private: true
    ---
-   The coordinate systems in degrees of longitude and latitude on (nearly) the
-   ellipsoid that the functions for metres measure on: WGS 84, NAD83 and ETRS89.
-longitude_latitude_systems = ["EPSG:4326", "OGC:CRS84", "EPSG:4269", "OGC:CRS83", "EPSG:4258"]
-
-## ---
-   private: true
-   ---
    The functions that give metres take every coordinate for a degree. They do
    not look at the coordinate system, so the result would be wrong, not an error.
 private expect_longitude_latitude column:Column dialect ~action = expect_spatial_type column dialect <|
-    system = column.value_type.type_name.drop (..Before "(") . trim what="()'"
-    if system.is_empty || longitude_latitude_systems.contains system then action else
+    system = case column.value_type of
+        Value_Type.Geometry number -> if Viz_Helpers.is_longitude_latitude number then "" else "EPSG:" + number.to_text
+        other -> other.type_name.drop (..Before "(") . trim what="()'"
+    if system.is_empty then action else
         fix = 'ST_Transform("' + (column.name.replace '"' '""') + '", ' + "'EPSG:4326')"
         Error.throw (Illegal_Argument.Error "Column "+column.name+" is in the coordinate system "+system+", and this needs longitude and latitude. Convert the column in a SQL query first: "+fix)
 

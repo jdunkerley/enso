@@ -19,12 +19,15 @@ import org.enso.table.data.column.storage.type.BooleanType;
 import org.enso.table.data.column.storage.type.DateTimeType;
 import org.enso.table.data.column.storage.type.DateType;
 import org.enso.table.data.column.storage.type.FloatType;
+import org.enso.table.data.column.storage.type.GeometryType;
 import org.enso.table.data.column.storage.type.IntegerType;
 import org.enso.table.data.column.storage.type.NullType;
 import org.enso.table.data.column.storage.type.StorageType;
 import org.enso.table.data.column.storage.type.TextType;
 import org.enso.table.data.column.storage.type.TimeOfDayType;
 import org.enso.table.data.table.Column;
+import org.enso.table.geometry.Geometry;
+import org.enso.table.geometry.GeometryBuilder;
 import org.enso.table.problems.BlackholeProblemAggregator;
 import org.enso.table.problems.ProblemAggregator;
 
@@ -107,6 +110,7 @@ public interface Builder {
       case TextType textType -> getForText(textType, size);
       case BigDecimalType _ -> getForBigDecimal(size);
       case BigIntegerType _ -> getForBigInteger(size, problemAggregator);
+      case GeometryType geometryType -> getForGeometry(geometryType, size);
       case NullType _ -> new NullBuilder();
       case null -> getInferredBuilder(size, problemAggregator);
     };
@@ -208,6 +212,10 @@ public interface Builder {
   static BuilderForType<LocalTime> getForTime(long size) {
     int checkedSize = checkSize(size);
     return new TimeOfDayBuilder(checkedSize);
+  }
+
+  static BuilderForType<Geometry> getForGeometry(GeometryType geometryType, long size) {
+    return new GeometryBuilder(geometryType, checkSize(size));
   }
 
   /**

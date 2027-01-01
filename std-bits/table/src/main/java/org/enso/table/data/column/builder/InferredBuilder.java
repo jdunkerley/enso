@@ -16,11 +16,13 @@ import org.enso.table.data.column.storage.type.BooleanType;
 import org.enso.table.data.column.storage.type.DateTimeType;
 import org.enso.table.data.column.storage.type.DateType;
 import org.enso.table.data.column.storage.type.FloatType;
+import org.enso.table.data.column.storage.type.GeometryType;
 import org.enso.table.data.column.storage.type.IntegerType;
 import org.enso.table.data.column.storage.type.NullType;
 import org.enso.table.data.column.storage.type.StorageType;
 import org.enso.table.data.column.storage.type.TextType;
 import org.enso.table.data.column.storage.type.TimeOfDayType;
+import org.enso.table.geometry.Geometry;
 import org.enso.table.problems.BlackholeProblemAggregator;
 import org.enso.table.problems.ProblemAggregator;
 
@@ -122,6 +124,8 @@ public final class InferredBuilder implements Builder {
               : Builder.getForDateTime(initialCapacity);
     } else if (o instanceof LocalTime) {
       newBuilder = Builder.getForTime(initialCapacity);
+    } else if (o instanceof Geometry geometry) {
+      newBuilder = Builder.getForGeometry(new GeometryType(geometry.getCrs()), initialCapacity);
     } else {
       newBuilder = Builder.getForType(AnyObjectType.INSTANCE, initialCapacity, problemAggregator);
     }

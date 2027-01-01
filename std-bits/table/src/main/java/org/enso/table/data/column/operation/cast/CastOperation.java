@@ -15,6 +15,7 @@ import org.enso.table.data.column.storage.type.BooleanType;
 import org.enso.table.data.column.storage.type.DateTimeType;
 import org.enso.table.data.column.storage.type.DateType;
 import org.enso.table.data.column.storage.type.FloatType;
+import org.enso.table.data.column.storage.type.GeometryType;
 import org.enso.table.data.column.storage.type.IntegerType;
 import org.enso.table.data.column.storage.type.NullType;
 import org.enso.table.data.column.storage.type.StorageType;
@@ -62,6 +63,7 @@ public class CastOperation {
       case TimeOfDayType _ -> new ToTimeOfDayStorageConverter();
       case BigIntegerType _ -> new ToBigIntegerConverter();
       case BigDecimalType _ -> new ToBigDecimalConverter();
+      case GeometryType geometryType -> new ToGeometryStorageConverter(geometryType);
       case NullType _ -> throw new IllegalArgumentException("Cannot cast to Null type.");
     };
   }

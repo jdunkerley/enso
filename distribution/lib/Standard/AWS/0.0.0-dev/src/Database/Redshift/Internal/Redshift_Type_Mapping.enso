@@ -74,6 +74,8 @@ type Redshift_Type_Mapping
                 SQL_Type.Value Types.BINARY "bytea" precision=max_precision
             Value_Type.Null ->
                 Error.throw (Unsupported_Database_Type.Error "Null" "Redshift")
+            Value_Type.Geometry _ ->
+                Error.throw (Unsupported_Database_Type.Error "Geometry" "Redshift")
             Value_Type.Mixed ->
                 Error.throw (Unsupported_Database_Type.Error "Mixed" "Redshift")
             Value_Type.Unsupported_Data_Type type_name underlying_type ->

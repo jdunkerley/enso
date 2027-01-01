@@ -2,7 +2,7 @@ from Standard.Base import all
 
 import project.Value_Type.Value_Type
 import project.Internal.Value_Type_Helpers
-from project.Errors import Invalid_Value_Type
+from project.Errors import Coordinate_System_Mismatch, Invalid_Value_Type
 
 ## Checks that both arguments can be compared for ordering.
    Reports an `Invalid_Value_Type` error if not.
@@ -15,6 +15,19 @@ are_comparable arg1:Any arg2:Any -> Nothing ! Invalid_Value_Type =
 
     if type_2.is_nothing.not && (_are_comparable type_1 type_2 . not) then Error.throw (Invalid_Value_Type.Incomparable type_1 type_2)
     Nothing
+
+## Checks that both arguments can be compared for equality, as in a join: as
+   `are_comparable`, but two geometries can be equal although they have no
+   order. Two of different coordinate systems are an error.
+can_be_equal arg1:Any arg2:Any -> Nothing ! Invalid_Value_Type | Coordinate_System_Mismatch =
+    type_1 = Value_Type_Helpers.find_argument_type arg1
+    type_2 = Value_Type_Helpers.find_argument_type arg2
+    if type_1.is_geometry.not && type_2.is_geometry.not then are_comparable arg1 arg2 else
+        common_type = Value_Type_Helpers.reconcile_types type_1 type_2
+        Error.return_if_error common_type
+        is_possible = common_type.is_geometry || type_1.is_mixed || type_2.is_mixed
+        if is_possible.not then Error.throw (Invalid_Value_Type.Incomparable type_1 type_2)
+        Nothing
 
 ## Checks that the provided argument (either a value or a Column) is of a
    boolean type. Reports an `Invalid_Value_Type` error if not.

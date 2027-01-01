@@ -22,6 +22,7 @@ import project.Internal.Value_Type_Helpers
 import project.Prefix_Name.Prefix_Name
 import project.Table.Table
 import project.Value_Type.Value_Type
+from project.Internal.Storage import enso_to_java
 
 polyglot java import org.enso.table.data.column.builder.Builder as Java_Builder
 
@@ -136,7 +137,7 @@ create_table_from_objects (base_value : Convertible_To_Rows) (fields : Vector | 
                 0.up_to len . each idx->
                     v = (value.getter idx).to Convertible_To_Columns
                     initial_dict.each_with_key field_name-> builder->
-                        builder.append (v.getter field_name)
+                        builder.append (enso_to_java (v.getter field_name))
 
                 initial_dict
 
@@ -150,7 +151,7 @@ create_table_from_objects (base_value : Convertible_To_Rows) (fields : Vector | 
                             discovered_field_names.append f
                             Java_Builder.getInferredBuilder len java_problem_aggregator
                         _fill_builder builder idx
-                        builder.append (v.getter f)
+                        builder.append (enso_to_java (v.getter f))
                         if existing_builder.is_nothing.not then inner_current_dict else
                             inner_current_dict.insert f builder
 

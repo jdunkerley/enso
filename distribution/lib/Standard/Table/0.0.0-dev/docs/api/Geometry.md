@@ -1,0 +1,21 @@
+## Enso Signatures 1.0
+## module Standard.Table.Geometry
+- type Geometry
+    - coordinate_system self -> Standard.Base.Data.Numbers.Integer
+    - geometry_type self -> Standard.Base.Data.Text.Text
+    - is_empty self -> Standard.Base.Data.Boolean.Boolean
+    - latitude self -> (Standard.Base.Data.Numbers.Float|Standard.Base.Nothing.Nothing)
+    - longitude self -> (Standard.Base.Data.Numbers.Float|Standard.Base.Nothing.Nothing)
+    - point longitude:Standard.Base.Data.Numbers.Float= latitude:Standard.Base.Data.Numbers.Float= coordinate_system:Standard.Base.Data.Numbers.Integer= -> Standard.Table.Geometry.Geometry
+    - point_count self -> Standard.Base.Data.Numbers.Integer
+    - pretty self -> Standard.Base.Data.Text.Text
+    - to_display_text self -> Standard.Base.Data.Text.Text
+    - to_geojson self -> Standard.Base.Data.Text.Text
+    - to_js_object self -> Standard.Base.Data.Json.JS_Object
+    - to_json self -> Standard.Base.Data.Text.Text
+    - to_text self -> Standard.Base.Data.Text.Text
+    - to_wkt self -> Standard.Base.Data.Text.Text
+- type Geometry_Comparator
+    - compare x:Standard.Table.Geometry.Geometry y:Standard.Table.Geometry.Geometry -> Standard.Base.Any.Any
+    - hash x:Standard.Table.Geometry.Geometry -> Standard.Base.Any.Any
+- Standard.Base.Data.Ordering.Comparable.from that:Standard.Table.Geometry.Geometry -> Standard.Base.Data.Ordering.Comparable

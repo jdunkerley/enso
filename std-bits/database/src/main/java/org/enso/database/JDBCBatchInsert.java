@@ -14,6 +14,7 @@ import org.enso.base.ProgressReporter;
 import org.enso.base.polyglot.EnsoExceptionWrapper;
 import org.enso.base.polyglot.EnsoMeta;
 import org.enso.table.data.column.storage.ColumnStorage;
+import org.enso.table.geometry.Geometry;
 import org.graalvm.polyglot.Value;
 
 /** Java-side implementation of JDBC batch inserts for in-memory table uploads. */
@@ -150,6 +151,7 @@ public final class JDBCBatchInsert {
           setDateTimeValue(stmt, columnIndex, zonedDateTime, jdbcValueSetter, dateTimeWithTimezone);
       case LocalTime localTime -> jdbcValueSetter.setLocalTime(stmt, columnIndex, localTime);
       case LocalDate localDate -> jdbcValueSetter.setLocalDate(stmt, columnIndex, localDate);
+      case Geometry geometry -> jdbcValueSetter.setGeometry(stmt, columnIndex, geometry);
       default -> stmt.setObject(columnIndex, value);
     }
   }

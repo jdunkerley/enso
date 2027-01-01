@@ -7,3 +7,4 @@
 - Standard.Table.Internal.Constant_Column.Constant_Column.from that:Standard.Base.Data.Time.Date.Date -> Standard.Table.Internal.Constant_Column.Constant_Column
 - Standard.Table.Internal.Constant_Column.Constant_Column.from that:Standard.Base.Data.Time.Time_Of_Day.Time_Of_Day -> Standard.Table.Internal.Constant_Column.Constant_Column
 - Standard.Table.Internal.Constant_Column.Constant_Column.from that:Standard.Base.Data.Boolean.Boolean -> Standard.Table.Internal.Constant_Column.Constant_Column
+- Standard.Table.Internal.Constant_Column.Constant_Column.from that:Standard.Table.Geometry.Geometry -> Standard.Table.Internal.Constant_Column.Constant_Column

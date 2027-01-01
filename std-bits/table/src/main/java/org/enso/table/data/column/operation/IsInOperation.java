@@ -21,6 +21,7 @@ import org.enso.table.data.column.storage.type.BooleanType;
 import org.enso.table.data.column.storage.type.DateTimeType;
 import org.enso.table.data.column.storage.type.DateType;
 import org.enso.table.data.column.storage.type.FloatType;
+import org.enso.table.data.column.storage.type.GeometryType;
 import org.enso.table.data.column.storage.type.IntegerType;
 import org.enso.table.data.column.storage.type.NullType;
 import org.enso.table.data.column.storage.type.StorageType;
@@ -85,6 +86,9 @@ public final class IsInOperation {
           case TimeOfDayType todt ->
               applySpecialized(
                   todt.asTypedStorage(leftStorage), list, todt::valueAsType, problemAggregator);
+          case GeometryType gt ->
+              applySpecialized(
+                  gt.asTypedStorage(leftStorage), list, gt::valueAsType, problemAggregator);
           case TextType tt ->
               applySpecialized(
                   tt.asTypedStorage(leftStorage), list, tt::valueAsType, problemAggregator);

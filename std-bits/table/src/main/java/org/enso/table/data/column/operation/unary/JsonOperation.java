@@ -18,6 +18,7 @@ import org.enso.table.data.column.storage.ColumnStorage;
 import org.enso.table.data.column.storage.ColumnStorageWithInferredStorage;
 import org.enso.table.data.column.storage.type.TextType;
 import org.enso.table.data.table.problems.MapOperationProblemAggregator;
+import org.enso.table.geometry.Geometry;
 import org.slf4j.Logger;
 
 /**
@@ -115,6 +116,7 @@ public class JsonOperation implements UnaryOperation {
       case LocalDate date -> toJson(date, includeDisplayText);
       case LocalTime time -> toJson(time, includeDisplayText);
       case ZonedDateTime zdt -> toJson(zdt, includeDisplayText);
+      case Geometry geometry -> toJson(geometry, includeDisplayText);
       default -> {
         var callback = ensoCallback();
         if (callback == null) {
@@ -148,7 +150,8 @@ public class JsonOperation implements UnaryOperation {
           BigDecimal _,
           LocalDate _,
           LocalTime _,
-          ZonedDateTime _ ->
+          ZonedDateTime _,
+          Geometry _ ->
           true;
       default -> false;
     };
@@ -213,6 +216,13 @@ public class JsonOperation implements UnaryOperation {
         + ",\"precision\":"
         + value.precision()
         + "}";
+  }
+
+  /** GeoJSON; or for a table view cell only its text, as one outline can have a million points. */
+  private static String toJson(Geometry geometry, boolean includeDisplayText) {
+    return includeDisplayText
+        ? "{\"_display_text_\":\"" + geometry.toDisplayText() + "\",\"type\":\"Geometry\"}"
+        : geometry.toGeoJson();
   }
 
   private static String toJson(String value) {

@@ -170,6 +170,14 @@ type Value_Type
         - `variable_length`: whether the size is a maximum or a fixed length.
     Binary size:(Integer|Nothing)=Nothing variable_length:Boolean=False
 
+    ## Points, lines and polygons, all in one coordinate system.
+       SQL: GEOMETRY
+
+       ## Arguments
+        - `coordinate_system`: the EPSG number of the coordinate system. The
+          default is longitude and latitude (WGS 84).
+    Geometry coordinate_system:Integer=4326
+
     ## Unsupported SQL type.
        Fallback provided to allow describing types that are not supported by Enso
        at this time.
@@ -345,6 +353,17 @@ type Value_Type
         _ -> False
 
     ## ---
+       group: Standard.Base.Metadata
+       icon: metadata
+       ---
+       Checks if the `Value_Type` represents geometries: points, lines and
+       polygons.
+    is_geometry : Boolean
+    is_geometry self = case self of
+        Value_Type.Geometry _ -> True
+        _ -> False
+
+    ## ---
        private: true
        ---
        Specifies if values of the given type can be compared for ordering.
@@ -448,6 +467,8 @@ type Value_Type
             case variable_length of
                 True  -> "Binary (variable length, max_size=" + size_text + ")"
                 False -> "Binary (fixed length, size=" + size_text + ")"
+        Value_Type.Geometry coordinate_system ->
+            if coordinate_system == 4326 then "Geometry" else "Geometry (EPSG:" + coordinate_system.to_text + ")"
         Value_Type.Unsupported_Data_Type type_name _ -> case type_name of
             Nothing  -> "Unsupported_Data_Type"
             _ : Text -> "Unsupported_Data_Type (" + type_name + ")"
@@ -473,6 +494,8 @@ type Value_Type
                 [["size", size], ["variable_length", variable_length]]
             Value_Type.Binary size variable_length ->
                 [["size", size], ["variable_length", variable_length]]
+            Value_Type.Geometry coordinate_system ->
+                [["coordinate_system", coordinate_system]]
             Value_Type.Unsupported_Data_Type type_name _ ->
                 [["type_name", type_name]]
             _ -> []

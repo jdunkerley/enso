@@ -805,8 +805,8 @@ type Snowflake_Connection
             Error.throw (Illegal_Argument.Error "Cannot bulk load from a DB_Table, use `read` to materialize or use `select_into_database_table` if on same server.")
         _ : In_Memory_Table ->
             ## Check for illegal column types
-            removed = table.remove_columns [(..By_Type ..Null), (..By_Type ..Mixed), (..By_Type ..Unsupported_Data_Type), (..By_Type ..Binary)]
-            if removed.column_count != table.column_count then Error.throw (Illegal_Argument.Error "The table contains columns with unsupported types (Null, Mixed, Binary, or Unsupported_Data_Type) that cannot be uploaded to Snowflake. Please remove or convert these columns before uploading.")
+            removed = table.remove_columns [(..By_Type ..Null), (..By_Type ..Mixed), (..By_Type ..Unsupported_Data_Type), (..By_Type ..Binary), (..By_Type ..Geometry)]
+            if removed.column_count != table.column_count then Error.throw (Illegal_Argument.Error "The table contains columns with unsupported types (Null, Mixed, Binary, Geometry, or Unsupported_Data_Type) that cannot be uploaded to Snowflake. Please remove or convert these columns before uploading.")
 
             ## Verify known schema
             if self.schema == '*' then Error.throw (Illegal_Argument.Error "Cannot bulk load data when the connection schema is set to '*'. Please set a specific schema.")
