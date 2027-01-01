@@ -356,6 +356,22 @@ test.describe('A node made wider', () => {
     await expect(itemsOf(node)).not.toHaveCount(3)
   })
 
+  test('shows as many items when the graph is zoomed out', async ({ page, editorPage }) => {
+    await answer(page, 'line', 'wide')
+    const [line, wide] = [nodeAt(editorPage, 'line'), nodeAt(editorPage, 'wide')]
+    await expect.poll(() => widthOf(wide)).toBeCloseTo(900, 0)
+    const items = await itemsOf(wide).count()
+    for (let i = 0; i < 3; i++) await page.getByTestId('action:graph.zoomOut').click()
+    await expect.poll(() => widthOf(wide)).toBeLessThan(700)
+    await page.waitForTimeout(500)
+    await expect(itemsOf(wide)).toHaveCount(items)
+    await resize(page, line, (await widthOf(wide)) - (await widthOf(line)))
+    // The same width, and one item more than the twelve, which changes only the count.
+    await expect(itemsOf(line)).toHaveCount(items)
+    await actions.clickAtBackground(page)
+    await expect.poll(async () => (await widthOf(wide)) - (await widthOf(line))).toBeLessThan(2)
+  })
+
   test('a copy is as wide', async ({ page, editorPage }) => {
     await answer(page, 'wide')
     const node = nodeAt(editorPage, 'wide')
