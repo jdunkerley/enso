@@ -48,8 +48,11 @@ polyglot java import org.enso.base.numeric.Decimal_Utils
        a = Decimal.new "2.0"
        b = Decimal.new "2.00"
        a == b
-       # => True
    ```
+
+   Returns a Boolean
+
+         True
 
    These two values
    have different internal representations, but they are still considered the
@@ -1498,9 +1501,15 @@ type Decimal
        Scale values can allow distinctions between values that would be identical
        as `Float`s. For example, the following values have different internal
        representations:
-       a = Decimal.new "2.0" b = Decimal.new "2.00" a == b # => True These two
-       values have different internal representations, but they are still
-       considered the same value by `==`.
+
+       ```
+             a = Decimal.new "2.0"
+             b = Decimal.new "2.00"
+             a == b
+       ```
+
+       These two values have different internal representations, but `==`
+       considers them the same value.
 
        ## Examples
        ### Set the scale of a `Decimal`

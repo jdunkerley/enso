@@ -3539,9 +3539,9 @@ type Table
 
        Returns a Table
 
-             | Id  | Country | Name    |
+             | Id  | Name    | Country |
              |-----|---------|---------|
-             | A   | France  | Example |
+             | A   | Example | France  |
 
        ## Errors
         - If a column in `group_by` or `name_column` is not in the input table, a

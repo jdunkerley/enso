@@ -458,13 +458,20 @@ type Text_Column
         - `new`: The text to put in its place.
 
        ## Examples
-       ### Remove the dashes from a column of text.
+       ### Remove the dashes from a column of codes.
 
        ```
-             import Standard.Examples
-
-             example_substitute = Examples.text_column_1.substitute "-" ""
+             codes = Column.from_vector "Code" ["AB-12", "CD-34"]
+             codes.substitute "-" ""
        ```
+
+       Returns a Column
+
+                | replace([Code], '-', '') |
+                |--------------------------|
+                | AB12                     |
+                | CD34                     |
+
     substitute self (old : Column | Text | Regex) (new : Column | Text) -> Column & Text_Column =
         self.operations_implementation.substitute self.column old new
 
