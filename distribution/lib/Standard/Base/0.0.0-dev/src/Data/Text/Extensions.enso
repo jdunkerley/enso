@@ -405,6 +405,8 @@ Text.characters self =
 
    Returns a Match
 
+         Match "abc" [11, 14)
+
    ### Find the first match ignoring the case of the letters.
 
    ```
@@ -412,6 +414,8 @@ Text.characters self =
    ```
 
    Returns a Match
+
+         Match "aBc" [11, 14)
 
    ## Errors
     - If an empty regex is used, `find` throws an `Illegal_Argument` error.
@@ -1943,7 +1947,7 @@ Text.trim self where:Location=..Both what=_.is_whitespace =
 
    Returns a Span
 
-         (Span.Value (Between 4 5 1) "Hello World!")
+         Span "o" [4, 5)
 
    ### Find the last occurrence of a text.
 
@@ -1953,7 +1957,7 @@ Text.trim self where:Location=..Both what=_.is_whitespace =
 
    Returns a Span
 
-         (Span.Value (Between 7 8 1) "Hello World!")
+         Span "o" [7, 8)
 
    ### Look for a text that is not there.
 
@@ -1984,7 +1988,7 @@ Text.trim self where:Location=..Both what=_.is_whitespace =
 
    Returns a Span
 
-         (Span.Value (Between 0 2 1) "ﬃﬄ")
+         Span "ﬃﬄ" [0, 2)
 
    ## Remarks
 

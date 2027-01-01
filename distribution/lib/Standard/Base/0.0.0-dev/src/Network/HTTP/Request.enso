@@ -267,7 +267,7 @@ type Request
 
        Returns a Request
 
-             (Request.Value Delete http://example.com [] Empty)
+             (Request.Value Get http://example.com [(Header.Value "Accept" "text/csv"), (Header.Value "X-Id" "7")] Empty)
 
     with_headers : Vector Header -> Request
     with_headers self new_headers =

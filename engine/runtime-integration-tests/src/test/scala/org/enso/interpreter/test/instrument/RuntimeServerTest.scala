@@ -133,6 +133,29 @@ class RuntimeServerTest
     }
   }
 
+  /** Where a diagnostic puts a method of the standard library: from its doc comment to the end of
+    * the line that defines it. Read from the source, so that a change of the documentation above
+    * the method changes nothing here.
+    */
+  private def libraryRange(module: String, definition: String): model.Range = {
+    val source = context.languageContext.findModule(module).get.getSourceFile
+    val lines = Files
+      .readString(java.nio.file.Path.of(source.getPath))
+      .split("\n")
+      .map(_.stripSuffix("\r"))
+    val line   = lines.indexWhere(_.trim.startsWith(definition))
+    val indent = lines(line).indexWhere(_ != ' ')
+    // the headings inside the comment are indented further than its first line
+    val comment = lines.lastIndexWhere(_.startsWith(" " * indent + "##"), line)
+    model.Range(model.Position(comment, indent), model.Position(line, lines(line).length))
+  }
+
+  private def textPlus: model.Range =
+    libraryRange("Standard.Base.Data.Text", "+ self that:Text -> Text")
+
+  private def integerPlus: model.Range =
+    libraryRange("Standard.Base.Data.Numbers", "+ self that:Integer -> Integer")
+
   "RuntimeServer" should "push and pop functions on the stack" in {
     val contents  = context.Main.code
     val mainFile  = context.writeMain(contents)
@@ -5486,14 +5509,14 @@ class RuntimeServerTest
           Api.ExecutionResult.Diagnostic.error(
             "Type error: expected `that` to be Text, but got Integer.",
             None,
-            Some(model.Range(model.Position(41, 4), model.Position(57, 58))),
+            Some(textPlus),
             None,
             Vector(
               Api.StackTraceElement(
                 "Text.+",
                 None,
                 Some(
-                  model.Range(model.Position(41, 4), model.Position(57, 58))
+                  textPlus
                 ),
                 None
               ),
@@ -5570,14 +5593,14 @@ class RuntimeServerTest
           Api.ExecutionResult.Diagnostic.error(
             "Type error: expected `that` to be Text, but got Integer.",
             None,
-            Some(model.Range(model.Position(41, 4), model.Position(57, 58))),
+            Some(textPlus),
             None,
             Vector(
               Api.StackTraceElement(
                 "Text.+",
                 None,
                 Some(
-                  model.Range(model.Position(41, 4), model.Position(57, 58))
+                  textPlus
                 ),
                 None
               ),
@@ -5801,7 +5824,7 @@ class RuntimeServerTest
             "Type error: expected `that` to be Integer, but got Function.",
             None,
             Some(
-              model.Range(model.Position(1059, 4), model.Position(1078, 59))
+              integerPlus
             ),
             None,
             Vector(
@@ -5809,7 +5832,7 @@ class RuntimeServerTest
                 "Integer.+",
                 None,
                 Some(
-                  model.Range(model.Position(1059, 4), model.Position(1078, 59))
+                  integerPlus
                 ),
                 None
               ),
@@ -5913,7 +5936,7 @@ class RuntimeServerTest
             "Type error: expected `that` to be Integer, but got Function.",
             None,
             Some(
-              model.Range(model.Position(1059, 4), model.Position(1078, 59))
+              integerPlus
             ),
             None,
             Vector(
@@ -5921,7 +5944,7 @@ class RuntimeServerTest
                 "Integer.+",
                 None,
                 Some(
-                  model.Range(model.Position(1059, 4), model.Position(1078, 59))
+                  integerPlus
                 ),
                 None
               ),

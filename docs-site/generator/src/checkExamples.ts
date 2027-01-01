@@ -138,6 +138,8 @@ const outcomes = new Map<number, Outcome>()
 const printed = new Map<number, Printed>()
 let pending = [...remaining.keys()].filter((i) => !sideEffects(remaining.get(i)!).length)
 let launches = 0
+// why the run cannot be judged; the temporary project is still removed
+let broken: string | undefined
 try {
   // One launch, unless something does not compile or ends the run: that is left out, and the rest
   // go again.
@@ -159,15 +161,13 @@ try {
     for (const [index, result] of run) printed.set(index, result)
     const left = pending.filter((i) => !run.has(i))
     if (left.length && !run.size) {
-      console.error(`${stdout}\n${stderr}`)
-      console.error('The generated project did not run (output above).')
-      process.exit(1)
+      broken = `${stdout}\n${stderr}\nThe generated project did not run (output above).`
+      break
     }
     const failure = unexplainedFailure(status, run, left)
     if (failure) {
-      console.error(`${stdout}\n${stderr}`)
-      console.error(`${failure} (output above).`)
-      process.exit(1)
+      broken = `${stdout}\n${stderr}\n${failure} (output above).`
+      break
     }
     if (!left.length) break
     pending = left
@@ -180,6 +180,10 @@ try {
 } finally {
   if (values.keep) console.info(`The project is in ${projectDir}`)
   else rmSync(workDir, { recursive: true, force: true })
+}
+if (broken) {
+  console.error(broken)
+  process.exit(1)
 }
 
 const results = examples.map((example, i) => {

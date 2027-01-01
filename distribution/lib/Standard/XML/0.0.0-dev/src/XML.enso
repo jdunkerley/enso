@@ -89,6 +89,8 @@ type XML_Document
 
        Returns an XML_Document
 
+             XML_Document <foo>
+
     parse xml_string:Text=(Missing_Argument.throw "xml_string") -> XML_Document ! XML_Error =
         _xml_errors <| XML_Document.Value (Dom.parse_text xml_string)
 
@@ -128,6 +130,8 @@ type XML_Document
        ```
 
        Returns an XML_Element
+
+             XML_Element <foo>
 
     root_element self -> XML_Element =
         java_element = Dom.document_element self.java_document

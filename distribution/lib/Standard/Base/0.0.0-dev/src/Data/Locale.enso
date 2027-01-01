@@ -385,6 +385,8 @@ type Locale
 
        Returns a Locale
 
+             (Locale.Value ja_JP)
+
     japan : Locale
     japan = Locale.from_language_tag "ja-JP"
 
