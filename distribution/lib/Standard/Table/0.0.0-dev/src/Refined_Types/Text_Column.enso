@@ -24,6 +24,17 @@ type Text_Column
 
              example_to_case = Examples.text_column_1.to_case ..Upper
        ```
+
+       Returns a Column
+
+             | to_case([Text], 'Uppercase') |
+             |------------------------------|
+             | HELLO,                       |
+             | MY                           |
+             | NAME                         |
+             | IS                           |
+             | ENSO                         |
+
     to_case self case_option:Case=..Lower locale:Locale=Locale.default -> Column & Text_Column =
         self.operations_implementation.to_case self.column case_option locale
 
@@ -47,6 +58,17 @@ type Text_Column
 
              example_length = Examples.text_column_1.length
        ```
+
+       Returns a Column
+
+             | length([Text]) |
+             |----------------|
+             | 6              |
+             | 2              |
+             | 4              |
+             | 2              |
+             | 4              |
+
     length self -> Column & Numeric_Column =
         self.operations_implementation.length self.column
 
@@ -70,6 +92,17 @@ type Text_Column
 
              example_char_length = Examples.text_column_1.char_length
        ```
+
+       Returns a Column
+
+             | char_length([Text]) |
+             |---------------------|
+             | 6                   |
+             | 2                   |
+             | 4                   |
+             | 2                   |
+             | 4                   |
+
     char_length self -> Column & Numeric_Column =
         self.operations_implementation.char_length self.column
 
@@ -87,6 +120,17 @@ type Text_Column
 
             example_upper = Examples.text_column_1.upper
         ```   
+
+        Returns a Column
+
+              | upper([Text]) |
+              |---------------|
+              | HELLO,        |
+              | MY            |
+              | NAME          |
+              | IS            |
+              | ENSO          |
+
     upper self -> Column & Text_Column =
         self.operations_implementation.upper self.column
 
@@ -104,6 +148,17 @@ type Text_Column
 
             example_lower = Examples.text_column_1.lower
         ```  
+
+        Returns a Column
+
+              | lower([Text]) |
+              |---------------|
+              | hello,        |
+              | my            |
+              | name          |
+              | is            |
+              | enso          |
+
     lower self -> Column & Text_Column =    
         self.operations_implementation.lower self.column
 
@@ -122,6 +177,17 @@ type Text_Column
 
             example_proper = Examples.text_column_1.proper
         ```  
+
+        Returns a Column
+
+              | proper([Text]) |
+              |----------------|
+              | Hello,         |
+              | My             |
+              | Name           |
+              | Is             |
+              | Enso           |
+
     proper self -> Column & Text_Column =    
         self.operations_implementation.proper self.column
 
@@ -142,6 +208,17 @@ type Text_Column
 
             example_reverse = Examples.text_column_1.reverse
         ```
+
+        Returns a Column
+
+              | reverse([Text]) |
+              |-----------------|
+              | ,olleH          |
+              | ym              |
+              | eman            |
+              | si              |
+              | osnE            |
+
     reverse self -> Column & Text_Column =
         self.operations_implementation.reverse self.column
 
@@ -162,6 +239,17 @@ type Text_Column
              example_text_length =
                 Examples.text_column_1.left 5
        ```
+
+       Returns a Column
+
+             | left([Text], 5) |
+             |-----------------|
+             | Hello           |
+             | my              |
+             | name            |
+             | is              |
+             | Enso            |
+
     left self (n : Column | Integer | Nothing = 1) -> Column & Text_Column =
         self.operations_implementation.left self.column n
 
@@ -182,6 +270,17 @@ type Text_Column
              example_text_length =
                 Examples.text_column_1.right 5
        ```
+
+       Returns a Column
+
+             | right([Text], 5) |
+             |------------------|
+             | ello,            |
+             | my               |
+             | name             |
+             | is               |
+             | Enso             |
+
     right self (n : Column | Integer | Nothing = 1) -> Column & Text_Column =
         self.operations_implementation.right self.column n
 
@@ -203,6 +302,17 @@ type Text_Column
              example_text_length =
                 Examples.text_column_1.mid 5
        ```
+
+       Returns a Column
+
+             | mid([Text], 5, Rest_Of_String) |
+             |--------------------------------|
+             | ,                              |
+             |                                |
+             |                                |
+             |                                |
+             |                                |
+
     mid (self : Column & Text_Column) (start : Column | Any) (length : Column | Any | Rest_Of_String = Rest_Of_String) -> Column & Text_Column =
         self.operations_implementation.mid self.column start length
 
@@ -221,6 +331,17 @@ type Text_Column
 
             example_index_of = Examples.text_column_1.index_of "e"
         ```  
+
+        Returns a Column
+
+              | index_of([Text], 'e') |
+              |-----------------------|
+              | 1                     |
+              | -1                    |
+              | 3                     |
+              | -1                    |
+              | -1                    |
+
     index_of self (other : Column | Text | Any) case_sensitivity:Case_Sensitivity=..Default -> Column & Numeric_Column =
         self.operations_implementation.index_of self.column other case_sensitivity
 
@@ -239,6 +360,17 @@ type Text_Column
 
             example_last_index_of = Examples.text_column_1.last_index_of "e"
         ```
+
+        Returns a Column
+
+              | last_index_of([Text], 'e') |
+              |----------------------------|
+              | 1                          |
+              | -1                         |
+              | 3                          |
+              | -1                         |
+              | -1                         |
+
     last_index_of self (other : Column | Text | Any) case_sensitivity:Case_Sensitivity=..Default -> Column & Numeric_Column =
         self.operations_implementation.last_index_of self.column other case_sensitivity
 
@@ -261,6 +393,17 @@ type Text_Column
 
             example_pad_left = Examples.text_column_1.pad_left 8 "0"
         ```
+
+        Returns a Column
+
+              | pad_left([Text], 8, '0') |
+              |--------------------------|
+              | 00Hello,                 |
+              | 000000my                 |
+              | 0000name                 |
+              | 000000is                 |
+              | 0000Enso                 |
+
     pad_left self (length : Column | Integer | Nothing) (with_pad : Column | Text | Any = " ") -> Column & Text_Column =
         self.operations_implementation.pad_left self.column length with_pad
 
@@ -283,6 +426,17 @@ type Text_Column
 
             example_pad_right = Examples.text_column_1.pad_right 8 "0"
         ```
+
+        Returns a Column
+
+              | pad_right([Text], 8, '0') |
+              |---------------------------|
+              | Hello,00                  |
+              | my000000                  |
+              | name0000                  |
+              | is000000                  |
+              | Enso0000                  |
+
     pad_right self (length : Column | Integer | Nothing) (with_pad : Column | Text | Any = " ") -> Column & Text_Column =
         self.operations_implementation.pad_right self.column length with_pad
 

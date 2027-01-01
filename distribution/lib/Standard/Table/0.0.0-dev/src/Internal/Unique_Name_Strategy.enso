@@ -85,7 +85,7 @@ type Unique_Name_Strategy
              second = ["A", "B", "second_A 1", "C"]
              strategy = Unique_Name_Strategy.new Unlimited_Naming_Properties.Instance
              unique_second = strategy.combine_with_prefix first second "second_"
-             unique_second == ["second_A 2", "second_B", "second_A 1", "C"]
+             unique_second
        ```
     combine_with_prefix : Vector Text -> Vector Text -> Text -> Unique_Name_Strategy
     combine_with_prefix self first second second_prefix =
@@ -134,9 +134,7 @@ type Unique_Name_Strategy
              import Standard.Table.Internal.Naming_Properties.Unlimited_Naming_Properties
 
              strategy = Unique_Name_Strategy.new Unlimited_Naming_Properties.Instance
-             strategy.make_valid_name "" # returns "Column"
-             strategy.make_valid_name 1 # returns "1"
-             strategy.make_valid_name "Hello" # returns "Hello"
+             ["", 1, "Hello"].map strategy.make_valid_name
        ```
     make_valid_name : Any -> Text
     make_valid_name self input =
@@ -163,8 +161,7 @@ type Unique_Name_Strategy
              import Standard.Table.Internal.Naming_Properties.Unlimited_Naming_Properties
 
              strategy = Unique_Name_Strategy.new Unlimited_Naming_Properties.Instance
-             strategy.make_unique "A" # returns "A"
-             strategy.make_unique "A" # returns "A 1"
+             [strategy.make_unique "A", strategy.make_unique "A"]
        ```
     make_unique : Text -> Text
     make_unique self name = Naming_Properties_Module.recover_panics <|

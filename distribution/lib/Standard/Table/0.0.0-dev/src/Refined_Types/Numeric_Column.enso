@@ -20,6 +20,17 @@ type Numeric_Column
 
              example_abs = Examples.decimal_column.abs
        ```
+
+       Returns a Column
+
+             | abs([Decimal]) |
+             |----------------|
+             | 2.3            |
+             | 2.1            |
+             | Nothing        |
+             | 10.1           |
+             | 1.0            |
+
     abs self -> Column & Numeric_Column =
         self.operations_implementation.abs self.column
 
@@ -38,6 +49,17 @@ type Numeric_Column
 
              example_signum = Examples.decimal_column.signum
        ```
+
+       Returns a Column
+
+             | signum([Decimal]) |
+             |-------------------|
+             | 1                 |
+             | -1                |
+             | Nothing           |
+             | -1                |
+             | 1                 |
+
     signum self -> Column & Numeric_Column =
         self.operations_implementation.signum self.column
 
