@@ -197,7 +197,6 @@ _running (of : DB_Column) statistic:Statistic (name : Text) (partition : Vector)
     count_rows = window (_call "ROW_NUMBER" []) partition orders False
     if statistic == Statistic.Count then _integer_column of name count_rows else
         Value_Type_Checks.is_numeric of <|
-            unsupported = Error.throw (Unsupported_Database_Operation.Error "running "+statistic.to_text)
             ## Integers are summed as floats, so that a long sum cannot
                overflow. Decimals stay decimals.
             as_number = if of.value_type.is_decimal then of else of.cast Value_Type.Float
@@ -223,7 +222,7 @@ _running (of : DB_Column) statistic:Statistic (name : Text) (partition : Vector)
                     spread (if population then "RUNNING_VAR_POP" else "RUNNING_VAR_SAMP") population.not
                 Statistic.Standard_Deviation population ->
                     spread (if population then "RUNNING_STDDEV_POP" else "RUNNING_STDDEV_SAMP") population.not
-                _ -> unsupported
+                _ -> Error.throw (Unsupported_Database_Operation.Error "running "+statistic.to_text)
 
 ## ---
    private: true

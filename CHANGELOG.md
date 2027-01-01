@@ -696,6 +696,11 @@
   connection's own schema.][1307]
 - [A `limit` on a database table is kept when the table is read or viewed.
   Before, `table.limit 2 . read` gave every row.][1307]
+- [PostgreSQL, DuckDB, SQLite and SQL Server tables can now do running totals,
+  fill from the previous value, offset a column, also wrapping around, find
+  duplicates, and `slice`, `reverse` and take the `last` row, without reading
+  the table. The rows need an order: sort the table, or give it a primary
+  key.][NNNN]
 - [`Date_Time`'s functions are documented with examples you can copy into the
   graph][903]
 - [`Time_Of_Day`'s functions are documented with examples you can copy into the
@@ -801,6 +806,7 @@
 [1211]: https://github.com/jdunkerley/enso/pull/1211
 [1201]: https://github.com/jdunkerley/enso/pull/1201
 [1307]: https://github.com/jdunkerley/enso/pull/1307
+[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
 [1290]: https://github.com/jdunkerley/enso/pull/1290
 [1234]: https://github.com/jdunkerley/enso/pull/1234
 [1157]: https://github.com/jdunkerley/enso/pull/1157

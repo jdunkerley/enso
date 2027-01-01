@@ -41,6 +41,7 @@ import project.Common_Table_Operations.Temp_Column_Spec
 import project.Common_Table_Operations.Text_Cleanse_Spec
 import project.Common_Table_Operations.Text_Column_Spec
 import project.Common_Table_Operations.Transpose_Spec
+import project.Common_Table_Operations.Window_Spec
 
 from project.Common_Table_Operations.Util import run_default_backend
 import project.Known_Issue.Known_Issue
@@ -171,6 +172,7 @@ add_specs suite_builder setup =
     Text_Column_Spec.add_specs suite_builder setup
     Transpose_Spec.add_specs suite_builder setup
     Union_Spec.add_specs suite_builder setup
+    Window_Spec.add_specs suite_builder setup
     Zip_Spec.add_specs suite_builder setup
 
 main filter=Nothing = run_default_backend add_specs filter

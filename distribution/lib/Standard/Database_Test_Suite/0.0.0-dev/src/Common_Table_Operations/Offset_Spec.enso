@@ -30,6 +30,7 @@ add_specs suite_builder setup =
 add_offset_specs suite_builder setup =
     prefix = setup.prefix
     build_sorted_table = Util.build_sorted_table setup
+    windows = setup.is_database.not || setup.is_feature_supported Feature.Window_Operations
     t_ref = Ref.new lazy=True <|
         build_sorted_table [["A", [1, 2, 3]], ["B", [Nothing, Nothing, Nothing], Value_Type.Integer], ["Text Values", ["A", "B", "C"]]]
     t =
@@ -40,12 +41,12 @@ add_offset_specs suite_builder setup =
         t.at 1
     c_zero_rows =
         t.take 0 . at 0
-    if setup.is_database then suite_builder.group prefix+"Column.Offset does not work in database" group_builder->
+    if windows.not then suite_builder.group prefix+"Column.Offset is not supported" group_builder->
         group_builder.specify "Gives an error message" <|
             r = c.offset
             ## TODO - Ideally this should have a custome error message telling users to use Table.offset
             r.should_fail_with (Unsupported_Database_Operation.Error "offset")
-    if setup.is_database.not then suite_builder.group prefix+"Column.Offset with default fill strategy" group_builder->
+    if windows then suite_builder.group prefix+"Column.Offset with default fill strategy" group_builder->
         group_builder.specify "Works with default values" <|
             r = c.offset
             r.to_vector . should_equal [Nothing, 1, 2]
@@ -68,7 +69,7 @@ add_offset_specs suite_builder setup =
         group_builder.specify "Works with zero rows" <|
             r = c_zero_rows.offset
             r.to_vector . should_equal []
-    if setup.is_database.not then suite_builder.group prefix+"Column.Offset with closest value fill strategy" group_builder->
+    if windows then suite_builder.group prefix+"Column.Offset with closest value fill strategy" group_builder->
         group_builder.specify "Negative n shifts the values down" <|
             r = c.offset -1 ..Closest_Value
             r.to_vector . should_equal [1, 1, 2]
@@ -93,7 +94,7 @@ add_offset_specs suite_builder setup =
         group_builder.specify "Works with positive n and column of nothings" <|
             r = c_nothings.offset 1 ..Closest_Value
             r.to_vector . should_equal [Nothing, Nothing, Nothing]
-    if setup.is_database.not then suite_builder.group prefix+"Column.Offset with wrap around fill strategy" group_builder->
+    if windows then suite_builder.group prefix+"Column.Offset with wrap around fill strategy" group_builder->
         group_builder.specify "Negative n shifts the values down" <|
             r = c.offset -1 ..Wrap_Around
             r.to_vector . should_equal [3, 1, 2]
@@ -124,7 +125,7 @@ add_offset_specs suite_builder setup =
         group_builder.specify "Works with positive n and column of nothings" <|
             r = c_nothings.offset 1 ..Wrap_Around
             r.to_vector . should_equal [Nothing, Nothing, Nothing]
-    if setup.is_database.not then suite_builder.group prefix+"Column.Offset with constant fill strategy" pending="TODO - constant fill strategy" group_builder->
+    if windows then suite_builder.group prefix+"Column.Offset with constant fill strategy" pending="TODO - constant fill strategy" group_builder->
         group_builder.specify "Negative n shifts the values down" <|
             r = c.offset -1 42
             r.to_vector . should_equal [42, 1, 2]
@@ -152,7 +153,7 @@ add_offset_specs suite_builder setup =
         group_builder.specify "Can create mixed colums" <|
             r = c.offset -1 "42"
             r.to_vector . should_equal ["42", 1, 2]
-    if setup.is_database.not then suite_builder.group prefix+"Works in Table.set expressions with default" group_builder->
+    if windows then suite_builder.group prefix+"Works in Table.set expressions with default" group_builder->
         group_builder.specify "Works with default values" <|
             r = t.set (expr 'offset([A])') . at "offset([A])"
             r.to_vector . should_equal [Nothing, 1, 2]
@@ -250,7 +251,7 @@ add_offset_specs suite_builder setup =
         group_builder.specify "Works with positive n and column of nothings" <|
             t1.offset ["B"] 1 ..Closest_Value . should_equal ignore_order=setup.is_database
                 Table.new [colA, colB, ["offset([B], 1, ..Closest_Value)", [Nothing, Nothing, Nothing], Value_Type.Integer]]
-    if setup.is_database then suite_builder.group prefix+"Table.Offset with wrap around fill strategy" group_builder->
+    if windows.not then suite_builder.group prefix+"Table.Offset with wrap around fill strategy" group_builder->
         colA = ["A", [1, 2, 3]]
         colB = ["B", [Nothing, Nothing, Nothing], Value_Type.Integer]
         t1_ref = Ref.new lazy=True <| 
@@ -260,7 +261,7 @@ add_offset_specs suite_builder setup =
         group_builder.specify "Reports unsupported for in database" <|
             r = t1.offset ["A"] -1 ..Wrap_Around
             r.should_fail_with (Unsupported_Database_Operation.Error "offset with Fill_With.Wrap_Around")
-    if setup.is_database.not then suite_builder.group prefix+"Table.Offset with wrap around fill strategy" group_builder->
+    if windows then suite_builder.group prefix+"Table.Offset with wrap around fill strategy" group_builder->
         colA = ["A", [1, 2, 3]]
         colB = ["B", [Nothing, Nothing, Nothing], Value_Type.Integer]
         t1_ref = Ref.new lazy=True <|
@@ -359,7 +360,7 @@ add_offset_specs suite_builder setup =
         group_builder.specify "Large positive n values work" <|
             t2.offset ["Col"] 1024 ..Closest_Value group_by=["Group"] . should_equal ignore_order=setup.is_database
                 Table.new [groupColumn, dataCol, ["offset([Col], 1024, ..Closest_Value)", [3, 3, 3, 40, 40, 40, 40, 200, 200]]]
-    if setup.is_database.not then suite_builder.group prefix+"Table.Offset works with grouping - wrap around fill strategy" group_builder->
+    if windows then suite_builder.group prefix+"Table.Offset works with grouping - wrap around fill strategy" group_builder->
         groupColumn = ["Group", ["A", "A", "A", "B", "B", "B", "B", "C", "C"]]
         dataCol = ["Col", [1, 2, 3, 1, 2, 3, 4, 1, 2]]
         t2_ref = Ref.new lazy=True <|
@@ -443,7 +444,7 @@ add_offset_specs suite_builder setup =
         group_builder.specify "Large positive n values work" <|
             t2.offset ["Col"] 1024 ..Closest_Value order_by=["Order"] . should_equal ignore_order=setup.is_database
                 Table.new [orderColumn, dataCol, ["offset([Col], 1024, ..Closest_Value)", ["E", "E", "E", "E", "E"]]]
-    if setup.is_database.not then suite_builder.group prefix+"Table.Offset works with ordering - wrap around fill strategy" group_builder->
+    if windows then suite_builder.group prefix+"Table.Offset works with ordering - wrap around fill strategy" group_builder->
         orderColumn = ["Order", [1, 4, 2, 5, 3]]
         dataCol = ["Col", ["A", "D", "B", "E", "C"]]
         t2_ref = Ref.new lazy=True <|

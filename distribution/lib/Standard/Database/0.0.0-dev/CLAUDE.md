@@ -93,6 +93,16 @@ raw = conn.query (..Raw_SQL "SELECT id, name FROM users WHERE active = true")
   `take`) wraps it with `DB_Table.as_ordered_subquery`, not `as_subquery`: a
   database promises an order only by the `ORDER BY` of the outermost query (SQL
   Server ignores one in a subquery).
+- Operations over other rows (`running`, filling from `Previous_Value`, column
+  and wrapping offsets, duplicates, `slice`, `reverse`) are all in
+  `Internal/Common/Window_Helpers`, behind `Feature.Window_Operations`. A column
+  operation returns a `WINDOW` expression on the column's own context; it may
+  only be selected, so `set`, `filter` and `DB_Column.to_table` wrap the table
+  first (`wrap_windows`, `filter_by_window`), and the generator gives a window
+  inside a window, or one beside a `LIMIT`, a subquery of its own
+  (`lower_nested`). Code that puts a column's expression anywhere else must do
+  the same. Adding several window columns is one `updated_columns`, not one
+  `set` each.
 
 ## Things to avoid in generated code
 
