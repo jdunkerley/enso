@@ -1,0 +1,13 @@
+archives:
+  - main.tgz
+dependencies:
+  - Standard.SQLite
+  - Standard.Base
+  - Standard.Test
+  - Standard.AWS
+  - Standard.Database
+  - Standard.Visualization
+  - Standard.Microsoft
+  - Standard.Snowflake
+  - Standard.DuckDB
+  - Standard.Table

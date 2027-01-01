@@ -21,7 +21,9 @@ One directory per suite, typically:
 - `Base_Tests/`, `Base_Internal_Tests/` — `Standard.Base`. Requires
   `http-test-helper/` running (see `Base_Tests/README.md`).
 - `Table_Tests/`, `Table_Internal_Tests/` — `Standard.Table`, and the shared
-  suite against the in-memory table.
+  suite against the in-memory table. `Table_Internal_Tests` runs with
+  `--disable-private-check`, and checks without a server what every database
+  dialect must have (`Dialect_Contract_Spec`).
 - `SQLite_Tests/`, `Postgres_Tests/` — the SQLite and PostgreSQL backends: the
   shared suite and their own specs. `Postgres_Tests` needs a server
   (`README.md`), and holds the library discovery spec, which needs none.

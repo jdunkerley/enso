@@ -1,0 +1,9 @@
+archives:
+  - main.tgz
+dependencies:
+  - Standard.Base
+  - Standard.Test
+  - Standard.Database
+  - Standard.Database_Test_Suite
+  - Standard.DuckDB
+  - Standard.Table
