@@ -24,8 +24,6 @@ from project.System.File_Format import Auto_Detect, File_Format
    ### Parse URI text.
 
    ```
-         import Standard.Base.Network.URI.Extensions
-
          example_parse = "http://example.com".to_uri
    ```
 Text.to_uri : URI ! Syntax_Error

@@ -5,9 +5,9 @@
  * here, and `retryInView` asks for it again. The callbacks of a failed block still work, also more
  * than once, as long as the grid has not started over (another order, filter or datasource).
  *
- * The engine is asked for one thing at a time: it keeps one request for each node, so of two made
- * at once the first is never answered. A page of an order that is no longer shown is not waited
- * for, as the next request takes its place.
+ * The engine is asked for one thing at a time, so that requests do not queue up in it. A page of
+ * an order that is no longer shown is not waited for: the engine answers each request on its own,
+ * and that answer is ignored.
  */
 import type { IDatasource, IGetRowsParams } from 'ag-grid-community'
 import type { Ref } from 'vue'
