@@ -18,6 +18,15 @@
 # These pull requests do not run the GUI checks (`gui-changed-files.yml` leaves `docs-site/**` out of
 # the gate that starts them), so the build also typechecks, lints and unit-tests the site
 # (`static-checks`).
+#
+# Note [The Example Check Needs Develop's Engine]
+# ===============================================
+# `check-examples` runs the libraries' examples, so it needs an engine. A pull request that changes
+# the engine or the standard library runs it in its engine checks. One that changes the check or
+# its exception list alone has no engine of its own, so this workflow hands the build the
+# distribution of the run it took the catalogues from. Only when the engine and the libraries of
+# that run are those of the merge commit: otherwise an exception that the pull request removes with
+# its fix would fail against develop's unfixed library.
 name: Docs Site
 
 on:
@@ -50,6 +59,7 @@ on:
       - ".github/workflows/docs-site.yml"
       - ".github/workflows/docs-site-build.yml"
       - ".github/actions/setup-node/**"
+      - ".github/actions/setup-jvm/**"
   workflow_dispatch:
 
 concurrency:
@@ -67,6 +77,8 @@ jobs:
     permissions:
       contents: read
       actions: read # Download another run's artifacts
+    outputs:
+      check-examples: ${{ steps.examples.outputs.check }}
     steps:
       - uses: actions/checkout@v5
       - id: find
@@ -85,7 +97,7 @@ jobs:
               [ "$path" = ".github/workflows/engine-pull-request.yml" ] || continue
               status=$(gh api "repos/$REPO/compare/$sha...$HEAD_SHA" --jq .status) || continue
               case "$status" in ahead|identical) ;; *) continue ;; esac
-              { echo "run-id=$run_id"; echo "artifact=$artifact"; } >> "$GITHUB_OUTPUT"
+              { echo "run-id=$run_id"; echo "sha=$sha"; echo "artifact=$artifact"; } >> "$GITHUB_OUTPUT"
               echo "Catalogues from develop run [$run_id](https://github.com/$REPO/actions/runs/$run_id) at \`$sha\` (\`$artifact\`)." >> "$GITHUB_STEP_SUMMARY"
               exit 0
             done <<< "$candidates"
@@ -114,6 +126,44 @@ jobs:
           path: docs-site-input
           if-no-files-found: error
           retention-days: 1
+      # See Note [The Example Check Needs Develop's Engine]. `compare` lists at most 300 files.
+      - id: examples
+        name: Decide whether to check the examples
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BASE_SHA: ${{ steps.find.outputs.sha }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          changed=$(gh api "repos/$REPO/compare/$BASE_SHA...$HEAD_SHA" --jq '.files[].filename')
+          check=false
+          if [ "$(wc -l <<< "$changed")" -ge 300 ] ||
+             grep -qE '^(distribution|std-bits|engine|lib|project)/|^build\.sbt$' <<< "$changed"; then
+            why="not checked here: the engine or the libraries may differ from that run's (the engine checks check them)"
+          elif grep -qE '^(docs-site/generator|\.github/workflows/docs-site)' <<< "$changed"; then
+            check=true
+            why="checked on that run's engine distribution"
+          else
+            why="not checked: neither the generator nor these workflows changed"
+          fi
+          echo "check=$check" >> "$GITHUB_OUTPUT"
+          echo "Examples: $why." >> "$GITHUB_STEP_SUMMARY"
+      - name: Download that run's engine distribution
+        if: steps.examples.outputs.check == 'true'
+        uses: actions/download-artifact@v5
+        with:
+          name: Engine Distribution (GraalVM CE) (linux, amd64)
+          run-id: ${{ steps.find.outputs.run-id }}
+          github-token: ${{ github.token }}
+          path: engine
+      - name: Upload it into this run
+        if: steps.examples.outputs.check == 'true'
+        uses: actions/upload-artifact@v5
+        with:
+          name: Engine Distribution (GraalVM CE) (linux, amd64)
+          path: engine/built-distribution.tar
+          if-no-files-found: error
+          retention-days: 1
 
   build:
     name: Docs site
@@ -122,3 +172,4 @@ jobs:
     with:
       source: catalogues
       static-checks: true
+      check-examples: ${{ needs.find-catalogues.outputs.check-examples == 'true' }}

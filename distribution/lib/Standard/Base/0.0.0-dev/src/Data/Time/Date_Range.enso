@@ -56,22 +56,31 @@ type Date_Range
        ```
        range = Date_Range.new (Date.new 2021 12 5) (Date.new 2021 12 8)
        days = range.to_vector
-       # → [2021-12-05, 2021-12-06, 2021-12-07]
        ```
+
+       Returns a Vector
+
+             [Date.new 2021 12 5, Date.new 2021 12 6, Date.new 2021 12 7]
 
        ### A decreasing range
        ```
        range = Date_Range.new (Date.new 2021 12 8) (Date.new 2021 12 5)
        days = range.to_vector
-       # → [2021-12-08, 2021-12-07, 2021-12-06]
        ```
+
+       Returns a Vector
+
+             [Date.new 2021 12 8, Date.new 2021 12 7, Date.new 2021 12 6]
 
        ### The last day of each month
        ```
        range = Date_Range.new (Date.new 2021 1 31) (Date.new 2021 5 1) Date_Period.Month
        days = range.to_vector
-       # → [2021-01-31, 2021-02-28, 2021-03-31, 2021-04-30]
        ```
+
+       Returns a Vector
+
+             [Date.new 2021 1 31, Date.new 2021 2 28, Date.new 2021 3 31, Date.new 2021 4 30]
 
        ## Remarks
 
@@ -104,8 +113,12 @@ type Date_Range
        ```
        range = (Date.new 2023 4 5).up_to (Date.new 2023 4 8)
        start = range.start
-       # → 2023-04-05
        ```
+
+       Returns a Date
+
+             2023-04-05
+
     start self -> Date = self.start_internal
 
     ## ---
@@ -119,8 +132,12 @@ type Date_Range
        ```
        range = (Date.new 2023 4 5).up_to (Date.new 2023 4 8)
        end = range.end
-       # → 2023-04-08
        ```
+
+       Returns a Date
+
+             2023-04-08
+
     end self -> Date = self.end_internal
 
     ## ---
@@ -134,15 +151,22 @@ type Date_Range
        ```
        range = (Date.new 2023 4 5).up_to (Date.new 2023 4 8)
        step = range.step.days
-       # → 1
        ```
+
+       Returns an Integer
+
+             1
 
        ### The step of a monthly range
        ```
        range = (Date.new 2023 4 5).up_to (Date.new 2023 8 8) . with_step Date_Period.Month
        step = range.step.total_months
-       # → 1
        ```
+
+       Returns an Integer
+
+             1
+
     step self -> Period = self.step_internal
 
     ## ---
@@ -157,15 +181,22 @@ type Date_Range
        ```
        range = (Date.new 2023 4 5).up_to (Date.new 2023 4 8)
        increasing = range.increasing
-       # → True
        ```
+
+       Returns a Boolean
+
+             True
 
        ### A range made with `down_to`
        ```
        range = (Date.new 2023 4 8).down_to (Date.new 2023 4 5)
        increasing = range.increasing
-       # → False
        ```
+
+       Returns a Boolean
+
+             False
+
     increasing self -> Boolean = self.increasing_internal
 
     ## ---
@@ -185,16 +216,23 @@ type Date_Range
        range = (Date.new 2020 1 1).up_to (Date.new 2020 4 1)
        monthly = range.with_step Date_Period.Month
        days = monthly.to_vector
-       # → [2020-01-01, 2020-02-01, 2020-03-01]
        ```
+
+       Returns a Vector
+
+             [Date.new 2020 1 1, Date.new 2020 2 1, Date.new 2020 3 1]
 
        ### Every other day of a decreasing range
        ```
        range = (Date.new 2022 10 7).down_to (Date.new 2022 10 1)
        stepped = range.with_step (Period.new days=2)
        days = stepped.to_vector
-       # → [2022-10-07, 2022-10-05, 2022-10-03]
        ```
+
+       Returns a Vector
+
+             [Date.new 2022 10 7, Date.new 2022 10 5, Date.new 2022 10 3]
+
     @new_step make_period_selector
     with_step self (new_step : Date_Period | Period) -> Date_Range ! Illegal_Argument =
         case new_step of
@@ -241,9 +279,6 @@ type Date_Range
        ```
              (Date.new 2024 09 10).up_to (Date.new 2024 10 29) . pretty
        ```
-       Returns a Text
-
-                Date_Range.new (Date.new 2024 09 10) (Date.new 2024 10 29)
     pretty : Text
     pretty self =
         start = self.start.pretty
@@ -270,8 +305,12 @@ type Date_Range
        ```
        range = (Date.new 2023 4 5).up_to (Date.new 2023 4 8)
        first = range.first
-       # → 2023-04-05
        ```
+
+       Returns a Date
+
+             2023-04-05
+
     first self -> Date ! Index_Out_Of_Bounds =
         if self.is_empty then Error.throw (Index_Out_Of_Bounds.Error 0 0) else self.start
 
@@ -287,15 +326,22 @@ type Date_Range
        ```
        range = (Date.new 2023 4 5).up_to (Date.new 2023 4 8)
        second = range.second
-       # → 2023-04-06
        ```
+
+       Returns a Date
+
+             2023-04-06
 
        ### The second day of a decreasing range
        ```
        range = (Date.new 2023 4 8).down_to (Date.new 2023 4 5)
        second = range.second
-       # → 2023-04-07
        ```
+
+       Returns a Date
+
+             2023-04-07
+
     second self -> Date ! Index_Out_Of_Bounds =
         if self.length < 2 then Error.throw (Index_Out_Of_Bounds.Error 1 self.length) else self.internal_at 1
 
@@ -311,15 +357,22 @@ type Date_Range
        ```
        range = (Date.new 2023 4 5).up_to (Date.new 2023 4 8)
        last = range.last
-       # → 2023-04-07
        ```
+
+       Returns a Date
+
+             2023-04-07
 
        ### The last day of a range with a step
        ```
        range = (Date.new 2023 1 31).up_to (Date.new 2023 6 1) . with_step Date_Period.Month
        last = range.last
-       # → 2023-05-31
        ```
+
+       Returns a Date
+
+             2023-05-31
+
     last self -> Date ! Index_Out_Of_Bounds =
         if self.is_empty then Error.throw (Index_Out_Of_Bounds.Error 0 0) else
             self.internal_at (self.length - 1)
@@ -335,8 +388,12 @@ type Date_Range
        ```
        range = (Date.new 2023 4 5).up_to (Date.new 2023 4 7)
        length = range.length
-       # → 2
        ```
+
+       Returns an Integer
+
+             2
+
     length self -> Integer = self.cached_length_internal
 
     ## ---
@@ -357,15 +414,22 @@ type Date_Range
        ```
        range = (Date.new 2023 4 5).up_to (Date.new 2023 4 7)
        day = range.at 1
-       # → 2023-04-06
        ```
+
+       Returns a Date
+
+             2023-04-06
 
        ### The last day of a range with a step
        ```
        range = (Date.new 2023 4 5).up_to (Date.new 2023 10 7) . with_step Date_Period.Month
        day = range.at -1
-       # → 2023-10-05
        ```
+
+       Returns a Date
+
+             2023-10-05
+
     @index (t-> Widget.Numeric_Input minimum=0 maximum=t.length-1)
     at self (index : Integer = 0) -> Date ! Index_Out_Of_Bounds =
         self.get index (Error.throw (Index_Out_Of_Bounds.Error index self.length))
@@ -388,15 +452,21 @@ type Date_Range
        ```
        range = (Date.new 2023 4 5).up_to (Date.new 2023 4 8)
        day = range.get 1
-       # → 2023-04-06
        ```
+
+       Returns a Date
+
+             2023-04-06
 
        ### A position outside the range
        ```
        range = (Date.new 2023 4 5).up_to (Date.new 2023 4 8)
        day = range.get 10 if_missing="no such day"
-       # → "no such day"
        ```
+
+       Returns a Text
+
+             "no such day"
 
        ## Remarks
 
@@ -432,15 +502,22 @@ type Date_Range
        ```
        range = (Date.new 2023 4 5).up_to (Date.new 2023 4 8)
        days = range.map .day
-       # → [5, 6, 7]
        ```
+
+       Returns a Vector
+
+             [5, 6, 7]
 
        ### The day of the week of each date
        ```
        range = (Date.new 2023 4 5).up_to (Date.new 2023 4 8)
        weekdays = range.map (date-> date.day_of_week.to_text)
-       # → [Wednesday, Thursday, Friday]
        ```
+
+       Returns a Vector
+
+             ["Wednesday", "Thursday", "Friday"]
+
     map self (function : (item : Date) -> Any) -> Vector Any =
         Vector.new self.length (i -> function (self.internal_at i))
 
@@ -455,8 +532,12 @@ type Date_Range
        ```
        range = (Date.new 2021 5 7).up_to (Date.new 2021 5 10)
        days = range.to_vector
-       # → [2021-05-07, 2021-05-08, 2021-05-09]
        ```
+
+       Returns a Vector
+
+             [Date.new 2021 5 7, Date.new 2021 5 8, Date.new 2021 5 9]
+
     to_vector self -> Vector Date =
         proxy = Array_Proxy.new self.length (self.at _)
         Vector.from_polyglot_array proxy
@@ -472,15 +553,22 @@ type Date_Range
        ```
        range = (Date.new 2020).up_to (Date.new 2023)
        empty = range.is_empty
-       # → False
        ```
+
+       Returns a Boolean
+
+             False
 
        ### A range that ends where it starts
        ```
        range = (Date.new 2023 1 1).up_to (Date.new 2023 1 1)
        empty = range.is_empty
-       # → True
        ```
+
+       Returns a Boolean
+
+             True
+
     is_empty self -> Boolean = self.length == 0
 
     ## ---
@@ -494,15 +582,22 @@ type Date_Range
        ```
        range = (Date.new 2020).up_to (Date.new 2023)
        not_empty = range.not_empty
-       # → True
        ```
+
+       Returns a Boolean
+
+             True
 
        ### A range that ends where it starts
        ```
        range = (Date.new 2023 1 1).up_to (Date.new 2023 1 1)
        not_empty = range.not_empty
-       # → False
        ```
+
+       Returns a Boolean
+
+             False
+
     not_empty self -> Boolean = self.is_empty.not
 
     ## ---
@@ -520,15 +615,22 @@ type Date_Range
        ```
        range = (Date.new 2020 10 1).up_to (Date.new 2020 10 15)
        kept = range.filter (..Greater than=(Date.new 2020 10 12))
-       # → [2020-10-13, 2020-10-14]
        ```
+
+       Returns a Vector
+
+             [Date.new 2020 10 13, Date.new 2020 10 14]
 
        ### The Mondays of a range
        ```
        range = (Date.new 2020 10 1).up_to (Date.new 2020 10 15)
        mondays = range.filter (date-> date.day_of_week == Day_Of_Week.Monday)
-       # → [2020-10-05, 2020-10-12]
        ```
+
+       Returns a Vector
+
+             [Date.new 2020 10 5, Date.new 2020 10 12]
+
     @filter date_range_default_filter_condition_widget
     filter self (filter : Filter_Condition | ((item : Date) -> Boolean)) -> Vector Date =
         predicate = unify_condition_or_predicate filter
@@ -557,16 +659,23 @@ type Date_Range
        is_weekend = day-> [Day_Of_Week.Saturday, Day_Of_Week.Sunday].contains day.day_of_week
        split = range.partition is_weekend
        weekend = split.first
-       # → [2020-10-03, 2020-10-04]
        ```
+
+       Returns a Vector
+
+             [Date.new 2020 10 3, Date.new 2020 10 4]
 
        ### The dates from 4 October on
        ```
        range = (Date.new 2020 10 1).up_to (Date.new 2020 10 6)
        split = range.partition (..Less than=(Date.new 2020 10 4))
        later = split.second
-       # → [2020-10-04, 2020-10-05]
        ```
+
+       Returns a Vector
+
+             [Date.new 2020 10 4, Date.new 2020 10 5]
+
     @condition date_range_default_filter_condition_widget
     partition self (condition : Filter_Condition | ((item : Date) -> Boolean)) -> Pair (Vector Date) (Vector Date) =
         predicate = unify_condition_or_predicate condition
@@ -632,15 +741,21 @@ type Date_Range
        ```
        range = (Date.new 2020 10 1).up_to (Date.new 2020 10 31)
        mondays = range.fold 0 (count-> date-> if date.day_of_week == Day_Of_Week.Monday then count + 1 else count)
-       # → 4
        ```
+
+       Returns an Integer
+
+             4
 
        ### The sum of the days of the month
        ```
        range = (Date.new 2020 10 1).up_to (Date.new 2020 10 5)
        total = range.fold 0 (sum-> date-> sum + date.day)
-       # → 10
        ```
+
+       Returns an Integer
+
+             10
 
        ## Remarks
 
@@ -666,8 +781,11 @@ type Date_Range
        ```
        range = (Date.new 2020 10 1).up_to (Date.new 2020 10 5)
        totals = range.running_fold 0 (sum-> date-> sum + date.day)
-       # → [1, 3, 6, 10]
        ```
+
+       Returns a Vector
+
+             [1, 3, 6, 10]
 
        ## Remarks
 
@@ -692,15 +810,22 @@ type Date_Range
        ```
        range = (Date.new 2020 10 1).up_to (Date.new 2020 10 31)
        after = range.all (..Greater than=(Date.new 2020 9 30))
-       # → True
        ```
+
+       Returns a Boolean
+
+             True
 
        ### Not all the dates are Mondays
        ```
        range = (Date.new 2020 10 1).up_to (Date.new 2020 10 31)
        mondays = range.all (date-> date.day_of_week == Day_Of_Week.Monday)
-       # → False
        ```
+
+       Returns a Boolean
+
+             False
+
     @condition date_range_default_filter_condition_widget
     all self (condition : Filter_Condition | ((item : Date) -> Boolean)) -> Boolean =
         predicate = unify_condition_or_predicate condition
@@ -721,15 +846,22 @@ type Date_Range
        ```
        range = (Date.new 2020 10 1).up_to (Date.new 2020 10 31)
        any = range.any (..Greater than=(Date.new 2020 10 30))
-       # → False
        ```
+
+       Returns a Boolean
+
+             False
 
        ### Some date is a Monday
        ```
        range = (Date.new 2020 10 1).up_to (Date.new 2020 10 31)
        any = range.any (date-> date.day_of_week == Day_Of_Week.Monday)
-       # → True
        ```
+
+       Returns a Boolean
+
+             True
+
     @condition date_range_default_filter_condition_widget
     any self (condition : Filter_Condition | ((item : Date) -> Boolean)) -> Boolean =
         self.find condition if_missing=Nothing . is_nothing . not
@@ -754,15 +886,19 @@ type Date_Range
        ```
        range = (Date.new 2020 10 1).up_to (Date.new 2020 10 31)
        monday = range.find (date-> date.day_of_week == Day_Of_Week.Monday)
-       # → 2020-10-05
        ```
+
+       Returns a Date
+
+             2020-10-05
 
        ### No date matches
        ```
        range = (Date.new 2020 10 1).up_to (Date.new 2020 10 31)
        none = range.find (..Greater than=(Date.new 2021 1 1)) if_missing=Nothing
-       # → Nothing
        ```
+
+       Returns Nothing
 
        ## Remarks
 
@@ -791,15 +927,22 @@ type Date_Range
        ```
        range = (Date.new 2020 10 1).up_to (Date.new 2020 10 31) . with_step (Period.new days=2)
        contains = range.contains (Date.new 2020 10 15)
-       # → True
        ```
+
+       Returns a Boolean
+
+             True
 
        ### A date that is not
        ```
        range = (Date.new 2020 10 1).up_to (Date.new 2020 10 31) . with_step (Period.new days=2)
        contains = range.contains (Date.new 2020 10 16)
-       # → False
        ```
+
+       Returns a Boolean
+
+             False
+
     contains self (value : Date) -> Boolean =
         self.find (== value) if_missing=Nothing . is_nothing . not
 
@@ -821,15 +964,22 @@ type Date_Range
        ```
        range = (Date.new 2020 10 1).up_to (Date.new 2020 10 31)
        index = range.index_of (date-> date.day_of_week == Day_Of_Week.Monday)
-       # → 4
        ```
+
+       Returns an Integer
+
+             4
 
        ### The position of a date
        ```
        range = (Date.new 2020 10 1).up_to (Date.new 2020 10 31)
        index = range.index_of (Date.new 2020 10 15)
-       # → 14
        ```
+
+       Returns an Integer
+
+             14
+
     @condition date_range_default_filter_condition_widget
     index_of self (condition : Date | Filter_Condition | ((item : Date) -> Boolean)) (start : Integer = 0) -> Integer | Nothing =
         predicate = unify_condition_for_index_of condition
@@ -853,8 +1003,12 @@ type Date_Range
        ```
        range = (Date.new 2020 10 1).up_to (Date.new 2020 10 31)
        index = range.last_index_of (date-> date.day_of_week == Day_Of_Week.Monday)
-       # → 25
        ```
+
+       Returns an Integer
+
+             25
+
     @condition date_range_default_filter_condition_widget
     last_index_of self (condition : Date | Filter_Condition | ((item : Date) -> Boolean)) (start : Integer = -1) -> Integer | Nothing =
         predicate = unify_condition_for_index_of condition
@@ -871,8 +1025,11 @@ type Date_Range
        ```
        range = (Date.new 2020 10 1).up_to (Date.new 2020 10 4)
        days = range.reverse
-       # → [2020-10-03, 2020-10-02, 2020-10-01]
        ```
+
+       Returns a Vector
+
+             [Date.new 2020 10 3, Date.new 2020 10 2, Date.new 2020 10 1]
 
        ## Remarks
 
@@ -903,15 +1060,19 @@ type Date_Range
        ```
        range = (Date.new 2020 10 1).up_to (Date.new 2020 10 4)
        latest = range.reduce (a-> b-> if a > b then a else b)
-       # → 2020-10-03
        ```
+
+       Returns a Date
+
+             2020-10-03
 
        ### An empty range
        ```
        range = (Date.new 2020 10 1).up_to (Date.new 2020 10 1)
        latest = range.reduce (a-> b-> if a > b then a else b) if_empty=Nothing
-       # → Nothing
        ```
+
+       Returns Nothing
 
        ## Remarks
 

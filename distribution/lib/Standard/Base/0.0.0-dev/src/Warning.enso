@@ -239,8 +239,7 @@ type Warning
 
        ```
              result = Warning.detach_selected_warnings value (_.is_a Illegal_State)
-             result.first  # `value` with the matched warnings removed
-             result.second # the list of matched warnings
+             result
        ```
     detach_selected_warnings : Any -> (Any -> Boolean) -> Pair Any Vector
     detach_selected_warnings value predicate =

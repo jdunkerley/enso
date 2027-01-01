@@ -48,8 +48,11 @@ polyglot java import org.enso.base.numeric.Decimal_Utils
        a = Decimal.new "2.0"
        b = Decimal.new "2.00"
        a == b
-       # => True
    ```
+
+   Returns a Boolean
+
+         True
 
    These two values
    have different internal representations, but they are still considered the
@@ -109,7 +112,8 @@ type Decimal
 
        Returns a Text
 
-           Decimal.parse '12.345'
+             "Decimal.parse '12.345'"
+
     pretty : Text
     pretty self = case self of
         Decimal.Value _ -> "Decimal.parse "+self.big_decimal.toString.pretty
@@ -197,26 +201,39 @@ type Decimal
               d = Decimal.parse "12.345"
        ```
 
+       Returns a Decimal
+
+             12.345
+
        ### Parse a `Decimal` with the US locale.
 
        ```
              Decimal.parse "123,456,789.87654" locale=Locale.us
-             # => 123456789.87654
        ```
+
+       Returns a Decimal
+
+             123456789.87654
 
        ### Parse a `Decimal` with the Italy locale.
 
        ```
              Decimal.parse "123.456.789,87654" locale=Locale.italy
-             # => 123456789.87654
        ```
+
+       Returns a Decimal
+
+             123456789.87654
 
        ### Parse a `Decimal` with an explicit negative number format.
 
        ```
              Decimal.parse "(123,456,789.654)" format="###,###.##;(###,###.##)"
-             # => -123456789.654
        ```
+
+       Returns a Decimal
+
+             -123456789.654
 
        ## Errors
         - If a `Text` argument is incorrectly formatted, a `Number_Parse_Error`
@@ -347,11 +364,19 @@ type Decimal
               c = 12.345.to_decimal
        ```
 
+       Returns a Decimal
+
+             12.345
+
        ###  Create a `Decimal` from a `Float`.
 
        ```
               c = dec 12.345
        ```
+
+       Returns a Decimal
+
+             12.345
 
 
        ## Errors
@@ -419,8 +444,12 @@ type Decimal
 
        ```
              Decimal.new 10 > 7
-             # => True
        ```
+
+       Returns a Boolean
+
+             True
+
     > : Decimal -> Boolean
     > self (that : Decimal) -> Boolean = Decimal_Comparator.compare self that == Ordering.Greater
 
@@ -439,8 +468,12 @@ type Decimal
 
        ```
              Decimal.new 10 >= 7
-             # => True
        ```
+
+       Returns a Boolean
+
+             True
+
     >= : Decimal -> Boolean
     >= self (that : Decimal) -> Boolean =
         ordering = Decimal_Comparator.compare self that
@@ -461,8 +494,12 @@ type Decimal
 
        ```
              Decimal.new 10 < 7
-             # => False
        ```
+
+       Returns a Boolean
+
+             False
+
     < : Decimal -> Boolean
     < self (that : Decimal) -> Boolean = Decimal_Comparator.compare self that == Ordering.Less
 
@@ -481,8 +518,12 @@ type Decimal
 
        ```
              Decimal.new 10 <= 7
-             # => False
        ```
+
+       Returns a Boolean
+
+             False
+
     <= : Decimal -> Boolean
     <= self (that : Decimal) -> Boolean =
         ordering = Decimal_Comparator.compare self that
@@ -512,8 +553,11 @@ type Decimal
              a = Decimal.new "10.22"
              b = Decimal.new "20.33"
              c = a.add b
-             # => Decimal.new 30.55
        ```
+
+       Returns a Decimal
+
+             30.55
 
        ### Adding 10.22 and 20.33, rounding to 3 digits of precision (1 decimal
          place).
@@ -522,8 +566,12 @@ type Decimal
              a = Decimal.new "10.22"
              b = Decimal.new "20.33"
              a.add b (Math_Context.new 3)
-             # => Decimal.new 30.6
        ```
+
+       Returns a Decimal
+
+             30.6
+
        TODO: restore checked return type (here and elsewhere) after https://github.com/enso-org/enso/issues/10736
     add : Decimal -> Math_Context | Nothing -> Decimal ! Arithmetic_Error
     add self (that : Decimal) (math_context : Math_Context | Nothing = Nothing) -> Decimal ! Arithmetic_Error =
@@ -552,8 +600,12 @@ type Decimal
              a = Decimal.new "10.22"
              b = Decimal.new "20.33"
              c = a + b
-             # => Decimal.new 30.55
        ```
+
+       Returns a Decimal
+
+             30.55
+
     + : Decimal -> Decimal ! Arithmetic_Error
     + self (that : Decimal) -> Decimal ! Arithmetic_Error = self.add that
 
@@ -581,8 +633,11 @@ type Decimal
              a = Decimal.new "20.33"
              b = Decimal.new "10.22"
              c = a.subtract b
-             # => Decimal.new 10.11
        ```
+
+       Returns a Decimal
+
+             10.11
 
        ### Subtracting 10.22 from 20.33, rounding to 3 digits of precision (1
          decimal place).
@@ -591,8 +646,12 @@ type Decimal
              a = Decimal.new "20.33"
              b = Decimal.new "10.22"
              c = a.subtract b (Math_Context.new 3)
-             # => Decimal.new 10.1
        ```
+
+       Returns a Decimal
+
+             10.1
+
     subtract : Decimal -> Math_Context | Nothing -> Decimal ! Arithmetic_Error
     subtract self (that : Decimal) (math_context : Math_Context | Nothing = Nothing) -> Decimal ! Arithmetic_Error =
         error_if_from_float self that <| handle_java_exception <|
@@ -621,8 +680,12 @@ type Decimal
              a = Decimal.new "20.33"
              b = Decimal.new "10.22"
              c = a - b
-             # => Decimal.new 10.11
        ```
+
+       Returns a Decimal
+
+             10.11
+
     - : Decimal -> Decimal ! Arithmetic_Error
     - self (that : Decimal) -> Decimal ! Arithmetic_Error = self.subtract that
 
@@ -650,8 +713,11 @@ type Decimal
              a = Decimal.new "10.22"
              b = Decimal.new "20.33"
              c = a.multiply b
-             # => Decimal.new 207.7726
        ```
+
+       Returns a Decimal
+
+             207.7726
 
        ### Multiplying 10.22 and 20.33, rounding to 4 digits of precision (1
          decimal place).
@@ -660,8 +726,12 @@ type Decimal
              a = Decimal.new "10.22"
              b = Decimal.new "20.33"
              c = a.multiply b (Math_Context.new 4)
-             # => Decimal.new 207.8
        ```
+
+       Returns a Decimal
+
+             207.8
+
     multiply : Decimal -> Math_Context | Nothing -> Decimal ! Arithmetic_Error
     multiply self (that : Decimal) (math_context : Math_Context | Nothing = Nothing) -> Decimal ! Arithmetic_Error =
         error_if_from_float self that <| handle_java_exception <|
@@ -689,8 +759,12 @@ type Decimal
              a = Decimal.new "10.22"
              b = Decimal.new "20.33"
              c = a * b
-             # => Decimal.new 207.7726
        ```
+
+       Returns a Decimal
+
+             207.7726
+
     * : Decimal -> Decimal ! Arithmetic_Error
     * self (that : Decimal) -> Decimal ! Arithmetic_Error = self.multiply that
 
@@ -719,8 +793,11 @@ type Decimal
              a = Decimal.new "1065.9378"
              b = Decimal.new "23.34"
              c = a.divide b
-             # => Decimal.new 45.67
        ```
+
+       Returns a Decimal
+
+             45.67
 
        ### Dividing 1065.9378 by 23.34, rounding to 3 digits of precision (1
          decimal place).
@@ -729,15 +806,21 @@ type Decimal
              a = Decimal.new "1065.9378"
              b = Decimal.new "23.34"
              c = a.divide b (Math_Context.new 3)
-             # => Decimal.new 45.7
        ```
+
+       Returns a Decimal
+
+             45.7
 
        ### Dividing 1 by 3, which has no exact decimal form.
 
        ```
              c = (Decimal.new "1").divide (Decimal.new "3")
-             # => Decimal.new "0.3333333333333333333333333333333333"
        ```
+
+       Returns a Decimal
+
+             0.3333333333333333333333333333333333
 
        ## Errors
         - If the precision specified in `math_context` is 0, and the quotient has
@@ -771,8 +854,12 @@ type Decimal
              a = Decimal.new "1065.9378"
              b = Decimal.new "23.34"
              c = a / b
-             # => Decimal.new 45.67
        ```
+
+       Returns a Decimal
+
+             45.67
+
     / : Decimal -> Decimal ! Arithmetic_Error
     / self (that : Decimal) -> Decimal ! Arithmetic_Error = self.divide that
 
@@ -794,15 +881,21 @@ type Decimal
 
        ```
              remainder = Decimal.new 10 . remainder 3
-             # => 1
        ```
+
+       Returns a Decimal
+
+             1
 
        ### Computing the remainder of a negative number.
 
        ```
              remainder = Decimal.new -5 . remainder 3
-             # => -2
        ```
+
+       Returns a Decimal
+
+             -2
 
        ## Remarks
 
@@ -832,15 +925,21 @@ type Decimal
 
        ```
              remainder = Decimal.new 10 % 3
-             # => 1
        ```
+
+       Returns a Decimal
+
+             1
 
        ### Computing the remainder of a negative number.
 
        ```
              remainder = Decimal.new -5 % 3
-             # => -2
        ```
+
+       Returns a Decimal
+
+             -2
 
        ## Remarks
 
@@ -868,15 +967,21 @@ type Decimal
 
        ```
              Decimal.new "10" . div (Decimal.new "3")
-             # => 3
        ```
+
+       Returns a Decimal
+
+             3
 
        ### Dividing 10.28 by 3.01 to get 3.
 
        ```
              Decimal.new "10.28" . div (Decimal.new "3.01")
-             # => 3
        ```
+
+       Returns a Decimal
+
+             3
 
        ## Errors
         - If `that` is 0, `div` throws an Arithmetic_Error.
@@ -901,8 +1006,11 @@ type Decimal
 
        ```
              Decimal.new "2.25" . pow 5
-             # => 57.6650390625
        ```
+
+       Returns a Decimal
+
+             57.6650390625
 
        ## Errors
         - If `exp` is outside the range 0 through 999999999 (inclusive),
@@ -931,8 +1039,11 @@ type Decimal
 
        ```
              Decimal.new "2.25" ^ 5
-             # => 57.6650390625
        ```
+
+       Returns a Decimal
+
+             57.6650390625
 
        ## Errors
         - If `exp` is outside the range 0 through 999999999 (inclusive),
@@ -951,8 +1062,12 @@ type Decimal
 
        ```
              5.1.negate
-             # => Decimal.new -5.1
        ```
+
+       Returns a Float
+
+             -5.1
+
     negate : Decimal
     negate self -> Decimal = Decimal.Value self.big_decimal.negate
 
@@ -969,8 +1084,12 @@ type Decimal
 
        ```
              Decimal.new "-12.345" . abs
-             # => 12.345
        ```
+
+       Returns a Decimal
+
+             12.345
+
     abs : Decimal
     abs self -> Decimal = Decimal.Value self.big_decimal.abs
 
@@ -985,8 +1104,12 @@ type Decimal
 
        ```
              Decimal.new "-12.345" . signum
-             # => -1
        ```
+
+       Returns an Integer
+
+             -1
+
     signum : Integer
     signum self -> Integer = self.big_decimal.signum
 
@@ -1004,8 +1127,12 @@ type Decimal
 
        ```
              Decimal.new "12" . min (Decimal.new "13")
-             # => Decimal.new "12"
        ```
+
+       Returns a Decimal
+
+             12
+
     min : Decimal -> Decimal
     min self (that : Decimal) -> Decimal =
         handle_java_exception <|
@@ -1025,8 +1152,12 @@ type Decimal
 
        ```
              Decimal.new "12" . max (Decimal.new "13")
-             # => Decimal.new "13"
        ```
+
+       Returns a Decimal
+
+             13
+
     max : Decimal -> Decimal
     max self (that : Decimal) -> Decimal =
         handle_java_exception <|
@@ -1047,8 +1178,12 @@ type Decimal
        ```
              d = Decimal.new "2345.6"
              d.to_integer
-             # => 2345
        ```
+
+       Returns an Integer
+
+             2345
+
     to_integer self -> Integer =
         as_biginteger = self.big_decimal.toBigInteger
         back_to_decimal = BigDecimal.new as_biginteger
@@ -1068,8 +1203,11 @@ type Decimal
        ```
              d = Decimal.new "23.45"
              d.to_float
-             # => 23.45
        ```
+
+       Returns a Float
+
+             23.45
 
        ## Errors
         - If the `Decimal` is outside the representable range of `Float` (which
@@ -1119,29 +1257,41 @@ type Decimal
 
        ```
              Decimal.new "3.3" . round
-             # => Decimal.new "3"
        ```
+
+       Returns a Decimal
+
+             3
 
        ### Round to two decimal places.
 
        ```
              Decimal.new "3.1415" . round 2
-             # => Decimal.new "3.14"
        ```
+
+       Returns a Decimal
+
+             3.14
 
        ### Round a very large number.
 
        ```
              Decimal.new "1234.5678E-50" . round 53
-             # => Decimal.new "1234.568E-50"
        ```
+
+       Returns a Decimal
+
+             1.234568E-47
 
        ### Use Banker's Rounding.
 
        ```
              Decimal.new "2.5" . round rounding_mode=Rounding_Mode.Bankers
-             # => 2
        ```
+
+       Returns a Decimal
+
+             2
 
        ## Errors
        If `decimal_places` is outside the range `Integer.MIN_VALUE` and
@@ -1171,16 +1321,22 @@ type Decimal
 
        ```
              Decimal.new "12.34" . ceil
-             # => Decimal.new "13"
-
        ```
+
+       Returns an Integer
+
+             13
 
        ### Compute the ceiling of -12.34.
 
        ```
              Decimal.new "-12.34" . ceil
-             # => Decimal.new "-12"
        ```
+
+       Returns an Integer
+
+             -12
+
     ceil : Integer
     ceil self -> Integer = Decimal_Utils.ceil self.big_decimal
 
@@ -1195,15 +1351,22 @@ type Decimal
 
        ```
              Decimal.new "12.34" . floor
-             # => Decimal.new "12"
        ```
+
+       Returns an Integer
+
+             12
 
        ### Compute the floor of -12.34.
 
        ```
              Decimal.new "-12.34" . floor
-             # => Decimal.new "-13"
        ```
+
+       Returns an Integer
+
+             -13
+
     floor : Integer
     floor self -> Integer = Decimal_Utils.floor self.big_decimal
 
@@ -1220,15 +1383,22 @@ type Decimal
 
        ```
              Decimal.new "12.34" . truncate
-             # => Decimal.new "12"
        ```
+
+       Returns an Integer
+
+             12
 
        ### Compute the truncation of -12.34
 
        ```
              Decimal.new "-12.34" . truncate
-             # => Decimal.new "-12"
        ```
+
+       Returns an Integer
+
+             -12
+
     truncate : Integer
     truncate self -> Integer = Decimal_Utils.truncate self.big_decimal
 
@@ -1253,22 +1423,32 @@ type Decimal
 
        ```
              Decimal.new "123456789.87654" . format
-             # => "123,456,789.87654"
        ```
+
+       Returns a Text
+
+             "123,456,789.87654"
 
        ### Convert a `Decimal` to a string using a specific locale.
 
        ```
              Decimal.new "123456789.87654" . format locale=Locale.italy
-             # => "123.456.789,87654"
        ```
+
+       Returns a Text
+
+             "123.456.789,87654"
 
        ### Convert a `Decimal` to a string using a specific format string.
 
        ```
              Decimal.new "123456789.87654" . format format="#,###.##"
-             # => 123,456,789.88"
        ```
+
+       Returns a Text
+
+             "123,456,789.88"
+
     @format make_number_format_selector
     format : Text -> Locale -> Text
     format self format:Text="" locale:Locale=Locale.default -> Text =
@@ -1321,9 +1501,15 @@ type Decimal
        Scale values can allow distinctions between values that would be identical
        as `Float`s. For example, the following values have different internal
        representations:
-       a = Decimal.new "2.0" b = Decimal.new "2.00" a == b # => True These two
-       values have different internal representations, but they are still
-       considered the same value by `==`.
+
+       ```
+             a = Decimal.new "2.0"
+             b = Decimal.new "2.00"
+             a == b
+       ```
+
+       These two values have different internal representations, but `==`
+       considers them the same value.
 
        ## Examples
        ### Set the scale of a `Decimal`
@@ -1331,16 +1517,22 @@ type Decimal
        ```
              d = dec "23.456" . set_scale 4
              d.internal_representation
-             # => [234560, 6, 4]
        ```
+
+       Returns a Vector
+
+             [234560, 6, 4]
 
        ### Get an error when using a scale that is too small.
          (A scale of 2 is not enough to represent three decimal places.)
 
        ```
              dec "23.456" . set_scale 2
-             # => Arithmetic_Error
        ```
+
+       Returns an error
+
+             Arithmetic error: Rounding necessary.
 
        ## Errors
         - If an explicit `scale` parameter is passed, and the scale is not large
@@ -1405,17 +1597,29 @@ type Decimal
        c = dec "12.345"
    ```
 
+   Returns a Decimal
+
+         12.345
+
    ### Create a `Decimal` from an `Integer`.
 
    ```
        c = dec 12345
    ```
 
+   Returns a Decimal
+
+         12345
+
    ### Create a `Decimal` from a `Float`.
 
    ```
        c = dec 12.345
    ```
+
+   Returns a Decimal
+
+         12.345
 
    ## Errors
     - If the `Text` argument is incorrectly formatted, a `Number_Parse_Error` is
