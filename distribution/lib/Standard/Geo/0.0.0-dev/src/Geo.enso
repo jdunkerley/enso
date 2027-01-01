@@ -63,6 +63,13 @@ type Geo
 
              example_point = Geo.point 51.509865 -0.118092
        ```
+
+       Returns a Table
+
+             | latitude  | longitude | elevation |
+             |-----------|-----------|-----------|
+             | 51.509865 | -0.118092 | 0.0       |
+
     point latitude:Float longitude:Float elevation:Float=0 -> Table =
         Table.new [["latitude", [latitude]], ["longitude", [longitude]], ["elevation", [elevation]]]
 
