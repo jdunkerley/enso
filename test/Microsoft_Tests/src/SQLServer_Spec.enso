@@ -205,60 +205,16 @@ add_specs suite_builder =
                     descending = (rows Nothing).sort [..Name "o" ..Descending]
                     descending.offset ["k"] -1 set_mode=..Update . at "k" . to_vector . should_equal [Nothing, "a", "a", Nothing]
 
-            suite_builder.group "[SQLServer] Aggregates as in memory" group_builder->
+            suite_builder.group "[SQLServer] Aggregates" group_builder->
                 connection = Database.connect connection_details
                 group_builder.teardown connection.close
 
-                ## Ties for the most frequent and the shortest value, missing
-                   values, a group of missing values only and a missing key.
-                source _ = Table.new <|
-                    id = ["id", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]]
-                    key = ["k", ["a", "a", "a", "a", "a", "a", "b", "b", "b", "c", "c", Nothing, Nothing]]
-                    number = ["x", [5, 3, Nothing, 3, 5, 9, 2, 2, 1, Nothing, Nothing, 7, 4]]
-                    text = ["t", ["ccc", "bb", Nothing, "aa", "ccc", "dddd", "y", "x ", "z", Nothing, Nothing, "q", "q"]]
-                    flag = ["b", [True, False, Nothing, False, True, True, Nothing, True, False, Nothing, Nothing, False, False]]
-                    order = ["o", [13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1]]
-                    [id, key, number, text, flag, order]
-                uploaded table = table.select_into_database_table connection (Name_Generator.random_name "aggregates") primary_key=["id"] temporary=True
-
-                aggregates _ =
-                    numbers = [Aggregate_Column.Median "x", Aggregate_Column.Percentile 0.3 "x", Aggregate_Column.Percentile 0 "x", Aggregate_Column.Percentile 1 "x", Aggregate_Column.Mode "x" as="mode x", Aggregate_Column.Mode "t" as="mode t", Aggregate_Column.Mode "b" as="mode b"]
-                    firsts = [Aggregate_Column.First "x" order_by="o" as="first x", Aggregate_Column.Last "x" order_by="o" as="last x", Aggregate_Column.First "t" order_by="x" ignore_nothing=False as="first t"]
-                    ties = [Aggregate_Column.Last "t" order_by="x" as="last t", Aggregate_Column.First "b" order_by="o" as="first b"]
-                    rest = [Aggregate_Column.Shortest "t", Aggregate_Column.Longest "t", Aggregate_Column.Count_Distinct ["x", "t"] as="distinct"]
-                    joined = [Aggregate_Column.Count_Distinct ["x", "t"] ignore_nothing=True as="distinct present", Aggregate_Column.Concatenate "t" separator="," as="all t", Aggregate_Column.Concatenate "t" separator="," quote_char="'" as="quoted t", Aggregate_Column.Sum "x"]
-                    numbers + firsts + ties + rest + joined
-
-                ## Checks the aggregates of the database table against those of
-                   the in-memory one, which has the same rows in the same order.
-                same database memory group_by =
-                    actual = database.aggregate group_by=group_by columns=(aggregates Nothing) . read
-                    expected = memory.aggregate group_by=group_by columns=(aggregates Nothing)
-                    sorted table = if group_by.is_empty then table else table.sort "k"
-                    actual.column_names . should_equal expected.column_names
-                    expected.column_names.each name->
-                        Test.with_clue "Column "+name+": " <|
-                            left = (sorted actual).at name . to_vector
-                            right = (sorted expected).at name . to_vector
-                            left.length . should_equal right.length
-                            left.zip right a-> e->
-                                if e.is_a Float then a.should_equal e epsilon=0.000001 else a.should_equal e
-
-                group_builder.specify "by group, over the whole table and over no rows" <|
-                    memory = source Nothing
-                    database = uploaded memory
-                    same database memory ["k"]
-                    same database memory []
-                    same (database.filter "id" (..Greater than=100)) (memory.filter "id" (..Greater than=100)) []
-
-                group_builder.specify "in the order of a sorted and filtered table" <|
-                    memory = source Nothing . filter "id" (..Less than=12) . sort "o"
-                    database = uploaded (source Nothing) . filter "id" (..Less than=12) . sort "o"
-                    same database memory ["k"]
-                    same database memory []
+                uploaded _ =
+                    source = Table.new [["id", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]], ["x", [5, 3, Nothing, 3, 5, 9, 2, 2, 1, Nothing, Nothing, 7, 4]]]
+                    source.select_into_database_table connection (Name_Generator.random_name "aggregates") primary_key=["id"] temporary=True
 
                 group_builder.specify "with an aggregate written in SQL beside them" <|
-                    database = uploaded (source Nothing)
+                    database = uploaded Nothing
                     columns = [Aggregate_Column.Median "x" as="median", Aggregate_Column.SQL "COUNT_BIG([x])" ["x"] as="counted", Aggregate_Column.Mode "x" as="mode"]
                     result = database.aggregate columns=columns . read
                     result.at "counted" . to_vector . should_equal [10]
@@ -266,7 +222,7 @@ add_specs suite_builder =
                     result.at "mode" . to_vector . should_equal [3]
 
                 group_builder.specify "should keep Product for a server that has it" <|
-                    database = uploaded (source Nothing)
+                    database = uploaded Nothing
                     result = database.aggregate columns=[..Product "x"]
                     version = connection.execute_query "SELECT CAST(SERVERPROPERTY('ProductMajorVersion') AS INT) AS v" . at "v" . at 0
                     if version < 17 then result.should_fail_with No_Output_Columns else

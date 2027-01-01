@@ -197,15 +197,13 @@ type Known_Differences
         no_list = "bug: a single column to group by gives a type error, unless it is in a list."
         list.append (Known_Difference.Value "add_row_number in groups, named without a list" ["DuckDB", "PostgreSQL", "SQLite", "SQL Server"] no_list "a result" "panic: Type_Error")
 
-        concat = "SQL Server joins the values in no fixed order."
-        list.append (Known_Difference.Value "concatenate" ["SQL Server"] concat "'a' | 'x, , , xxxx'" "'a' | 'xxxx, , x, '")
-        list.append (Known_Difference.Value "concatenate with quotes" ["SQL Server"] concat "'a' | '<x,\'\',,xxxx>'" "'a' | '<xxxx,,x,\'\'>'")
 
         cut = "The text is not cut: the database has no texts of a limited length. It warns of that."
         list.append (Known_Difference.Value "text to a shorter text" ["DuckDB", "SQLite"] cut "1 | '1.'; 2 | '-0'; warnings: none" "1 | '1.5'; 2 | '-0.25'; warnings: Inexact_Type_Coercion")
 
         not_yet = "Not built for this database."
-        list.append_vector_range (Known_Difference.refused ["is_nan([f])", "replace a pattern", "replace by a group of the pattern", "matches one of two patterns", "matches a pattern", "count distinct rows", "median", "percentile", "mode", "first", "first but Nothing", "last", "shortest and longest"] ["SQLite", "SQL Server"] not_yet)
+        list.append_vector_range (Known_Difference.refused ["is_nan([f])", "replace a pattern", "replace by a group of the pattern", "matches one of two patterns", "matches a pattern"] ["SQLite", "SQL Server"] not_yet)
+        list.append_vector_range (Known_Difference.refused ["count distinct rows", "median", "percentile", "mode", "first", "first but Nothing", "last", "shortest and longest", "concatenate beside a median", "first and last of ties", "first, empty values kept", "mode of texts in a sorted table", "shortest and longest of ties", "count distinct rows in groups", "median and percentiles of all rows", "values of no rows"] ["SQLite"] not_yet)
         list.append_vector_range (Known_Difference.refused ["replace a text, ignoring case", "replace by a column", "reverse([t])", "last_index_of([t], 'p')", "text_cleanse, spaces around", "text_cleanse, letters"] ["SQLite"] not_yet)
         list.append_vector_range (Known_Difference.refused ["product"] ["PostgreSQL", "SQLite", "SQL Server"] not_yet)
 
