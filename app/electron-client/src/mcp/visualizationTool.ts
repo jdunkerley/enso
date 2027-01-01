@@ -211,7 +211,9 @@ export function visualizationTool(
       '`data`: `{ node_id, visualization, shown, changed, truncated, available, size, data }`, ' +
       'the data the view was given (its shape belongs to the ' +
       'view and may change; at most 20,000 characters, then `truncated` is true and `data` is ' +
-      'the start of the text). A table shows its first 1,000 rows by default, either way. ' +
+      'the start of the text). `from_before_stop: true` (`data` only) says that the data is ' +
+      'old: the user pressed Stop before newer data was computed. ' +
+      'A table shows its first 1,000 rows by default, either way. ' +
       '`visualization` names the one to look at, from `available`: call ' +
       '`list_visualizations` for the names, or read `available` from a result. Naming one ' +
       "that is not the node's choice switches the node to it, and it stays switched; that is " +

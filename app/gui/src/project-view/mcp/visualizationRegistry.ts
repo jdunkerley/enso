@@ -16,6 +16,8 @@ export interface VisualizationEntry {
   readonly name: () => string
   /** What the view was given. Undefined while loading. */
   readonly data: () => unknown
+  /** Whether `data` is from before a Stop, and so may be out of date. */
+  readonly fromBeforeStop?: () => boolean
   readonly fullscreen: () => boolean
 }
 

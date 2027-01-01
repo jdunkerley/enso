@@ -3,6 +3,7 @@
  * session.
  */
 import { reportWidgetSchemaMismatch } from '$/providers/engineLogAppend'
+import { endedByStop } from '$/providers/openedProjects/project/stoppedEvaluation'
 import type { SuggestionDb } from '$/providers/openedProjects/suggestionDatabase'
 import {
   defaultItemCode,
@@ -366,7 +367,9 @@ export class TypeDefaults {
     if (this.disposed) return
     // No answer yet (no frame, subdoc not synced), a timeout or a failed slot: ask again later.
     if (result == null || !result.ok) {
-      if (frame != null) {
+      // A Stop ended it: no fault of the frame's or the type's, and no reason to wait longer.
+      if (result != null && endedByStop(result)) this.delays.delete(type)
+      else if (frame != null) {
         const failed = this.failedFrames.get(type) ?? new Set<ExternalId>()
         this.failedFrames.set(type, failed.add(frame))
       }

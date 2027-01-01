@@ -2,6 +2,7 @@ import { reportWidgetSchemaMismatch, reportWidgetTiming } from '$/providers/engi
 import type { GraphDb } from '$/providers/openedProjects/graph/graphDatabase'
 import type { ProjectStore } from '$/providers/openedProjects/project'
 import type { NodeVisualizationConfiguration } from '$/providers/openedProjects/project/executionContext'
+import { endedByStop } from '$/providers/openedProjects/project/stoppedEvaluation'
 import type { ProjectNameStore } from '$/providers/openedProjects/projectNames'
 import type { GroupInfo, SuggestionDb } from '$/providers/openedProjects/suggestionDatabase'
 import { entryIsAnnotatable } from '$/providers/openedProjects/suggestionDatabase/entry'
@@ -407,6 +408,8 @@ export function useWidgetFunctionCallInfo(
   const parsedAnswer = computed(() => {
     const data = visualizationData.value
     if (data == null) return undefined
+    // A query that a Stop ended has not failed: the engine answers it in a later run.
+    if (endedByStop(data)) return undefined
     if (!data.ok) return { kind: 'failed' as const, error: data.error }
     const startedAt = performance.now()
     const parsed = widgetQueryAnswerSchema.safeParse(data.value)

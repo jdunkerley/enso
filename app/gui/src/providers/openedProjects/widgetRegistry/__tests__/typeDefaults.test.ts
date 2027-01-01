@@ -20,6 +20,7 @@ import { flushPromises } from '@vue/test-utils'
 import { Err, Ok, type Result } from 'enso-common/src/utilities/data/result'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { computed, effectScope, reactive, watch } from 'vue'
+import { EXECUTION_STOPPED_MESSAGE } from 'ydoc-shared/languageServerTypes'
 import type { ExternalId } from 'ydoc-shared/yjsModel'
 
 type Args = ConstructorParameters<typeof TypeDefaults>
@@ -165,6 +166,25 @@ test('the retry delay doubles up to a cap and starts over after an answer', asyn
   query.mockResolvedValueOnce(WIDGET)
   vi.advanceTimersByTime(MAX_RETRY_DELAY_MS)
   expect(await asks()).toBe(9)
+  expect(defaults.lookup(DATE, frameA)).toEqual({ kind: 'Date_Input' })
+})
+
+test('a query a Stop ended is no failure: asked again in the same frame, after the same delay', async () => {
+  const stopped = async () => Err(EXECUTION_STOPPED_MESSAGE)
+  const query = vi
+    .fn<Query>()
+    .mockImplementationOnce(stopped)
+    .mockImplementationOnce(stopped)
+    .mockResolvedValueOnce(WIDGET)
+  const pick = (preferred: ExternalId | undefined, avoid: ReadonlySet<ExternalId>) =>
+    [preferred, frameB].find((frame) => frame != null && !avoid.has(frame))
+  const defaults = make(() => true, query, pick)
+  for (let ask = 0; ask < 3; ask++) {
+    defaults.lookup(DATE, frameA)
+    await flushPromises()
+    vi.advanceTimersByTime(RETRY_DELAY_MS)
+  }
+  expect(query.mock.calls.map(([frame]) => frame)).toEqual([frameA, frameA, frameA])
   expect(defaults.lookup(DATE, frameA)).toEqual({ kind: 'Date_Input' })
 })
 

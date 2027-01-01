@@ -269,6 +269,7 @@ export async function getVisualizationData(
     truncated,
     available: ready.available,
     size: deps.size(ready.nodeId),
+    ...(ready.entry.fromBeforeStop?.() ? { from_before_stop: true } : {}),
     data: truncated ? text.slice(0, VISUALIZATION_DATA_CHARS) : parsedOrText(data),
   })
 }

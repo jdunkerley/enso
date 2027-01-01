@@ -70,3 +70,30 @@ test('while anything runs, a component offers to stop everything', async ({ edit
   await page.getByRole('button', { name: 'Stop everything' }).click()
   await expect.poll(interrupts).toBe(before + 1)
 })
+
+test('a stopped component’s visualization keeps its data, dimmed and said to be old', async ({
+  editorPage,
+  page,
+}) => {
+  await editorPage
+  const node = locate.graphNodeByBinding(page, 'final')
+  await node.click({ position: { x: 8, y: 8 } })
+  await locate.toggleVisualizationButton(page).click()
+  const visualization = locate.anyVisualization(page)
+  await locate.toggleVisualizationSelectorButton(page).click()
+  await page.getByText('JSON').click()
+  await expect(locate.jsonVisualization(page)).toContainText('items: [150 items]')
+  const oldLine = visualization.getByTestId('visualization-before-stop')
+  await expect(oldLine).toHaveCount(0)
+
+  mockRunReport('started')
+  await stopped(page, 'final', true, false)
+  mockRunReport({ wasStopped: true })
+  await expect(oldLine).toHaveText('From before the Stop')
+  await expect(locate.jsonVisualization(page)).toContainText('items: [150 items]')
+  await expect(visualization.locator('.VisualizationHostContainer')).toHaveCSS('opacity', '0.5')
+
+  await mockExpressionUpdate(page, 'final', { payload: { type: 'Value' } })
+  await expect(oldLine).toHaveCount(0)
+  await expect(visualization.locator('.VisualizationHostContainer')).toHaveCSS('opacity', '1')
+})

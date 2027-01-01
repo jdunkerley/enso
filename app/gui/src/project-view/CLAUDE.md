@@ -806,6 +806,13 @@ hit, only a mark on the nodes that waited. "Nothing was written" is said only
 when the engine says so, of a run that could write. A `stopped` call sample is
 read as a sampled one.
 
+A stopped node's visualization keeps the data it had, dimmed, with "From before
+the Stop" (`useVisualizationData` holds the last data per visualization and
+sampled call, since a stopped frame line asks for nothing); with none it reads
+"Stopped", never a spinner. An evaluation or widget query that a Stop ended
+(`endedByStop`, `openedProjects/project/stoppedEvaluation.ts`) is no failure:
+nothing may record it as one, so that it is asked again.
+
 ## Reactivity rules
 
 Follow Vue 3 conventions: prefer `ref` over `reactive` for primitives, and use

@@ -45,6 +45,7 @@ import {
   type Ref,
   type WatchSource,
 } from 'vue'
+import { EXECUTION_STOPPED_MESSAGE } from 'ydoc-shared/languageServerTypes'
 import { SourceRange } from 'ydoc-shared/util/data/text'
 
 vi.mock('$/providers/engineLogAppend', () => ({
@@ -478,7 +479,7 @@ function setUpResolverQuery(
     resend(name)
   }
   const answer = (value: unknown) => (data[0]!.value = Ok(value))
-  const fail = () => (data[0]!.value = Err('query failed'))
+  const fail = (error = 'query failed') => (data[0]!.value = Err(error))
   const answerSearch = (value: unknown) => (data[1]!.value = Ok(value))
   const param = (name: string) => info.widgetConfiguration.value.parameters.get(name)
   const note = (name: string) => info.widgetConfiguration.value.notes?.get(name)
@@ -625,6 +626,16 @@ describe('static answers', () => {
     expect(second.nodeQuery()).toBeNull()
     first.fail()
     expect(second.nodeQuery()).not.toBeNull()
+  })
+
+  test('a query a Stop ended is no failed query: the others wait for the next answer', () => {
+    const cache = new StaticAnswerCache()
+    const first = setUpResolverQuery('val1.method val2', method, { staticAnswers: cache })
+    const second = setUpResolverQuery('val3.method val4', method, { staticAnswers: cache })
+    first.fail(EXECUTION_STOPPED_MESSAGE)
+    expect(second.nodeQuery()).toBeNull()
+    first.answer({ arguments: [['arg', { widget: boolInput }]] })
+    expect(second.param('arg')).toMatchObject({ kind: 'Boolean_Input' })
   })
 
   test('a node leaving hands the query to a waiting one', () => {

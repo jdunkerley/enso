@@ -26,7 +26,7 @@ export interface StoppedNode {
 }
 
 /** The payload of the node if a Stop left it without a value. */
-function stoppedPayload(graph: StoppedNodeGraph, id: NodeId): Stopped | undefined {
+export function stoppedPayload(graph: StoppedNodeGraph, id: NodeId): Stopped | undefined {
   const inner = graph.nodeIdToNode.get(id)?.innerExpr.externalId
   for (const expression of inner ? [inner, id] : [id]) {
     const payload = graph.getExpressionInfo(expression)?.payload

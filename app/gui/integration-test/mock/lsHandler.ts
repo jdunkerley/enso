@@ -858,15 +858,15 @@ export function setMockCallSampleDelay(ms: number) {
 }
 
 /** The statuses the mock engine answers for the lambdas it was told of (default: by the total). */
-const mockCallSampleStatuses = new Map<string, 'notEvaluated' | 'notFound'>()
+const mockCallSampleStatuses = new Map<string, 'notEvaluated' | 'notFound' | 'stopped'>()
 
 /**
- * Make the mock engine answer `notEvaluated` or `notFound` for a lambda (`undefined`: as by
- * default). The program changed: the engine runs it again.
+ * Make the mock engine answer `notEvaluated`, `notFound` or `stopped` for a lambda (`undefined`: as
+ * by default). The program changed: the engine runs it again.
  */
 export function setMockCallSampleStatus(
   lambdaId: string,
-  status: 'notEvaluated' | 'notFound' | undefined,
+  status: 'notEvaluated' | 'notFound' | 'stopped' | undefined,
 ) {
   if (status == null) mockCallSampleStatuses.delete(lambdaId)
   else mockCallSampleStatuses.set(lambdaId, status)
@@ -878,7 +878,7 @@ type MockCallSampleValues = (lambdaId: string, call: number) => ExpressionUpdate
 type MockCallSampleUnavailable = (
   lambdaId: string,
   call: number,
-) => { expressionId: string; reason: 'notExecuted' | 'tailCall' }[]
+) => { expressionId: string; reason: 'notExecuted' | 'tailCall' | 'stopped' }[]
 let mockCallSampleValues: MockCallSampleValues = () => []
 let mockCallSampleUnavailable: MockCallSampleUnavailable = () => []
 
@@ -942,14 +942,16 @@ function runMockExecution(contextId: ContextId) {
         const forced = mockCallSampleStatuses.get(expressionId)
         const status: CallSampleEntry['status'] =
           forced ?? (call <= totalCalls ? 'sampled' : 'notReached')
-        const counted = forced != null ? 0 : totalCalls
-        const failed = forced != null ? 0 : mockCallSampleFailed
+        // A stopped call was made, and has the values of the lines it finished.
+        const notRun = forced != null && forced !== 'stopped'
+        const counted = notRun ? 0 : totalCalls
+        const failed = notRun ? 0 : mockCallSampleFailed
         const content = {
           requestedCall: call,
           status,
           totalCalls: counted,
           failedCalls: failed,
-          ...(status === 'sampled' ?
+          ...(status === 'sampled' || status === 'stopped' ?
             {
               values: mockCallSampleValues(expressionId, call),
               unavailable: mockCallSampleUnavailable(expressionId, call),
@@ -969,7 +971,7 @@ function runMockExecution(contextId: ContextId) {
           totalCalls: counted,
           failedCalls: failed,
           ...(failed > 0 ? { firstFailedCall: Math.min(2, counted) } : {}),
-          ...(status === 'sampled' ?
+          ...(status === 'sampled' || status === 'stopped' ?
             {
               values: content.values,
               unavailable: content.unavailable as NonNullable<CallSampleEntry['unavailable']>,

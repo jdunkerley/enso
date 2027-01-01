@@ -51,7 +51,10 @@ export async function mockExpressionUpdate(
 export async function mockFrameBodyValues(
   page: Page,
   values: { expression: ExpressionLocator; update: Partial<ExpressionUpdate> }[],
-  unavailable: { expression: ExpressionLocator; reason: 'notExecuted' | 'tailCall' }[] = [],
+  unavailable: {
+    expression: ExpressionLocator
+    reason: 'notExecuted' | 'tailCall' | 'stopped'
+  }[] = [],
 ) {
   // Every expression that reads the same is given the value: which of them is the node's is the
   // graph's business.

@@ -13,6 +13,7 @@ import VisualizationToolbar from '@/components/GraphEditor/GraphVisualization/Vi
 import type { NodeCreationOptions } from '@/components/GraphEditor/nodeCreation'
 import { useResizeHandles } from '@/components/resizeHandles'
 import ResizeHandles from '@/components/ResizeHandles.vue'
+import SvgIcon from '@/components/SvgIcon.vue'
 import LoadingSpinner from '@/components/shared/LoadingSpinner.vue'
 import WithFullscreenMode from '@/components/WithFullscreenMode.vue'
 import { focusIsIn, useEvent, useResizeObserver } from '@/composables/events'
@@ -88,6 +89,7 @@ const {
   status,
   isVisualizationShown,
   refreshing,
+  fromBeforeStop,
   preprocessorArguments,
   updatePreprocessor,
   allVisualizations,
@@ -142,6 +144,7 @@ watch(
         status: () => status.value,
         name: () => currentVisualization.value.name,
         data: () => effectiveVisualizationData.value,
+        fromBeforeStop: () => fromBeforeStop.value,
         fullscreen: () => isFullscreen.value,
       }),
     )
@@ -357,6 +360,7 @@ customElements.define(ensoVisualizationHost, defineCustomElement(VisualizationHo
         <div
           ref="contentElement"
           class="VisualizationHostContainer content scrollable"
+          :class="{ fromBeforeStop }"
           :aria-busy="refreshing || undefined"
         >
           <component
@@ -374,6 +378,10 @@ customElements.define(ensoVisualizationHost, defineCustomElement(VisualizationHo
           <div v-if="refreshing" class="refreshing" data-testid="visualization-refreshing">
             <LoadingSpinner phase="loading-medium" />
           </div>
+        </div>
+        <div v-if="fromBeforeStop" class="beforeStopLine" data-testid="visualization-before-stop">
+          <SvgIcon name="workflow_stop" />
+          From before the Stop
         </div>
       </div>
     </WithFullscreenMode>
@@ -435,6 +443,24 @@ customElements.define(ensoVisualizationHost, defineCustomElement(VisualizationHo
 
 .nonInteractive {
   pointer-events: none;
+}
+
+/* Data from before a Stop: still scrolled and selected in, but seen to be old. */
+.content.fromBeforeStop {
+  opacity: 0.5;
+}
+
+.beforeStopLine {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  place-content: center;
+  place-items: center;
+  height: 20px;
+  font-size: 11px;
+  color: white;
+  background: var(--color-stopped);
+  border-radius: 0 0 var(--radius-default) var(--radius-default);
 }
 
 /* Where the loading view has its spinner. Late, so that a quick answer does not make it flash. */
