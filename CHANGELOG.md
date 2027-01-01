@@ -2,9 +2,6 @@
 
 #### Enso IDE
 
-- [Choosing another option in a dropdown keeps the arguments the new option also
-  has. Changing `filter`'s condition from `..Equal` to `..Not_Equal` keeps the
-  value, or the connection, you gave it.][1222]
 - [A component that something open moves aside keeps the place you gave it, and
   goes back there when that is closed, in whatever order things were opened,
   moved and closed. Undo and redo around function frames, visualizations and
@@ -39,6 +36,9 @@
   uses it, and the inputs' connections are drawn as smooth curves. The
   component's visualization stays attached to the bottom of the open frame, as
   wide as the frame, rather than hanging separately below it.][1012]
+- [Choosing another option in a dropdown keeps the arguments the new option also
+  has. Changing `filter`'s condition from `..Equal` to `..Not_Equal` keeps the
+  value, or the connection, you gave it.][1222]
 - [A type name that does not fit in a visualization's toolbar is no longer cut
   short: it is hidden, and shown when the pointer is over its place.][1225]
 - ["Write All" and a component's "Write" now write what the graph shows, also
@@ -754,7 +754,6 @@
 [1126]: https://github.com/jdunkerley/enso/pull/1126
 [1225]: https://github.com/jdunkerley/enso/pull/1225
 [1202]: https://github.com/jdunkerley/enso/pull/1202
-[1222]: https://github.com/jdunkerley/enso/pull/1222
 [1258]: https://github.com/jdunkerley/enso/pull/1258
 [1064]: https://github.com/jdunkerley/enso/pull/1064
 [1147]: https://github.com/jdunkerley/enso/pull/1147
@@ -764,6 +763,7 @@
 [997]: https://github.com/jdunkerley/enso/pull/997
 [977]: https://github.com/jdunkerley/enso/pull/977
 [976]: https://github.com/jdunkerley/enso/pull/976
+[1222]: https://github.com/jdunkerley/enso/pull/1222
 [967]: https://github.com/jdunkerley/enso/pull/967
 [1130]: https://github.com/jdunkerley/enso/pull/1130
 [960]: https://github.com/jdunkerley/enso/pull/960
