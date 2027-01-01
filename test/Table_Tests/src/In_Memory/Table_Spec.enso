@@ -415,6 +415,37 @@ add_specs suite_builder =
             i.at "# Empty" . to_vector . should_equal [0, Nothing, Nothing]
             i.at "Types and Counts" . to_vector . should_equal [Nothing, Nothing, 'Char: 2\nInteger: 1\nOther: 1']
 
+    suite_builder.group "Statistics of decimals and big integers" group_builder->
+        d text = Decimal.new text
+        decimals = Table.new [["g", ["a", "a", "a", "b", "b", "c"]], ["x", [d "0.1", d "0.2", Nothing, d "10.75", d "1.25", Nothing]]]
+        integers = Table.new [["g", ["a", "a", "a", "b", "b", "c"]], ["x", [10^30, 10^30+3, Nothing, 5, 5, Nothing]]]
+        aggregates = [..Sum "x", ..Average "x", ..Minimum "x", ..Maximum "x", ..Mode "x", ..First "x", ..Last "x", ..Median "x", ..Percentile 0.4 "x", ..Standard_Deviation "x"]
+
+        group_builder.specify "should sum decimals exactly" <|
+            r = decimals.aggregate ["g"] [..Sum "x"]
+            r.at 1 . value_type . should_equal Value_Type.Decimal
+            r.at 1 . to_vector . should_equal [d "0.3", d "12.00", Nothing]
+            Problems.assume_no_problems r
+            decimals.cross_tab [] "g" (..Sum "x") . at "b" . to_vector . should_equal [d 12]
+
+        group_builder.specify "should have each aggregation, of decimals or floats as they can be" <|
+            [decimals, integers].each t->
+                r = t.aggregate [] aggregates
+                r.column_count . should_equal aggregates.length
+                exact = if t.at "x" . value_type == Value_Type.Decimal then Value_Type.Decimal else Value_Type.Decimal scale=0
+                r.columns.map .value_type . should_equal [exact, Value_Type.Decimal, exact, exact, exact, exact, exact, Value_Type.Float, Value_Type.Float, Value_Type.Float]
+                r.columns.each c-> c.at 0 . should_not_equal Nothing
+
+        group_builder.specify "should have each statistic of a column, and each running one" <|
+            [decimals, integers].each t->
+                [Statistic.Sum, Statistic.Product, Statistic.Mean, Statistic.Minimum, Statistic.Maximum, Statistic.Variance, Statistic.Standard_Deviation, Statistic.Skew, Statistic.Kurtosis].each statistic->
+                    of_column = t.at "x" . compute statistic
+                    of_column.should_succeed
+                    t.at "x" . running statistic . should_succeed
+                    t.running statistic "x" . at -1 . value_type . should_equal Value_Type.Float
+                t.at "x" . compute_bulk [Statistic.Sum, Statistic.Mean] . at 0 . at 0 . should_equal (t.at "x" . compute Statistic.Sum)
+            decimals.at "x" . running Statistic.Sum . to_vector . should_equal [d "0.1", d "0.3", d "0.3", d "11.05", d "12.3", d "12.3"]
+
     suite_builder.group "Equal numbers of different types" group_builder->
         d text = Decimal.new text
         f text = Float.parse text
