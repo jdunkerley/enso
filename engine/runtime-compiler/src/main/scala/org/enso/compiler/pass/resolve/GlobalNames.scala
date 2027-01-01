@@ -481,9 +481,11 @@ case object GlobalNames extends IRPass {
       }
     } yield result
 
-    newApp.orElse(notCons).getOrElse(
-      app.copy(processedFun, processedArgs)
-    )
+    newApp
+      .orElse(notCons)
+      .getOrElse(
+        app.copy(processedFun, processedArgs)
+      )
   }
 
   /* Note [A Type Named Like Its Module Is Only The Type]
