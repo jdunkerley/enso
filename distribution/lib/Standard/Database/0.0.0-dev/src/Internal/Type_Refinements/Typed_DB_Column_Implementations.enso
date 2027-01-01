@@ -11,7 +11,7 @@ import Standard.Table.Internal.Value_Type_Checks
 import project.DB_Column.DB_Column
 import project.Internal.Helpers
 import project.Errors.Unsupported_Database_Operation
-from project.Internal.DB_Column_Implementation import make_binary_op, make_op, make_text_case_op, make_unary_op, naming_helper
+from project.Internal.DB_Column_Implementation import DB_Column_Implementation, make_binary_op, make_op, make_text_case_op, make_unary_op, naming_helper
 
 type DB_Numeric_Column_Implementation
     abs (column : Column & DB_Column) =
@@ -94,6 +94,9 @@ type DB_Numeric_Column_Implementation
         make_unary_op column "LOG10" new_name
 
 type DB_Text_Column_Implementation
+    substitute column old new =
+        DB_Column_Implementation.text_replace column old new ..Sensitive False
+
     to_case column case_option:Case=..Lower locale:Locale=Locale.default =
         if locale != Locale.default then
             Unimplemented.throw "Locale-specific to_case is not supported by database backends."

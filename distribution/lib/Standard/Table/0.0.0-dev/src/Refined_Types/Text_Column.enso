@@ -287,6 +287,34 @@ type Text_Column
         self.operations_implementation.pad_right self.column length with_pad
 
     ## ---
+       group: Standard.Base.Text
+       icon: text
+       ---
+       Replaces every occurrence of `old` with `new` in each value, under the
+       name Excel gives it: in a table expression,
+       `substitute([name], "-", " ")`. It does what `text_replace` does.
+
+       Unlike Excel's `SUBSTITUTE`, there is no fourth argument to choose which
+       occurrence to replace: every one is replaced.
+
+       ## Arguments
+        - `old`: The text to look for, or a regular expression. Text is matched
+          case sensitively. Some databases, such as SQLite, take only a value
+          here, not a column.
+        - `new`: The text to put in its place.
+
+       ## Examples
+       ### Remove the dashes from a column of text.
+
+       ```
+             import Standard.Examples
+
+             example_substitute = Examples.text_column_1.substitute "-" ""
+       ```
+    substitute self (old : Column | Text | Regex) (new : Column | Text) -> Column & Text_Column =
+        self.operations_implementation.substitute self.column old new
+
+    ## ---
        group: Standard.Base.Conversions
        icon: convert
        ---

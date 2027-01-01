@@ -11,7 +11,7 @@ import project.Internal.Type_Refinements.Typed_Column_Helpers
 import project.Internal.Type_Refinements.Typed_Column_Implementations.In_Memory_Text_Column_Implementation
 import project.Internal.Value_Type_Checks
 import project.Value_Type.Value_Type
-from project.Internal.In_Memory_Column_Implementation import _apply_binary_map, _call_binary_operator, _java_other, apply_case_sensitive_text_operation, apply_unary_map, apply_unary_operation, naming_helper
+from project.Internal.In_Memory_Column_Implementation import In_Memory_Column_Implementation, _apply_binary_map, _call_binary_operator, _java_other, apply_case_sensitive_text_operation, apply_unary_map, apply_unary_operation, naming_helper
 
 polyglot java import org.enso.table.data.column.builder.Builder
 polyglot java import org.enso.table.data.column.operation.binary.RandBetweenOperation
@@ -112,6 +112,9 @@ type In_Memory_Numeric_Column_Implementation
         apply_unary_operation column DoubleUnaryOperation.LOG10_INSTANCE new_name
 
 type In_Memory_Text_Column_Implementation
+    substitute (column : Column & In_Memory_Column) (old : Column | Text | Regex) (new : Column | Text) =
+        In_Memory_Column_Implementation.text_replace column old new ..Sensitive False
+
     to_case (column : Column & In_Memory_Column) case_option:Case locale:Locale =
         Value_Type_Checks.is_text column
         new_name = naming_helper.function_name "to_case" [column, case_option.to_text]
