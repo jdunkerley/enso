@@ -616,8 +616,6 @@
 
 #### Enso Standard Library
 
-- [Delimited files can be read and written with a delimiter longer than one
-  character][1249], such as `..Delimited "||"`.
 - [A function written in place for `by` of `sort`, or for `Vector.build` or a
   test group, gets parameters named for what they hold, such as `left` and
   `right`.][1246]
@@ -641,6 +639,8 @@
 - [`Table.expand_column` and `Table.expand_to_rows` convert a column whose
   values have no common type, such as numbers and text, to text and warn, as
   `union` does, instead of making a `Mixed` column.][1212]
+- [Delimited files can be read and written with a delimiter longer than one
+  character][1249], such as `..Delimited "||"`.
 - [Selecting a node shows the arguments you most often change: `format` on
   `Data.read`, `Data.read_many` and `File.read`, `name_filter` on `Data.list`
   and `as` on `Table.set`.][940]
@@ -741,7 +741,6 @@
   respectively). Strava's `stats` function keeps its own `statistics` tag, which
   now has a real bar-chart icon rather than falling back to the logo too.
 
-[1249]: https://github.com/jdunkerley/enso/pull/1249
 [1246]: https://github.com/jdunkerley/enso/pull/1246
 [1211]: https://github.com/jdunkerley/enso/pull/1211
 [1201]: https://github.com/jdunkerley/enso/pull/1201
@@ -751,6 +750,7 @@
 [1012]: https://github.com/jdunkerley/enso/pull/1012
 [1256]: https://github.com/jdunkerley/enso/pull/1256
 [1145]: https://github.com/jdunkerley/enso/pull/1145
+[1249]: https://github.com/jdunkerley/enso/pull/1249
 [1126]: https://github.com/jdunkerley/enso/pull/1126
 [1225]: https://github.com/jdunkerley/enso/pull/1225
 [1202]: https://github.com/jdunkerley/enso/pull/1202
