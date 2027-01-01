@@ -104,7 +104,8 @@ class UpsertVisualizationJob(
           expressionId,
           config.executionContextId,
           expression,
-          requestOrder
+          requestOrder,
+          ctx.executionService.getContext.getThreadManager.newPart()
         )
         if (
           !ctx.contextManager.addOneshotExpression(

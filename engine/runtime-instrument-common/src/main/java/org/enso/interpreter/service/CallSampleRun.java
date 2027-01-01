@@ -479,6 +479,13 @@ public final class CallSampleRun implements IdExecutionService.SampleListener {
     }
   }
 
+  /** Describes what was observed by a run whose own task was interrupted before it could. */
+  void finishStopped() {
+    if (observed == null && recorded != null) {
+      finishQuietly();
+    }
+  }
+
   /**
    * Describes what was observed. Called on the thread that ran the execution, after the program has
    * finished.

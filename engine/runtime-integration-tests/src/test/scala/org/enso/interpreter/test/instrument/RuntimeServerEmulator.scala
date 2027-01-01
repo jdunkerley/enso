@@ -38,6 +38,12 @@ class RuntimeServerEmulator(
   messageQueue: LinkedBlockingQueue[Api.Response],
   lockManager: ThreadSafeLockManager
 ) {
+
+  /** Whether the start and the end of each run are put in the queue. Most
+    * tests count messages, and are not about these.
+    */
+  @volatile var keepsRunEvents: Boolean = false
+
   private val system: ActorSystem       = ActorSystem("TestSystem")
   private var endpoint: MessageEndpoint = _
 
@@ -68,6 +74,12 @@ class RuntimeServerEmulator(
           ApiSerde.deserializeApiEnvelope(data) match {
             case Success(request: Api.Request) =>
               connector ! request
+            case Success(
+                  Api.Response(
+                    _,
+                    _: Api.ExecutionStarted | _: Api.ExecutionEnded
+                  )
+                ) if !keepsRunEvents =>
             case Success(response: Api.Response) =>
               messageQueue.add(response)
             case Failure(ex) =>

@@ -54,6 +54,7 @@ public class SetExecutionEnvironmentCommand extends AsynchronousCommand {
               var oldEnvironmentName =
                   ctx.executionService().getContext().getGlobalExecutionEnvironment().getName();
               if (!oldEnvironmentName.equals(executionEnvironment.name())) {
+                ctx.contextManager().resume(contextId, interruptsBefore());
                 ctx.jobControlPlane()
                     .abortJobs(
                         contextId,
@@ -88,6 +89,7 @@ public class SetExecutionEnvironmentCommand extends AsynchronousCommand {
                                                           CacheInvalidation.invalidateAll(frames);
                                                           return null;
                                                         });
+                                                ctx.contextManager().forgetReportedValues();
                                                 return null;
                                               }));
                           CacheInvalidation.invalidateAll(stack);

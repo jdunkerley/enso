@@ -208,6 +208,8 @@ public final class ExecutionService {
    *     no lambda is selected
    * @param guardCacheOrNull wraps the run's cache so that the hosts a later run invalidated are not
    *     written back, or {@code null} (Note [A Superseded Run Writes No Cache] in CallSampleGuard)
+   * @param onEvaluationOrNull told of each expression that is about to be evaluated, and says
+   *     whether it is to be, or {@code null}
    * @return computation of call to a function
    */
   public GuestTask<Object> execute(
@@ -226,7 +228,8 @@ public final class ExecutionService {
       Consumer<ExecutionService.ExpressionValue> onCachedCallback,
       Consumer<ExecutedVisualization> onExecutedVisualizationCallback,
       CallSampleRun callSampleRunOrNull,
-      java.util.function.UnaryOperator<RuntimeCache.Mutable> guardCacheOrNull) {
+      java.util.function.UnaryOperator<RuntimeCache.Mutable> guardCacheOrNull,
+      java.util.function.Predicate<UUID> onEvaluationOrNull) {
     return submitExecutionWithCacheAccess(
         cache,
         (cacheMut) -> {
@@ -243,7 +246,8 @@ public final class ExecutionService {
                   onComputedCallback,
                   funCallCallback,
                   onExecutedVisualizationCallback,
-                  this.context.isProgressReportEnabled() ? onComputedCallback : null);
+                  this.context.isProgressReportEnabled() ? onComputedCallback : null,
+                  onEvaluationOrNull);
           if (callSampleRunOrNull != null) {
             callbacks.runUncountedWith(callSampleRunOrNull::runUncounted);
           }
@@ -316,6 +320,7 @@ public final class ExecutionService {
             return RunStateNode.getUncached().execute(null, cacheKey(), cache, callFn);
           } finally {
             try {
+              callbacks.close();
               eventNodeFactory.ifPresent(EventBinding::dispose);
               samplingBinding.ifPresent(EventBinding::dispose);
               if (callSampleRunOrNull != null) {
@@ -386,6 +391,8 @@ public final class ExecutionService {
    * @param onExecutedVisualizationCallback the consumer of an executed visualization result
    * @param callSampleRunOrNull what the run observes of the selected lambdas, or {@code null}
    * @param guardCacheOrNull wraps the run's cache, or {@code null}
+   * @param onEvaluationOrNull told of each expression that is about to be evaluated, or {@code
+   *     null}
    * @return computation of execution
    * @throws InterruptedException if the calling job is aborted before the execution is submitted
    *     (Note [An Aborted Job Compiles Nothing])
@@ -407,7 +414,8 @@ public final class ExecutionService {
       Consumer<ExecutionService.ExpressionValue> onCachedCallback,
       Consumer<ExecutedVisualization> onExecutedVisualizationCallback,
       CallSampleRun callSampleRunOrNull,
-      java.util.function.UnaryOperator<RuntimeCache.Mutable> guardCacheOrNull)
+      java.util.function.UnaryOperator<RuntimeCache.Mutable> guardCacheOrNull,
+      java.util.function.Predicate<UUID> onEvaluationOrNull)
       throws ArityException,
           TypeNotFoundException,
           MethodNotFoundException,
@@ -439,7 +447,8 @@ public final class ExecutionService {
         onCachedCallback,
         onExecutedVisualizationCallback,
         callSampleRunOrNull,
-        guardCacheOrNull);
+        guardCacheOrNull,
+        onEvaluationOrNull);
   }
 
   /**
@@ -567,7 +576,8 @@ public final class ExecutionService {
                   onComputedCallback,
                   funCallCallback,
                   onExecutedVisualizationCallback,
-                  onProgressCallback);
+                  onProgressCallback,
+                  null);
           Optional<EventBinding<ExecutionEventNodeFactory>> eventNodeFactory =
               idExecutionInstrument.map(
                   service -> service.bind(module, entryCallTarget, callbacks, this.timer));
@@ -581,6 +591,7 @@ public final class ExecutionService {
             var callFn = Function.fullyApplied(call.getCallTarget(), callArgs);
             ret[0] = RunStateNode.getUncached().execute(null, cacheKey(), executionCache, callFn);
           } finally {
+            callbacks.close();
             eventNodeFactory.ifPresent(EventBinding::dispose);
           }
           return ret[0];
@@ -780,6 +791,15 @@ public final class ExecutionService {
       }
     }
     return false;
+  }
+
+  /** Describes what a stopped run observed of the selected lambdas, as its own task cannot. */
+  public GuestTask<Object> describeStopped(CallSampleRun run) {
+    return submitExecution(
+        () -> {
+          run.finishStopped();
+          return null;
+        });
   }
 
   /**

@@ -6661,24 +6661,25 @@ class RuntimeVisualizationsTest
     sequentialExecution = false
   ) { context =>
     answersWhenInterrupted(context) shouldEqual Seq(
-      Left("The execution was interrupted.")
+      Left(Api.ExecutionStoppedMessage)
     )
   }
 
-  it should "leave the one-shot expressions of an interrupted run to a queued one (#1135)" in withContext(
+  // the queued run evaluates nothing that the interrupt has stopped
+  it should "answer the one-shot expressions of a run that is interrupted with one queued, each once (#1135)" in withContext(
     sequentialExecution = false
   ) { context =>
     answersWhenInterrupted(context, queued = true) shouldEqual Seq(
-      Right("six"),
-      Right("six")
+      Left(Api.ExecutionStoppedMessage),
+      Left(Api.ExecutionStoppedMessage)
     )
   }
 
-  it should "answer the one-shot expressions of a run that another context's interrupt stops (#1135)" in withContext(
+  it should "evaluate the one-shot expressions of a run although another context is interrupted (#1135)" in withContext(
     sequentialExecution = false
   ) { context =>
     answersWhenInterrupted(context, other = true) shouldEqual Seq(
-      Left("The execution was interrupted.")
+      Right("six")
     )
   }
 

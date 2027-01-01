@@ -8,7 +8,7 @@ import org.enso.interpreter.instrument.{
   ExecutionConfig,
   InstrumentFrame
 }
-import org.enso.interpreter.instrument.execution.RuntimeContext
+import org.enso.interpreter.instrument.execution.{LiveRequest, RuntimeContext}
 import org.enso.interpreter.instrument.job.{EnsureCompiledJob, ExecuteJob}
 import org.enso.polyglot.runtime.Runtime.Api
 import org.enso.polyglot.runtime.Runtime.Api.RequestId
@@ -25,8 +25,9 @@ class RecomputeContextCmd(
   request: Api.RecomputeContextRequest
 ) extends AsynchronousCommand(maybeRequestId) {
 
-  /** Read on creation, in the order the requests arrive. */
-  private val interruptsBefore = InterruptContextCmd.arrivedSoFar
+  /** Made on creation, in the order the requests arrive. */
+  private val liveRequest =
+    new LiveRequest(request.contextId, interruptsBefore)
 
   /** @inheritdoc */
   override def followsEdits: Boolean = true
@@ -37,6 +38,7 @@ class RecomputeContextCmd(
     ec: ExecutionContext
   ): Future[Unit] =
     if (doesContextExist) {
+      ctx.contextManager.resume(request.contextId, interruptsBefore)
       invalidateCache() flatMap (_.fold(Future.successful(()))(
         scheduleExecution(_)
       ))
@@ -81,7 +83,7 @@ class RecomputeContextCmd(
             // Note [A Live Run Invalidates For Itself] in ExecuteJob
             if (ExecuteJob.isLive(request.executionEnvironment)) {
               ctx.state.executionHooks
-                .addForLiveRun(request.contextId, invalidate)
+                .addForLiveRun(liveRequest, invalidate)
             } else ctx.state.executionHooks.add(invalidate)
             reply(Api.RecomputeContextResponse(request.contextId))
             Some(stack)
@@ -114,7 +116,8 @@ class RecomputeContextCmd(
           request.contextId,
           stack,
           request.executionEnvironment,
-          "recompute context"
+          "recompute context",
+          liveRequest
         )
       )
     } yield ()
@@ -266,6 +269,9 @@ object RecomputeContextCmd {
       ctx.endpoint.sendToClient(
         Api.Response(Api.ExpressionUpdates(contextId, updates))
       )
+      ctx.contextManager
+        .getExpressionReports(contextId)
+        .foreach(_.setPending(updates.map(_.expressionId)))
     }
   }
 }

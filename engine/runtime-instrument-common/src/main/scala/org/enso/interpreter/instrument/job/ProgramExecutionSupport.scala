@@ -49,9 +49,16 @@ import org.enso.polyglot.runtime.Runtime.Api
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.{CompletionException, ExecutionException}
-import java.util.function.{Consumer, Supplier}
+import java.util.function.{
+  BooleanSupplier,
+  Consumer,
+  Predicate,
+  Supplier,
+  UnaryOperator
+}
 import scala.jdk.OptionConverters.RichOptional
 import scala.util.Try
+import scala.util.control.NonFatal
 
 /** Provides support for executing Enso code. Adds convenient methods to
   * run Enso programs in a Truffle context.
@@ -71,11 +78,27 @@ object ProgramExecutionSupport {
     executionFrame: ExecutionFrame,
     callStack: List[LocalCallFrame],
     env: Option[ExecutionEnvironment],
+    isStopped: BooleanSupplier,
+    isHeld: Boolean,
     expressionExecutionState: ExpressionExecutionState#Run,
     callSamples: CallSamplesOfRun
   )(implicit ctx: RuntimeContext): Unit = {
 
     val methodCallsCache = new MethodCallsCache
+
+    // the first thing the program's guest task calls (Note [A Stop Reaches What
+    // Has Not Started] in ExecuteJob)
+    val guardCache: UnaryOperator[RuntimeCache.Mutable] = { cache =>
+      ctx.executionService.getContext.getThreadManager
+        .setOwnerOfCurrentTask(contextId)
+      if (isStopped.getAsBoolean) throw new ThreadInterruptedException()
+      callSamples.guardCache.apply(cache)
+    }
+
+    // of the shown function only, as the reports are
+    val onEvaluation: Predicate[UUID] =
+      if (callStack.nonEmpty) null
+      else StoppedExpressions.onEvaluation(contextId, isHeld)
 
     // the selected lambdas are those of the shown function: the last frame
     val callSampleRun =
@@ -129,12 +152,7 @@ object ProgramExecutionSupport {
         value.getValue match {
           case sentinel: PanicSentinel =>
             if (VisualizationResult.isInterruptedException(sentinel.getPanic)) {
-              sendInterruptedExpressionUpdate(
-                contextId,
-                executionFrame.syncState,
-                value
-              )
-              // Bail out early. Any references to this value that do not expect
+              // Bail out early; the end of the run tells that it is stopped. Any references to this value that do not expect
               // Interrupted error will likely return `No_Such_Method` otherwise.
               throw new ThreadInterruptedException(sentinel.getPanic)
             }
@@ -153,7 +171,8 @@ object ProgramExecutionSupport {
             executionFrame.cache,
             executionFrame.syncState,
             Some(value),
-            isSampledBody
+            isSampledBody,
+            isStopped
           )
         }
       }
@@ -221,7 +240,8 @@ object ProgramExecutionSupport {
           onCachedValueCallback,
           onExecutedVisualizationCallback,
           callSampleRun,
-          callSamples.guardCache
+          guardCache,
+          onEvaluation
         )
       case ExecutionFrame(
             ExecutionItem.CallData(expressionId, callData),
@@ -252,7 +272,8 @@ object ProgramExecutionSupport {
           onCachedValueCallback,
           onExecutedVisualizationCallback,
           callSampleRun,
-          callSamples.guardCache
+          guardCache,
+          onEvaluation
         )
     }
 
@@ -306,7 +327,8 @@ object ProgramExecutionSupport {
           executionFrame.cache,
           executionFrame.syncState,
           None,
-          isSampledBody
+          isSampledBody,
+          isStopped
         )
         if (callSampleRun != null) {
           callSamples.finish(
@@ -335,6 +357,8 @@ object ProgramExecutionSupport {
             executionFrame,
             tail,
             env,
+            isStopped,
+            isHeld,
             expressionExecutionState,
             callSamples
           )
@@ -379,6 +403,8 @@ object ProgramExecutionSupport {
           // nothing else will answer it
           if (!answered) {
             val message = failure.filterNot(isInterruption) match {
+              case None if failure.flatMap(interruptOf).isDefined =>
+                Api.ExecutionStoppedMessage
               case Some(error) =>
                 val reason = Option(error.getMessage)
                   .getOrElse(error.getClass.getSimpleName)
@@ -432,6 +458,8 @@ object ProgramExecutionSupport {
     *
     * @param contextId an identifier of an execution context
     * @param stack a call stack
+    * @param env the execution environment, if it is not that of the engine
+    * @param isStopped whether the run was stopped; asked on the guest thread
     * @param ctx a runtime context
     * @return an execution result
     */
@@ -439,7 +467,8 @@ object ProgramExecutionSupport {
   final def runProgram(
     contextId: Api.ContextId,
     stack: List[InstrumentFrame],
-    env: Option[ExecutionEnvironment]
+    env: Option[ExecutionEnvironment],
+    isStopped: BooleanSupplier
   )(implicit ctx: RuntimeContext): Option[Api.ExecutionResult] = {
     logger.trace(s"Run program {}", contextId)
     @scala.annotation.tailrec
@@ -467,8 +496,11 @@ object ProgramExecutionSupport {
         case _ => throw new MatchError(stack)
       }
 
+    val isHeld = ctx.contextManager.isHeld(contextId)
+    StoppedExpressions.onRunStart(contextId, stack, isHeld)
     val (explicitCallOpt, localCalls) = unwind(stack, Nil, Nil)
     val expressionExecutionState      = ctx.state.expressionExecutionState.startRun()
+    tellIfSomeExpressionWrites(contextId, env, expressionExecutionState)
     // Note [A Run Owns One Snapshot] in CallSamplesOfRun
     val callSamples = new CallSamplesOfRun(
       contextId,
@@ -499,6 +531,8 @@ object ProgramExecutionSupport {
             stackItem,
             localCalls,
             env,
+            isStopped,
+            isHeld,
             expressionExecutionState,
             callSamples
           )
@@ -530,8 +564,17 @@ object ProgramExecutionSupport {
           throw error
       } finally {
         callSamples.release()
-        if (stopped && !ctx.jobProcessor.isExecutionQueued(contextId))
-          answerWaiting("The execution was interrupted.")
+        if (stopped) {
+          StoppedExpressions.report(contextId, stack)
+          answerAfterStop(
+            contextId,
+            stack,
+            callSamples,
+            isStopped
+          )
+          if (!ctx.jobProcessor.isExecutionQueued(contextId))
+            answerWaiting(Api.ExecutionStoppedMessage)
+        }
       }
     if (!interrupted) {
       // the shown function was not reached: an entered call that did not
@@ -545,6 +588,134 @@ object ProgramExecutionSupport {
     logger.trace("Execution finished: {}", executionResult)
     executionResult.fold(identity, _ => None)
   }
+
+  /** What follows from a Stop for a run that had not started its program.
+    *
+    * @param contextId an identifier of an execution context
+    * @param stack the frames of the run, empty if it does not hold the
+    *              compilation lock
+    */
+  def endStopped(contextId: Api.ContextId, stack: List[InstrumentFrame])(
+    implicit ctx: RuntimeContext
+  ): Unit = {
+    StoppedExpressions.report(contextId, stack)
+    failVisualizationsThatWait(contextId)
+    // Note [Every One-Shot Expression Is Answered] in VisualizationHolder
+    if (!ctx.jobProcessor.isExecutionQueued(contextId)) {
+      ctx.contextManager
+        .getVisualizationHolder(contextId)
+        .takeAllOneshotExpressions()
+        .foreach(oneshot =>
+          ctx.endpoint.sendToClient(
+            oneshot.failed(Api.ExecutionStoppedMessage)
+          )
+        )
+    }
+  }
+
+  /** A run that may not write can have taken over a request to evaluate an
+    * expression in Live: that is known once its hooks have run.
+    */
+  private def tellIfSomeExpressionWrites(
+    contextId: Api.ContextId,
+    env: Option[ExecutionEnvironment],
+    wishes: ExpressionExecutionState#Run
+  )(implicit ctx: RuntimeContext): Unit = {
+    val context = ctx.executionService.getContext
+    val isTold =
+      env.getOrElse(context.getGlobalExecutionEnvironment).isOutputEnabled
+    if (
+      !isTold && wishes
+        .mayWrite(id => context.findModuleByExpressionId(id).isPresent)
+    ) {
+      ctx.endpoint.sendToClient(
+        Api.Response(Api.ExecutionStarted(contextId, writes = true))
+      )
+    }
+  }
+
+  /* Note [A Stop Answers Every Visualization]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The client waits for the data of a visualization that it attached, and a
+   * Stop can come before its node has a value, or while it is evaluated. So at
+   * its end a stopped run tells every one that has no data yet that it was
+   * stopped (`ExecutionStoppedMessage`). It is not counted as answered by that:
+   * the next run that has the value evaluates it.
+   *
+   * A run that the user stopped evaluates none of them any more, also if the
+   * value is there: the code of a visualization can take as long as that of a
+   * node, and the client shows "Stopping" until the run has ended. A run that
+   * ends because its context is held (Note [A Stopped Node Waits To Be Asked
+   * For] in StoppedExpressions) does evaluate those that have a value. It is
+   * mostly a visualization that has asked for it. A Stop can end that too.
+   */
+
+  /** What a stopped run still tells: of the calls that are sampled, and of the
+    * visualizations.
+    *
+    * @param isStopped whether the user has stopped the run
+    */
+  private def answerAfterStop(
+    contextId: Api.ContextId,
+    stack: List[InstrumentFrame],
+    callSamples: CallSamplesOfRun,
+    isStopped: BooleanSupplier
+  )(implicit ctx: RuntimeContext): Unit = {
+    if (ctx.contextManager.isShown(contextId, stack)) {
+      stack.headOption.foreach { frame =>
+        try {
+          callSamples.finishStopped(frame.cache, frame.syncState)
+          if (!isStopped.getAsBoolean) {
+            processAllUnevaluatedVisualizations(
+              contextId,
+              frame.cache,
+              frame.syncState,
+              None,
+              callSamples.isBodyId,
+              isStopped
+            )
+          }
+        } catch {
+          case error: Throwable if interruptOf(error).isDefined =>
+            logger.trace("Stopped again in {}", contextId)
+          case NonFatal(error) =>
+            logger.warn("Cannot answer all visualizations after a Stop", error)
+        }
+      }
+    }
+    failVisualizationsThatWait(contextId)
+  }
+
+  /** Note [A Stop Answers Every Visualization] */
+  private def failVisualizationsThatWait(
+    contextId: Api.ContextId
+  )(implicit ctx: RuntimeContext): Unit =
+    ctx.contextManager.getStack(contextId).headOption.foreach { frame =>
+      val holder = ctx.contextManager.getVisualizationHolder(contextId)
+      val attached =
+        holder.getAll.map(v => (v.id, v.expressionId)).toSet ++
+        holder.getAllUnevaluated.map(v => (v.id, v.expressionId))
+      attached
+        .filterNot { case (id, _) => frame.syncState.isVisualizationSync(id) }
+        .foreach { case (id, expressionId) =>
+          failStopped(contextId, id, expressionId)
+        }
+    }
+
+  private def failStopped(
+    contextId: Api.ContextId,
+    visualizationId: UUID,
+    expressionId: UUID
+  )(implicit ctx: RuntimeContext): Unit =
+    ctx.endpoint.sendToClient(
+      Api.Response(
+        Api.VisualizationEvaluationFailed(
+          Api.VisualizationContext(visualizationId, contextId, expressionId),
+          Api.ExecutionStoppedMessage,
+          None
+        )
+      )
+    )
 
   /** Execution error handler.
     *
@@ -634,60 +805,22 @@ object ProgramExecutionSupport {
       None
   }
 
-  private def sendInterruptedExpressionUpdate(
-    contextId: Api.ContextId,
-    syncState: UpdatesSynchronizationState,
-    value: ExpressionValue
-  )(implicit ctx: RuntimeContext): Unit = {
-    val expressionId = value.getExpressionId
-    val methodCall   = toMethodCall(value)
-    if (
-      !syncState.isExpressionSync(expressionId) ||
-      (methodCall.isDefined && !syncState.isMethodPointerSync(
-        expressionId
-      ))
-    ) {
-      val payload =
-        Api.ExpressionUpdate.Payload.Pending(
-          None,
-          None,
-          wasInterrupted = true
-        )
-      ctx.endpoint.sendToClient(
-        Api.Response(
-          Api.ExpressionUpdates(
-            contextId,
-            Set(
-              Api.ExpressionUpdate(
-                value.getExpressionId,
-                Option(value.getType).map(toExpressionType),
-                methodCall,
-                value.getProfilingInfo.map { case e: ExecutionTime =>
-                  Api.ProfilingInfo.ExecutionTime(e.getNanoTimeElapsed)
-                }.toVector,
-                value.wasCached(),
-                value.isTypeChanged || value.isFunctionCallChanged,
-                payload
-              )
-            )
-          )
-        )
-      )
-
-      syncState.setExpressionSync(expressionId)
-      if (methodCall.isDefined) {
-        syncState.setMethodPointerSync(expressionId)
-      }
-    }
-  }
-
   private def sendExpressionUpdate(
     contextId: Api.ContextId,
     syncState: UpdatesSynchronizationState,
     value: ExpressionValue
   )(implicit ctx: RuntimeContext): Unit = {
     val expressionId = value.getExpressionId
+    val reports      = ctx.contextManager.getExpressionReports(contextId)
+    def setValued(): Unit =
+      reports.foreach(
+        _.setValued(
+          expressionId,
+          ctx.executionService.getContext.getWriteLog.hasAsked
+        )
+      )
     if (value.isProgressUpdate()) {
+      reports.foreach(_.setPending(Seq(expressionId)))
       val progressPayload = Api.ExpressionUpdate.Payload.Pending(
         Option(value.getProgressMessage()),
         Some(value.getProgress())
@@ -726,13 +859,14 @@ object ProgramExecutionSupport {
         ctx.endpoint.sendToClient(
           Api.Response(Api.ExpressionUpdates(contextId, Set(update)))
         )
+        setValued()
       }
 
       syncState.setExpressionSync(expressionId)
       if (methodCall.isDefined) {
         syncState.setMethodPointerSync(expressionId)
       }
-    }
+    } else setValued()
   }
 
   /** The update describing a computed value, as `ExpressionUpdates` carry
@@ -969,6 +1103,9 @@ object ProgramExecutionSupport {
     * @param runtimeCache runtime cache for this execution
     * @param syncState reference to synchronization state
     * @param computed the value that was just computed, if any
+    * @param skip the expressions whose visualizations are not evaluated here
+    * @param isStopped whether the run was stopped: none is evaluated after that
+    *                  (Note [A Stop Answers Every Visualization])
     * @param ctx the runtime context
     */
   private def processAllUnevaluatedVisualizations(
@@ -976,7 +1113,8 @@ object ProgramExecutionSupport {
     runtimeCache: RuntimeCache,
     syncState: UpdatesSynchronizationState,
     computed: Option[ExpressionValue],
-    skip: UUID => Boolean
+    skip: UUID => Boolean,
+    isStopped: BooleanSupplier
   )(implicit ctx: RuntimeContext): Unit = {
     val holder = ctx.contextManager.getVisualizationHolder(contextId)
     // the body expressions of sampled lambdas are served from their samples
@@ -1012,6 +1150,7 @@ object ProgramExecutionSupport {
      */
 
     collected.foreach { case (unevaluated, cachedValue) =>
+      if (isStopped.getAsBoolean) throw new ThreadInterruptedException()
       processUnevaluatedVisualization(
         contextId,
         runtimeCache,
@@ -1154,6 +1293,7 @@ object ProgramExecutionSupport {
           "Processing of unevaluated visualization {} was interrupted.",
           unevaluated.id
         )
+        failStopped(contextId, unevaluated.id, unevaluated.expressionId)
       case e: Exception =>
         logger.error(
           "Failed to process unevaluated visualization {}: {}",
@@ -1187,9 +1327,9 @@ object ProgramExecutionSupport {
    * failure. The interrupt is sticky (Note [A Thread Interrupt Is Sticky] in
    * `ThreadManager`), so the task cannot finish anyway: on such a thread these
    * sites rethrow the interrupt instead, as `LookupServicesNode` does, and the
-   * execution ends as interrupted. On a job thread, which runs no guest task, an
-   * interrupt in the chain is dropped without a report, as a bare
-   * `ThreadInterruptedException` already was.
+   * execution ends as interrupted, which tells the visualization (Note [A Stop
+   * Answers Every Visualization]). On a job thread, which runs no guest task, it
+   * is told at once.
    *
    * An `InterruptedException` is something else: the job itself was aborted
    * while it waited for the guest thread. It is always thrown on, so that the
@@ -1452,14 +1592,18 @@ object ProgramExecutionSupport {
     // a sampled body value is sent only while its entry is stored; the
     // outcome is prepared first, outside the delivery's lock (Note [A Body
     // Visualization Shows The Stored Entry] in CallSamplesOfRun)
+    val update = prepareVisualizationUpdate(
+      visualizationResult,
+      contextId,
+      visualization.id,
+      expressionId,
+      expressionValue
+    )
+    // it was interrupted
+    if (update.isEmpty)
+      failStopped(contextId, visualization.id, visualization.expressionId)
     CallSamplesOfRun.prepareThenDeliver(
-      prepareVisualizationUpdate(
-        visualizationResult,
-        contextId,
-        visualization.id,
-        expressionId,
-        expressionValue
-      ).map(ctx.endpoint.prepare),
+      update.map(ctx.endpoint.prepare),
       deliver
     )(sendPrepared(syncState, visualization.id, _))
   }

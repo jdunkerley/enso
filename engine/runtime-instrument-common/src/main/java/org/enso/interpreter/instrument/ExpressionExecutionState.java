@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 import org.enso.interpreter.runtime.state.ExecutionEnvironment;
 
 /** The expressions that are to be evaluated once in an execution environment of their own. */
@@ -67,6 +68,16 @@ public final class ExpressionExecutionState {
     public ExecutionEnvironment takeExecutionEnvironment(UUID expressionId) {
       return ExpressionExecutionState.this.takeExecutionEnvironment(expressionId, wishesBefore);
     }
+
+    /**
+     * Whether some expression is to be evaluated in an environment that lets it write, if the run
+     * comes to it.
+     *
+     * @param exists whether an expression is still part of the program
+     */
+    public boolean mayWrite(Predicate<UUID> exists) {
+      return ExpressionExecutionState.this.mayWrite(exists, wishesBefore);
+    }
   }
 
   /** The program of a run starts. */
@@ -91,6 +102,14 @@ public final class ExpressionExecutionState {
    */
   public long appliedConfigs() {
     return appliedConfigs.get();
+  }
+
+  private synchronized boolean mayWrite(Predicate<UUID> exists, long wishesBefore) {
+    return wishes.entrySet().stream()
+        .filter(wish -> wish.getValue().number <= wishesBefore)
+        .filter(wish -> wish.getValue().environment.isOutputEnabled())
+        .filter(wish -> !wish.getValue().isInterrupted.getAsBoolean())
+        .anyMatch(wish -> exists.test(wish.getKey()));
   }
 
   private synchronized ExecutionEnvironment takeExecutionEnvironment(

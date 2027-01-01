@@ -84,7 +84,7 @@ public class ExecutionContextManagerTest {
 
   private static OneshotExpression oneshot(UUID contextId, long requestOrder) {
     return new OneshotExpression(
-        UUID.randomUUID(), UUID.randomUUID(), contextId, "x", requestOrder);
+        UUID.randomUUID(), UUID.randomUUID(), contextId, "x", requestOrder, null);
   }
 
   /**

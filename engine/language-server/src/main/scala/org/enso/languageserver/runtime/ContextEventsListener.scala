@@ -214,8 +214,8 @@ final class ContextEventsListener(
           functionSchema.map(toProtocolFunctionSchema)
         )
 
-      case Api.ExpressionUpdate.Payload.Pending(m, p, i) =>
-        ContextRegistryProtocol.ExpressionUpdate.Payload.Pending(m, p, i)
+      case Api.ExpressionUpdate.Payload.Pending(m, p) =>
+        ContextRegistryProtocol.ExpressionUpdate.Payload.Pending(m, p)
 
       case Api.ExpressionUpdate.Payload
             .Stopped(wasRunning, written, canWrite) =>

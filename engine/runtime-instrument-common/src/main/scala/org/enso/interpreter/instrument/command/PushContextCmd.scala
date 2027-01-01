@@ -62,6 +62,7 @@ class PushContextCmd(
         // aborted one, and what waits for that one would never be answered
         ctx.jobControlPlane.abortJobs(request.contextId, "push context", false)
         ctx.contextManager.push(request.contextId, request.stackItem)
+        ctx.contextManager.resume(request.contextId, interruptsBefore)
         if (!request.execute) answerOneshotExpressionsLeft()
         reply(Api.PushContextResponse(request.contextId))
       } else {

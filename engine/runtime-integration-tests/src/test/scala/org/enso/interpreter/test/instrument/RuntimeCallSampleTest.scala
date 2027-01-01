@@ -1711,7 +1711,7 @@ class RuntimeCallSampleTest
     )
   }
 
-  it should "send nothing for a sampled run that is interrupted" in {
+  it should "say that a sampled run was stopped, and sample again once asked to run" in {
     // a command can interrupt a running execution only when commands do not
     // wait for each other
     context.close()
@@ -1725,6 +1725,7 @@ class RuntimeCallSampleTest
          |    result
          |""".stripMargin,
       Seq(
+        ("result", s"prices.map $lambda", s"prices.map $lambda"),
         ("lambda", lambda, lambda),
         ("body", "item * rate", "item * rate")
       ),
@@ -1760,19 +1761,115 @@ class RuntimeCallSampleTest
     )
     val interrupted = receiveInterrupted(contextId, interrupt)
     bodyRuns should be < 20
-    // I7: an interrupted run ends with executionComplete, as on develop, and
-    // sends no call samples; the selection stays pending until the next run
+    // I7: an interrupted run ends with executionComplete, as on develop
     interrupted.collect {
       case Api.Response(_, Api.ExecutionComplete(`contextId`))  => "complete"
       case Api.Response(_, Api.ExecutionFailed(`contextId`, _)) => "failed"
     } shouldEqual Seq("complete")
-    sampleUpdates(interrupted) shouldBe empty
+    briefs(interrupted).map(_.status) shouldEqual
+    Seq("Stopped")
     visualizationTexts(interrupted, visBody) shouldBe empty
 
-    // the run that follows answers
-    val responses = setCallSamples(contextId, lambdaId -> 1)
+    // another call is not reason enough to run what was stopped (Note [A
+    // Stopped Node Waits To Be Asked For] in StoppedExpressions)
+    briefs(setCallSamples(contextId, lambdaId -> 1)).map(_.status) shouldEqual
+    Seq("Stopped")
+    bodyRuns should be < 20
+
+    // the run that the user asks for answers
+    context.send(
+      Api.Request(
+        UUID.randomUUID(),
+        Api.RecomputeContextRequest(contextId, None, None, Seq())
+      )
+    )
+    val responses = receiveExecution(contextId)
     briefs(responses) shouldEqual Seq(sampled(lambdaId, 1, 20))
     visualizationTexts(responses, visBody) shouldEqual Seq("3")
+  }
+
+  it should "keep the lines of a stopped call that are finished" in {
+    context.close()
+    startContext(sequential = false)
+    val lambda = Seq(
+      "item->",
+      "        before = item * 10",
+      "        waited = pause before",
+      "        waited + 1"
+    ).mkString("\n")
+    val program = new Program(
+      Seq(
+        "    prices = [1, 2, 3]",
+        s"    result = prices.map $lambda",
+        "    result",
+        ""
+      ).mkString("\n"),
+      Seq(
+        ("lambda", lambda, lambda),
+        ("before", "before = item * 10", "item * 10"),
+        ("waited", "waited = pause before", "pause before"),
+        ("after", "waited + 1", "waited + 1")
+      ),
+      header = Seq(
+        "from Standard.Base import all",
+        "polyglot java import java.lang.System as Java_System",
+        "polyglot java import java.lang.Thread",
+        ""
+      ).mkString("\n"),
+      trailer = Seq(
+        "",
+        "pause value =",
+        "    IO.println 'call'",
+        "    hold value",
+        "    value",
+        "",
+        "hold value =",
+        "    if Java_System.getProperties.get 'sample-hold' == 'true' && value == 20 then",
+        "        Thread.sleep 10",
+        "        @Tail_Call hold value",
+        ""
+      ).mkString("\n")
+    )
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    val lambdaId = program.id("lambda")
+    briefs(setCallSamples(contextId, lambdaId -> 2)) shouldEqual Seq(
+      sampled(lambdaId, 2, 3)
+    )
+
+    context.out.reset()
+    System.setProperty("sample-hold", "true")
+    try {
+      context.send(
+        Api.Request(
+          UUID.randomUUID(),
+          Api.RecomputeContextRequest(
+            contextId,
+            Some(Api.InvalidatedExpressions.All()),
+            None,
+            Seq()
+          )
+        )
+      )
+      val deadline = System.currentTimeMillis() + 60000
+      while (bodyRuns < 2) {
+        if (System.currentTimeMillis() > deadline) fail("It did not run")
+        Thread.sleep(20)
+      }
+      val interrupt = UUID.randomUUID()
+      context.send(
+        Api.Request(interrupt, Api.InterruptContextRequest(contextId))
+      )
+      val sample =
+        sampleOf(receiveInterrupted(contextId, interrupt), lambdaId)
+      sample.status shouldEqual Api.CallSampleStatus.Stopped()
+      sample.totalCalls shouldEqual 2
+      sample.values.map(_.expressionId) shouldEqual Vector(program.id("before"))
+      sample.unavailable.toSet shouldEqual
+      Set("waited", "after").map(name =>
+        Api.UnavailableValue(program.id(name), Api.UnavailableReason.Stopped())
+      )
+    } finally System.clearProperty("sample-hold")
   }
 
   // the spec's accepted limit: the calls are counted across every place that
@@ -3089,6 +3186,125 @@ class RuntimeCallSampleTest
         release()
         furtherRuns(contextId) shouldEqual 1
         outputCount("live") shouldEqual 1
+    }
+  }
+
+  // === Stop (#1203) =========================================================
+
+  /** Sends a Stop and waits for its answer.
+    *
+    * @return what was received until then
+    */
+  private def stop(contextId: UUID): List[Api.Response] = {
+    val requestId = UUID.randomUUID()
+    context.send(Api.Request(requestId, Api.InterruptContextRequest(contextId)))
+    val received = ListBuffer[Api.Response]()
+    receiveUntil(received)(
+      received.contains(
+        Api.Response(requestId, Api.InterruptContextResponse(contextId))
+      )
+    )
+    received.toList
+  }
+
+  // Note [A Stop Reaches What Has Not Started] in ExecuteJob
+  for {
+    parallelism <- Seq(1, 8)
+    stops       <- Seq(1, 2)
+  } {
+    it should s"not start a Live run that waited when it was stopped, but one asked for later ($parallelism jobs at once, $stops times)" in {
+      context.close()
+      startContext(sequential = false, parallelism = parallelism)
+      val program   = pausableProgram
+      val contextId = UUID.randomUUID()
+      val received = duringLiveRun(program, contextId) {
+        context.send(
+          Api.Request(
+            UUID.randomUUID(),
+            liveRun(contextId, program.id("written"))
+          )
+        )
+        Thread.sleep(300)
+        for (_ <- 1 to stops) stop(contextId)
+      }(completions(contextId)(_) >= 2)
+      outputCount("live") shouldEqual 0
+      // the run that was going, and the one that waited: the client waits for it
+      completions(contextId)(received) shouldEqual 2
+
+      context.send(
+        Api.Request(
+          UUID.randomUUID(),
+          liveRun(contextId, program.id("written"))
+        )
+      )
+      furtherRuns(contextId) shouldEqual 1
+      outputCount("live") shouldEqual 1
+    }
+  }
+
+  for (
+    (when, logger, message) <- Seq(
+      ("before it takes its locks", executeJobLogger, "Hooks are run"),
+      (
+        "just before its program",
+        "org.enso.interpreter.instrument.job.ProgramExecutionSupport",
+        "Run program"
+      )
+    )
+  )
+    it should s"not let a Live run slip through that is stopped $when" in {
+      context.close()
+      startContext(sequential = false, parallelism = 8)
+      val program   = pausableProgram
+      val contextId = UUID.randomUUID()
+      openAndPush(program, contextId)
+      furtherRuns(contextId)
+      context.out.reset()
+      withThreadHeldAt(logger, message) { (arm, awaitHeld, release) =>
+        arm()
+        context.send(
+          Api.Request(
+            UUID.randomUUID(),
+            liveRun(contextId, program.id("written"))
+          )
+        )
+        awaitHeld()
+        stop(contextId)
+        release()
+        furtherRuns(contextId) shouldEqual 1
+        outputCount("live") shouldEqual 0
+      }
+    }
+
+  // the IDE's button on a node: an ordinary run, in which the node is Live
+  for (isStopped <- Seq(true, false)) {
+    val outcome = if (isStopped) "not write" else "write"
+    it should s"$outcome for a node that is to run once, when its run waits and is ${if (isStopped) "stopped" else "not stopped"}" in {
+      context.close()
+      startContext(sequential = false)
+      val program   = pausableProgram
+      val contextId = UUID.randomUUID()
+      duringLiveRun(program, contextId) {
+        context.send(
+          Api.Request(
+            UUID.randomUUID(),
+            Api.RecomputeContextRequest(
+              contextId,
+              None,
+              None,
+              Seq(
+                Api.ExpressionConfig(
+                  program.id("written"),
+                  Some(Api.ExecutionEnvironment.Live())
+                )
+              )
+            )
+          )
+        )
+        Thread.sleep(300)
+        if (isStopped) stop(contextId)
+      }(completions(contextId)(_) >= 2)
+      outputCount("live") shouldEqual (if (isStopped) 0 else 1)
     }
   }
 
@@ -4571,7 +4787,8 @@ class RuntimeCallSampleTest
     context.send(
       Api.Request(interrupt, Api.InterruptContextRequest(contextId))
     )
-    sampleUpdates(receiveInterrupted(contextId, interrupt)) shouldBe empty
+    briefs(receiveInterrupted(contextId, interrupt))
+      .map(_.status) shouldEqual Seq("Stopped")
     furtherRuns(contextId)
 
     setCallSamplesNoRun(contextId, lambdaId -> 2)
@@ -5187,7 +5404,8 @@ class RuntimeCallSampleTest
         case Api.Response(_, Api.ExecutionFailed(`contextId`, _)) => true
         case _                                                    => false
       })
-      sampleUpdates(received.toList) shouldBe empty
+      // its node had its value by then
+      briefs(received.toList) shouldEqual Seq(sampled(lambdaId, 2, 3))
       furtherRuns(contextId)
     }
     // a visualization attached now gets no value from before the edit
@@ -5271,7 +5489,7 @@ class RuntimeCallSampleTest
         // the run was interrupted, so it stored nothing: only the fallback's
         // drop removes the entry from before the edit (a run that completed
         // would answer `notEvaluated` and replace it itself)
-        sampleUpdates(received.toList) shouldBe empty
+        briefs(received.toList).map(_.status) shouldEqual Seq("Stopped")
         furtherRuns(contextId)
       }
     }

@@ -98,12 +98,7 @@ class SetCallSamplesCmd(
       for {
         _ <- ctx.jobProcessor.run(EnsureCompiledJob(stack))
         _ <- ctx.jobProcessor.run(
-          new ExecuteJob(
-            request.contextId,
-            stack.toList,
-            None,
-            "set call samples"
-          )
+          ExecuteJob.apply(request.contextId, stack.toList, "set call samples")
         )
       } yield ()
     } else {

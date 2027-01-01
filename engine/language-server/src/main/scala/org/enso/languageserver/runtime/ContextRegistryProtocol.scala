@@ -321,13 +321,8 @@ object ContextRegistryProtocol {
         */
       case class Pending(
         message: Option[String],
-        progress: Option[Double],
-        wasInterrupted: Boolean
+        progress: Option[Double]
       ) extends Payload
-
-      /** Indicates that an expression's computation has been interrupted and shall be retried.
-        */
-      case object PendingInterrupted extends Payload
 
       /** Indicates that the execution that was to compute the expression was
         * stopped.
@@ -365,8 +360,6 @@ object ContextRegistryProtocol {
         val Value = "Value"
 
         val Pending = "Pending"
-
-        val PendingInterrupted = "PendingInterrupted"
 
         val Stopped = "Stopped"
 
@@ -409,14 +402,6 @@ object ContextRegistryProtocol {
               .deepMerge(
                 Json.obj(CodecField.Type -> PayloadType.Stopped.asJson)
               )
-          case m: Payload.PendingInterrupted.type =>
-            Encoder[Payload.PendingInterrupted.type]
-              .apply(m)
-              .deepMerge(
-                Json.obj(
-                  CodecField.Type -> PayloadType.PendingInterrupted.asJson
-                )
-              )
         }
 
       implicit val decoder: Decoder[Payload] =
@@ -436,9 +421,6 @@ object ContextRegistryProtocol {
 
             case PayloadType.Stopped =>
               Decoder[Payload.Stopped].tryDecode(cursor)
-
-            case PayloadType.PendingInterrupted =>
-              Decoder[Payload.PendingInterrupted.type].tryDecode(cursor)
           }
         }
     }

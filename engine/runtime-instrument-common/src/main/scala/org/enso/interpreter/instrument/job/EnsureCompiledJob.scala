@@ -552,6 +552,9 @@ class EnsureCompiledJob(
       ctx.contextManager.getAllContexts.keys.foreach { contextId =>
         val response = Api.Response(Api.ExpressionUpdates(contextId, updates))
         ctx.endpoint.sendToClient(response)
+        ctx.contextManager
+          .getExpressionReports(contextId)
+          .foreach(_.setPending(updates.map(_.expressionId)))
       }
     }
   }

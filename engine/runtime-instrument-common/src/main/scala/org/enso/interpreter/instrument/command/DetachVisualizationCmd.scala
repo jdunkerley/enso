@@ -30,6 +30,15 @@ class DetachVisualizationCmd(
     ctx.endpoint.sendToClient(
       Api.Response(maybeRequestId, Api.VisualizationDetached())
     )
+    // at once: the job waits for the run that evaluates it
+    ctx.contextManager
+      .getVisualizationHolder(request.contextId)
+      .cancelOneshotExpression(request.visualizationId)
+      .foreach(oneshot =>
+        ctx.endpoint.sendToClient(
+          oneshot.failed("The evaluation was cancelled.")
+        )
+      )
     ctx.jobProcessor.run(
       new DetachVisualizationJob(
         request.visualizationId,

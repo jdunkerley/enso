@@ -173,8 +173,7 @@ object Runtime {
         @named("expressionUpdatePayloadPending")
         case class Pending(
           message: Option[String],
-          progress: Option[Double],
-          wasInterrupted: Boolean = false
+          progress: Option[Double]
         ) extends Payload
 
         /** Indicates that the run that was to compute the expression was
@@ -1182,7 +1181,8 @@ object Runtime {
       *
       * @param contextId the context's id.
       * @param wasStopped whether an [[InterruptContextRequest]] came since the
-      * run began. This is the answer to all those that did.
+      * run began; this is the answer to all those that did. Also if the run
+      * ended at an expression that an earlier one has stopped.
       */
     @named("executionEnded")
     final case class ExecutionEnded(contextId: ContextId, wasStopped: Boolean)
