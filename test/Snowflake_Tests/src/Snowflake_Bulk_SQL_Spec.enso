@@ -1,0 +1,25 @@
+from Standard.Base import all
+
+import Standard.Snowflake.Internal.Bulk_Load_SQL
+import Standard.Snowflake.Snowflake_Connection.Snowflake_Connection
+
+from Standard.Test import all
+
+## The statements `bulk_load` writes to keep the old rows until the new ones are
+   there. They need no account to be checked.
+add_specs suite_builder =
+    suite_builder.group "[Snowflake] The statements of bulk_load" group_builder->
+        dialect = Snowflake_Connection.get_dialect
+
+        group_builder.specify "empties a table with DELETE, which a rollback undoes" <|
+            statement = Bulk_Load_SQL.delete_all dialect 'my "table"'
+            statement.prepare . should_equal ['DELETE FROM "my ""table"""', []]
+
+        group_builder.specify "swaps the loaded table with the old one" <|
+            statement = Bulk_Load_SQL.swap_tables dialect "t_loaded" "t"
+            statement.prepare . should_equal ['ALTER TABLE "t_loaded" SWAP WITH "t"', []]
+
+main filter=Nothing =
+    suite = Test.build suite_builder->
+        add_specs suite_builder
+    suite.run_with_filter filter

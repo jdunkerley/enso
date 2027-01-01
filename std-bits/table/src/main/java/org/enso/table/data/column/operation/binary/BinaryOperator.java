@@ -26,6 +26,7 @@ import org.enso.table.data.column.storage.type.TextType;
 import org.enso.table.data.column.storage.type.TimeOfDayType;
 import org.enso.table.data.table.Column;
 import org.enso.table.data.table.problems.MapOperationProblemAggregator;
+import org.graalvm.polyglot.Context;
 
 /**
  * Support binary operator - provides the framework for numeric operators, and an entry point for
@@ -171,13 +172,13 @@ public abstract class BinaryOperator<T> extends BinaryOperationNumeric<T, T> {
             return null;
           }
 
-          return a.mod(b);
+          return a.remainder(b);
         }
 
         @Override
         BigDecimal doBigDecimal(
             BigDecimal a, BigDecimal b, long ix, MapOperationProblemAggregator problemAggregator) {
-          if (b.equals(BigDecimal.ZERO)) {
+          if (b.signum() == 0) {
             problemAggregator.reportDivisionByZero(ix);
             return null;
           }
@@ -212,7 +213,7 @@ public abstract class BinaryOperator<T> extends BinaryOperationNumeric<T, T> {
         @Override
         BigDecimal doBigDecimal(
             BigDecimal a, BigDecimal b, long ix, MapOperationProblemAggregator problemAggregator) {
-          if (b.equals(BigDecimal.ZERO)) {
+          if (b.signum() == 0) {
             problemAggregator.reportDivisionByZero(ix);
             return null;
           }
@@ -258,14 +259,14 @@ public abstract class BinaryOperator<T> extends BinaryOperationNumeric<T, T> {
     var leftStorage = ColumnStorageWithInferredStorage.resolveStorage(left);
     var leftStorageType = StorageType.ofStorage(leftStorage);
     return switch (leftStorageType) {
-      case NumericType _ -> createNumeric(leftStorageType, right, ADDITION);
+      case NumericType _ -> createNumeric(leftStorage, right, ADDITION);
       case TextType _ -> TextConcatenate.INSTANCE;
       case NullType _ -> {
         // Work out based on the RHS
         var rightType = storageTypeForObject(right);
         yield switch (rightType) {
           case NullType _ -> BinaryOperationNull.INSTANCE;
-          case NumericType _ -> createNumeric(leftStorageType, right, ADDITION);
+          case NumericType _ -> createNumeric(leftStorage, right, ADDITION);
           case TextType _ -> TextConcatenate.INSTANCE;
           default -> null;
         };
@@ -285,7 +286,7 @@ public abstract class BinaryOperator<T> extends BinaryOperationNumeric<T, T> {
     var leftStorage = ColumnStorageWithInferredStorage.resolveStorage(left);
     var leftStorageType = StorageType.ofStorage(leftStorage);
     return switch (leftStorageType) {
-      case NumericType _ -> createNumeric(leftStorageType, right, SUBTRACTION);
+      case NumericType _ -> createNumeric(leftStorage, right, SUBTRACTION);
       case DateTimeType _ -> DateTimeSubtraction.DATE_TIME;
       case TimeOfDayType _ -> DateTimeSubtraction.TIME_OF_DAY;
       case NullType nt -> {
@@ -295,7 +296,7 @@ public abstract class BinaryOperator<T> extends BinaryOperationNumeric<T, T> {
           case NullType _ -> BinaryOperationNull.INSTANCE;
           case DateTimeType _ -> DateTimeSubtraction.DATE_TIME;
           case TimeOfDayType _ -> DateTimeSubtraction.TIME_OF_DAY;
-          case NumericType _ -> createNumeric(leftStorageType, right, SUBTRACTION);
+          case NumericType _ -> createNumeric(leftStorage, right, SUBTRACTION);
           default -> null;
         };
       }
@@ -335,12 +336,12 @@ public abstract class BinaryOperator<T> extends BinaryOperationNumeric<T, T> {
   public static BinaryOperationTyped<?> divide(Column left, Object right) {
     var leftStorage = ColumnStorageWithInferredStorage.resolveStorage(left);
     return switch (StorageType.ofStorage(leftStorage)) {
-      case BigDecimalType _ -> new BinaryOperatorBigDecimal(DIVIDE);
+      case BigDecimalType _ -> createDecimal(leftStorage, right, DIVIDE);
       case NumericType _ -> {
         // Work out based on the RHS
         var rightType = storageTypeForObject(right);
-        yield rightType instanceof BigDecimalType bdt
-            ? new BinaryOperatorBigDecimal(DIVIDE)
+        yield rightType instanceof BigDecimalType
+            ? createDecimal(leftStorage, right, DIVIDE)
             : new BinaryOperatorDouble(DIVIDE);
       }
       case NullType _ -> {
@@ -387,13 +388,13 @@ public abstract class BinaryOperator<T> extends BinaryOperationNumeric<T, T> {
     var leftStorage = ColumnStorageWithInferredStorage.resolveStorage(left);
     var leftStorageType = StorageType.ofStorage(leftStorage);
     return switch (leftStorageType) {
-      case NumericType _ -> createNumeric(leftStorageType, right, operation);
+      case NumericType _ -> createNumeric(leftStorage, right, operation);
       case NullType _ -> {
         // Work out based on the RHS
         var rightType = storageTypeForObject(right);
         yield switch (rightType) {
           case NullType _ -> BinaryOperationNull.INSTANCE;
-          case NumericType _ -> createNumeric(leftStorageType, right, operation);
+          case NumericType _ -> createNumeric(leftStorage, right, operation);
           default -> null;
         };
       }
@@ -402,10 +403,11 @@ public abstract class BinaryOperator<T> extends BinaryOperationNumeric<T, T> {
   }
 
   static BinaryOperationTyped<?> createNumeric(
-      StorageType<?> leftType, Object right, NumericOperation operation) {
+      ColumnStorage<?> left, Object right, NumericOperation operation) {
+    var leftType = StorageType.ofStorage(left);
     var rightType = storageTypeForObject(right);
     if (leftType instanceof BigDecimalType || rightType instanceof BigDecimalType) {
-      return new BinaryOperatorBigDecimal(operation);
+      return createDecimal(left, right, operation);
     } else if (leftType instanceof FloatType || rightType instanceof FloatType) {
       return new BinaryOperatorDouble(operation);
     } else if (leftType instanceof BigIntegerType || rightType instanceof BigIntegerType) {
@@ -415,6 +417,37 @@ public abstract class BinaryOperator<T> extends BinaryOperationNumeric<T, T> {
     } else {
       throw new IllegalArgumentException("Unsupported type: " + leftType + " or " + rightType);
     }
+  }
+
+  /**
+   * Creates an operation of which at least one side is a decimal. It gives decimals, unless the
+   * other side has an infinite number or NaN: no decimal can be those, so it gives floats then, as
+   * the builder of a column of such values does.
+   */
+  private static BinaryOperationTyped<?> createDecimal(
+      ColumnStorage<?> left, Object right, NumericOperation operation) {
+    return hasNonFinite(left) || hasNonFinite(right)
+        ? new BinaryOperatorDecimalAsDouble(operation)
+        : new BinaryOperatorBigDecimal(operation);
+  }
+
+  private static boolean hasNonFinite(Object value) {
+    return switch (value) {
+      case Double d -> !Double.isFinite(d);
+      case Float f -> !Float.isFinite(f);
+      case Column column -> hasNonFinite(ColumnStorageWithInferredStorage.resolveStorage(column));
+      case ColumnDoubleStorage doubles -> {
+        Context context = Context.getCurrent();
+        for (long i = 0; i < doubles.getSize(); i++) {
+          if (!doubles.isNothing(i) && !Double.isFinite(doubles.getItemAsDouble(i))) {
+            yield true;
+          }
+          context.safepoint();
+        }
+        yield false;
+      }
+      case null, default -> false;
+    };
   }
 
   protected final NumericOperation operation;
@@ -486,6 +519,43 @@ public abstract class BinaryOperator<T> extends BinaryOperationNumeric<T, T> {
     protected Double doSingle(
         Double left, Double right, long index, MapOperationProblemAggregator problemAggregator) {
       return operation.doDouble(left, right, index, problemAggregator);
+    }
+  }
+
+  /** Calculates with decimals as floats, and reports the digits which that loses. */
+  private static final class BinaryOperatorDecimalAsDouble extends BinaryOperatorDouble {
+    BinaryOperatorDecimalAsDouble(NumericOperation operation) {
+      super(operation);
+    }
+
+    @Override
+    public ColumnStorage<Double> applyMap(
+        ColumnStorage<?> left, Object right, MapOperationProblemAggregator problemAggregator) {
+      if (right instanceof BigDecimal decimal) {
+        var builder = Builder.getForDouble(FloatType.FLOAT_64, 1, problemAggregator);
+        builder.append(decimal);
+        right = builder.seal().getItemBoxed(0);
+      }
+      return super.applyMap(asFloats(left, problemAggregator), right, problemAggregator);
+    }
+
+    @Override
+    public ColumnStorage<Double> applyZip(
+        ColumnStorage<?> left,
+        ColumnStorage<?> right,
+        MapOperationProblemAggregator problemAggregator) {
+      return super.applyZip(
+          asFloats(left, problemAggregator), asFloats(right, problemAggregator), problemAggregator);
+    }
+
+    private static ColumnStorage<?> asFloats(
+        ColumnStorage<?> storage, MapOperationProblemAggregator problemAggregator) {
+      if (!(StorageType.ofStorage(storage) instanceof BigDecimalType)) {
+        return storage;
+      }
+      var builder = Builder.getForDouble(FloatType.FLOAT_64, storage.getSize(), problemAggregator);
+      builder.appendBulkStorage(storage);
+      return builder.seal();
     }
   }
 

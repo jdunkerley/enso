@@ -137,8 +137,8 @@ runs:
         url="https://github.com/graalvm/graalvm-ce-builds/releases/download/graal-$GRAALVM_VERSION/$name"
         dir=$RUNNER_TEMP
         if [ "$RUNNER_OS" = "Windows" ]; then dir=$(cygpath -u "$RUNNER_TEMP"); fi
-        curl --retry 4 --retry-connrefused -fsSL -o "$dir/$name" "$url"
-        curl --retry 4 --retry-connrefused -fsSL -o "$dir/$name.sha256" "$url.sha256"
+        curl --retry 4 --retry-all-errors -fsSL -o "$dir/$name" "$url"
+        curl --retry 4 --retry-all-errors -fsSL -o "$dir/$name.sha256" "$url.sha256"
         expected=$(awk '{ print $1; exit }' "$dir/$name.sha256")
         if command -v sha256sum > /dev/null; then
           actual=$(sha256sum "$dir/$name" | awk '{ print $1 }')
@@ -184,7 +184,7 @@ runs:
       run: |-
         dir=$RUNNER_TEMP
         if [ "$RUNNER_OS" = "Windows" ]; then dir=$(cygpath -u "$RUNNER_TEMP"); fi
-        curl --retry 4 --retry-connrefused -fsSL -o "$dir/sbt.tgz" \
+        curl --retry 4 --retry-all-errors -fsSL -o "$dir/sbt.tgz" \
           "https://github.com/sbt/sbt/releases/download/v$SBT_VERSION/sbt-$SBT_VERSION.tgz"
         tar -xzf "$dir/sbt.tgz" -C "$dir"
         rm "$dir/sbt.tgz"
@@ -205,7 +205,7 @@ runs:
         esac
         dir=$RUNNER_TEMP
         if [ "$RUNNER_OS" = "Windows" ]; then dir=$(cygpath -u "$RUNNER_TEMP"); fi
-        curl --retry 4 --retry-connrefused -fsSL -o "$dir/flatc.zip" \
+        curl --retry 4 --retry-all-errors -fsSL -o "$dir/flatc.zip" \
           "https://github.com/google/flatbuffers/releases/download/v$FLATC_VERSION/$asset"
         if command -v unzip > /dev/null; then
           unzip -o -q "$dir/flatc.zip" -d "$dir/flatc"
@@ -240,7 +240,7 @@ runs:
         # The asset names, without `gh` or `jq` (the self-hosted Mac may have neither).
         auth=()
         if [ -n "${GH_TOKEN:-}" ]; then auth=(-H "Authorization: Bearer $GH_TOKEN"); fi
-        assets=$(curl --retry 4 --retry-connrefused -fsSL "${auth[@]}" \
+        assets=$(curl --retry 4 --retry-all-errors -fsSL "${auth[@]}" \
           "https://api.github.com/repos/oracle/graalpython/releases/tags/graal-$GRAALPY_VERSION" |
           sed -n 's/^ *"name": *"\(graalpy[^"]*\)",*$/\1/p')
         suffix="-community-$GRAALPY_VERSION-$os-$arch.$ext"
@@ -257,8 +257,8 @@ runs:
         fi
         dir=$RUNNER_TEMP
         if [ "$RUNNER_OS" = "Windows" ]; then dir=$(cygpath -u "$RUNNER_TEMP"); fi
-        curl --retry 4 --retry-connrefused -fsSL -o "$dir/$asset" "$release/$asset"
-        curl --retry 4 --retry-connrefused -fsSL -o "$dir/$asset.sha256" "$release/$asset.sha256"
+        curl --retry 4 --retry-all-errors -fsSL -o "$dir/$asset" "$release/$asset"
+        curl --retry 4 --retry-all-errors -fsSL -o "$dir/$asset.sha256" "$release/$asset.sha256"
         expected=$(awk '{ print $1; exit }' "$dir/$asset.sha256")
         if command -v sha256sum > /dev/null; then
           actual=$(sha256sum "$dir/$asset" | awk '{ print $1 }')

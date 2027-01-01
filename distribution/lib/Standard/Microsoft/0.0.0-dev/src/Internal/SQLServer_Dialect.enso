@@ -495,9 +495,13 @@ private _generate_expression dialect base_gen expr expression_kind:Expression_Ki
     SQL_IR_Expression.Operation op_kind arguments metadata ->
         op = dialect.dialect_operations.operations_dict.get op_kind (Error.throw <| Unsupported_Database_Operation.Error op_kind)
         materialize_child_null_check = _op_needs_to_materialize_null_checks op_kind
-        parsed_args_and_null_checks = arguments.map_with_index (i->c-> _generate_expression dialect base_gen c (_op_expected_kind op_kind i) materialize_child_null_check)
+        is_branch i = op_kind == "IIF" && i > 0
+        parsed_args_and_null_checks = arguments.map_with_index (i->c-> _generate_expression dialect base_gen c (_op_expected_kind op_kind i) (materialize_child_null_check || is_branch i))
         parsed_args = parsed_args_and_null_checks.map .first
-        null_checks = parsed_args_and_null_checks.map .second  . flatten
+        ## An IIF is null if its condition is, but a null in the branch that is not taken does not count.
+           So each branch checks for nulls itself.
+        null_checks = if op_kind == "IIF" then parsed_args_and_null_checks.first.second else
+            parsed_args_and_null_checks.map .second  . flatten
 
         ## In the case that we actually want to check for null then we need to generate the null
            check sql for all the columns that have been used up to this point and that 
@@ -883,25 +887,25 @@ bool_not = Base_Generator.lift_unary_op "NOT" arg->
    private: true
    ---
 floating_point_div = Base_Generator.lift_binary_op "/" x-> y->
-    SQL_Builder.code "CAST(" ++ x ++ " AS double precision) / CAST(" ++ y ++ " AS double precision)"
+    SQL_Builder.code "(CAST(" ++ x ++ " AS double precision) / CAST(" ++ y ++ " AS double precision))"
 
 ## ---
    private: true
    ---
 mod_op = Base_Generator.lift_binary_op "MOD" x-> y->
-    x ++ " - FLOOR(CAST(" ++ x ++ " AS double precision) / CAST(" ++ y ++ " AS double precision)) * " ++ y
+    (x ++ " - FLOOR(CAST(" ++ x ++ " AS double precision) / CAST(" ++ y ++ " AS double precision)) * " ++ y).paren
 
 ## ---
    private: true
    ---
 decimal_div = Base_Generator.lift_binary_op "DECIMAL_DIV" x-> y->
-    SQL_Builder.code "CAST(" ++ x ++ " AS decimal) / CAST(" ++ y ++ " AS decimal)"
+    SQL_Builder.code "(CAST(" ++ x ++ " AS decimal) / CAST(" ++ y ++ " AS decimal))"
 
 ## ---
    private: true
    ---
 decimal_mod = Base_Generator.lift_binary_op "DECIMAL_MOD" x-> y->
-    x ++ " - FLOOR(CAST(" ++ x ++ " AS decimal) / CAST(" ++ y ++ " AS decimal)) * " ++ y
+    (x ++ " - FLOOR(CAST(" ++ x ++ " AS decimal) / CAST(" ++ y ++ " AS decimal)) * " ++ y).paren
 
 ## ---
    private: true
@@ -973,11 +977,11 @@ make_datepart enso_name sql_name=enso_name =
 
 make_day_of_week =
     Base_Generator.lift_unary_op "day_of_week" arg->
-        SQL_Builder.code "((DATEPART(weekday, " ++ arg ++ ") + @@DATEFIRST - 2) % 7) + 1"
+        SQL_Builder.code "(((DATEPART(weekday, " ++ arg ++ ") + @@DATEFIRST - 2) % 7) + 1)"
 
 make_extract_microsecond =
     Base_Generator.lift_unary_op "microsecond" arg->
-        SQL_Builder.code "DATEPART(microsecond, " ++ arg ++ ")%1000"
+        SQL_Builder.code "(DATEPART(microsecond, " ++ arg ++ ")%1000)"
 
 private _get_sqlserver_interval interval:Date_Period|Time_Period -> Text =
     case interval of
@@ -1032,7 +1036,7 @@ private _make_month_datediff start end -> SQL_Builder =
 make_date_trunc_to_day arguments =
     if arguments.length != 1 then Error.throw (Illegal_State.Error "date_trunc_to_day expects exactly one sub expression. This is a bug in Database library.") else
         expr = arguments.at 0
-        SQL_Builder.code "(DATE_TRUNC('day'," ++ expr ++ ") :: DATE)"
+        SQL_Builder.code "CAST(" ++ expr ++ " AS DATE)"
 
 ## ---
    private: true
@@ -1048,7 +1052,7 @@ make_first_of_month arguments =
 make_end_of_month arguments =
     if arguments.length != 1 then Error.throw (Illegal_State.Error "end_of_month expects exactly one sub expression. This is a bug in Database library.") else
         expr = arguments.at 0
-        SQL_Builder.code "select eomonth(" ++ expr ++ ")"
+        SQL_Builder.code "EOMONTH(" ++ expr ++ ")"
 
 ## ---
    private: true
