@@ -187,8 +187,11 @@ object Runtime {
           * that is not known. `false` for one that was waiting, and for any in a
           * run that may not write.
           * @param canWrite whether the expression asked for the permission to
-          * write, granted or not, in the stopped run or when it was last
-          * computed. `false` also if it was never computed.
+          * write, granted or not, or gave it to itself, in the stopped run or
+          * when it was last computed. Always `true` if `written` is not
+          * `false`. `false` is no promise that nothing was written: an
+          * expression that was never computed is not known to write, nor is one
+          * that calls a Java or Python library which writes.
           */
         @named("expressionUpdatePayloadStopped")
         case class Stopped(

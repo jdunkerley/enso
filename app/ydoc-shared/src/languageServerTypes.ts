@@ -156,9 +156,11 @@ export interface Stopped {
    */
   written: boolean | null
   /**
-   * Whether the expression is one that writes: it has asked for the permission to, granted or not, in
-   * the stopped execution or when it was last computed. An expression that was never computed is not
-   * known to, so this is `false` for it.
+   * Whether the expression is one that writes: it has asked for the permission to, granted or not, or
+   * has given it to itself, in the stopped execution or when it was last computed. Always `true` if
+   * `written` is not `false`. But `false` is no promise that nothing was written: an expression that
+   * was never computed is not known to write, nor is one that calls a Java or Python library which
+   * writes.
    */
   canWrite: boolean
 }
