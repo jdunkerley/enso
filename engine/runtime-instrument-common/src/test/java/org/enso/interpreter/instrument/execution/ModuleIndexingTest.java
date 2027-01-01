@@ -14,7 +14,7 @@ import org.junit.Test;
 /** Note [An Analysis Goes From What Was Sent To What Is There] in ModuleIndexing. */
 public class ModuleIndexingTest {
   private final ModuleIndexing indexing = ModuleIndexing.createInstance();
-  private final Module module = Module.empty(QualifiedName.fromString("local.Test.Main"), null);
+  private final Module module = Module.empty(QualifiedName.simpleName("Test_Module"), null);
 
   private void compile(String code) {
     indexing.moduleCompiled(module, EnsoParser.compile(code), code);
