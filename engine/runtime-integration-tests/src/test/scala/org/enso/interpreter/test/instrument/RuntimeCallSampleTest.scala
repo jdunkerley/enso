@@ -1805,6 +1805,7 @@ class RuntimeCallSampleTest
         ""
       ).mkString("\n"),
       Seq(
+        ("result", s"prices.map $lambda", s"prices.map $lambda"),
         ("lambda", lambda, lambda),
         ("before", "before = item * 10", "item * 10"),
         ("waited", "waited = pause before", "pause before"),
@@ -1870,6 +1871,25 @@ class RuntimeCallSampleTest
         Api.UnavailableValue(program.id(name), Api.UnavailableReason.Stopped())
       )
     } finally System.clearProperty("sample-hold")
+
+    // the component that makes the call, run alone
+    context.send(
+      Api.Request(
+        UUID.randomUUID(),
+        Api.RecomputeContextRequest(
+          contextId,
+          None,
+          None,
+          Seq(
+            Api.ExpressionConfig(
+              program.id("result"),
+              Some(Api.ExecutionEnvironment.Design())
+            )
+          )
+        )
+      )
+    )
+    briefs(receiveExecution(contextId)) shouldEqual Seq(sampled(lambdaId, 2, 3))
   }
 
   // the spec's accepted limit: the calls are counted across every place that

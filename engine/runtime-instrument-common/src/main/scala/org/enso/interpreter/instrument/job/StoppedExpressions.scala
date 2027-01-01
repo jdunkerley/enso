@@ -1,7 +1,7 @@
 package org.enso.interpreter.instrument.job
 
 import org.enso.compiler.core.IR
-import org.enso.compiler.core.ir.{Expression, Function}
+import org.enso.compiler.core.ir.{Expression, Function, Module => ModuleIr}
 import org.enso.compiler.core.ir.module.scope.definition
 import org.enso.interpreter.instrument.InstrumentFrame
 import org.enso.interpreter.instrument.execution.RuntimeContext
@@ -62,6 +62,15 @@ private[job] object StoppedExpressions {
    * the call, as the call itself would evaluate the function's stopped nodes
    * (`ObservedProgram`).
    *
+   * The user can ask for one node alone ("Run", or "Write" for one that writes).
+   * That does not end the hold: the run evaluates the node, what it needs, and
+   * what depends on it and had a value, and passes over everything else that has
+   * none (`NeededExpressions`). So another writer that was stopped writes nothing,
+   * also in a live project, and is still shown as stopped. What is passed over
+   * gets a value that stands for its own. Nothing that is evaluated uses it, as
+   * what it needs is evaluated too. What is needed for a node that is to run in
+   * design mode runs in design mode as well.
+   *
    * Whether the context is held is asked once, when the run starts. A request
    * that comes later asks for a run of its own.
    */
@@ -73,7 +82,7 @@ private[job] object StoppedExpressions {
     isHeld: Boolean
   )(implicit ctx: RuntimeContext): Unit = {
     val reports = ctx.contextManager.getExpressionReports(contextId)
-    reports.foreach(_.runStarts(isHeld))
+    reports.foreach(_.runStarts())
     // what became pending since the Stop, for an edit from before it, is
     // stopped too
     if (isHeld) report(contextId, stack)
@@ -87,6 +96,21 @@ private[job] object StoppedExpressions {
         )
       }
   }
+
+  /** Tells the client what a run is going to evaluate of what is stopped, when
+    * it evaluates no more than some expressions.
+    */
+  def onRunOf(contextId: Api.ContextId, needed: Set[ExpressionId])(implicit
+    ctx: RuntimeContext
+  ): Unit =
+    ctx.contextManager.getExpressionReports(contextId).foreach { reports =>
+      send(
+        contextId,
+        reports
+          .clearStopped(needed)
+          .map(_ -> Api.ExpressionUpdate.Payload.Pending(None, None))
+      )
+    }
 
   /** Tells the client what a stopped run leaves unfinished.
     *
@@ -145,7 +169,16 @@ private[job] object StoppedExpressions {
   private def statementsOf(
     stack: List[InstrumentFrame]
   )(implicit ctx: RuntimeContext): List[ExpressionId] =
-    (for {
+    shownBody(stack).fold(List[ExpressionId]()) { case (_, statements) =>
+      statements.flatMap(nodeOf)
+    }
+
+  /** The statements of the function in the top frame, and the IR of its module.
+    */
+  def shownBody(
+    stack: List[InstrumentFrame]
+  )(implicit ctx: RuntimeContext): Option[(ModuleIr, List[IR])] =
+    for {
       (moduleName, typeName, name) <- shownFunction(stack)
       module <- ctx.executionService.getContext
         .findModule(moduleName)
@@ -157,7 +190,7 @@ private[job] object StoppedExpressions {
             isDefinedOn(method, typeName, moduleName) =>
           method
       }
-    } yield statementsOf(method.body)).getOrElse(Nil)
+    } yield (ir, statementsOf(method.body))
 
   private def isDefinedOn(
     method: definition.Method,
@@ -202,15 +235,15 @@ private[job] object StoppedExpressions {
       case _ => None
     }
 
-  private def statementsOf(body: IR): List[ExpressionId] =
+  private def statementsOf(body: IR): List[IR] =
     body match {
       case lambda: Function.Lambda => statementsOf(lambda.body)
-      case block: Expression.Block =>
-        (block.expressions :+ block.returnValue).flatMap(nodeOf)
-      case expression => nodeOf(expression).toList
+      case block: Expression.Block => block.expressions :+ block.returnValue
+      case expression              => List(expression)
     }
 
-  private def nodeOf(statement: IR): Option[ExpressionId] =
+  /** The id of a statement: for a binding, that of what is bound. */
+  def nodeOf(statement: IR): Option[ExpressionId] =
     statement match {
       case binding: Expression.Binding => binding.expression.getExternalId
       case expression                  => expression.getExternalId

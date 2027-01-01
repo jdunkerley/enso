@@ -1,6 +1,7 @@
 package org.enso.interpreter.instrument
 
 import org.enso.interpreter.instrument.execution.LiveRequest
+import org.enso.interpreter.runtime.state.ExecutionEnvironment
 import org.enso.pkg.QualifiedName
 import org.enso.polyglot.runtime.Runtime.Api.{
   ContextId,
@@ -110,7 +111,8 @@ class ExecutionContextManager {
           .exists(state => state.isStopUnanswered && state.programs.nonEmpty)
       ) wait()
       contexts.get(id).fold(0L) { state =>
-        state.isRunning = true
+        state.isRunning       = true
+        state.isRunOfAskedFor = false
         state.lastInterrupt
       }
     }
@@ -173,7 +175,8 @@ class ExecutionContextManager {
 
   /** It was stopped also if an interrupt from before kept a run from going on. A
     * client may ask again after a run for what it was not given: after such a run
-    * it would be told the same, for ever.
+    * it would be told the same, for ever. Not so the run of what the client has
+    * asked for, which has done all of it.
     */
   private def endIfNothingRuns(
     state: ExecutionContextState,
@@ -181,7 +184,8 @@ class ExecutionContextManager {
   ): Unit =
     if (!state.isRunning && state.programs.isEmpty) {
       val wasStopped = state.isStopUnanswered ||
-        (isHeld(state) && state.expressionReports.isAnyStopped)
+        (isHeld(state) && state.expressionReports.isAnyStopped &&
+        !state.isRunOfAskedFor)
       state.isStopUnanswered = false
       tellEnd(wasStopped)
     }
@@ -210,6 +214,61 @@ class ExecutionContextManager {
     interruptsBefore: Long
   ): Unit =
     state.resumedAfter = Math.max(state.resumedAfter, interruptsBefore)
+
+  /** Everything that is stopped so far can be evaluated again. */
+  def endHold(id: ContextId): Unit =
+    synchronized(
+      contexts.get(id).foreach(state => resume(state, state.lastInterrupt))
+    )
+
+  /** The client asks for some expressions of a context to be run alone. If the
+    * context is held, and something is stopped, the rest stays so. Otherwise it is
+    * a run like any other.
+    *
+    * @param id the context id.
+    * @param expressions the expressions, with the environment of each, if it is
+    *                    one of its own
+    * @param interruptsBefore as for `resume`
+    */
+  def askFor(
+    id: ContextId,
+    expressions: Map[ExpressionId, Option[ExecutionEnvironment]],
+    interruptsBefore: Long
+  ): Unit =
+    synchronized {
+      contexts.get(id).foreach { state =>
+        if (isHeld(state) && state.expressionReports.isAnyStopped)
+          expressions.foreach { case (expression, environment) =>
+            state.askedFor.update(expression, (environment, interruptsBefore))
+          }
+        else resume(state, interruptsBefore)
+      }
+    }
+
+  /** What the client has asked for since it stopped the program, if the context
+    * is held.
+    */
+  def askedFor(id: ContextId): Map[ExpressionId, Option[ExecutionEnvironment]] =
+    synchronized {
+      contexts
+        .get(id)
+        .filter(isHeld)
+        .fold(Map[ExpressionId, Option[ExecutionEnvironment]]()) { state =>
+          state.askedFor.collect {
+            case (expression, (environment, interruptsBefore))
+                if interruptsBefore >= state.lastInterrupt =>
+              expression -> environment
+          }.toMap
+        }
+    }
+
+  /** The run under way evaluates what the client has asked for, and no more. */
+  def runOfAskedForStarts(id: ContextId): Unit =
+    synchronized(contexts.get(id).foreach(_.isRunOfAskedFor = true))
+
+  /** What the client has asked for is done. */
+  def runOfAskedForEnds(id: ContextId, expressions: Set[ExpressionId]): Unit =
+    synchronized(contexts.get(id).foreach(_.askedFor --= expressions))
 
   /** Whether the client has not asked for the program to be run since it
     * stopped it.

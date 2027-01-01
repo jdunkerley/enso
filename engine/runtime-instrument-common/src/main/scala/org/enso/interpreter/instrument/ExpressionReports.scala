@@ -46,20 +46,29 @@ final class ExpressionReports {
     */
   private val writing = mutable.Set[ExpressionId]()
 
-  /** Whether the run under way evaluates nothing that is stopped. */
-  private var isHeld = false
-
-  /** The client was told that the expressions are pending. In a held run those
-    * that are stopped stay so: the run invalidates the hosts of a call that is
-    * picked, and would take one of them for a node that it may evaluate. The
-    * client is told again at the end of the run.
+  /** The client was told that the expressions are pending. In a held context those
+    * that are stopped stay so, with what is known of them: a run invalidates the
+    * hosts of a call that is picked, and what depends on a node that is run alone,
+    * and must not take them for nodes that it may evaluate. The client is told
+    * again when the run starts or ends.
+    *
+    * @param isHeld whether the context is held (Note [A Stopped Node Waits To Be
+    *               Asked For] in StoppedExpressions)
     */
-  def setPending(ids: Iterable[ExpressionId]): Unit = synchronized {
-    val evaluated = if (isHeld) ids.filterNot(stopped.contains) else ids
-    valued --= ids
-    stopped --= evaluated
-    pending ++= evaluated
-  }
+  def setPending(ids: Iterable[ExpressionId], isHeld: Boolean): Unit =
+    synchronized {
+      val evaluated = if (isHeld) ids.filterNot(stopped.contains) else ids
+      valued --= ids
+      stopped --= evaluated
+      pending ++= evaluated
+    }
+
+  /** The expressions that the client takes to be pending. */
+  def pendingIds: Set[ExpressionId] = synchronized(pending.toSet)
+
+  /** Those of the expressions whose value the client has. */
+  def valuedOf(ids: Iterable[ExpressionId]): Set[ExpressionId] =
+    synchronized(ids.filter(valued).toSet)
 
   /** The guest code of a program begins.
     *
@@ -134,15 +143,8 @@ final class ExpressionReports {
   def isFinished(id: ExpressionId): Boolean =
     synchronized(current != null && current.finished(id))
 
-  /** A run starts.
-    *
-    * @param isHeld whether it evaluates nothing that is stopped (Note [A Stopped
-    *               Node Waits To Be Asked For] in StoppedExpressions)
-    */
-  def runStarts(isHeld: Boolean): Unit = synchronized {
-    this.isHeld = isHeld
-    current     = null
-  }
+  /** A run starts. */
+  def runStarts(): Unit = synchronized { current = null }
 
   /** The values that the client has are not current any more: the context shows
     * another function, which may be another call of it, or has another
@@ -181,10 +183,15 @@ final class ExpressionReports {
     * @return those that were stopped, which are pending now
     */
   def clearStopped(): Set[ExpressionId] = synchronized {
-    val ids = stopped.keySet.toSet
-    stopped.clear()
-    pending ++= ids
-    ids
+    clearStopped(stopped.keySet.toSet)
+  }
+
+  /** As `clearStopped`, for some of them. */
+  def clearStopped(ids: Set[ExpressionId]): Set[ExpressionId] = synchronized {
+    val cleared = ids.filter(stopped.contains)
+    stopped --= cleared
+    pending ++= cleared
+    cleared
   }
 }
 

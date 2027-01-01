@@ -1,5 +1,6 @@
 package org.enso.interpreter.instrument
 
+import org.enso.interpreter.runtime.state.ExecutionEnvironment
 import org.enso.interpreter.service.CallSampleGuard
 import org.enso.polyglot.debugger.IdExecutionService.SamplingSession
 import org.enso.polyglot.runtime.Runtime.Api
@@ -37,6 +38,17 @@ case class ExecutionContextState(
     * StoppedExpressions).
     */
   var resumedAfter: Long = 0
+
+  /** The expressions that the client has asked to be run alone since it stopped
+    * the program, each with its environment, if it is one of its own, and how many
+    * interrupts had arrived before the request.
+    */
+  val askedFor
+    : mutable.Map[ExpressionId, (Option[ExecutionEnvironment], Long)] =
+    mutable.Map()
+
+  /** Whether the run under way evaluates only those. */
+  var isRunOfAskedFor: Boolean = false
 
   /** What the client was told of the expressions. */
   val expressionReports = new ExpressionReports

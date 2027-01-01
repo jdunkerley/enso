@@ -56,8 +56,16 @@ public final class ExpressionExecutionState {
   public final class Run {
     private final long wishesBefore;
 
+    /** The environments of expressions that are evaluated for the sake of another one. */
+    private final Map<UUID, ExecutionEnvironment> ofThisRun = new HashMap<>();
+
     private Run(long wishesBefore) {
       this.wishesBefore = wishesBefore;
+    }
+
+    /** Evaluates expressions in an environment, if nobody has asked for them in another one. */
+    public void evaluateIn(ExecutionEnvironment environment, Iterable<UUID> expressionIds) {
+      expressionIds.forEach(id -> ofThisRun.put(id, environment));
     }
 
     /**
@@ -66,7 +74,15 @@ public final class ExpressionExecutionState {
      * @return the environment to evaluate it in, or {@code null} for that of the run
      */
     public ExecutionEnvironment takeExecutionEnvironment(UUID expressionId) {
-      return ExpressionExecutionState.this.takeExecutionEnvironment(expressionId, wishesBefore);
+      var wish = ExpressionExecutionState.this.takeExecutionEnvironment(expressionId, wishesBefore);
+      if (wish != null) {
+        return wish;
+      }
+      var environment = ofThisRun.get(expressionId);
+      if (environment != null) {
+        appliedConfigs.incrementAndGet();
+      }
+      return environment;
     }
 
     /**
