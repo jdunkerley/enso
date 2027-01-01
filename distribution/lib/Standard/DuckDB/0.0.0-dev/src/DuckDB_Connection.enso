@@ -9,6 +9,7 @@ import Standard.Base.Runtime.Context
 import Standard.Base.Runtime.Managed_Resource.Managed_Resource
 import Standard.Base.Runtime.Ref.Ref
 import Standard.Base.System.File.Generic.Writable_File.Writable_File
+from Standard.Base.Runtime import unseen_write
 from Standard.Visualization.Viz_Table import Viz_Table, Viz_Header
 from Standard.Base.Metadata.Choice import Option
 from Standard.Base.Metadata.Widget import Multiple_Choice, Single_Choice, Text_Input, Vector_Editor
@@ -277,7 +278,7 @@ type DuckDB_Connection
         Data_Link_Helpers.as_file path file->
             read_function = format.as_sql_function file
             query = 'CREATE' + (if replace_if_present then ' OR REPLACE' else "") + ' TABLE "' + escaped_as + '" AS SELECT * FROM ' + read_function + ';'
-            Context.Output.with_enabled <|
+            unseen_write only_dry_run=True <| Context.Output.with_enabled <|
                 create_table = self.execute_update query
                 create_table.if_not_error <|
                     self.create_index as key_columns (as + '_INDEX') replace_if_present
@@ -321,7 +322,7 @@ type DuckDB_Connection
         _with_additional_files resolved_file file->
             escaped_path = file.path.replace "'" "''"
             query = 'CREATE' + (if replace_if_present then ' OR REPLACE' else "") + ' TABLE "' + escaped_as + '" AS SELECT * FROM ST_Read(\'' + escaped_path + '\');'
-            Context.Output.with_enabled <|
+            unseen_write only_dry_run=True <| Context.Output.with_enabled <|
                 created_table = self.execute_update query
                 Error.return_if_error created_table
 
@@ -373,7 +374,7 @@ type DuckDB_Connection
             base = 'CREATE INDEX "'+ escaped_index + '" ON "' + escaped_table + '" ('
             cols = key_columns.map c-> '"'+(c.replace '"' '""')+'"'
             drop + base + (cols.join ", ") + ");"
-        Context.Output.with_enabled <|
+        unseen_write only_dry_run=True <| Context.Output.with_enabled <|
             with_index = if index=="" then Nothing else self.execute_update index
             with_index.if_not_error <|
                 if table.is_a DB_Table then table else
@@ -414,7 +415,7 @@ type DuckDB_Connection
         drop = if replace_if_present then 'DROP INDEX IF EXISTS "'+ escaped_index + '"; ' else ""
         base = 'CREATE INDEX "'+ escaped_index + '" ON "' + escaped_table + '" USING RTREE("' + escaped_column + '");'
 
-        Context.Output.with_enabled <|
+        unseen_write only_dry_run=True <| Context.Output.with_enabled <|
             with_index = self.execute_update (drop + base)
             with_index.if_not_error <|
                 if table.is_a DB_Table then table else
@@ -582,7 +583,7 @@ type DuckDB_Connection
             ## Check Execution Context
             if self.is_in_memory.not then Context.Output.check_enabled disabled_message="As writing is disabled, cannot load data. Press the Write button ▶ to perform the operation."
 
-            Context.Output.with_enabled <|
+            unseen_write only_dry_run=True <| Context.Output.with_enabled <|
                 ## The old rows go and the new ones arrive in one transaction, so
                    a load that fails or is interrupted leaves the table as it was.
                 self.jdbc_connection.run_within_transaction <|
@@ -970,9 +971,9 @@ private _with_additional_files resolved_file action =
             source_file = parent_source / extra_name
             if source_file.exists.not then Nothing else
                 dest_file = parent_dest / (parent_name + extension)
-                Context.Output.with_enabled <| source_file.copy_to dest_file replace_existing=True
+                unseen_write <| Context.Output.with_enabled <| source_file.copy_to dest_file replace_existing=True
 
         Panic.with_finalizer action=(action file) <|
-            Context.Output.with_enabled <|
+            unseen_write <| Context.Output.with_enabled <|
                 file.delete_if_exists
                 added.map f-> if f.is_nothing.not then f.delete_if_exists

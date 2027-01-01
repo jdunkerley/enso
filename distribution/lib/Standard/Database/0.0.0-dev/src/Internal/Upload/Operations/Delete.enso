@@ -3,6 +3,7 @@ private
 from Standard.Base import all
 import Standard.Base.Errors.Common.Dry_Run_Operation
 import Standard.Base.Runtime.Context
+from Standard.Base.Runtime import undoable_write
 
 import Standard.Table.In_Memory_Table.In_Memory_Table
 from Standard.Table import Join_Kind, Table
@@ -20,7 +21,7 @@ from project.Internal.Upload.Operations.Upload_Table import create_table_upload_
    private: true
    ---
 common_delete_rows (target_table : Table) (key_values_to_delete : Table) (key_columns : Vector Text) (allow_duplicate_matches : Boolean) -> Integer =
-    check_delete_rows_arguments target_table key_values_to_delete key_columns <|
+    undoable_write <| check_delete_rows_arguments target_table key_values_to_delete key_columns <|
         connection = (target_table:DB_Table).connection
         dry_run = Context.Output.is_enabled.not
         Panic.recover SQL_Error <| Context.Output.with_enabled <|

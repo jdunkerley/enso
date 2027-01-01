@@ -9,6 +9,7 @@ import Standard.Base.Runtime.Managed_Resource.Managed_Resource
 import Standard.Base.Runtime.State
 
 from Standard.Base.Enso_Cloud.Enso_Secret import handle_local_secret_panics
+from Standard.Base.Runtime import undoable_write, unseen_write, write_is_final
 from Standard.Table import Value_Type
 
 import project.Internal.In_Transaction.In_Transaction
@@ -64,7 +65,7 @@ type JDBC_Connection
        Runs the provided callback only if no thread is currently inside a
        `synchronized` critical section (including the current thread).
     run_maintenance_action_if_possible : (Nothing -> Any) -> Nothing
-    run_maintenance_action_if_possible self callback = Context.Output.with_enabled <|
+    run_maintenance_action_if_possible self callback = unseen_write <| Context.Output.with_enabled <|
         self.operation_synchronizer.runMaintenanceActionIfPossible callback
 
     ## ---
@@ -142,11 +143,15 @@ type JDBC_Connection
             Panic.throw (Illegal_State.Error "`run_within_transaction` is executed within an existing transaction. Nested transactions are not supported.")
 
         self.with_connection java_connection->
-            # The rollback is in Java: see Note [A Transaction Ends In Java] in `Transaction`.
-            Transaction.run java_connection transaction->
-                result = In_Transaction.mark_running_in_transaction action
-                if result.is_error.not then transaction.commit
-                result
+            ## The rollback is in Java: see Note [A Transaction Ends In Java] in `Transaction`.
+               An interrupt goes on only if that was done; otherwise it throws an exception of its own.
+            undoable_write undone_if_interrupted=True <|
+                Transaction.run java_connection transaction->
+                    result = In_Transaction.mark_running_in_transaction action
+                    if result.is_error.not then
+                        write_is_final
+                        transaction.commit
+                    result
 
     ## ---
        private: true
@@ -250,7 +255,7 @@ private _profile_sql_if_enabled (jdbc_connection : JDBC_Connection) (~query_text
         # E.g. [Time] [SQLite] SELECT * FROM "test"
         padded_query = make_label.pad 100
         log_line = "[" + Date_Time.now.to_text + "] " + padded_query + '\n'
-        Context.Output.with_enabled <|
+        unseen_write <| Context.Output.with_enabled <|
             log_line.write path on_existing_file=Existing_File_Behavior.Append
 
         result

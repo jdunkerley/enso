@@ -2,6 +2,7 @@ import project.Any.Any
 import project.Errors.File_Error.File_Error
 import project.Panic.Panic
 import project.Runtime.Context
+from project.Runtime import undoable_write
 import project.System.File.Data_Link_Access.Data_Link_Access
 import project.System.File.Existing_File_Behavior.Existing_File_Behavior
 import project.System.File.File
@@ -78,12 +79,13 @@ type File_Write_Strategy
        written to. The `Writable_File` wrappers may replace the return value with
        a proxy file, when writing e.g. to a data link.
     write_handling_dry_run self file (existing_file_behavior : Existing_File_Behavior) (action : Any -> Output_Stream -> Any) =
-        if Context.Output.is_enabled then self.write file existing_file_behavior (action file) else
-            effective_behavior = dry_run_behavior file existing_file_behavior
-            effective_file = self.create_dry_run_file file effective_behavior.copy_original
-            effective_file.if_not_error <| Context.Output.with_enabled <|
-                self.write effective_file effective_behavior.existing_file_behavior output_stream->
-                    action effective_file output_stream
+        undoable_write <|
+            if Context.Output.is_enabled then self.write file existing_file_behavior (action file) else
+                effective_behavior = dry_run_behavior file existing_file_behavior
+                effective_file = self.create_dry_run_file file effective_behavior.copy_original
+                effective_file.if_not_error <| Context.Output.with_enabled <|
+                    self.write effective_file effective_behavior.existing_file_behavior output_stream->
+                        action effective_file output_stream
 
 ## ---
    private: true

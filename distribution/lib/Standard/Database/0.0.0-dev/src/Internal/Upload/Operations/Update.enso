@@ -3,7 +3,7 @@ private
 from Standard.Base import all
 import Standard.Base.Errors.Common.Dry_Run_Operation
 import Standard.Base.Runtime.Context
-from Standard.Base.Runtime import assert
+from Standard.Base.Runtime import assert, undoable_write
 
 from Standard.Table import Join_Kind, Table
 
@@ -24,7 +24,7 @@ from project.Internal.Upload.Operations.Upload_Table import create_table_upload_
    private: true
    ---
 common_update_table (source_table : Table) (target_table : Table) update_action key_columns error_on_missing_columns on_problems:Problem_Behavior =
-    check_target_table_for_update target_table <|
+    undoable_write <| check_target_table_for_update target_table <|
         connection = (target_table:DB_Table).connection
         Panic.recover SQL_Error <| handle_upload_errors <|
             effective_key_columns = if key_columns.is_nothing then [] else key_columns

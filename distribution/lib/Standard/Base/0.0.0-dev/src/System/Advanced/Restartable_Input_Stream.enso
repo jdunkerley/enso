@@ -10,6 +10,7 @@ import project.System.File.File_Access.File_Access
 import project.System.Input_Stream.Input_Stream
 from project.Data.Boolean import Boolean, False, True
 from project.Error import all
+from project.Runtime import unseen_write
 
 ## ---
    private: true
@@ -110,7 +111,7 @@ private cache_generic_input_stream (input_stream : Input_Stream) -> Restartable_
             True ->
                 Restartable_Input_Stream.From_Bytes first_block
             False ->
-                Context.Output.with_enabled <|
+                unseen_write <| Context.Output.with_enabled <|
                     temp_file = Temporary_File.new "restartable-input-stream"
                     r = temp_file.with_file file->
                         file.with_output_stream [File_Access.Write, File_Access.Create, File_Access.Truncate_Existing] output_stream->

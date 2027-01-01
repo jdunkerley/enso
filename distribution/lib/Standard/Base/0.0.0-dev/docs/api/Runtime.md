@@ -7,6 +7,7 @@
     - check_enabled self disabled_message:Standard.Base.Data.Text.Text= panic:Standard.Base.Data.Boolean.Boolean= -> Standard.Base.Nothing.Nothing!Standard.Base.Errors.Common.Forbidden_Operation
     - if_enabled self ~action:Standard.Base.Any.Any disabled_message:Standard.Base.Data.Text.Text= panic:Standard.Base.Data.Boolean.Boolean= -> Standard.Base.Any.Any
     - is_enabled self -> Standard.Base.Data.Boolean.Boolean
+    - is_enabled_not_to_write self -> Standard.Base.Data.Boolean.Boolean
     - name self -> Standard.Base.Any.Any
     - with_disabled self ~action:Standard.Base.Any.Any -> Standard.Base.Any.Any
     - with_enabled self ~action:Standard.Base.Any.Any -> Standard.Base.Any.Any
@@ -20,6 +21,10 @@
 - no_inline ~action:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - no_inline_with_arg function:(Standard.Base.Any.Any -> Standard.Base.Any.Any) arg:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - sleep milliseconds:Standard.Base.Data.Numbers.Integer ~result:Standard.Base.Any.Any= -> Standard.Base.Any.Any
+- undoable_write ~action:Standard.Base.Any.Any undone_if_interrupted:Standard.Base.Data.Boolean.Boolean= -> Standard.Base.Any.Any
+- unseen_write ~action:Standard.Base.Any.Any only_dry_run:Standard.Base.Data.Boolean.Boolean= -> Standard.Base.Any.Any
 - value_for_uuid id:Standard.Base.Data.Text.Text -> Standard.Base.Any.Any
 - with_disabled_context context:Standard.Base.Any.Any ~action:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - with_enabled_context context:Standard.Base.Any.Any ~action:Standard.Base.Any.Any -> Standard.Base.Any.Any
+- write_is_final -> Standard.Base.Any.Any
+- write_was_undone -> Standard.Base.Any.Any

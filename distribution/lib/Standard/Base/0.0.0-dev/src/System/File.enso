@@ -39,6 +39,7 @@ from project.Data.Boolean import Boolean, False, True
 from project.Error import all
 from project.Metadata.Choice import Option
 from project.Nothing import all
+from project.Runtime import unseen_write
 from project.System.File_Format import Auto_Detect, File_Format
 
 polyglot java import java.io.File as Java_File
@@ -136,7 +137,7 @@ type File
         temp_path = DryRunFileManager.getTemporaryFile self.absolute.normalize.path
         if temp_path.is_nothing then Error.throw (File_Error.IO_Error "Unable to create a temporary file.") else
             temp = File.new temp_path
-            if copy_original then Context.Output.with_enabled <| Panic.rethrow <|
+            if copy_original then unseen_write <| Context.Output.with_enabled <| Panic.rethrow <|
                 case self.exists of
                     True ->
                         self.copy_to temp replace_existing=True

@@ -102,7 +102,7 @@ type In_Memory_Column
        Creates a new column given a Java Column object.
     private from_java_column java_column:Java_Column =
         ## Trigger data quality metrics computation (conditionally on Output context).
-        if Context.Output.is_enabled.not then DataQualityMetrics.triggerColumn java_column
+        if Context.Output.is_enabled_not_to_write.not then DataQualityMetrics.triggerColumn java_column
 
         column = In_Memory_Column.Value java_column
         In_Memory_Column_Refinements.refine_column column

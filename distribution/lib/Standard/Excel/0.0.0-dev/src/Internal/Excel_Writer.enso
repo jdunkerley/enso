@@ -6,6 +6,7 @@ import Standard.Base.Internal.Project_Data_Folder
 import Standard.Base.Runtime.Context
 import Standard.Base.Runtime.Managed_Resource.Managed_Resource
 import Standard.Base.System.File.Generic.Writable_File.Writable_File
+from Standard.Base.Runtime import undoable_write, write_is_final, write_was_undone
 from Standard.Base.System.File.Local_File_Write_Strategy import replace_keeping_backup
 
 import project.Excel_File_Format.Excel_File_Format
@@ -74,6 +75,12 @@ write_file (file : Writable_File) (table : Table) (on_existing_file : Existing_F
    private: true
    ---
 write_local_file (file:File) table on_existing_file section match_columns xls_format =
+    undoable_write (write_local_file_or_undo file table on_existing_file section match_columns xls_format)
+
+## ---
+   private: true
+   ---
+private write_local_file_or_undo (file:File) table on_existing_file section match_columns xls_format =
     to_java f:File =
         Java_File.new f.absolute.normalize.path
 
@@ -103,7 +110,8 @@ write_local_file (file:File) table on_existing_file section match_columns xls_fo
         ## If we do not get to the end, the temporary file has to go. That is done in a destructor, because it also runs
            if the engine interrupts us. After a successful write the file has been moved away.
         delete_temp_file _ = if is_dry_run.not then
-            Context.Output.with_enabled temp_file.delete_if_exists
+            deleted = Context.Output.with_enabled temp_file.delete_if_exists
+            deleted.if_not_error write_was_undone
         Managed_Resource.bracket Nothing delete_temp_file _->
             ## We 'sync' the temp_file to reflect the original target file - if it exists we copy the contents, if the source
                 doesn't exist we also ensure that the temp file is not polluted with data from previous (dry-run) writes.
@@ -114,6 +122,7 @@ write_local_file (file:File) table on_existing_file section match_columns xls_fo
 
             Context.Output.with_enabled <|
                 result_file = if is_dry_run then temp_file else
+                    write_is_final
                     needs_backup = on_existing_file == Existing_File_Behavior.Backup
                     if needs_backup && file.exists then Panic.rethrow (replace_keeping_backup temp_file file (find_bak_file file)) else
                         Panic.rethrow <| temp_file.move_to file replace_existing=True

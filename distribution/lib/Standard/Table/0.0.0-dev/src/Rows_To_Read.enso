@@ -29,7 +29,7 @@ type Rows_To_Read
     rows_to_read self -> Integer | Nothing = case self of
         Rows_To_Read.All_Rows -> Nothing
         Rows_To_Read.First rows When.Always -> rows
-        Rows_To_Read.First rows When.In_Design_Mode -> if Context.Output.is_enabled then Nothing else rows
+        Rows_To_Read.First rows When.In_Design_Mode -> if Context.Output.is_enabled_not_to_write then Nothing else rows
         Rows_To_Read.First_With_Warning rows -> rows+1
 
     ## ---
@@ -39,7 +39,7 @@ type Rows_To_Read
     rows_to_write self -> Integer | Nothing = case self of
         Rows_To_Read.All_Rows -> Nothing
         Rows_To_Read.First rows When.Always -> rows
-        Rows_To_Read.First rows When.In_Design_Mode -> if Context.Output.is_enabled then Nothing else rows
+        Rows_To_Read.First rows When.In_Design_Mode -> if Context.Output.is_enabled_not_to_write then Nothing else rows
         Rows_To_Read.First_With_Warning rows -> rows
 
     ## ---

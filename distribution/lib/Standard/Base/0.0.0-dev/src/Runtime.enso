@@ -242,7 +242,18 @@ type Context
        ## Arguments
         - `context`: The context to enable.
     is_enabled self -> Boolean =
-        Context_Helpers.is_enabled self
+        Context_Helpers.is_enabled self True
+
+    ## ---
+       private: true
+       advanced: true
+       ---
+       Like `is_enabled`, for something that does not write, but does less or
+       more work in design mode. Who asks `is_enabled` of the Output context is
+       taken to write (Note [What A Stopped Node Has Written] in the engine's
+       `WriteLog`).
+    is_enabled_not_to_write self -> Boolean =
+        Context_Helpers.is_enabled self False
 
     ## ---
        private: true
@@ -288,3 +299,58 @@ with_enabled_context context ~action =
 with_disabled_context : Context -> Function -> Any
 with_disabled_context context ~action =
     Context_Helpers.with_context context False action
+
+## ---
+   private: true
+   advanced: true
+   ---
+   Runs a write that undoes itself if it does not get to its end, so that the
+   IDE can say whether a component that was stopped has written something (Note
+   [What A Stopped Node Has Written] in the engine's `WriteLog`).
+
+   The question whether the Output context is enabled must be asked inside. All
+   that the action writes must be undone by someone who says so with
+   `write_was_undone`, or be in an `undoable_write` of its own.
+
+   ## Arguments
+    - `action`: The write.
+    - `undone_if_interrupted`: Whether everything is undone when an interrupt
+      leaves the action, without anyone saying so.
+undoable_write : Any -> Boolean -> Any
+undoable_write ~action (undone_if_interrupted : Boolean = False) =
+    Context_Helpers.undoable_write undone_if_interrupted action
+
+## ---
+   private: true
+   advanced: true
+   ---
+   Runs an action that writes only to a place of its own, such as a temporary
+   file, or the temporary table of a dry run: of a component that is stopped,
+   the IDE does not say that it has written something because of this. It does
+   not enable the Output context.
+
+   ## Arguments
+    - `action`: The action.
+    - `only_dry_run`: Whether that is so only if the Output context is disabled
+      when this is called. To be used where the same code does the write and its
+      dry run.
+unseen_write : Any -> Boolean -> Any
+unseen_write ~action (only_dry_run : Boolean = False) =
+    Context_Helpers.unseen_write only_dry_run action
+
+## ---
+   private: true
+   advanced: true
+   ---
+   Says that what the surrounding `undoable_write` has written is undone.
+write_was_undone : Nothing
+write_was_undone = Context_Helpers.write_state True
+
+## ---
+   private: true
+   advanced: true
+   ---
+   Says that what the surrounding `undoable_write` has written cannot be undone
+   from now on. To be called just before the step that makes it so.
+write_is_final : Nothing
+write_is_final = Context_Helpers.write_state False

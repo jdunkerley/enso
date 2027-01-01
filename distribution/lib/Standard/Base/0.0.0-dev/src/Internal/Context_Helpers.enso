@@ -13,5 +13,8 @@ Integer.from (that:Context) = case that of
 
 
 type Context_Helpers
-    is_enabled c = @Builtin_Method "Context.is_enabled_builtin"
+    is_enabled c is_to_write = @Builtin_Method "Context.is_enabled_builtin"
     with_context context enable ~action = @Builtin_Method "Runtime.with_context_builtin"
+    undoable_write undone_if_interrupted ~action = @Builtin_Method "Context.undoable_write_builtin"
+    unseen_write only_dry_run ~action = @Builtin_Method "Context.unseen_write_builtin"
+    write_state is_undone = @Builtin_Method "Context.write_state_builtin"
