@@ -64,7 +64,7 @@ add_integration_specs suite_builder setup =
             rows.at 2 . should_equal ["C", 2, 2, "Y"]
             rows.at 3 . should_equal ["D", 2, 2, "Y"]
 
-        group_builder.specify "aggregates and distinct" <|
+        if setup.is_feature_supported Feature.Distinct then group_builder.specify "aggregates and distinct" <|
             t2 = table_builder [["Letter", ["A", "B", "A", "A", "C", "C"]], ["Points", [2, 5, 2, 1, 10, 3]]]
 
             t3 = t2.aggregate ["Letter"] [Aggregate_Column.Sum "Points"]
@@ -107,7 +107,7 @@ add_integration_specs suite_builder setup =
             m3.at "Sum X" . to_vector . should_equal [15]
             m3.at "Minimum X" . to_vector . should_equal [1]
 
-        group_builder.specify "distinct and ordering" <|
+        if setup.is_feature_supported Feature.Distinct then group_builder.specify "distinct and ordering" <|
             t1 = table_builder [["X", [1, 2, 2, 1]], ["Y", ["a", "b", "b", "a"]], ["Z", [1, 2, 3, 4]]]
 
             # These are 'adversarial' white-box examples constructed knowing that Postgres' DISTINCT ON does not play too well with ORDER BY and it needs to be handled carefully.
@@ -118,7 +118,7 @@ add_integration_specs suite_builder setup =
             t4 = t1.sort "Y" . distinct "X" . sort "Y" |> materialize
             t4.row_count . should_equal 2
 
-        if setup.flagged ..Distinct_Returns_First_Row_From_Group_If_Ordered then
+        if setup.is_feature_supported Feature.Distinct && setup.flagged ..Distinct_Returns_First_Row_From_Group_If_Ordered then
             group_builder.specify "distinct and ordering if first row is returned after ordering" <|
                 a = ["A", ["a", "a", "a", "a", "a", "a"]]
                 b = ["B", [1, 1, 2, 2, 1, 2]]
@@ -238,14 +238,15 @@ add_integration_specs suite_builder setup =
                     vt1.should_be_a (Value_Type.Char ...)
                     vt1.variable_length.should_be_true
 
-                t4 = t3.aggregate ["Y"] [Aggregate_Column.Shortest "X"]
-                vt2 = t4.at "Shortest X" . value_type
-                Test.with_clue "t4[X].value_type="+vt2.to_display_text+": " <|
-                    vt2.should_be_a (Value_Type.Char ...)
-                    vt2.variable_length.should_be_true
-                t5 = t4 |> materialize |> _.sort "Y"
-                t5.at "Y" . to_vector . should_equal [0, 1, 2]
-                t5.at "Shortest X" . to_vector . should_equal ["b", "a", "c"]
+                if setup.is_aggregate_supported (Aggregate_Column.Shortest "X") then
+                    t4 = t3.aggregate ["Y"] [Aggregate_Column.Shortest "X"]
+                    vt2 = t4.at "Shortest X" . value_type
+                    Test.with_clue "t4[X].value_type="+vt2.to_display_text+": " <|
+                        vt2.should_be_a (Value_Type.Char ...)
+                        vt2.variable_length.should_be_true
+                    t5 = t4 |> materialize |> _.sort "Y"
+                    t5.at "Y" . to_vector . should_equal [0, 1, 2]
+                    t5.at "Shortest X" . to_vector . should_equal ["b", "a", "c"]
 
             group_builder.specify "types should be correctly preserved after aggregation after iif" <|
                 t0 = table_builder [["x", [False, True, False]], ["A", ["a", "b", "c"]], ["B", ["xyz", "abc", "def"]]]
@@ -263,12 +264,13 @@ add_integration_specs suite_builder setup =
                     c.value_type.variable_length.should_be_true
 
                 t2 = t1.set c "C"
-                t3 = t2.aggregate columns=[Aggregate_Column.Shortest "C"]
-                t3.at "Shortest C" . to_vector . should_equal ["b"]
-                vt = t3.at "Shortest C" . value_type
-                Test.with_clue "t3[C].value_type="+vt.to_display_text+": " <|
-                    vt.should_be_a (Value_Type.Char ...)
-                    vt.variable_length.should_be_true
+                if setup.is_aggregate_supported (Aggregate_Column.Shortest "C") then
+                    t3 = t2.aggregate columns=[Aggregate_Column.Shortest "C"]
+                    t3.at "Shortest C" . to_vector . should_equal ["b"]
+                    vt = t3.at "Shortest C" . value_type
+                    Test.with_clue "t3[C].value_type="+vt.to_display_text+": " <|
+                        vt.should_be_a (Value_Type.Char ...)
+                        vt.variable_length.should_be_true
 
         # Literal tables only make sense in the DB.
         if setup.is_database then group_builder.specify "iif should work with literal tables" <|

@@ -93,7 +93,8 @@ public final class ImportSymbolAnalysis implements MiniPassFactory {
 
     /** Returns list of encountered errors, or null. */
     private List<Import> analyseSymbolsFromImport(Import.Module imp) {
-      if (imp.onlyNames().isDefined()) {
+      // ExportSymbolAnalysis checks the names of an export, whose import is synthetic
+      if (imp.onlyNames().isDefined() && !imp.isSynthetic()) {
         var resolvedImport =
             bindingsMap.resolvedImports().find(resImp -> resImp.importDef() == imp);
         if (resolvedImport.isEmpty()) {

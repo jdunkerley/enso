@@ -864,6 +864,17 @@ add_column_operation_specs suite_builder setup =
             (data.y - data.z).to_vector . should_equal [0.0, -1.25, 0.0, Nothing]
             (data.y * data.z).to_vector . should_equal [4.0, 14.625, 25.0, Nothing]
 
+        group_builder.specify "a quotient and a remainder are one operand of the operation around them" <|
+            t = build_sorted_table [["A", [1, 2, 3]], ["F", [7.5, 9.5, 10.5]], ["I", [7, 9, 10]]]
+            a = t.at "A"
+            f = t.at "F"
+            i = t.at "I"
+            (a.const 20 - i % 4).to_vector . should_equal [17, 19, 18]
+            (a.const 20 - f % 4).to_vector . should_equal [16.5, 18.5, 17.5]
+            (a * (f % 4)).to_vector . should_equal [3.5, 3, 7.5]
+            (i / (f / 2)).to_vector.zip [7 / 3.75, 9 / 4.75, 10 / 5.25] actual-> expected->
+                actual.should_equal expected epsilon=0.000001
+
         group_builder.specify "should allow combining a column with a scalar" <|
             (data.x + 100).to_vector . should_equal [101, 104, 105, Nothing]
             (data.x * 10).to_vector . should_equal [10, 40, 50, Nothing]

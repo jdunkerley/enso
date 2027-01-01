@@ -3,7 +3,7 @@
  * migrated), and `window.overrideFeatureFlags` overrides the saved flags. A file of its own, because
  * the module defines non-configurable globals and so can be loaded only once per test file.
  */
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 
 test('The saved flags are migrated, and overridden by `window.overrideFeatureFlags`', async () => {
   localStorage.setItem(
@@ -15,7 +15,10 @@ test('The saved flags are migrated, and overridden by `window.overrideFeatureFla
       version: 3,
     }),
   )
-  window.overrideFeatureFlags = { enableLocalBackend: true }
+  // Read-only to the application; the integration tests' mocks set it too.
+  vi.stubGlobal('overrideFeatureFlags', {
+    enableLocalBackend: true,
+  } satisfies Window['overrideFeatureFlags'])
 
   const { getFeatureFlag } = await import('../featureFlags')
 

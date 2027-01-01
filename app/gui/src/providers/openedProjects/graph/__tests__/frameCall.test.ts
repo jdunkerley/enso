@@ -6,7 +6,6 @@ import { TypeInfo } from '$/providers/openedProjects/project/computedValueRegist
 import {
   makeArgument,
   makeMethod,
-  makeStaticMethod,
 } from '$/providers/openedProjects/suggestionDatabase/mockSuggestion'
 import { assert } from '@/util/assert'
 import { Ast } from '@/util/ast'
@@ -92,7 +91,8 @@ test('with nothing reported for the call, nothing is known of the function', () 
 // --- The reviewer's note: the widgets and the frame read a call the same way ---
 
 test('a static call whose bare function has nothing left open is matched by the declared parameters, as the widgets match it', () => {
-  const apply = makeStaticMethod('Standard.Base.Other.Other.apply', {
+  const apply = makeMethod('Standard.Base.Other.Other.apply', {
+    isStatic: true,
     args: ['function', 'on_problems'].map((name) => makeArgument(name)),
   })
   const pointer = {

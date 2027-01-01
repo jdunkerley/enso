@@ -5,9 +5,11 @@
 import {
   HOMES_NODES,
   ROW,
+  savedPictureOf,
   setupHomes,
   type HomesHost,
 } from '$/providers/openedProjects/graph/__tests__/homesHarness'
+import { OLD_RANDOM } from '$/providers/openedProjects/graph/__tests__/oldMethods'
 import { seededRandom } from '@/components/GraphEditor/__tests__/randomColumns'
 import { Vec2 } from '@/util/data/vec2'
 import { Ok } from 'enso-common/src/utilities/data/result'
@@ -251,28 +253,18 @@ test(
   async () => {
     let converted = 0
     for (let seed = 1; seed <= RUNS; seed++) {
-      const { random, int } = seededRandom(seed)
+      const { int } = seededRandom(seed)
       const pick = <T>(items: readonly T[]) => items[int(0, items.length)]!
       const log: string[] = []
       const at = () => `seed ${seed}: ${log.join(', ')}`
       const place = () => ({ x: int(0, 4) * 120, y: int(0, 8) * 70 })
-      const today = setupHomes(
-        { a: place(), b: place(), n: place(), m: place(), c: { x: 3000, y: 0 } },
-        { savesHomes: false },
-      )
-      await today.settle()
-      for (let i = int(1, 4); i > 0; i--) {
-        if (random() < 0.4) await today.toggle('a', !today.isOpen('a'))
-        else if (random() < 0.5) await today.show('n', today.node('n')!.vis?.visible !== true)
-        else await today.rows(!today.store.isInRows(today.nodeId('b')))
-        await vi.advanceTimersByTimeAsync(700)
-      }
-      const ctx = setupHomes({}, { from: today.module.doc })
+      const old = OLD_RANDOM[seed % OLD_RANDOM.length]!
+      const ctx = setupHomes({}, { old })
       const { store, nodeId, undo, saved, picture, settle } = ctx
       await settle()
       ctx.endRun()
       await vi.advanceTimersByTimeAsync(5001)
-      expect(picture(), at()).toEqual(today.picture())
+      expect(picture(), at()).toEqual(savedPictureOf(old))
       const states = [saved()]
       let isGrown = false
       for (let i = 0; i < 5; i++) {
@@ -308,7 +300,7 @@ test(
         expect(saved(), at()).toEqual(before)
       }
       await vi.advanceTimersByTimeAsync(700)
-      if (!isGrown) expect(picture(), at()).toEqual(today.picture())
+      if (!isGrown) expect(picture(), at()).toEqual(savedPictureOf(old))
       for (const after of states.slice(1)) {
         await ctx.redoStep()
         expect(saved(), at()).toEqual(after)
@@ -317,7 +309,6 @@ test(
       expect(picture(), at()).toEqual(last)
       expect(ctx.strayWrites, at()).toEqual([])
       ctx.scope.stop()
-      today.scope.stop()
     }
     expect(converted).toBeGreaterThan(RUNS / 2)
   },

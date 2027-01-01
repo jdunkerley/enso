@@ -1,4 +1,5 @@
 from Standard.Base import all
+from Standard.Base.Data.Array_Proxy import Array_Proxy
 import Standard.Base.Runtime.Debug
 
 import Standard.Database_Test_Suite.Util
@@ -11,7 +12,7 @@ import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 import Standard.Test.Extensions
 
 from Standard.Table import Column, Value_Type, Auto, Bits
-from Standard.Table.Errors import Invalid_Value_Type, Invalid_Column_Names
+from Standard.Table.Errors import Invalid_Value_Type, Invalid_Column_Names, Loss_Of_Decimal_Precision
 
 from Standard.Test import all
 
@@ -98,6 +99,10 @@ add_specs suite_builder =
             col = Column.from_vector "Test" [foo 0, foo 1, foo 2]
             col . should_fail_with Text
             col.catch . should_equal (Map_Error.Error 1 'X')
+
+            # A vector over a proxy may hold the error.
+            with_error = Vector.from_polyglot_array (Array_Proxy.new 3 foo)
+            Column.from_vector "Test" with_error . catch . should_equal (Map_Error.Error 1 'X')
 
         group_builder.specify "should not allow invalid column names" <|
             c1 = Column.from_vector "" [1, 2, 3]
@@ -315,6 +320,81 @@ add_specs suite_builder =
             result = (Column.from_vector "x" top) / (Column.from_vector "y" bottom)
             result.to_vector . should_equal (top.zip bottom (/))
             result.to_vector . first . should_equal (Decimal.new "0.3333333333333333333333333333333333")
+
+        group_builder.specify "gives Nothing and a warning for a zero of any type and scale" <|
+            decimals = Column.from_vector "x" [Decimal.new "1.5", Decimal.new "-2", Decimal.new "0.00"]
+            zeros = ["0", "0.0", "0.00", "0E+3"].map (Decimal.new _) + [0, 0.0, -0.0]
+            [(/), (%)].each operation->
+                check result rows =
+                    result.value_type . should_equal Value_Type.Decimal
+                    warning = Problems.expect_only_warning Arithmetic_Error result
+                    warning.message . should_equal "Division by zero (at rows "+rows.to_text+")."
+                zeros.each zero->
+                    by_value = operation decimals zero
+                    by_value.to_vector . should_equal [Nothing, Nothing, Nothing]
+                    check by_value [0, 1, 2]
+                    by_column = operation decimals (Column.from_vector "y" [zero, zero, zero])
+                    by_column.to_vector . should_equal [Nothing, Nothing, Nothing]
+                    check by_column [0, 1, 2]
+                mixed = operation decimals (Column.from_vector "y" (["0.00", "2", "3"].map (Decimal.new _)))
+                mixed.at 0 . should_equal Nothing
+                mixed.at 1 . should_equal (operation (Decimal.new "-2") (Decimal.new "2"))
+                mixed.at 2 . should_equal (Decimal.new 0)
+                check mixed [0]
+
+    suite_builder.group "Remainder of big integers" group_builder->
+        big = 10^30
+        group_builder.specify "gives a column what it gives a single value, for both signs" <|
+            dividends = [big, -big, big+1, 7, -7]
+            divisors = [3, -3, big-1, 1-big]
+            column = Column.from_vector "x" dividends
+            divisors.each divisor->
+                expected = dividends.map (% divisor)
+                (column % divisor).to_vector . should_equal expected
+                (column % (Column.from_vector "y" (Vector.fill dividends.length divisor))).to_vector . should_equal expected
+            (Column.from_vector "x" [7, -7] % (1-big)).to_vector . should_equal [7, -7]
+            (column % -3).to_vector . should_equal [1, -1, 2, 1, -1]
+
+        group_builder.specify "gives Nothing and a warning for a zero" <|
+            column = Column.from_vector "x" [big, -big]
+            [column % 0, column % (Column.from_vector "y" [0, 0])].each result->
+                result.to_vector . should_equal [Nothing, Nothing]
+                Problems.expect_only_warning Arithmetic_Error result . message . should_equal "Division by zero (at rows [0, 1])."
+
+    suite_builder.group "Decimals with infinite numbers" group_builder->
+        infinity = Number.positive_infinity
+        decimals = Column.from_vector "x" [Decimal.new "1.5", Nothing, Decimal.new "-0.25"]
+        # The same as floats: all of them are exact.
+        floats = Column.from_vector "x" [1.5, Nothing, -0.25]
+        operations = [["+", (+)], ["-", (-)], ["*", (*)], ["/", (/)], ["%", (%)]]
+        is_same a b = a.to_text == b.to_text
+
+        operations.each p-> group_builder.specify "gives floats for "+p.first+" with a value that is infinite or NaN" <|
+            [infinity, -infinity, Number.nan].each v->
+                r = p.second decimals v
+                r.value_type . should_equal Value_Type.Float
+                is_same r.to_vector (p.second floats v . to_vector) . should_be_true
+                Problems.assume_no_problems r
+
+        operations.each p-> group_builder.specify "gives floats for "+p.first+" with a column that has an infinite value or NaN" <|
+            [[infinity, 1.0, 2.0], [2.0, Nothing, Number.nan]].each v->
+                others = Column.from_vector "y" v
+                [[decimals, floats, others, others], [others, others, decimals, floats]].each q->
+                    r = p.second (q.at 0) (q.at 2)
+                    r.value_type . should_equal Value_Type.Float
+                    is_same r.to_vector (p.second (q.at 1) (q.at 3) . to_vector) . should_be_true
+            # Also where the decimal is the single value.
+            r = p.second (Column.from_vector "y" [infinity, 2.0]) (Decimal.new "0.5")
+            r.value_type . should_equal Value_Type.Float
+            is_same r.to_vector (p.second (Column.from_vector "y" [infinity, 2.0]) 0.5 . to_vector) . should_be_true
+
+        group_builder.specify "warns of digits that are lost, and stays with decimals otherwise" <|
+            long = Column.from_vector "x" [Decimal.new "0.12345678901234567890123"]
+            Problems.expect_warning Loss_Of_Decimal_Precision (long + infinity)
+            Problems.expect_warning Loss_Of_Decimal_Precision ((Column.from_vector "y" [infinity]) + (Decimal.new "0.12345678901234567890123"))
+            r = long + Column.from_vector "y" [1.5]
+            r.to_vector . should_equal [Decimal.new "1.62345678901234567890123"]
+            Problems.assume_no_problems r
 
     suite_builder.group "Rounding" group_builder->
         group_builder.specify "should be able to round a column of decimals" <|

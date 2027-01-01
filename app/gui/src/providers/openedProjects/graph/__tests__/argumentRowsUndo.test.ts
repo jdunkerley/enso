@@ -9,6 +9,7 @@ import type { NodeId } from '$/providers/openedProjects/graph/graphDatabase'
 import { assert } from '@/util/assert'
 import { Ast } from '@/util/ast'
 import { Vec2 } from '@/util/data/vec2'
+import type { Identifier } from '@/util/qualifiedName'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { nextTick } from 'vue'
 import { SourceRange } from 'ydoc-shared/util/data/text'
@@ -285,7 +286,9 @@ describe('what the user changes inside an open node', () => {
       module.edit((edit: Ast.MutableModule) => {
         edit
           .getVersion(store.db.nodeIdToNode.get(joined)!.rootExpr)
-          .updateValue((call) => Ast.App.new(edit, call, 'on', Ast.parseExpression('1', edit)!))
+          .updateValue((call) =>
+            Ast.App.new(edit, call, 'on' as Identifier, Ast.parseExpression('1', edit)!),
+          )
         return { ok: true, value: undefined }
       })
     })
