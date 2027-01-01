@@ -298,8 +298,14 @@ class VisualizationHolder {
    *    those asked for before it, unless an execution of the new frames is
    *    queued. Those asked for after it are for those frames, and the push asks
    *    for their run if the abort took it;
-   *  - destroying the context or emptying its stack, which no run follows.
+   *  - destroying the context or emptying its stack, which no run follows;
+   *  - detaching it: its client does not wait any more. If it is being
+   *    evaluated, the evaluation is interrupted and answers, and the run goes on
+   *    (Note [A Part Of A Task Can Be Interrupted] in ThreadManager).
    */
+
+  /** The one-shot expression taken last for its evaluation, or `null`. */
+  private var lastTaken: OneshotExpression = _
 
   /** Keeps a one-shot expression until it is answered. */
   def addOneshotExpression(oneshotExpression: OneshotExpression): Unit =
@@ -323,6 +329,7 @@ class VisualizationHolder {
     oneshotExpressions.get(expressionId) match {
       case Some(oldest :: rest) =>
         setWaiting(expressionId, rest)
+        lastTaken = oldest
         oldest
       case _ => null
     }
@@ -340,6 +347,23 @@ class VisualizationHolder {
       setWaiting(id, rest)
       rest.size != waiting.size
     }
+
+  /** Cancels a one-shot expression: takes it if it waits, and interrupts its
+    * evaluation if that is under way.
+    *
+    * @return it, if it waited: the caller then answers it
+    */
+  def cancelOneshotExpression(
+    visualizationId: VisualizationId
+  ): Option[OneshotExpression] = synchronized {
+    // nothing comes of it if the evaluation is over
+    if (lastTaken != null && lastTaken.id == visualizationId) {
+      lastTaken.evaluation.interrupt()
+    }
+    waitingOneshotExpressions
+      .find(_.id == visualizationId)
+      .filter(claimOneshotExpression)
+  }
 
   /** @return the one-shot expressions waiting to be answered. */
   def waitingOneshotExpressions: List[OneshotExpression] = synchronized {

@@ -36,9 +36,20 @@ caches and visualizations.
 - A context has one run at a time, from its hooks to its end (Note [One Run Of A
   Context At A Time] in `ExecuteJob`). An ordinary run whose frames are not
   shown any more does nothing. A Live run (`recompute` with the environment
-  `live`) is dropped only if its context is destroyed: somebody asked for its
-  effects. It alone runs the hooks of its request, such as the invalidation of
-  what it is to evaluate.
+  `live`) is dropped only by a Stop that came after it (`InterruptContextCmd`,
+  Note [A Stop Reaches What Has Not Started]) or if its context is destroyed:
+  somebody asked for its effects. It alone runs the hooks of its request, such
+  as the invalidation of what it is to evaluate.
+- `InterruptContextRequest` is the user's **Stop**. It ends the run that has
+  begun and the Live ones that wait. The client is told of every node left
+  without a value (`Stopped`, Note [What A Stopped Run Leaves] in
+  `StoppedExpressions`; whoever sends a pending or a value update must tell
+  `ExpressionReports`) and, with `ExecutionEnded`, that the run has really ended
+  (Note [A Stop Ends When The Run Has Ended]). Until a request comes that is for
+  the program itself, runs evaluate no stopped node (Note [A Stopped Node Waits
+  To Be Asked For]): a new command that is such a request must call
+  `ExecutionContextManager.resume`. To end one evaluation of a one-shot
+  expression, detach it: the run goes on.
 - A visualization is **deferred** (`UpsertVisualizationJob`) when it cannot take
   the write compilation lock, e.g. while a background `SerializeModuleJob` holds
   the read lock. `ProgramExecutionSupport` evaluates it from the value just

@@ -321,13 +321,21 @@ object ContextRegistryProtocol {
         */
       case class Pending(
         message: Option[String],
-        progress: Option[Double],
-        wasInterrupted: Boolean
+        progress: Option[Double]
       ) extends Payload
 
-      /** Indicates that an expression's computation has been interrupted and shall be retried.
+      /** Indicates that the execution that was to compute the expression was
+        * stopped.
+        *
+        * @param wasRunning whether it was being computed
+        * @param written whether something was written, if that is known
+        * @param canWrite whether it has asked for the permission to write
         */
-      case object PendingInterrupted extends Payload
+      case class Stopped(
+        wasRunning: Boolean,
+        written: Option[Boolean],
+        canWrite: Boolean
+      ) extends Payload
 
       /** Indicates that the expression was computed to an error.
         *
@@ -353,7 +361,7 @@ object ContextRegistryProtocol {
 
         val Pending = "Pending"
 
-        val PendingInterrupted = "PendingInterrupted"
+        val Stopped = "Stopped"
 
         val DataflowError = "DataflowError"
 
@@ -388,13 +396,11 @@ object ContextRegistryProtocol {
               .deepMerge(
                 Json.obj(CodecField.Type -> PayloadType.Pending.asJson)
               )
-          case m: Payload.PendingInterrupted.type =>
-            Encoder[Payload.PendingInterrupted.type]
+          case m: Payload.Stopped =>
+            Encoder[Payload.Stopped]
               .apply(m)
               .deepMerge(
-                Json.obj(
-                  CodecField.Type -> PayloadType.PendingInterrupted.asJson
-                )
+                Json.obj(CodecField.Type -> PayloadType.Stopped.asJson)
               )
         }
 
@@ -413,8 +419,8 @@ object ContextRegistryProtocol {
             case PayloadType.Pending =>
               Decoder[Payload.Pending].tryDecode(cursor)
 
-            case PayloadType.PendingInterrupted =>
-              Decoder[Payload.PendingInterrupted.type].tryDecode(cursor)
+            case PayloadType.Stopped =>
+              Decoder[Payload.Stopped].tryDecode(cursor)
           }
         }
     }
@@ -527,6 +533,24 @@ object ContextRegistryProtocol {
     * @param contextId execution context identifier
     */
   case class ExecutionCompleteNotification(contextId: ContextId)
+
+  /** Signals that a context execution has begun.
+    *
+    * @param contextId execution context identifier
+    * @param writes whether it may write
+    */
+  case class ExecutionStartedNotification(contextId: ContextId, writes: Boolean)
+
+  /** Signals that a context execution has really ended, or that an interrupt
+    * found none.
+    *
+    * @param contextId execution context identifier
+    * @param wasStopped whether an interrupt came since it began
+    */
+  case class ExecutionEndedNotification(
+    contextId: ContextId,
+    wasStopped: Boolean
+  )
 
   /** Signals the status of a context execution.
     *

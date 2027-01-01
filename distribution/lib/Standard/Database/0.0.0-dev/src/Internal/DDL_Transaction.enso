@@ -2,6 +2,7 @@ from Standard.Base import all
 import Standard.Base.Data.Vector.No_Wrap
 import Standard.Base.Errors.Illegal_State.Illegal_State
 import Standard.Base.Runtime.Context
+from Standard.Base.Runtime import write_is_final
 import Standard.Base.Runtime.Managed_Resource.Managed_Resource
 import Standard.Base.Runtime.Ref.Ref
 
@@ -138,6 +139,8 @@ private create_tables_outside_transaction connection (tables : Vector Transactio
    private: true
    ---
 private cleanup_tables_silently connection table_names = Context.Output.with_enabled <|
+    # Nobody is told if one of them is left.
+    if table_names.not_empty then write_is_final
     table_names.each (name-> connection.drop_table name if_exists=True . catch)
 
 ## ---

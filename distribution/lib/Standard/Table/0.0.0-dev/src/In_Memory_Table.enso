@@ -101,7 +101,7 @@ type In_Memory_Table
    Helper method for internal use to make a Table from a Java Table.
 private from_java_table java_table =
     ## Trigger data quality metrics computation (conditionally on Output context).
-    if Context.Output.is_enabled.not then DataQualityMetrics.triggerTable java_table
+    if Context.Output.is_enabled_not_to_write.not then DataQualityMetrics.triggerTable java_table
 
     Table_Refinements.refine_table <|
         In_Memory_Table.Value java_table

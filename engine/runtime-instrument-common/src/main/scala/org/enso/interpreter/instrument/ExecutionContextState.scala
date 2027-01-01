@@ -19,9 +19,25 @@ case class ExecutionContextState(
 ) {
 
   /** The number of the last interrupt of the context, 0 if there was none (Note
-    * [A Node Is Run Once In Its Own Environment] in ExpressionExecutionState).
+    * [A Stop Reaches What Has Not Started] in ExecuteJob).
     */
   var lastInterrupt: Long = 0
+
+  /** Whether a run of the context is under way, and whether a client waits to
+    * be told of its end (Note [A Stop Ends When The Run Has Ended] in
+    * InterruptContextCmd).
+    */
+  var isRunning: Boolean        = false
+  var isStopUnanswered: Boolean = false
+
+  /** How many interrupts had arrived when the client last asked for the
+    * program to be run (Note [A Stopped Node Waits To Be Asked For] in
+    * StoppedExpressions).
+    */
+  var resumedAfter: Long = 0
+
+  /** What the client was told of the expressions. */
+  val expressionReports = new ExpressionReports
 
   /** The selected calls (function frames): a parameter of the context,
     * written only by `SetCallSamplesCmd`, kept until the context goes.

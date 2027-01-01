@@ -1,6 +1,6 @@
 package org.enso.interpreter.instrument
 
-import org.enso.interpreter.runtime.Module
+import org.enso.interpreter.runtime.{Module, ThreadManager}
 import org.enso.polyglot.runtime.Runtime.Api
 import org.enso.polyglot.runtime.Runtime.Api.{
   ContextId,
@@ -37,13 +37,16 @@ case class Visualization(
   * @param expression the expression to execute
   * @param requestOrder the number of the request that asked for it, from
   *                     `VisualizationHolder.nextRequestOrder`
+  * @param evaluation what its evaluation is run as, so that it can be cancelled
+  *                   without the run it is part of
   */
 case class OneshotExpression(
   id: VisualizationId,
   expressionId: ExpressionId,
   executionContextId: ContextId,
   expression: String,
-  requestOrder: Long
+  requestOrder: Long,
+  evaluation: ThreadManager#Part
 ) {
 
   /** The answer that the expression was not evaluated. */

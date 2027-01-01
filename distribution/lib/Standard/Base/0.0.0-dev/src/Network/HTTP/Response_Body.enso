@@ -27,6 +27,7 @@ from project.Data.Text.Extensions import all
 from project.Error import all
 from project.Metadata.Widget import Single_Choice
 from project.Nothing import all
+from project.Runtime import unseen_write
 from project.System.File_Format import File_Format_SPI
 
 ## ---
@@ -233,5 +234,5 @@ decode_format_selector =
    accidental scope capture with `Managed_Resource` finalizers.
 delete_file : Any -> Nothing
 delete_file file =
-    Context.Output.with_enabled <| file.delete
+    unseen_write <| Context.Output.with_enabled <| file.delete
     Nothing

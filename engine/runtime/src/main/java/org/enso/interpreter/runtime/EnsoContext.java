@@ -55,6 +55,7 @@ import org.enso.interpreter.runtime.instrument.NotificationHandler;
 import org.enso.interpreter.runtime.scope.TopLevelScope;
 import org.enso.interpreter.runtime.state.ExecutionEnvironment;
 import org.enso.interpreter.runtime.state.State;
+import org.enso.interpreter.runtime.state.WriteLog;
 import org.enso.interpreter.runtime.util.TruffleFileSystem;
 import org.enso.librarymanager.ProjectLoadingFailure;
 import org.enso.librarymanager.resolved.LibraryRoot;
@@ -75,6 +76,7 @@ public final class EnsoContext {
   private static final TruffleLanguage.ContextReference<EnsoContext> REFERENCE =
       TruffleLanguage.ContextReference.create(EnsoLanguage.class);
 
+  private final WriteLog writeLog = new WriteLog();
   private final EnsoLanguage language;
   private final Env environment;
   private final boolean assertionsEnabled;
@@ -762,6 +764,11 @@ public final class EnsoContext {
    */
   public boolean isInterpreterSequentialCommandExection() {
     return getOption(RuntimeOptions.INTERPRETER_SEQUENTIAL_COMMAND_EXECUTION_KEY);
+  }
+
+  /** What the node that the program evaluates has written. */
+  public WriteLog getWriteLog() {
+    return writeLog;
   }
 
   /**

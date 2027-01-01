@@ -1023,6 +1023,8 @@ export type FrameSampleState =
   | 'notEvaluated'
   /** The function the context runs has no lambda with this id. */
   | 'notFound'
+  /** The execution was stopped before the lambda's host had its value. */
+  | 'stopped'
   /** The engine does not sample calls. */
   | 'unsupported'
 

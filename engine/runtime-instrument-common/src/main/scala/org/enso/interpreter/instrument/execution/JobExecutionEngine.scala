@@ -293,6 +293,7 @@ final class JobExecutionEngine(
         job match {
           case job: ExecuteJob =>
             job.contextId == contextId && job.coversJobsRequestedNow() &&
+            !job.isStopped(runtimeContext) &&
             runtimeContext.contextManager.isShown(contextId, job.stack)
           case _ => false
         }

@@ -48,6 +48,79 @@ public final class ThreadManager extends GuestCodeExecutor {
      * Only the task's own thread reads and writes it.
      */
     boolean parked;
+
+    /** The part of the task that runs now and can be interrupted on its own, or {@code null}. */
+    volatile Part part;
+
+    /** Whom the task runs for, or {@code null} if that is not known. */
+    volatile Object owner;
+
+    boolean isInterrupted() {
+      var current = part;
+      return interrupted || (current != null && current.interrupted);
+    }
+  }
+
+  /* Note [A Part Of A Task Can Be Interrupted]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A run of the program evaluates the expressions of others on its way, such as the one an agent
+   * asks for. One that takes too long has to end without the run, which the user may wait for. So
+   * such an evaluation is a `Part` of the guest task. Interrupting it does what `interruptThreads`
+   * does, sticky as that is (Note [A Thread Interrupt Is Sticky]), but only to the thread that runs
+   * the part, and only while it does: an action that is left over when the part has ended does
+   * nothing.
+   *
+   * It does not count in `interrupts`. So it never cuts short what `suspendInterrupts` protects,
+   * here or on another thread: a destructor that hangs needs a real interrupt.
+   *
+   * Parts do not nest.
+   */
+
+  /** A part of a guest task that can be interrupted without the rest of it. */
+  public final class Part {
+    private volatile boolean interrupted;
+
+    private Part() {}
+
+    /**
+     * Runs an action as this part of the task of the current thread. If the part is interrupted,
+     * also before it runs, it ends with a {@link ThreadInterruptedException}.
+     *
+     * @param action what the part does
+     */
+    public void run(Runnable action) {
+      var task = tasks.get(Thread.currentThread());
+      if (task == null) {
+        action.run();
+        return;
+      }
+      task.part = this;
+      try {
+        // in this order: `interrupt` finds the part, or is seen here
+        if (interrupted) {
+          throw new ThreadInterruptedException();
+        }
+        action.run();
+      } finally {
+        task.part = null;
+      }
+    }
+
+    /** Ends the part at its next safepoint, or as soon as it starts. Does not wait for that. */
+    public void interrupt() {
+      interrupted = true;
+      tasks.forEach(
+          (thread, task) -> {
+            if (task.part == this) {
+              submitThreadLocal(new Thread[] {thread}, new Interrupt());
+            }
+          });
+    }
+  }
+
+  /** Makes a part of a guest task, to be run later. */
+  public Part newPart() {
+    return new Part();
   }
 
   @Override
@@ -183,9 +256,49 @@ public final class ThreadManager extends GuestCodeExecutor {
   }
 
   /**
-   * Whether the current thread runs a guest task that {@link #interruptThreads} has interrupted.
-   * Code that catches an exception on a guest thread uses it to tell a failure the interrupt caused
-   * from a real one.
+   * Interrupts the guest tasks of an owner as {@link #interruptThreads} does, and those whose owner
+   * is not known, but none of another one.
+   *
+   * @param owner the owner, as given to {@link #setOwnerOfCurrentTask}
+   */
+  public void interruptTasksOf(Object owner) {
+    interrupts.incrementAndGet();
+    tasks.forEach(
+        (thread, task) -> {
+          if (task.owner == null || task.owner.equals(owner)) {
+            task.interrupted = true;
+            submitThreadLocal(new Thread[] {thread}, new Interrupt());
+          }
+        });
+  }
+
+  /** Says whom the guest task of the current thread runs for. */
+  @CompilerDirectives.TruffleBoundary
+  public void setOwnerOfCurrentTask(Object owner) {
+    var task = tasks.get(Thread.currentThread());
+    if (task != null) {
+      task.owner = owner;
+    }
+  }
+
+  /**
+   * Interrupts the guest task of the current thread, and no other, as {@link #interruptThreads}
+   * does: it ends at its next safepoint.
+   */
+  @CompilerDirectives.TruffleBoundary
+  public void interruptCurrentTask() {
+    var thread = Thread.currentThread();
+    var task = tasks.get(thread);
+    if (task != null) {
+      task.interrupted = true;
+      submitThreadLocal(new Thread[] {thread}, new Interrupt());
+    }
+  }
+
+  /**
+   * Whether the current thread runs a guest task that {@link #interruptThreads} has interrupted, or
+   * a {@link Part} of one that has been. Code that catches an exception on a guest thread uses it
+   * to tell a failure the interrupt caused from a real one.
    *
    * @return {@code true} if the current task has been interrupted; {@code false} if it has not, or
    *     if the current thread runs no guest task
@@ -193,7 +306,7 @@ public final class ThreadManager extends GuestCodeExecutor {
   @CompilerDirectives.TruffleBoundary
   public boolean isInterrupted() {
     var task = tasks.get(Thread.currentThread());
-    return task != null && task.interrupted;
+    return task != null && task.isInterrupted();
   }
 
   /**
@@ -311,7 +424,7 @@ public final class ThreadManager extends GuestCodeExecutor {
       // Note [A Thread Interrupt Is Sticky]
       var thread = access.getThread();
       var task = tasks.get(thread);
-      if (task == null || !task.interrupted) {
+      if (task == null || !task.isInterrupted()) {
         return;
       }
       if (task.deferredSince == interrupts.get()) {

@@ -100,7 +100,7 @@ export interface MethodCall {
   notAppliedArguments: number[]
 }
 
-export type ExpressionUpdatePayload = Value | DataflowError | Panic | Pending
+export type ExpressionUpdatePayload = Value | DataflowError | Panic | Pending | Stopped
 
 /** Indicates that the expression was computed to a value. */
 export interface Value {
@@ -139,6 +139,30 @@ export interface Pending {
   message?: string
   /** Optional amount of already done work as a number between `0.0` to `1.0`. */
   progress?: number
+}
+
+/**
+ * Indicates that the execution that was to compute the expression was stopped. It has no value, and
+ * nothing computes it until an execution is asked for: then it is `Pending` again.
+ */
+export interface Stopped {
+  type: 'Stopped'
+  /** Whether it was being computed; `false` if it only waited for its turn. */
+  wasRunning: boolean
+  /**
+   * Whether the stopped computation has written something: `false` if nothing was written or all of
+   * it was undone, `true` if something stays, `null` if the engine cannot tell. Always `false` if it
+   * only waited, and if the execution may not write (`writes` of `executionStarted`).
+   */
+  written: boolean | null
+  /**
+   * Whether the expression is one that writes: it has asked for the permission to, granted or not, or
+   * has given it to itself, in the stopped execution or when it was last computed. Always `true` if
+   * `written` is not `false`. But `false` is no promise that nothing was written: an expression that
+   * was never computed is not known to write, nor is one that calls a Java or Python library which
+   * writes.
+   */
+  canWrite: boolean
 }
 
 /** Information about warnings associated with the value. */
@@ -358,10 +382,14 @@ export interface CallSampleSelection {
   call: number
 }
 
-export type CallSampleStatus = 'sampled' | 'notReached' | 'notEvaluated' | 'notFound'
+/**
+ * `stopped`: the execution was stopped before the lambda's host had its value. The counts are those
+ * up to then, and `values` has what the selected call had computed by then.
+ */
+export type CallSampleStatus = 'sampled' | 'notReached' | 'notEvaluated' | 'notFound' | 'stopped'
 
 /** Why an expression of a sampled body has no value in the sample. */
-export type UnavailableReason = 'notExecuted' | 'tailCall'
+export type UnavailableReason = 'notExecuted' | 'tailCall' | 'stopped'
 
 /**
  * What one selection got from an execution (`executionContext/callSamples`). A call is one
@@ -383,10 +411,14 @@ export interface CallSampleEntry {
   firstFailedCall?: number
   /**
    * The values of the body's own expressions in the sampled call, in the item shape of
-   * `executionContext/expressionUpdates`. Only for `sampled`. Never sent as expression updates.
+   * `executionContext/expressionUpdates`. Only for `sampled` and `stopped`. Never sent as
+   * expression updates.
    */
   values?: ExpressionUpdate[]
-  /** Every other identified expression of the body, with the reason. Only for `sampled`. */
+  /**
+   * Every other identified expression of the body, with the reason. Only for `sampled` and
+   * `stopped`.
+   */
   unavailable?: { expressionId: ExpressionId; reason: UnavailableReason }[]
 }
 
@@ -394,6 +426,14 @@ export type SuggestionDatabaseUpdates = {
   updates: SuggestionsDatabaseUpdate[]
   currentVersion: number
 }
+
+/**
+ * The failure of a visualization, or of an evaluation (`executeExpression`), that the user's Stop
+ * has ended, or that it has left waiting: also of an attached visualization, which the next
+ * execution evaluates again. It comes before the `executionEnded` of the Stop. The engine has the
+ * same text (`ExecutionStoppedMessage` in its `Runtime.scala`).
+ */
+export const EXECUTION_STOPPED_MESSAGE = 'The execution was stopped.'
 
 export type Notifications = {
   'text/autoSave': (param: { path: Path }) => void
@@ -405,6 +445,22 @@ export type Notifications = {
   }) => void
   'executionContext/executionFailed': (param: { contextId: ContextId; message: string }) => void
   'executionContext/executionComplete': (param: { contextId: ContextId }) => void
+  /**
+   * An execution has begun, whoever asked for it. One `executionEnded` follows each. A context has
+   * one execution at a time. `writes` if it may write: its environment is `live`, or that of an
+   * expression that it was asked to compute once. It is sent again, with `writes`, if an execution
+   * that began without takes over a request for one with.
+   */
+  'executionContext/executionStarted': (param: { contextId: ContextId; writes: boolean }) => void
+  /**
+   * The execution has really ended: none of its code runs any more, and its expression updates and
+   * call samples have been sent. `wasStopped` if `executionContext/interrupt` came since it began;
+   * this is the answer to all of those. Also if the execution ended at an expression that an earlier
+   * one has stopped, as one for a visualization does: asking again brings the same. An interrupt that
+   * finds nothing running is answered by an `executionEnded` with no `executionStarted` before it,
+   * maybe ahead of the response.
+   */
+  'executionContext/executionEnded': (param: { contextId: ContextId; wasStopped: boolean }) => void
   'executionContext/callSamples': (param: {
     contextId: ContextId
     /** The revision of the selections in force when the execution started. */

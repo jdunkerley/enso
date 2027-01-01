@@ -2,6 +2,7 @@ from Standard.Base import all
 import Standard.Base.Errors.Common.Dry_Run_Operation
 import Standard.Base.Runtime.Context
 
+from Standard.Base.Runtime import unseen_write
 from project.Errors import Table_Already_Exists
 from project.Internal.Upload.Operations.Upload_Table import create_table_structure, resolve_temp_table_name
 
@@ -33,7 +34,7 @@ create_table_implementation connection table_name structure primary_key temporar
                 dry_run = Context.Output.is_enabled.not
                 effective_table_name = if dry_run.not then resolved_table_name else table_naming_helper.generate_dry_run_table_name resolved_table_name
                 effective_temporary = temporary || dry_run
-                created_table_name = Context.Output.with_enabled <|
+                created_table_name = unseen_write only_dry_run=True <| Context.Output.with_enabled <|
                     if dry_run then
                         ## This temporary table can be safely dropped if it
                            exists, because it only existed if it was created by

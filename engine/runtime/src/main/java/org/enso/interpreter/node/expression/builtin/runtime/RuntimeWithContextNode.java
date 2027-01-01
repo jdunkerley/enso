@@ -29,6 +29,10 @@ final class RuntimeWithContextNode extends Node {
     var origEnv =
         getNode.forClass(ExecutionEnvironment.class, EnsoContext::getGlobalExecutionEnvironment);
     var newEnv = withNode.executeEnvironmentUpdate(origEnv, context, enable);
+    if (enable && context.getConstructor() == ctx.getBuiltins().context().getOutput()) {
+      // who allows a write may make it without asking
+      ctx.getWriteLog().asked(true);
+    }
     try {
       putNode.executePut(ExecutionEnvironment.class, newEnv, true);
       var state = ctx.currentState();

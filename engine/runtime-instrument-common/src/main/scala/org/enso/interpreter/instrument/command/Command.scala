@@ -17,6 +17,12 @@ abstract class Command(maybeRequestId: Option[RequestId]) {
 
   type Result[_]
 
+  /** How many interrupts had arrived before this request, of all contexts. Read
+    * on creation, in the order the requests arrive (Note [A Stop Reaches What
+    * Has Not Started] in ExecuteJob).
+    */
+  protected val interruptsBefore: Long = InterruptContextCmd.arrivedSoFar
+
   /** Executes a request.
     *
     * @param ctx contains suppliers of services to perform a request

@@ -2,6 +2,7 @@ package org.enso.languageserver.runtime
 
 import akka.actor.{ActorRef, ActorSystem}
 import akka.testkit.{ImplicitSender, TestKit, TestProbe}
+import io.circe.syntax._
 import org.apache.commons.io.FileUtils
 import org.enso.runner.common.ProfilingConfig
 import org.enso.languageserver.boot.StartupConfig
@@ -419,6 +420,55 @@ class ContextEventsListenerSpec
           DeliverToJsonController(
             clientId,
             ExecutionCompleteNotification(contextId)
+          )
+        )
+    }
+
+    "send the start of an execution" taggedAs Retry in withEventsListener {
+      (clientId, contextId, router, _, listener) =>
+        listener ! Api.ExecutionStarted(contextId, writes = true)
+        router.expectMsg(
+          DeliverToJsonController(
+            clientId,
+            ExecutionStartedNotification(contextId, writes = true)
+          )
+        )
+    }
+
+    "send the stopped expressions before the end of an execution" taggedAs Retry in withEventsListener {
+      (clientId, contextId, router, _, listener) =>
+        def update(payload: Api.ExpressionUpdate.Payload) =
+          Api.ExpressionUpdate(
+            Suggestions.method.externalId.get,
+            None,
+            None,
+            Vector(),
+            false,
+            false,
+            payload
+          )
+        val stopped = Api.ExpressionUpdate.Payload.Stopped(true, None, true)
+        listener ! Api.ExpressionUpdates(contextId, Set(update(stopped)))
+        listener ! Api.ExecutionEnded(contextId, wasStopped = true)
+
+        val payloads = router.expectMsgPF() {
+          case DeliverToJsonController(
+                `clientId`,
+                ExpressionUpdatesNotification(`contextId`, updates)
+              ) =>
+            updates.map(_.payload)
+        }
+        payloads shouldEqual Vector(
+          ContextRegistryProtocol.ExpressionUpdate.Payload
+            .Stopped(true, None, true)
+        )
+        payloads.map(_.asJson.noSpaces) shouldEqual Vector(
+          """{"type":"Stopped","wasRunning":true,"written":null,"canWrite":true}"""
+        )
+        router.expectMsg(
+          DeliverToJsonController(
+            clientId,
+            ExecutionEndedNotification(contextId, wasStopped = true)
           )
         )
     }

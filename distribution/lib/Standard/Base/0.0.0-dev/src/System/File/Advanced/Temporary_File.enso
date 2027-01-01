@@ -9,6 +9,7 @@ import project.Runtime.Managed_Resource.Managed_Resource
 import project.Runtime.Ref.Ref
 import project.System.File.File
 import project.System.Input_Stream.Input_Stream
+from project.Runtime import unseen_write
 
 ## ---
    private: true
@@ -94,7 +95,7 @@ type Temporary_File
        Materializes the provided `Input_Stream` into a `Temporary_File`.
        It will work the same regardless of whether the output context is enabled.
     from_stream : Input_Stream -> Temporary_File
-    from_stream stream = Context.Output.with_enabled <|
+    from_stream stream = unseen_write <| Context.Output.with_enabled <|
         tmp_file = Temporary_File.new "enso-materialized-stream" ".tmp"
         handler caught_panic =
             tmp_file.dispose
@@ -123,4 +124,4 @@ type Temporary_File
    private: true
    ---
 cleanup_tmp_file file =
-    file.delete_if_exists
+    unseen_write file.delete_if_exists

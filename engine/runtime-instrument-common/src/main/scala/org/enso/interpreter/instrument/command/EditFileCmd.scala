@@ -62,6 +62,7 @@ class EditFileCmd(request: Api.EditFileNotification)
               logger.trace("The edit does not change the program.")
               ctx.jobProcessor.run(compileJob())
             } else if (request.execute) {
+              ctx.contextManager.resumeAll(interruptsBefore)
               ctx.jobControlPlane.abortAllJobs("edit file")
               ctx.jobProcessor.run(
                 compileJob(() => executeJobs.foreach(ctx.jobProcessor.run))

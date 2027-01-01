@@ -1,5 +1,6 @@
 package org.enso.interpreter.instrument
 
+import org.enso.interpreter.instrument.execution.LiveRequest
 import org.enso.pkg.QualifiedName
 import org.enso.polyglot.runtime.Runtime.Api.{
   ContextId,
@@ -77,13 +78,91 @@ class ExecutionContextManager {
     *
     * @param id the context id.
     * @param number the number of the interrupt.
+    * @return whether a run is under way: then `endRun` says that the client is
+    *         to be told of its end.
     */
-  def interrupt(id: ContextId, number: Long): Unit =
+  def interrupt(id: ContextId, number: Long): Boolean =
     synchronized {
-      contexts.get(id).foreach { state =>
-        state.lastInterrupt = Math.max(state.lastInterrupt, number)
+      contexts.get(id).exists { state =>
+        state.lastInterrupt                         = Math.max(state.lastInterrupt, number)
+        if (state.isRunning) state.isStopUnanswered = true
+        state.isRunning
       }
     }
+
+  /** A run of the context begins. There is one at a time (Note [One Run Of A
+    * Context At A Time] in ExecuteJob).
+    *
+    * @param id the context id.
+    * @return the number of the last interrupt: a later one is for this run.
+    */
+  def beginRun(id: ContextId): Long =
+    synchronized {
+      contexts.get(id).fold(0L) { state =>
+        state.isRunning = true
+        state.lastInterrupt
+      }
+    }
+
+  /** The run of the context has ended.
+    *
+    * @param id the context id.
+    * @return whether an interrupt came since it began, or one from before kept
+    *         it from going on. A client may ask again after a run for what it was
+    *         not given: after such a run it would be told the same, for ever.
+    */
+  def endRun(id: ContextId): Boolean =
+    synchronized {
+      contexts.get(id).exists { state =>
+        val wasStopped = state.isStopUnanswered ||
+          (isHeld(state) && state.expressionReports.isAnyStopped)
+        state.isRunning        = false
+        state.isStopUnanswered = false
+        wasStopped
+      }
+    }
+
+  /** No value that a client has is current any more, in any context. */
+  def forgetReportedValues(): Unit =
+    synchronized(
+      contexts.values.foreach(_.expressionReports.forgetValues())
+    )
+
+  /** The client asks for the program of a context to be run.
+    *
+    * @param id the context id.
+    * @param interruptsBefore how many interrupts had arrived before the request:
+    *                         a later one still stops it.
+    */
+  def resume(id: ContextId, interruptsBefore: Long): Unit =
+    synchronized(contexts.get(id).foreach(resume(_, interruptsBefore)))
+
+  /** The client asks for the programs of all contexts to be run. */
+  def resumeAll(interruptsBefore: Long): Unit =
+    synchronized(contexts.values.foreach(resume(_, interruptsBefore)))
+
+  private def resume(
+    state: ExecutionContextState,
+    interruptsBefore: Long
+  ): Unit =
+    state.resumedAfter = Math.max(state.resumedAfter, interruptsBefore)
+
+  /** Whether the client has not asked for the program to be run since it
+    * stopped it.
+    */
+  def isHeld(id: ContextId): Boolean =
+    synchronized {
+      contexts
+        .get(id)
+        .exists(isHeld)
+    }
+
+  private def isHeld(state: ExecutionContextState): Boolean =
+    state.lastInterrupt > state.resumedAfter
+
+  /** What the client was told of the expressions, if the context exists. */
+  def getExpressionReports(id: ContextId): Option[ExpressionReports] =
+    synchronized(contexts.get(id).map(_.expressionReports))
 
   /** Whether the context was interrupted, or has gone, since a request.
     *
@@ -95,6 +174,10 @@ class ExecutionContextManager {
     synchronized {
       contexts.get(id).forall(_.lastInterrupt > interruptsBefore)
     }
+
+  /** Whether a request for effects was stopped, or its context is gone. */
+  def isStopped(request: LiveRequest): Boolean =
+    isInterruptedSince(request.contextId, request.interruptsBefore)
 
   /** If the context exists, push the item on the stack.
     *
@@ -133,6 +216,7 @@ class ExecutionContextManager {
     */
   private def forgetCallSamples(state: ExecutionContextState): Unit = {
     state.stackEpoch += 1
+    state.expressionReports.forgetValues()
     state.callSampleStore.clear()
     state.callSampleDelivered.clear()
     state.closeCallSampleSession()

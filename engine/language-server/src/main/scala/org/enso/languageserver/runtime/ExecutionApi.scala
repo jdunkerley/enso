@@ -250,6 +250,32 @@ object ExecutionApi {
       }
   }
 
+  /** A run has begun. */
+  case object ExecutionContextExecutionStarted
+      extends Method("executionContext/executionStarted") {
+
+    case class Params(contextId: ContextId, writes: Boolean)
+
+    implicit val hasParams
+      : HasParams.Aux[this.type, ExecutionContextExecutionStarted.Params] =
+      new HasParams[this.type] {
+        type Params = ExecutionContextExecutionStarted.Params
+      }
+  }
+
+  /** A run has really ended. */
+  case object ExecutionContextExecutionEnded
+      extends Method("executionContext/executionEnded") {
+
+    case class Params(contextId: ContextId, wasStopped: Boolean)
+
+    implicit val hasParams
+      : HasParams.Aux[this.type, ExecutionContextExecutionEnded.Params] =
+      new HasParams[this.type] {
+        type Params = ExecutionContextExecutionEnded.Params
+      }
+  }
+
   case object ExecutionContextExecutionStatus
       extends Method("executionContext/executionStatus") {
 

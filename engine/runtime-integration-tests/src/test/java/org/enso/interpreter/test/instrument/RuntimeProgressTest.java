@@ -209,8 +209,7 @@ public class RuntimeProgressTest {
   private static Runtime$Api$Response progressPayload(
       UUID contextId, UUID id, double amount, String msg) {
     var pending =
-        new Runtime$Api$ExpressionUpdate$Payload$Pending(
-            Option.apply(msg), Option.apply(amount), false);
+        new Runtime$Api$ExpressionUpdate$Payload$Pending(Option.apply(msg), Option.apply(amount));
     var up =
         new Runtime$Api$ExpressionUpdate(
             id, Option.empty(), Option.empty(), Vector$.MODULE$.empty(), false, false, pending);

@@ -4,6 +4,7 @@ from Standard.Base import all
 import Standard.Base.Errors.Common.Dry_Run_Operation
 import Standard.Base.Runtime.Context
 import Standard.Base.Logging.Progress
+from Standard.Base.Runtime import undoable_write
 
 import project.Internal.DDL_Transaction
 from project.Errors import SQL_Error, Table_Already_Exists
@@ -15,7 +16,7 @@ from project.Internal.Upload.Operations.Upload_Table import create_table_upload_
    private: true
    ---
 select_into_table_implementation source_table connection table_name primary_key temporary on_problems:Problem_Behavior =
-    Progress.run "Select into table" 8 progress->
+    undoable_write <| Progress.run "Select into table" 8 progress->
         connection.base_connection.maybe_run_maintenance
         resolved_table_name = resolve_temp_table_name connection temporary table_name
         table_naming_helper = connection.base_connection.table_naming_helper

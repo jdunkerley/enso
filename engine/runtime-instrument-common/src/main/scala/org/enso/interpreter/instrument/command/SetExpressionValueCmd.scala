@@ -38,6 +38,7 @@ class SetExpressionValueCmd(request: Api.SetExpressionValueNotification)
                 )
               )
             ctx.state.pendingEdits.enqueue(request.path, pendingApplyEdits)
+            ctx.contextManager.resumeAll(interruptsBefore)
             ctx.jobControlPlane.abortAllJobs(
               "set expression value for expression " + request.expressionId
             )

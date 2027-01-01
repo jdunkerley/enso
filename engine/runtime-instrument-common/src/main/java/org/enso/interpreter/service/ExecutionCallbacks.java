@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import org.enso.interpreter.instrument.ExpressionExecutionState;
 import org.enso.interpreter.instrument.MethodCallsCache;
 import org.enso.interpreter.instrument.OneshotExpression;
@@ -17,7 +18,9 @@ import org.enso.interpreter.instrument.profiling.ExecutionTime;
 import org.enso.interpreter.instrument.profiling.ProfilingInfo;
 import org.enso.interpreter.instrument.telemetry.ProgressTimingCollector;
 import org.enso.interpreter.node.callable.FunctionCallInstrumentationNode;
+import org.enso.interpreter.runtime.EnsoContext;
 import org.enso.interpreter.runtime.callable.UnresolvedSymbol;
+import org.enso.interpreter.runtime.control.ThreadInterruptedException;
 import org.enso.interpreter.runtime.data.Type;
 import org.enso.interpreter.runtime.library.dispatch.TypeOfNode;
 import org.enso.interpreter.runtime.type.Constants;
@@ -46,6 +49,7 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
   private final Consumer<ExpressionCall> functionCallCallback;
   private final Consumer<ExecutedVisualization> onExecutedVisualizationCallback;
   private final Consumer<ExpressionValue> onProgressCallbackOrNull;
+  private final Predicate<UUID> onEvaluationOrNull;
   private ExecutionProgressObserver progressObserver;
 
   /**
@@ -62,6 +66,8 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
    * @param functionCallCallback the consumer of function call events.
    * @param onExecutedVisualizationCallback the consumer of an executed visualization result.
    * @param onProgressCallbackOrNull the consumer of progress events
+   * @param onEvaluationOrNull told of each expression that is about to be evaluated; says whether
+   *     it is to be: if not, it has interrupted the task
    */
   ExecutionCallbacks(
       VisualizationHolder visualizationHolder,
@@ -75,7 +81,8 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
       Consumer<ExpressionValue> onComputedCallback,
       Consumer<ExpressionCall> functionCallCallback,
       Consumer<ExecutedVisualization> onExecutedVisualizationCallback,
-      Consumer<ExpressionValue> onProgressCallbackOrNull) {
+      Consumer<ExpressionValue> onProgressCallbackOrNull,
+      Predicate<UUID> onEvaluationOrNull) {
     this.visualizationHolder = visualizationHolder;
     this.nextExecutionItem = nextExecutionItem;
     this.cache = cache;
@@ -88,6 +95,7 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
     this.functionCallCallback = functionCallCallback;
     this.onExecutedVisualizationCallback = onExecutedVisualizationCallback;
     this.onProgressCallbackOrNull = onProgressCallbackOrNull;
+    this.onEvaluationOrNull = onEvaluationOrNull;
   }
 
   @Override
@@ -110,12 +118,20 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
       // Return null to force re-execution if nested visualization is pending
       return requiresReExecution ? null : result;
     } else {
+      if (!onEvaluation(nodeId)) {
+        return null;
+      }
       if (onProgressCallbackOrNull != null) {
         reportEvaluationProgress(nodeId);
       }
     }
 
     return requiresReExecution ? null : result;
+  }
+
+  @CompilerDirectives.TruffleBoundary
+  private boolean onEvaluation(UUID nodeId) {
+    return onEvaluationOrNull == null || onEvaluationOrNull.test(nodeId);
   }
 
   @CompilerDirectives.TruffleBoundary
@@ -132,6 +148,14 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
               progressTimingCollector);
       refreshObserver(newObserver);
     }
+  }
+
+  /**
+   * The program has ended. If it was interrupted in a node, the progress of that one is still
+   * observed, and what later nodes log on this thread would be taken for it.
+   */
+  void close() {
+    refreshObserver(null);
   }
 
   private void refreshObserver(ExecutionProgressObserver newObserverOrNull) {
@@ -280,7 +304,24 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
     }
   }
 
+  /** Evaluates and answers a one-shot expression. If only that is interrupted, the run goes on. */
   private void executeOneshotExpression(
+      OneshotExpression oneshotExpression,
+      UUID nodeId,
+      Object result,
+      IdExecutionService.Info info) {
+    try {
+      oneshotExpression
+          .evaluation()
+          .run(() -> evaluateOneshotExpression(oneshotExpression, nodeId, result, info));
+    } catch (ThreadInterruptedException interrupt) {
+      if (EnsoContext.get(null).getThreadManager().isInterrupted()) {
+        throw interrupt;
+      }
+    }
+  }
+
+  private void evaluateOneshotExpression(
       OneshotExpression oneshotExpression,
       UUID nodeId,
       Object result,

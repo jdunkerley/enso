@@ -52,6 +52,9 @@ abstract class InstrumentTestContext(
   protected val runtimeServerEmulator: RuntimeServerEmulator =
     new RuntimeServerEmulator(messageQueue, lockManager)
 
+  /** Receives the start and the end of each run, too. */
+  def keepRunEvents(): Unit = runtimeServerEmulator.keepsRunEvents = true
+
   final def send(msg: Api.Request): Unit =
     runtimeServerEmulator.sendToRuntime(msg)
 

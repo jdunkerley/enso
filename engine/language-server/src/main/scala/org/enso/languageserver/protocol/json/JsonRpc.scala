@@ -114,6 +114,8 @@ object JsonRpc {
     .registerNotification(ExecutionContextExpressionUpdates)
     .registerNotification(ExecutionContextExecutionFailed)
     .registerNotification(ExecutionContextExecutionComplete)
+    .registerNotification(ExecutionContextExecutionStarted)
+    .registerNotification(ExecutionContextExecutionEnded)
     .registerNotification(ExecutionContextCallSamples)
     .registerNotification(ExecutionContextExecutionStatus)
     .registerNotification(StandardOutputAppended)

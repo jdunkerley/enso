@@ -16,10 +16,16 @@ final class ContextIsEnabledNode extends Node {
   private @Child GetStateNode stateNode = GetStateNode.create();
   private @Child HasContextEnabledNode hasContextEnabledNode = HasContextEnabledNode.create();
 
-  final boolean execute(Object self, Atom context) {
+  final boolean execute(Object self, Atom context, boolean isToWrite) {
     var currentEnv =
         stateNode.forClass(ExecutionEnvironment.class, EnsoContext::getGlobalExecutionEnvironment);
     var ret = hasContextEnabledNode.executeHasContextEnabled(currentEnv, context.getConstructor());
+    if (isToWrite) {
+      var ctx = EnsoContext.get(this);
+      if (context.getConstructor() == ctx.getBuiltins().context().getOutput()) {
+        ctx.getWriteLog().asked(ret);
+      }
+    }
     return ret;
   }
 }

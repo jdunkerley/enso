@@ -35,6 +35,11 @@ public final class ExecutionEnvironment {
     return this.name.toString();
   }
 
+  /** Whether what runs in this environment may write. */
+  public boolean isOutputEnabled() {
+    return permissions.output();
+  }
+
   public static ExecutionEnvironment forName(String name) {
     return switch (name) {
       case LIVE_ENVIRONMENT_NAME -> LIVE;

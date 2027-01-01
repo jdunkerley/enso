@@ -442,7 +442,7 @@ final private[job] class CallSamplesOfRun(
       // Note [Selections Are Resolved When The Run Enters The Function]
       val resolve: Supplier[java.util.List[CallSampleRun.Resolved]] = () =>
         resolveSelections().asJava
-      new CallSampleRun(
+      started = new CallSampleRun(
         params.selections.view.mapValues(Integer.valueOf).toMap.asJava,
         resolve,
         (value: ExpressionValue, trace: AnyRef) =>
@@ -462,7 +462,11 @@ final private[job] class CallSamplesOfRun(
               .keepCallSampleSession(contextId, snapshot, Option(session))
         }
       )
+      started
     }
+
+  /** The observer of the run, once the run has come to the shown function. */
+  private var started: CallSampleRun = _
 
   private def resolveSelections(): Seq[CallSampleRun.Resolved] = {
     val selected = params.selections.keySet
@@ -518,6 +522,79 @@ final private[job] class CallSamplesOfRun(
       ctx.contextManager.storeSamplesFor(contextId, snapshot, fresh, replay)
     send(fresh)
     publish(fresh, stored, cache, syncState)
+  }
+
+  /** Answers the selections of a run that was stopped. A selection whose hosts
+    * have their values is answered as ever, as the next run need not evaluate
+    * them, and so is one that the run sends again. Of any other the client gets
+    * what the call had come to, and nothing is stored: the next run counts it
+    * again, and its body visualizations wait for that.
+    */
+  def finishStopped(
+    cache: RuntimeCache,
+    syncState: UpdatesSynchronizationState
+  ): Unit =
+    if (!sent && params.selections.nonEmpty) {
+      sent = true
+      val run = started
+      if (run != null) ctx.executionService.describeStopped(run).await()
+      val observed: Map[UUID, CallSampleRun.Observed] =
+        if (run == null) Map()
+        else run.observed().asScala.map(o => o.id() -> o).toMap
+      val reports = ctx.contextManager.getExpressionReports(contextId)
+      def isComplete(lambda: UUID): Boolean =
+        found
+          .get(lambda)
+          .exists(resolved =>
+            resolved.hosts.nonEmpty &&
+            resolved.hosts.forall(id => reports.exists(_.isFinished(id)))
+          )
+      val complete =
+        if (run == null || !run.entered()) Map[UUID, StoredSample]()
+        else
+          freshSamples(run, observed).filter { case (lambda, _) =>
+            isComplete(lambda)
+          }
+      val incomplete = (params.selections -- complete.keys -- replay.keys)
+        .map { case (lambda, call) =>
+          lambda -> stoppedSample(lambda, call, observed.get(lambda))
+        }
+      if (run != null) run.release()
+      val stored = ctx.contextManager
+        .storeSamplesFor(contextId, snapshot, complete, replay)
+      send(complete ++ incomplete)
+      publish(complete, stored, cache, syncState)
+    }
+
+  /** What a selected call had come to when the run was stopped. */
+  private def stoppedSample(
+    lambda: UUID,
+    call: Int,
+    observed: Option[CallSampleRun.Observed]
+  ): StoredSample = {
+    val bodyIds = found
+      .get(lambda)
+      .map(_.bodyIds)
+      .getOrElse(unreachedBodyIds(lambda))
+    val values = observed
+      .filter(_.totalCalls() >= call)
+      .map(
+        _.updates().asScala.toVector.map(_.asInstanceOf[Api.ExpressionUpdate])
+      )
+      .getOrElse(Vector())
+    val sample = entry(
+      lambda,
+      call,
+      Api.CallSampleStatus.Stopped(),
+      observed.map(_.totalCalls()).getOrElse(0),
+      observed.map(_.failedCalls()).getOrElse(0),
+      observed.map(_.firstFailedCall()).getOrElse(0)
+    ).copy(
+      values = values,
+      unavailable = (bodyIds -- values.map(_.expressionId)).toVector
+        .map(Api.UnavailableValue(_, Api.UnavailableReason.Stopped()))
+    )
+    StoredSample(sample, resolved = false, Map(), bodyIds)
   }
 
   /** Answers the selections of a run that did not reach the shown function:

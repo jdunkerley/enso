@@ -11,6 +11,7 @@ import project.System.File.File
 import project.System.File.File_Access.File_Access
 from project.Data.Boolean import Boolean, False, True
 from project.Error import all
+from project.Runtime import write_is_final, write_was_undone
 from project.System.File.Generic.File_Write_Strategy import default_append, default_overwrite, File_Write_Strategy
 
 polyglot java import org.enso.base.file_system.File_Utils
@@ -77,8 +78,9 @@ moving_backup file action = recover_io_and_not_found <|
 private write_new_file file action ~when_written ~when_exists =
     was_created = Ref.new False
     is_finished = Ref.new False
-    delete_unfinished _ =
-        if was_created.get && is_finished.get.not then file.delete_if_exists
+    delete_unfinished _ = if is_finished.get.not then
+        deleted = if was_created.get then file.delete_if_exists
+        deleted.if_not_error write_was_undone
     result = Managed_Resource.bracket Nothing delete_unfinished _->
         written = file.with_output_stream [File_Access.Write, File_Access.Create_New] output_stream->
             was_created.put True
@@ -102,6 +104,7 @@ private write_new_file file action ~when_written ~when_exists =
    come between the two.
 replace_keeping_backup (new_file : File) (file : File) (backup_file : File) =
     Context.Output.check_enabled disabled_message="As writing is disabled, cannot move file. Press the Write button ▶ to perform the operation."
+    write_is_final
     File_Error.handle_java_exceptions file <|
         File_Utils.replaceKeepingBackup new_file.java_path.normalize file.java_path.normalize backup_file.java_path.normalize
 
