@@ -4,7 +4,7 @@ import { ConditionVariable } from '$/utils/ConditionVariable'
 import { proxyRefs } from '$/utils/reactivity'
 import { assert } from '@/util/assert'
 import { Ast } from '@/util/ast'
-import { type AstId, MutableModule } from '@/util/ast/abstract'
+import { type AstId, type Identifier, MutableModule } from '@/util/ast/abstract'
 import { reactiveModule } from '@/util/ast/reactive'
 import { type Events, stringUnionToArray } from '@/util/data/observable'
 import type { MethodPointer } from '@/util/methodPointer'
@@ -42,6 +42,7 @@ import {
   filterOutRedundantImports,
   importsWithoutConflicts,
   missingImports,
+  nameThroughModule,
   printRequiredImport,
   type RequiredImport,
 } from './imports'
@@ -389,10 +390,13 @@ export async function createModuleStore(
     /**
      * Try adding imports. Do not add those conflicting with existing imports - return
      * {@link DetectedConflict} in such case.
+     * @param code - The code, in `edit`, that the imports are for. Where it names a type whose
+     * module the name means here, it is changed to name the type through the module.
      */
     function addMissingImports(
       edit: MutableModule,
       newImports: RequiredImport[],
+      code?: Ast.MutableAst,
     ): DetectedConflict[] | undefined {
       if (!root.value) {
         console.error(`BUG: Cannot add required imports: No BodyBlock module root.`)
@@ -407,6 +411,13 @@ export async function createModuleStore(
         const conflictInfo = detectImportConflicts(suggestionDb.entries, existingImports, newImport)
         if (conflictInfo?.detected) {
           conflicts.push(conflictInfo)
+          if (code && conflictInfo.module)
+            nameThroughModule(
+              suggestionDb.entries,
+              code,
+              conflictInfo.pattern as Identifier,
+              conflictInfo.module,
+            )
         } else {
           nonConflictingImports.push(newImport)
         }

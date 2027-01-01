@@ -5,6 +5,17 @@ import logic (`imports.ts`).
 
 - `requiredImports` is what a suggestion entry needs; `addMissingImports` adds
   them, skipping covered and conflicting ones.
+- **A name is a type or the module that defines it, never both** (#1179), and
+  two imports that give one name to two things do not compile. So `covers` never
+  takes everything of a library (or its type `Matrix`) for the module
+  `Standard.Image.Matrix`, except for the module's extension methods
+  (`forExtensions`), which no code reaches by the module's name. A function
+  beside the type of its module (`pair` of `Standard.Base.Data.Pair`) is
+  imported and called by its own name: write a static entry with
+  `staticEntryCode`, not `entryDisplayPath`. Where the project imports the
+  module and a type of it is needed, `addMissingImports` adds nothing and, given
+  the code, names the type through the module (`Matrix.Matrix.zeros`,
+  `nameThroughModule`).
 - `requiredImportsForTypeName` turns a widget option's `requires` (a type's
   qualified name, from the format dropdowns since #489) into the imports it
   needs: the suggestion entry (a catalogue entry counts), else the type its own

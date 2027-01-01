@@ -119,7 +119,7 @@ const icon = computed<IconName>(() => suggestion.value?.iconName ?? 'marketplace
 const signature = computed(() => {
   const entry = suggestion.value
   return entry && entryIsCallable(entry) ?
-      entrySignature(entry, entry.returnType(projectNames.value))
+      entrySignature(db.value.entries, entry, entry.returnType(projectNames.value))
     : undefined
 })
 
