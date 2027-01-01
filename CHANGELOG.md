@@ -3,7 +3,7 @@
 #### Enso IDE
 
 - [In a narrow visualization, the toolbar buttons and pickers that do not fit
-  are in a menu at its end, rather than cut off.][NNNN]
+  are in a menu at its end, rather than cut off.][1244]
 - [The scatter plot of a table has an "X Axis" picker in its toolbar, to choose
   which column of numbers, dates or times it plots along the bottom.][1224]
 - [A component that something open moves aside keeps the place you gave it, and
@@ -735,7 +735,7 @@
 [1126]: https://github.com/jdunkerley/enso/pull/1126
 [1224]: https://github.com/jdunkerley/enso/pull/1224
 [1225]: https://github.com/jdunkerley/enso/pull/1225
-[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
+[1244]: https://github.com/jdunkerley/enso/pull/1244
 [1225]: https://github.com/jdunkerley/enso/pull/1225
 [1202]: https://github.com/jdunkerley/enso/pull/1202
 [1064]: https://github.com/jdunkerley/enso/pull/1064
