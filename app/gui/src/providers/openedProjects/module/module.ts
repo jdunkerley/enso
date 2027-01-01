@@ -382,7 +382,8 @@ export async function createModuleStore(
     function setWidgetMetadata(widget: AstId, widgetKey: string, md: unknown) {
       const ast = module.value?.tryGet(widget)
       if (!ast) return
-      ast.setWidgetMetadata(widgetKey, md)
+      if (md === undefined) ast.mutableWidgetsMetadata().delete(widgetKey)
+      else ast.setWidgetMetadata(widgetKey, md)
     }
 
     /**
