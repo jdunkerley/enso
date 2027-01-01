@@ -669,8 +669,6 @@
 - [The period and amount dropdowns of `Date` and `Date_Time` (`+`, `-`, `up_to`,
   `start_of` and so on) write `..Day`, `..Month`, `..Hour` rather than
   `Date_Period.Day`, like `Time_Of_Day`'s.][846]
-- [`take` and `drop` of the first rows work on a database table that is not
-  sorted; the database picks the rows.][1248]
 - [Date_Time's functions have typed arguments with working widgets, including
   period dropdowns for start_of, end_of, + and -.][832]
 - [`Time_Of_Day`'s functions have typed arguments with working widgets: `+` and
@@ -736,6 +734,8 @@
 - [Database connections and tables can be saved as local datalinks][276]:
   `save_as_data_link` now accepts a local `File` as well as an `Enso_File`. The
   password is stored as a local secret reference, not in the `.datalink` file.
+- [`take` and `drop` of the first rows work on a database table that is not
+  sorted; the database picks the rows.][1248]
 - [Secrets work without Enso Cloud][262]: `Enso_Secret.create` and `get` keep
   secrets in an encrypted local file (`secret://name`), which can be used in
   HTTP headers, database credentials and datalinks. Without a `parent`,
@@ -788,7 +788,6 @@
 [977]: https://github.com/jdunkerley/enso/pull/977
 [1231]: https://github.com/jdunkerley/enso/pull/1231
 [976]: https://github.com/jdunkerley/enso/pull/976
-[1248]: https://github.com/jdunkerley/enso/pull/1248
 [967]: https://github.com/jdunkerley/enso/pull/967
 [1130]: https://github.com/jdunkerley/enso/pull/1130
 [960]: https://github.com/jdunkerley/enso/pull/960
@@ -872,6 +871,7 @@
 [465]: https://github.com/jdunkerley/enso/pull/465
 [116]: https://github.com/jdunkerley/enso/pull/116
 [276]: https://github.com/jdunkerley/enso/pull/276
+[1248]: https://github.com/jdunkerley/enso/pull/1248
 [262]: https://github.com/jdunkerley/enso/pull/262
 [255]: https://github.com/jdunkerley/enso/pull/255
 [256]: https://github.com/jdunkerley/enso/pull/256
