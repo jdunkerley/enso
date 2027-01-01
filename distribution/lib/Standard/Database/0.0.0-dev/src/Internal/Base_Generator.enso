@@ -132,10 +132,7 @@ type SQL_Generator
     generate_from_part : Dialect -> SQL_IR_From_Part -> SQL_Builder
     generate_from_part self dialect from_spec = case from_spec of
         SQL_IR_From_Part.Table name schema as_name _ ->
-            wrapped_ident = if schema == "" then dialect.wrap_identifier name else
-                ## Assume's identifier is <schema>.<name>
-                dialect.wrap_identifier schema ++ "." ++ dialect.wrap_identifier name
-            wrapped_ident ++ alias dialect as_name
+            wrap_table_name dialect name schema ++ alias dialect as_name
         SQL_IR_From_Part.Query raw_sql as_name ->
             subquery = case raw_sql of
                 prepared_statement : SQL_Statement ->
@@ -271,13 +268,13 @@ type SQL_Generator
             SQL_Builder.code "DROP TABLE " ++ maybe_if_exists ++ dialect.wrap_identifier name
         SQL_IR_Statement.Truncate_Table name ->
             dialect.generate_truncate_table_sql name
-        SQL_IR_Statement.Insert_From_Select table_name column_names select_query -> case select_query of
+        SQL_IR_Statement.Insert_From_Select table_name schema column_names select_query -> case select_query of
             SQL_IR_Statement.Select _ _ ->
                 inner_query = self.generate_sub_query dialect select_query
                 columns_part = SQL_Builder.join ", " (column_names.map dialect.wrap_identifier) . paren
-                SQL_Builder.code "INSERT INTO " ++ dialect.wrap_identifier table_name ++ " " ++ columns_part ++ " " ++ inner_query
+                SQL_Builder.code "INSERT INTO " ++ wrap_table_name dialect table_name schema ++ " " ++ columns_part ++ " " ++ inner_query
             _ -> Panic.throw (Illegal_State.Error "The inner query of `SQL_IR_Statement.Insert_From_Select` must be `SQL_IR_Statement.Select`, but it was "+select_query.to_display_text+". This is a bug in the Database library.")
-        SQL_IR_Statement.Update_From_Table target_table_name source_table_name column_names key_columns ->
+        SQL_IR_Statement.Update_From_Table target_table_name target_schema source_table_name column_names key_columns ->
             target = dialect.wrap_identifier target_table_name
             source = dialect.wrap_identifier source_table_name
             if column_names.is_empty then
@@ -290,8 +287,8 @@ type SQL_Generator
             key_part = SQL_Builder.join " AND " <| key_columns.map column_name->
                 id = dialect.wrap_identifier column_name
                 target ++ "." ++ id ++ "=" ++ source ++ "." ++ id
-            SQL_Builder.code "UPDATE " ++ target ++ " SET " ++ set_part ++ " FROM " ++ source ++ " WHERE " ++ key_part
-        SQL_IR_Statement.Delete_Unmatched_Rows target_table_name source_table_name key_columns ->
+            SQL_Builder.code "UPDATE " ++ wrap_table_name dialect target_table_name target_schema ++ " SET " ++ set_part ++ " FROM " ++ source ++ " WHERE " ++ key_part
+        SQL_IR_Statement.Delete_Unmatched_Rows target_table_name target_schema source_table_name key_columns ->
             target = dialect.wrap_identifier target_table_name
             source = dialect.wrap_identifier source_table_name
             if key_columns.is_empty then
@@ -299,8 +296,8 @@ type SQL_Generator
             conditions = SQL_Builder.join " AND " <| key_columns.map name->
                 id = dialect.wrap_identifier name
                 target ++ "." ++ id ++ "=" ++ source ++ "." ++ id
-            SQL_Builder.code "DELETE FROM " ++ target ++ " WHERE NOT EXISTS (SELECT 1 FROM " ++ source ++ " WHERE " ++ conditions ++ ")"
-        SQL_IR_Statement.Delete_Matching_Rows target_table_name source_table_name key_columns ->
+            SQL_Builder.code "DELETE FROM " ++ wrap_table_name dialect target_table_name target_schema ++ " WHERE NOT EXISTS (SELECT 1 FROM " ++ source ++ " WHERE " ++ conditions ++ ")"
+        SQL_IR_Statement.Delete_Matching_Rows target_table_name target_schema source_table_name key_columns ->
             target = dialect.wrap_identifier target_table_name
             source = dialect.wrap_identifier source_table_name
             if key_columns.is_empty then
@@ -308,8 +305,19 @@ type SQL_Generator
             conditions = SQL_Builder.join " AND " <| key_columns.map name->
                 id = dialect.wrap_identifier name
                 target ++ "." ++ id ++ "=" ++ source ++ "." ++ id
-            SQL_Builder.code "DELETE FROM " ++ target ++ " WHERE EXISTS (SELECT 1 FROM " ++ source ++ " WHERE " ++ conditions ++ ")"
+            SQL_Builder.code "DELETE FROM " ++ wrap_table_name dialect target_table_name target_schema ++ " WHERE EXISTS (SELECT 1 FROM " ++ source ++ " WHERE " ++ conditions ++ ")"
         _ -> Error.throw <| Unsupported_Database_Operation.Error query.to_text
+
+## ---
+   private: true
+   ---
+   The name of a table as a statement has to give it: with its schema, unless
+   that is `""`, for a table of the connection's own schema. Within the
+   statement, its columns are still qualified with the name of the table only.
+wrap_table_name : Dialect -> Text -> Text -> SQL_Builder
+wrap_table_name dialect name schema =
+    wrapped_name = dialect.wrap_identifier name
+    if schema == "" then wrapped_name else dialect.wrap_identifier schema ++ "." ++ wrapped_name
 
 ## ---
    private: true
@@ -441,6 +449,20 @@ make_right_unary_op name =
 
    ## Arguments
     - `name`: The name of the function.
+make_weighted_average : Vector SQL_Builder -> SQL_Builder
+make_weighted_average arguments =
+    value = arguments.at 0 . paren
+    weight = arguments.at 1 . paren
+    # The weight once more, cast for being summed on its own.
+    summed_weight = arguments.at 2 . paren
+    weighted = SQL_Builder.code "SUM(" ++ value ++ " * " ++ weight ++ ")"
+    # A row without a value takes no part in the sum of the weights either.
+    total = SQL_Builder.code "SUM(CASE WHEN " ++ value ++ " IS NOT NULL THEN " ++ summed_weight ++ " END)"
+    (weighted ++ " / NULLIF(" ++ total ++ ", 0)") . paren
+
+## ---
+   private: true
+   ---
 make_function : Text -> (Vector SQL_Builder -> SQL_Builder)
 make_function name =
     arguments ->
@@ -492,7 +514,7 @@ base_dialect_operations =
     neq = lift_binary_op "!=" make_not_equals
     compare = [eq, neq, bin "<", bin ">", bin "<=", bin ">=", ["BETWEEN", make_between], ["CUSTOM_SQL", make_custom_sql]]
     functions = [["COALESCE", make_function "COALESCE"], ["ROW_MIN", make_function "MIN"], ["ROW_MAX", make_function "MAX"]]
-    agg = [fun "MAX", fun "MIN", fun "AVG", fun "SUM"]
+    agg = [fun "MAX", fun "MIN", fun "AVG", fun "SUM", ["WEIGHTED_AVERAGE", make_weighted_average]]
     counts = [fun "COUNT", ["COUNT_ROWS", make_constant "COUNT(*)"]]
     text = [is_empty, bin "LIKE", simple_equals_ignore_case, fold_case, make_case_sensitive, length, ["SUBSTR", make_function "SUBSTR"]]
     nulls = [["IS_NULL", make_right_unary_op "IS NULL"], ["FILL_NULL", make_function "COALESCE"]]
@@ -790,10 +812,10 @@ collect_table_names (query : SQL_IR_Statement) -> Vector Text =
         SQL_IR_Statement.Create_Table table_name _ _ _ -> [table_name]
         SQL_IR_Statement.Drop_Table table_name _ -> [table_name]
         SQL_IR_Statement.Truncate_Table table_name -> [table_name]
-        SQL_IR_Statement.Insert_From_Select table_name _ _ -> [table_name]
-        SQL_IR_Statement.Update_From_Table target_table_name source_table_name _ _ -> [target_table_name, source_table_name]
-        SQL_IR_Statement.Delete_Unmatched_Rows target_table_name source_table_name _ -> [target_table_name, source_table_name]
-        SQL_IR_Statement.Delete_Matching_Rows  target_table_name source_table_name _ -> [target_table_name, source_table_name]
+        SQL_IR_Statement.Insert_From_Select table_name _ _ _ -> [table_name]
+        SQL_IR_Statement.Update_From_Table target_table_name _ source_table_name _ _ -> [target_table_name, source_table_name]
+        SQL_IR_Statement.Delete_Unmatched_Rows target_table_name _ source_table_name _ -> [target_table_name, source_table_name]
+        SQL_IR_Statement.Delete_Matching_Rows target_table_name _ source_table_name _ -> [target_table_name, source_table_name]
         SQL_IR_Expression.Column origin _ -> [origin]
         SQL_IR_From_Part.Table table_name _ alias _ -> [table_name, alias]
         SQL_IR_From_Part.Query _ alias -> [alias]

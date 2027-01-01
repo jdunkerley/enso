@@ -2,7 +2,8 @@ package org.enso.interpreter.test.instrument
 
 import org.enso.interpreter.runtime.`type`.ConstantsGen
 import org.enso.interpreter.test.Metadata
-import org.enso.common.LanguageInfo
+import org.enso.common.{LanguageInfo, MethodNames}
+import org.enso.interpreter.runtime.EnsoContext
 import org.enso.common.RuntimeOptions
 import org.enso.polyglot.RuntimeServerInfo
 import org.enso.polyglot.runtime.Runtime.Api
@@ -3066,6 +3067,250 @@ class RuntimeErrorsTest
         |    1 -> Panic.throw "boom"
         |    _ -> 0""".stripMargin.replace("\r\n", "\n")
     caughtPanicOf(function, "g 1") shouldEqual List("caught")
+  }
+
+  // Note [Two Exports Of One Name] in ExportsResolution
+  it should "report a conflict of two exports while an edit of another module makes one" in {
+    val contextId  = UUID.randomUUID()
+    val requestId  = UUID.randomUUID()
+    val moduleName = "Enso_Test.Test.Main"
+
+    def main(text: String) =
+      s"""from Standard.Base import IO
+         |from project.B import Z
+         |
+         |main = IO.println "$text "+Z.name
+         |""".stripMargin.linesIterator.mkString("\n")
+    val ownZ  = "type Z\n    name = \"Z of C\"\n"
+    val sameZ = "export project.A.Z\n"
+    val bCode = "export project.A.Z\nfrom project.C export Z\n"
+    val files = Seq(
+      "A" -> "type Z\n    name = \"Z of A\"\n",
+      "B" -> bCode,
+      "C" -> sameZ,
+      "D" -> "type Z\n    name = \"Z of D\"\n"
+    ).map { case (name, code) => context.writeInSrcDir(name, code) -> code }
+    val bFile    = files(1)._1
+    val cFile    = files(2)._1
+    val mainFile = context.writeMain(main("0"))
+
+    def complete(): Seq[Api.ExecutionResult.Diagnostic] = {
+      val messages = Iterator
+        .continually(context.receive)
+        .takeWhile(_.isDefined)
+        .flatten
+        .map(_.payload)
+      val diagnostics = Seq.newBuilder[Api.ExecutionResult.Diagnostic]
+      messages.find {
+        case Api.ExecutionUpdate(_, more) => diagnostics ++= more; false
+        case Api.ExecutionFailed(_, why)  => fail(why.toString)
+        case _: Api.ExecutionComplete     => true
+        case _                            => false
+      } shouldBe defined
+      diagnostics.result()
+    }
+    def edit(file: File, from: String, to: String): Unit = {
+      val lines = from.split("\n", -1)
+      context.send(
+        Api.Request(
+          Api.EditFileNotification(
+            file,
+            Seq(
+              TextEdit(
+                model.Range(
+                  model.Position(0, 0),
+                  model.Position(lines.length - 1, lines.last.length)
+                ),
+                to
+              )
+            ),
+            execute = true,
+            idMap   = None
+          )
+        )
+      )
+    }
+    // B is not compiled again, so nobody is told of its errors
+    def conflictsOfB: List[String] = {
+      val ensoContext = context.context
+        .getBindings(LanguageInfo.ID)
+        .invokeMember(MethodNames.TopScope.LEAK_CONTEXT)
+        .asHostObject[EnsoContext]()
+      val ir = ensoContext.findModule("Enso_Test.Test.B").get.getIr
+      ir.getDiagnostics.toList.map(_.message(_ => "?"))
+    }
+
+    context.send(Api.Request(requestId, Api.CreateContextRequest(contextId)))
+    context.receive.map(_.payload) shouldEqual Some(
+      Api.CreateContextResponse(contextId)
+    )
+    files.foreach { case (file, code) =>
+      context.send(Api.Request(requestId, Api.OpenFileRequest(file, code)))
+    }
+    // the files are known before the module that imports them is compiled
+    files.foreach { _ =>
+      context.receive.map(_.payload) shouldEqual Some(Api.OpenFileResponse)
+    }
+    context.send(
+      Api.Request(requestId, Api.OpenFileRequest(mainFile, main("0")))
+    )
+    context.send(
+      Api.Request(
+        requestId,
+        Api.PushContextRequest(
+          contextId,
+          Api.StackItem.ExplicitCall(
+            Api.MethodPointer(moduleName, moduleName, "main"),
+            None,
+            Vector()
+          )
+        )
+      )
+    )
+    complete()
+    context.consumeOut shouldEqual List("0 Z of A")
+
+    // B has not changed, but its two exports are no longer the same type
+    edit(cFile, sameZ, ownZ)
+    complete()
+    context.consumeOut
+    edit(mainFile, main("0"), main("1"))
+    complete()
+    context.consumeOut shouldEqual List("1 Z of A")
+    conflictsOfB should have length 1
+    conflictsOfB.head should include(
+      "the type `Enso_Test.Test.A.Z` and the type `Enso_Test.Test.C.Z`"
+    )
+
+    edit(cFile, ownZ, sameZ)
+    complete()
+    context.consumeOut
+    edit(mainFile, main("1"), main("2"))
+    complete()
+    context.consumeOut shouldEqual List("2 Z of A")
+    conflictsOfB shouldBe empty
+
+    // the module with the exports itself
+    val conflict = bCode + "export project.D.Z\n"
+    edit(bFile, bCode, conflict)
+    val diagnostics =
+      complete().filter(_.message.exists(_.contains("as two things")))
+    diagnostics.map(_.kind) shouldEqual Seq(Api.DiagnosticType.Error)
+    diagnostics.head.location shouldEqual Some(
+      model.Range(model.Position(2, 17), model.Position(2, 18))
+    )
+    context.consumeOut should contain("2 Z of A")
+    edit(bFile, conflict, bCode)
+    complete().filter(
+      _.message.exists(_.contains("as two things"))
+    ) shouldBe empty
+    context.consumeOut shouldEqual List("2 Z of A")
+  }
+
+  it should "report on its node that only a module holds a name (#1179)" in {
+    val contextId  = UUID.randomUUID()
+    val requestId  = UUID.randomUUID()
+    val moduleName = "Enso_Test.Test.Main"
+    val metadata   = new Metadata
+    val code =
+      """from Enso_Test.Test.Mod import Mod
+        |
+        |main =
+        |    x = Mod.Other
+        |    y = x.to_text
+        |    y
+        |""".stripMargin.linesIterator.mkString("\n")
+    val xId      = metadata.addItem(code.indexOf("Mod.Other"), 9)
+    val yId      = metadata.addItem(code.indexOf("x.to_text"), 9)
+    val contents = metadata.appendToCode(code)
+    val modContents =
+      """type Mod
+        |    fixed = "mod"
+        |
+        |type Other
+        |    sv = "other"
+        |""".stripMargin.linesIterator.mkString("\n")
+    val modFile  = context.writeInSrcDir("Mod", modContents)
+    val mainFile = context.writeMain(contents)
+
+    /** The last update of each expression in the messages of a run. */
+    def updatesOfRun(): Map[UUID, Api.ExpressionUpdate.Payload] = {
+      val responses = Iterator
+        .continually(context.receiveWithTimeout(60))
+        .takeWhile(response =>
+          !response.contains(context.executionComplete(contextId))
+        )
+        .map(_.getOrElse(fail("The run did not complete")))
+        .toList
+      responses
+        .collect { case Api.Response(_, Api.ExpressionUpdates(_, updates)) =>
+          updates
+        }
+        .flatten
+        .filterNot(_.payload.isInstanceOf[Api.ExpressionUpdate.Payload.Pending])
+        .map(update => update.expressionId -> update.payload)
+        .toMap
+    }
+
+    context.send(Api.Request(requestId, Api.CreateContextRequest(contextId)))
+    context.receive shouldEqual Some(
+      Api.Response(requestId, Api.CreateContextResponse(contextId))
+    )
+    Seq(modFile -> modContents, mainFile -> contents).foreach {
+      case (file, text) =>
+        context.send(Api.Request(requestId, Api.OpenFileRequest(file, text)))
+        context.receive shouldEqual Some(
+          Api.Response(Some(requestId), Api.OpenFileResponse)
+        )
+    }
+    context.send(
+      Api.Request(
+        requestId,
+        Api.PushContextRequest(
+          contextId,
+          Api.StackItem.ExplicitCall(
+            Api.MethodPointer(moduleName, moduleName, "main"),
+            None,
+            Vector()
+          )
+        )
+      )
+    )
+
+    val broken = updatesOfRun()
+    Seq(xId, yId).foreach { id =>
+      broken.get(id) match {
+        case Some(panic: Api.ExpressionUpdate.Payload.Panic) =>
+          panic.message should include("`Other` is not part of it")
+        case other => fail(s"No compile error on the node: $other")
+      }
+    }
+
+    // Correct the name: `x = Mod.Other` becomes `x = Mod.fixed`.
+    context.send(
+      Api.Request(
+        Api.EditFileNotification(
+          mainFile,
+          Seq(
+            TextEdit(
+              model.Range(model.Position(3, 12), model.Position(3, 17)),
+              "fixed"
+            )
+          ),
+          execute = true,
+          idMap   = None
+        )
+      )
+    )
+
+    val corrected = updatesOfRun()
+    Seq(xId, yId).foreach { id =>
+      corrected.get(id) match {
+        case Some(_: Api.ExpressionUpdate.Payload.Value) =>
+        case other =>
+          fail(s"The error was not cleared from the node: $other")
+      }
+    }
   }
 
 }

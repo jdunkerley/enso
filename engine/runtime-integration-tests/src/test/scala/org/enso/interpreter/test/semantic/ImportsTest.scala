@@ -133,7 +133,10 @@ class ImportsTest extends PackageTest {
       fail("Should throw CompilerError")
     } catch {
       case e: InterpreterException =>
-        e.getMessage.contains("Conflicting resolutions") shouldBe true
+        e.getMessage should include(
+          "B.enso:1:6: error: The name `C` is exported as two things: the type `local.Test_Submodules_Name_Conflict.A.B.C` and the module `local.Test_Submodules_Name_Conflict.A.B.C`."
+        )
+        consumeOut
     }
   }
 
@@ -195,7 +198,7 @@ class ImportsTest extends PackageTest {
     ).toString shouldEqual "Foo"
     val outLines = consumeOut.filterNot(shouldSkipLine)
     outLines.head should include(
-      "Main.enso:2:1: warning: The exported type `Atom` in `local.Test_Fully_Qualified_Name_Conflict.Atom` module will cause name conflict when attempting to use a fully qualified name of the `local.Test_Fully_Qualified_Name_Conflict.Atom.Foo` module."
+      "Main.enso:2:1: warning: The exported type `Atom` in `local.Test_Fully_Qualified_Name_Conflict.Atom` module hides that module in fully qualified names: a member of the type takes precedence over a module of the same name, such as `local.Test_Fully_Qualified_Name_Conflict.Atom.Foo`."
     )
   }
 

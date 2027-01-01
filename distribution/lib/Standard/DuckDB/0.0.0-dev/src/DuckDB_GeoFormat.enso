@@ -14,9 +14,10 @@ type DuckDB_GeoFormat
     MapInfo
 
     ## If using a feature_collection then written as a single Geo JSON object.
+       If not, as a sequence: one feature on each line.
        GeoJSON format (https://gdal.org/en/stable/drivers/vector/geojson.html).
        GeoJSON Sequence format (https://gdal.org/en/stable/drivers/vector/geojsonseq.html).
-    GeoJSON feature_collection:Boolean=False
+    GeoJSON feature_collection:Boolean=True
 
     ## KML format (https://gdal.org/en/stable/drivers/vector/kml.html).
     KML
@@ -27,9 +28,9 @@ type DuckDB_GeoFormat
     private to_sql self = case self of
         DuckDB_GeoFormat.Shapefile -> ", DRIVER 'ESRI Shapefile'"
         DuckDB_GeoFormat.MapInfo -> ", DRIVER 'MapInfo File'"
-        DuckDB_GeoFormat.GeoJSON fc -> if fc then ", DRIVER 'GeoJSONSeq'" else ", DRIVER 'GeoJSON'"
+        DuckDB_GeoFormat.GeoJSON fc -> if fc then ", DRIVER 'GeoJSON'" else ", DRIVER 'GeoJSONSeq'"
         DuckDB_GeoFormat.KML -> ", DRIVER 'KML'"
-        DuckDB_GeoFormat.Custom_Driver name opts -> ", DRIVER '" + (name.replace "'" "''") + "'" + (if opts != "" then " LAYER_CREATION_OPTIONS '" + (opts.replace "'" "''") + "'" else "")
+        DuckDB_GeoFormat.Custom_Driver name opts -> ", DRIVER '" + (name.replace "'" "''") + "'" + (if opts != "" then ", LAYER_CREATION_OPTIONS '" + (opts.replace "'" "''") + "'" else "")
 
 ## The widget of a `DuckDB_GeoFormat`: the connection's spatial drivers.
 private _geo_format_widget connection:DuckDB_Connection -> Widget =

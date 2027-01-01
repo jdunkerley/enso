@@ -20,6 +20,7 @@ import Standard.Base.Internal.Rounding_Helpers
 from Standard.Base.Data.Index_Sub_Range import drop_helper, normalize_ranges, take_helper
 
 import project.Column.Column
+import project.Date_Part.Date_Part
 import project.Constants.Previous_Value
 import project.Data_Formatter.Data_Formatter
 import project.Fill_With.Fill_With
@@ -504,6 +505,18 @@ type In_Memory_Column_Implementation
         Value_Type_Checks.has_date this_column
         apply_unary_operation this_column DatePartOperation.YEAR_INSTANCE
 
+    quarter (this_column : Column & In_Memory_Column) =
+        Value_Type_Checks.has_date this_column
+        apply_unary_operation this_column DatePartOperation.QUARTER_INSTANCE
+
+    week_of_year (this_column : Column & In_Memory_Column) =
+        Value_Type_Checks.has_date this_column
+        apply_unary_operation this_column DatePartOperation.WEEK_INSTANCE . rename (naming_helper.function_name "week_of_year" [this_column])
+
+    year_of_week (this_column : Column & In_Memory_Column) =
+        Value_Type_Checks.has_date this_column
+        apply_unary_operation this_column DatePartOperation.YEAR_OF_WEEK_INSTANCE
+
     month (this_column : Column & In_Memory_Column) =
         Value_Type_Checks.has_date this_column
         apply_unary_operation this_column DatePartOperation.MONTH_INSTANCE
@@ -532,7 +545,7 @@ type In_Memory_Column_Implementation
         Value_Type_Checks.has_time this_column
         apply_unary_operation this_column DatePartOperation.SECOND_INSTANCE
 
-    date_part (this_column : Column & In_Memory_Column) (period : Date_Period | Time_Period) =
+    date_part (this_column : Column & In_Memory_Column) (period : Date_Period | Time_Period | Date_Part) =
         date_part_operation col name =
             operation = case name of
                 DatePartOperation.YEAR -> DatePartOperation.YEAR_INSTANCE

@@ -1,6 +1,6 @@
 package org.enso.table.parsing.problems;
 
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Set;
 import org.enso.table.problems.ProblemAggregator;
 import org.graalvm.polyglot.Value;
@@ -16,7 +16,7 @@ public final class CommonParseProblemAggregator extends ProblemAggregator
   // Used for the InvalidFormat error
   public final Value expectedEnsoValueType;
   private int invalidFormatCount = 0;
-  private final Set<String> invalidFormatCells = new HashSet<>();
+  private final Set<String> invalidFormatCells = new LinkedHashSet<>();
 
   public CommonParseProblemAggregator(
       ProblemAggregator parent, String relatedColumnName, Value expectedEnsoValueType) {

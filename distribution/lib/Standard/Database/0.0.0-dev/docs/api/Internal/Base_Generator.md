@@ -58,9 +58,11 @@
 - make_row_number arguments:Standard.Base.Data.Vector.Vector metadata:Standard.Database.Internal.IR.Operation_Metadata.Row_Number_Metadata -> Standard.Base.Any.Any
 - make_row_number_in_group arguments:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - make_unary_op name:Standard.Base.Any.Any arguments:Standard.Base.Any.Any -> Standard.Base.Any.Any
+- make_weighted_average arguments:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - preprocess_query query:Standard.Database.Internal.IR.SQL_IR_Statement.SQL_IR_Statement -> Standard.Database.Internal.IR.SQL_IR_Statement.SQL_IR_Statement
 - simple_cast -> Standard.Base.Any.Any
 - simple_equals_ignore_case -> Standard.Base.Any.Any
 - truncate_table_delete_from_style dialect:Standard.Base.Any.Any table_name:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - truncate_table_truncate_table_style dialect:Standard.Base.Any.Any table_name:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - wrap_in_quotes identifier:Standard.Base.Any.Any -> Standard.Base.Any.Any
+- wrap_table_name dialect:Standard.Base.Any.Any name:Standard.Base.Any.Any schema:Standard.Base.Any.Any -> Standard.Base.Any.Any

@@ -51,6 +51,8 @@ type Ref
        ### Getting the contents of a reference.
 
        ```
+             import Standard.Base.Runtime.Ref.Ref
+
              (Ref.new 0) . get
        ```
     get : Any
@@ -68,6 +70,8 @@ type Ref
        ### Storing the value 10 in a reference.
 
        ```
+             import Standard.Base.Runtime.Ref.Ref
+
              (Ref.new 0) . put 10
        ```
     put : Any -> Any
@@ -87,8 +91,12 @@ type Ref
        ## Examples
        ### Increment the integer stored in a ref, and receive the old value.
 
-          (Ref.new 10) . modify (_+1)
-          # => 10
+       ```
+             import Standard.Base.Runtime.Ref.Ref
+
+             (Ref.new 10) . modify (_+1)
+             # => 10
+       ```
     modify : (Any -> Any) -> Any
     modify self fun = self.put (fun self.get)
 
@@ -110,6 +118,8 @@ type Ref
        ### Execute an action with a temporarily incremented value.
 
        ```
+             import Standard.Base.Runtime.Ref.Ref
+
              r = Ref.new 10
              r.with_value 11 <|
                  r.get == 11  # True
@@ -137,6 +147,8 @@ type Ref
        ### Execute an action with a temporarily incremented value.
 
        ```
+             import Standard.Base.Runtime.Ref.Ref
+
              r = Ref.new 10
              r.with_modification (_+1) <|
                  r.get == 11  # True

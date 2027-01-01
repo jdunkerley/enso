@@ -1,9 +1,9 @@
 import {
   ARGUMENT_ROWS_KEY,
   assignLanes,
-  holdingCall,
+  holderOf,
   inRows,
-  savedCallOpen,
+  savedOpen,
 } from '$/providers/openedProjects/graph/argumentRows'
 import type { PortId } from '@/providers/portInfo'
 import { Ast } from '@/util/ast'
@@ -34,17 +34,27 @@ test.each([
   expect(inRows(context)).toBe(expected)
 })
 
-test('a nested call is open only when saved so; anything malformed is closed', () => {
+test.each([
+  ['a list of several items opens with what holds it', undefined, true, true],
+  ['one that the user closed does not', false, true, false],
+  ['a shorter one opens when the user says so', true, false, true],
+  ['and is closed by default', undefined, false, false],
+])('%s', (_name, saved, opensByDefault, expected) => {
+  expect(inRows({ ...base, depth: 1, saved, opensByDefault })).toBe(expected)
+  expect(inRows({ ...base, depth: 1, saved, opensByDefault, parentInRows: false })).toBe(false)
+})
+
+test('the saved choice of a nested call or list; anything malformed is none', () => {
   const call = Ast.parseExpression('f x', Ast.MutableModule.Transient())!
-  expect(savedCallOpen(call)).toBe(false)
+  expect(savedOpen(call)).toBeUndefined()
   call.setWidgetMetadata(ARGUMENT_ROWS_KEY, { open: true })
-  expect(savedCallOpen(call)).toBe(true)
+  expect(savedOpen(call)).toBe(true)
   for (const malformed of [{ open: 'yes' }, 'open', 1, null, {}]) {
     call.setWidgetMetadata(ARGUMENT_ROWS_KEY, malformed)
-    expect(savedCallOpen(call)).toBe(false)
+    expect(savedOpen(call)).toBeUndefined()
   }
   call.setWidgetMetadata(ARGUMENT_ROWS_KEY, { open: false })
-  expect(savedCallOpen(call)).toBe(false)
+  expect(savedOpen(call)).toBe(false)
 })
 
 test.each([
@@ -52,17 +62,19 @@ test.each([
   ['a named argument of a longer call', 'f 1 on=(g x) by=2', 'f 1 on=(g x) by=2'],
   ['an argument of a nested call', 'f 1 (h (g x) 2)', 'h (g x) 2'],
   ['an annotated argument', 'f (g x : Text) y', 'f (g x : Text) y'],
-  ['an item of a list', 'f [g x]', undefined],
+  ['an item of a list', 'f [g x]', '[g x]'],
+  ['an item in parentheses', '[1, (g x)]', '[1, (g x)]'],
+  ['an operand in an item', '[1 + (g x)]', undefined],
   ['an operand', 'f (1 + (g x))', undefined],
   ['the self of a method', '(g x).f y', undefined],
   ['a call held by nothing', 'g x', undefined],
-])('the call that holds %s', (_name, code, holder) => {
+])('the call or list that holds %s', (_name, code, holder) => {
   const root = Ast.parseExpression(code, Ast.MutableModule.Transient())!
   let call: Ast.Ast | undefined
   Ast.visitRecursive(root, (ast) => {
     if (ast.code() === 'g x' && ast instanceof Ast.App) call = ast
   })
-  const id = holdingCall(call!)
+  const id = holderOf(call!)
   expect(id && root.module.get(id).code()).toBe(holder)
 })
 

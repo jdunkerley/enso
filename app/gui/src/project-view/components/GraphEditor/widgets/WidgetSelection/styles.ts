@@ -1,6 +1,7 @@
 import type { Opt } from '@/util/data/opt'
 import {
   autoUpdate,
+  flip,
   offset,
   shift,
   size,
@@ -103,6 +104,29 @@ export function pickerMenuStyles(
   return useFloating(floatReference, menuElement, {
     placement: 'bottom-start',
     middleware: [offset(offsetSubmenu(true)), shift()],
+    whileElementsMounted: autoUpdate,
+  })
+}
+
+/**
+ * Positioning for a pop-up that is worked in (a list's): placed as {@link pickerMenuStyles} places a
+ * menu, but always wholly inside the window: above the anchor where there is no room below, over it
+ * where there is none at all. `onAvailableHeight` is told the height it may have, in screen pixels.
+ */
+export function popupStyles(
+  floatReference: Ref<Opt<HTMLElement>>,
+  popupElement: Ref<Opt<HTMLElement>>,
+  onAvailableHeight: (height: number) => void,
+) {
+  const padding = 8
+  return useFloating(floatReference, popupElement, {
+    placement: 'bottom-start',
+    middleware: [
+      offset(offsetSubmenu(true)),
+      flip({ padding }),
+      shift({ crossAxis: true, padding }),
+      size({ padding, apply: ({ availableHeight }) => onAvailableHeight(availableHeight) }),
+    ],
     whileElementsMounted: autoUpdate,
   })
 }

@@ -6,6 +6,7 @@ import org.enso.compiler.core.ir.{
   DefinitionArgument,
   Expression,
   Function,
+  IdentifiedLocation,
   Module,
   Name,
   Warning
@@ -217,7 +218,7 @@ case object GenerateMethodBodies extends IRPass {
             )
           )
         }
-        (genSyntheticSelf() :: acc, true)
+        (genSyntheticSelf(arg.identifiedLocation) :: acc, true)
       } else (arg :: acc, found)
     }
     lam.body match {
@@ -278,13 +279,17 @@ case object GenerateMethodBodies extends IRPass {
 
   /** Generates a definition of the `self` argument for method definitions.
     *
+    * @param location the place of the argument it replaces, if any
     * @return the `self` argument
     */
-  private def genSyntheticSelf(): DefinitionArgument.Specified = {
+  private def genSyntheticSelf(
+    location: IdentifiedLocation = null
+  ): DefinitionArgument.Specified = {
     DefinitionArgument.Specified
       .builder()
       .name(Name.Self.builder().synthetic(true).build())
       .suspended(false)
+      .location(location)
       .build()
   }
 

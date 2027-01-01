@@ -30,6 +30,7 @@ find_atom_constructor_builtin value = @Builtin_Method "Meta.find_atom_constructo
 get_kind_builtin value = @Builtin_Method "Meta.get_kind_builtin"
 simple_type_name_builtin value = @Builtin_Method "Meta.simple_type_name_builtin"
 get_qualified_type_name_builtin value = @Builtin_Method "Meta.get_qualified_type_name"
+same_named_type_hint_builtin target name = @Builtin_Method "Meta.same_named_type_hint"
 get_short_type_name_builtin typ = @Builtin_Method "Meta.get_short_type_name"
 get_constructor_declaring_type_builtin constructor = @Builtin_Method "Meta.get_constructor_declaring_type"
 instrumentor_builtin op args = @Builtin_Method "Meta.instrumentor_builtin"

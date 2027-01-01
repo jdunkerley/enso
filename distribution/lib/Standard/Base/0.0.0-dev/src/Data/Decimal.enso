@@ -522,7 +522,7 @@ type Decimal
              a = Decimal.new "10.22"
              b = Decimal.new "20.33"
              a.add b (Math_Context.new 3)
-             # => Decimal.new 30.5
+             # => Decimal.new 30.6
        ```
        TODO: restore checked return type (here and elsewhere) after https://github.com/enso-org/enso/issues/10736
     add : Decimal -> Math_Context | Nothing -> Decimal ! Arithmetic_Error
@@ -726,7 +726,7 @@ type Decimal
          decimal place).
 
        ```
-            a = Decimal.new "1065.9378"
+             a = Decimal.new "1065.9378"
              b = Decimal.new "23.34"
              c = a.divide b (Math_Context.new 3)
              # => Decimal.new 45.7
@@ -900,7 +900,7 @@ type Decimal
        ### Computing 2.25 to the fifth power.
 
        ```
-             Decimal.new "2.25" . pow (Decimal.new "5")
+             Decimal.new "2.25" . pow 5
              # => 57.6650390625
        ```
 
@@ -930,7 +930,7 @@ type Decimal
        ### Computing 2.25 to the fifth power.
 
        ```
-             Decimal.new "2.25" ^ Decimal.new "5"
+             Decimal.new "2.25" ^ 5
              # => 57.6650390625
        ```
 
@@ -1170,7 +1170,7 @@ type Decimal
        ### Compute the ceiling of 12.34.
 
        ```
-             Decimal.new "12.34" . ceiling
+             Decimal.new "12.34" . ceil
              # => Decimal.new "13"
 
        ```
@@ -1178,7 +1178,7 @@ type Decimal
        ### Compute the ceiling of -12.34.
 
        ```
-             Decimal.new "-12.34" . ceiling
+             Decimal.new "-12.34" . ceil
              # => Decimal.new "-12"
        ```
     ceil : Integer
@@ -1202,7 +1202,7 @@ type Decimal
 
        ```
              Decimal.new "-12.34" . floor
-             # => Decimal.new "13"
+             # => Decimal.new "-13"
        ```
     floor : Integer
     floor self -> Integer = Decimal_Utils.floor self.big_decimal
@@ -1329,7 +1329,7 @@ type Decimal
        ### Set the scale of a `Decimal`
 
        ```
-             d = dec "23.456" set_scale 4
+             d = dec "23.456" . set_scale 4
              d.internal_representation
              # => [234560, 6, 4]
        ```
@@ -1338,7 +1338,7 @@ type Decimal
          (A scale of 2 is not enough to represent three decimal places.)
 
        ```
-             dec "23.456" set_scale 2
+             dec "23.456" . set_scale 2
              # => Arithmetic_Error
        ```
 

@@ -22,8 +22,10 @@ import Standard.Visualization.Viz_Tree.Viz_Tree
 import Standard.Visualization.Viz_Tree.Viz_Tree_Child
 import project.Internal.Viz_Helpers
 import project.Data_Formatter.Data_Formatter
+import project.Date_Part.Date_Part
 import project.Fill_With.Fill_With
 import project.In_Memory_Column.In_Memory_Column
+import project.Internal.Date_Conversions
 import project.Internal.Date_Time_Helpers
 import project.Internal.Read_Many_Helpers
 import project.Internal.Widget_Helpers
@@ -679,7 +681,8 @@ type Column
        backend will replace such results with `Nothing` and report a
        `Arithmetic_Overflow` warning. The behaviour in Database backends is not
        specified and will depend on the particular database - it may cause a hard
-       error, the value may be truncated or wrap-around etc.
+       error, the value may be truncated or wrap-around etc. SQL Server gives
+       `Nothing` for a power it has no result for.
     ^ self (other : Column | Any) -> Column & Any =
         self.implementation.power self other
 
@@ -809,7 +812,9 @@ type Column
        ## Examples
        ### Create a column of the value 42
 
-         column.const 42
+       ```
+             column.const 42
+       ```
     const self value:Any -> Column & Any =
         self.to_table.make_constant_column value
 
@@ -899,7 +904,7 @@ type Column
        ```
             date_times = Column.from_vector "foo" [Date_Time.new 2020 10 24 1 2 3, Date_Time.new 2020 10 24 1 2 3]
             dates = Column.from_vector "foo" [Date.new 2020 10 24, Date.new 2020 10 24]
-            col.truncate == dates
+            date_times.truncate == dates
        ```
 
        ## Remarks
@@ -1264,9 +1269,9 @@ type Column
        string.
 
        ## Examples
-       ### import Standard.Examples
-
        ```
+             import Standard.Examples
+
              example_text_length =
                 Examples.text_column_1.text_length
        ```
@@ -1284,9 +1289,9 @@ type Column
        string.
 
        ## Examples
-       ### import Standard.Examples
-
        ```
+             import Standard.Examples
+
              example_text_length =
                 Examples.text_column_1.text_left 5
        ```
@@ -1304,9 +1309,9 @@ type Column
        string.
 
        ## Examples
-       ### import Standard.Examples
-
        ```
+             import Standard.Examples
+
              example_text_length =
                 Examples.text_column_1.text_right 5
        ```
@@ -1325,9 +1330,9 @@ type Column
        the string, starting at `start`.
 
        ## Examples
-       ### import Standard.Examples
-
        ```
+             import Standard.Examples
+
              example_text_length =
                 Examples.text_column_1.text_mid 5
        ```
@@ -1562,6 +1567,24 @@ type Column
        group: Standard.Base.DateTime
        icon: time
        ---
+       Gets the quarter as a number (1-4) from the date stored in the column.
+       Applies only to columns that hold the `Date` or `Date_Time` types.
+       Returns a column of `Integer` type.
+
+       ## Examples
+       ### The quarter of a date
+
+       ```
+             (Column.from_vector "Day" [Date.new 2023 8 15]).quarter
+             # => 3
+       ```
+    quarter self -> Column & Any ! Invalid_Value_Type =
+        self.implementation.quarter self
+
+    ## ---
+       group: Standard.Base.DateTime
+       icon: time
+       ---
        Gets the month as a number (1-12) from the date stored in the column.
        Applies only to columns that hold the `Date` or `Date_Time` types.
        Returns a column of `Integer` type.
@@ -1589,6 +1612,48 @@ type Column
        Returns a column of `Integer` type.
     day_of_year self -> Column & Any ! Invalid_Value_Type =
         self.implementation.day_of_year self
+
+    ## ---
+       aliases: [week number, isoweeknum]
+       group: Standard.Base.DateTime
+       icon: datetime
+       ---
+       Gets the ISO 8601 week number (1 - 53) from the date stored in the column.
+       The weeks start on Monday, and week 1 is the first with at least four days in
+       the year. Its year is `year_of_week`: 1 January 2021 is in week 53 of 2020.
+       Applies only to columns that hold the `Date` or `Date_Time` types.
+       Returns a column of `Integer` type.
+
+       ## Examples
+       ### The week of the first day of a year
+
+       ```
+             (Column.from_vector "Day" [Date.new 2021 1 1]).week_of_year
+             # => 53
+       ```
+    week_of_year self -> Column & Any ! Invalid_Value_Type =
+        self.implementation.week_of_year self
+
+    ## ---
+       aliases: [iso year, week year]
+       group: Standard.Base.DateTime
+       icon: datetime
+       ---
+       Gets the year that the ISO 8601 week (see `week_of_year`) of the date stored
+       in the column belongs to. It differs from `year` for some days at the start
+       and at the end of a year: 1 January 2021 is in week 53 of 2020.
+       Applies only to columns that hold the `Date` or `Date_Time` types.
+       Returns a column of `Integer` type.
+
+       ## Examples
+       ### The year of the week of the first day of a year
+
+       ```
+             (Column.from_vector "Day" [Date.new 2021 1 1]).year_of_week
+             # => 2020
+       ```
+    year_of_week self -> Column & Any ! Invalid_Value_Type =
+        self.implementation.year_of_week self
 
     ## ---
        aliases: [weekday]
@@ -1646,9 +1711,29 @@ type Column
        The week is the ISO 8601 week of year, whose weeks start on Monday, whatever
        first day `..Week` has.
        Returns a column of `Integer` type.
-    @period Date_Time_Helpers.make_period_selector_for_column
-    date_part self (period : Date_Period | Time_Period = ..Day) -> Column & Any ! Invalid_Value_Type | Illegal_Argument =
+    @period Date_Time_Helpers.make_part_selector_for_column
+    date_part self (period : Date_Period | Time_Period | Date_Part = ..Day) -> Column & Any ! Invalid_Value_Type | Illegal_Argument =
         self.implementation.date_part self period
+
+    ## ---
+       group: Standard.Base.Conversions
+       icon: convert
+       ---
+       Gets Excel's number for each date, in the 1900 system: 1 is 1 January 1900,
+       and 45000 is 15 March 2023.
+       A `Date` column gives integers. A `Date_Time` column gives decimals, the
+       fraction being the time of day, to the millisecond.
+       There is no number for a date before 1900.
+
+       ## Examples
+       ### The number of noon on 15 March 2023
+
+       ```
+             (Column.from_vector "When" [Date_Time.new 2023 3 15 12]).to_excel_date
+             # => 45000.5
+       ```
+    to_excel_date self -> Column & Any ! Invalid_Value_Type =
+        Date_Conversions.to_excel_date self
 
     ## ---
        group: Standard.Base.DateTime
@@ -1765,25 +1850,22 @@ type Column
        ### Parse dates in a column in the format `yyyy-MM-dd` (the default format).
 
        ```
-             import Standard.Examples
-
-             example_contains = Examples.text_column_1.parse Date
+             dates = Column.from_vector "dates" ["2020-12-23", "2021-01-05"]
+             parsed = dates.parse ..Date
        ```
 
        ### Parse dates in a column in the format `dd/MM/yyyy`
 
        ```
-             import Standard.Examples
-
-             example_contains = Examples.text_column_1.parse Date 'dd/MM/yyyy'
+             dates = Column.from_vector "dates" ["23/12/2020", "05/01/2021"]
+             parsed = dates.parse ..Date 'dd/MM/yyyy'
        ```
 
        ### Parse a Yes/No column into a boolean column.
 
        ```
-             import Standard.Examples
-
-             example_contains = Examples.text_column_1.parse Boolean 'Yes|No'
+             answers = Column.from_vector "answers" ["Yes", "No", "Yes"]
+             parsed = answers.parse ..Boolean 'Yes|No'
        ```
 
        ## Errors

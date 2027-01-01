@@ -202,12 +202,10 @@ type HTTP
        ### Clear the HTTP response cache.
 
        ```
-             import Standard.Base.Network.HTTP
-
              HTTP.clear_response_cache
        ```
     clear_response_cache : Nothing
-    clear_response_cache -> Nothing = EnsoSecretHelper.getCache.clear
+    clear_response_cache -> Nothing = EnsoSecretHelper.getOrCreateCache.clear
 
     ## ---
        private: true

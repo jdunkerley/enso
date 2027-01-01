@@ -192,6 +192,16 @@ from `oldMethods.ts` and `oldGraphs.ts`, which the old layout
 (`docs/superpowers/specs/2026-11-13-node-displacement-design.md`) saved before
 it was removed.
 
+## A method’s result
+
+The output node is the method’s last line when that is not an assignment. Once
+it is deleted, or the component it names, the method returns `Nothing`
+(`settleMethodResult` in `graph.ts`): never leave a bare expression last, and
+never `_`. `graph.useAsOutput` writes a component’s name as the last line; the
+menu offers it only in a function other than the project’s `main`. Frames keep
+their own rule (`deleteNodes`, below). The design is
+`docs/superpowers/specs/2026-12-31-delete-input-output-nodes-design.md`.
+
 ## Function frames
 
 A lambda written as an argument (`prices.map item-> …`) opens into a frame
@@ -744,7 +754,7 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
 
 A node, and any call written directly as an argument in it, can show its
 arguments one to a line ("Arguments in rows": the arrow after the call, the
-node's menu, `Mod+Alt+E`). Lists are not cut into rows yet. The design is
+node's menu, `Mod+Alt+E`), and a list its items. The design is
 `docs/superpowers/specs/2026-12-30-argument-rows-and-list-editing-design.md`.
 
 - **State.** The node's `argumentRows` metadata, and the `ArgumentRows` widget
@@ -783,6 +793,18 @@ node's menu, `Mod+Alt+E`). Lists are not cut into rows yet. The design is
   its bare size (`useRowSizes` in `graph.ts`). `changingRows` is the edit. Rows
   that come back by an undo have their last size until they are measured. A node
   in a frame changes the size of its frame instead.
+- **Lists** (`WidgetVector`). A list is in rows by the same rule (`inRows`,
+  `holderOf`), but one of two items or more is open without a saved choice, and
+  an empty one never is. A list that is the whole node opens with the node's own
+  state. On one line it draws `ITEMS_ON_ONE_LINE` items and `HiddenItems.vue`
+  (`… +9`), in rows at most `MAX_ITEM_ROWS`; nothing is created for the others.
+  Where a list has no place for rows, its arrow opens `ListPopup.vue`, with the
+  same `ListRows.vue`.
+- **Edges into items that are not drawn** end at the count: ask
+  `graph.getDrawnPort(port)` (`hiddenItems.ts`) for where an edge is drawn, and
+  keep the port itself for what it connects. What is drawn in a pop-up
+  (`injectListPopup`) is no port and has no `data-port`: the same expression can
+  be drawn in the node too.
 - **A closed nested call saves `{ open: false }`**, it does not remove the key:
   `Y.UndoManager` may not bring a removed key back once another write to it was
   undone and dropped.
@@ -794,6 +816,10 @@ element** (see `customElement` matcher in `app/gui/vite.config.ts`). That means
 they run in the Shadow DOM and must not rely on global Tailwind classes bleeding
 in. Tags start with `enso-`. The JSON visualization is a lazy tree whose pages
 Enso sends on demand (`components/visualizations/JSONVisualization/CLAUDE.md`).
+
+A visualization's toolbar items that do not fit its row go into a menu
+(`GraphEditor/GraphVisualization/ToolbarOverflowMenu.vue`), which draws each
+kind of `ToolbarItem` itself: a new kind needs its row there too.
 
 ## Reactivity rules
 

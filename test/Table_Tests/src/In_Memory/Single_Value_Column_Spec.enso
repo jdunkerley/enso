@@ -120,8 +120,9 @@ add_specs suite_builder =
             r1 . should_equal -1001
 
             c2 = Column.from_vector "c2" [Date.new 2025 1 1]
-            Test.expect_panic No_Such_Method (c2.add_work_days 100)
-            (c2:Date).add_work_days 100 . should_equal (Date.new 2025 5 21)
+            # A range of dates is no value of a cell, so Column has no `up_to`.
+            Test.expect_panic No_Such_Method (c2.up_to (Date.new 2025 1 4))
+            (c2:Date).up_to (Date.new 2025 1 4) . to_vector . should_equal [Date.new 2025 1 1, Date.new 2025 1 2, Date.new 2025 1 3]
 
         my_integer_fn (x : Integer) -> Integer =
             1 + x*2

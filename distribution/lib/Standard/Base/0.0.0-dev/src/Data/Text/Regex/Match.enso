@@ -11,6 +11,7 @@ import project.Data.Text.Text
 import project.Data.Vector.Vector
 import project.Errors.Common.Index_Out_Of_Bounds
 from project.Data.Range.Extensions import all
+from project.Data.Text.Extensions import all
 from project.Error import all
 from project.Metadata import Widget
 from project.Nothing import all
@@ -36,7 +37,17 @@ type Match
        ---
        Provides a human-readable representation of the `Match`.
     to_display_text : Text
-    to_display_text self = "Match {" + self.text + "}"
+    to_display_text self = self.to_text
+
+    ## ---
+       private: true
+       ---
+       The matched text and where it is: `Match "ell" [1, 4)`.
+    to_text : Text
+    to_text self =
+        span = self.span
+        range = "[" + span.start.to_text + ", " + span.end.to_text + ")"
+        "Match " + '"' + self.text.to_display_text + '" ' + range
 
     ## ---
        private: true

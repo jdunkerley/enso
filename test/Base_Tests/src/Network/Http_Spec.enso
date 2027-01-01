@@ -60,6 +60,19 @@ add_specs suite_builder =
             s2.to_text . should_equal "404 Not Found"
             s2.to_display_text . should_equal "Not Found"
 
+    suite_builder.group "HTTP response cache" group_builder->
+        group_builder.specify "can be cleared" <|
+            HTTP.clear_response_cache . should_equal Nothing
+
+        group_builder.specify "sends the request again once it is cleared" pending=pending_has_url <| Test.with_retries <|
+            url = base_url_with_slash+"test_download?max-age=3600&length=32"
+            fetch_body _ = Data.fetch url . body . decode_as_text
+            HTTP.clear_response_cache
+            first = fetch_body Nothing
+            fetch_body Nothing . should_equal first
+            HTTP.clear_response_cache
+            fetch_body Nothing . should_not_equal first
+
     suite_builder.group "HTTP client" pending=pending_has_url group_builder->
         group_builder.specify "should create HTTP client with timeout setting" <|
             http = HTTP.new (timeout = (Duration.new seconds=30))
