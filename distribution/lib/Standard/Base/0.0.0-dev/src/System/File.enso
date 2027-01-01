@@ -18,6 +18,7 @@ import project.Errors.Illegal_Argument.Illegal_Argument
 import project.Errors.Problem_Behavior.Problem_Behavior
 import project.Internal.Meta_Helpers
 import project.Internal.Path_Helpers
+import project.Internal.Project_Data_Folder
 import project.Meta
 import project.Metadata.Widget
 import project.Panic.Panic
@@ -230,6 +231,7 @@ type File
         if open_as_data_link then Data_Link_Helpers.write_data_link_as_stream self open_options action else
             # We ignore the Data_Link_Access options at this stage:
             just_file_options = open_options.filter opt-> opt.is_a File_Access
+            Project_Data_Folder.ensure_data_folder self
             Managed_Resource.bracket (new_output_stream self just_file_options) (_.close) action
 
     ## ---
@@ -1085,7 +1087,9 @@ type File
     ## ---
        private: true
        ---
-    can_write_into_parent self -> Boolean = self.parent.exists
+    can_write_into_parent self -> Boolean =
+        parent = self.parent
+        parent.exists || Project_Data_Folder.is_missing_data_folder parent
 
     ## ---
        private: true
@@ -1207,6 +1211,7 @@ private _local_file_copy (source : File) (destination : File) (replace_existing 
         copy_options = if replace_existing then [StandardCopyOption.REPLACE_EXISTING] else []
         normalized_src = source.java_path.normalize
         normalized_dst = destination.java_path.normalize
+        if source.exists then Project_Data_Folder.ensure_data_folder destination
         Java_Files.copy normalized_src normalized_dst copy_options
         Nothing
 
@@ -1216,6 +1221,7 @@ private _local_file_move (source : File) (destination : File) (replace_existing 
         copy_options = if replace_existing then [StandardCopyOption.REPLACE_EXISTING] else []
         normalized_src = source.java_path.normalize
         normalized_dst = destination.java_path.normalize
+        if source.exists then Project_Data_Folder.ensure_data_folder destination
         Java_Files.move normalized_src normalized_dst copy_options
         Nothing
 
