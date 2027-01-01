@@ -1186,6 +1186,16 @@ add_specs suite_builder =
             r.should_fail_with Illegal_Argument
             r.catch.message . should_contain "materialize"
 
+    suite_builder.group "Column names from values" group_builder->
+        group_builder.specify "cross_tab writes them as Enso writes the values" <|
+            t = Table.new [["b", [True, False, True]], ["n", [1000000000.0, 2.5, 1000000000.0]], ["i", [1000000000, 2, 1000000000]]]
+            t.cross_tab [] "b" . column_names . should_equal ["True", "False"]
+            t.cross_tab [] "n" . column_names . should_equal ["1000000000", "2.5"]
+            t.cross_tab [] "i" . column_names . should_equal ["1000000000", "2"]
+            d = Table.new [["d", [Decimal.new "1E+9", Decimal.new "2.50"]], ["f", [0.0000001, 2.0]]]
+            d.cross_tab [] "d" . column_names . should_equal ["1000000000", "2.50"]
+            d.cross_tab [] "f" . column_names . should_equal ["0.0000001", "2.0"]
+
     suite_builder.group "[In-Memory-specific] Table.set" group_builder->
         group_builder.specify "should allow using vector and range for a new column" <|
             t = Table.new [["X", [1, 2, 3]]]

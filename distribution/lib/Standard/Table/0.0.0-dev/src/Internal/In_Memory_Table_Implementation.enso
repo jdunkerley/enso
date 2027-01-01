@@ -714,7 +714,7 @@ type In_Memory_Table_Implementation
                             Error.throw (Column_Count_Exceeded.Error inner_panic.getMaximumColumnCount inner_panic.getColumnCount)
                         Panic.catch TooManyColumnsException handler=too_many_columns <|
                             Invalid_Column_Names.handle_java_exception <|
-                                new_java_table = this_table.java_table.makeCrossTabTable java_key_columns (matched_name.first:In_Memory_Column).java_column data_columns aggregate_names java_problem_aggregator
+                                new_java_table = this_table.java_table.makeCrossTabTable java_key_columns (matched_name.first:In_Memory_Column).java_column data_columns aggregate_names (value-> value.to_text) java_problem_aggregator
                                 from_java_table new_java_table
 
     slice (this_table : Table & In_Memory_Table) start end =
