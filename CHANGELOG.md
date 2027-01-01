@@ -611,6 +611,9 @@
   numbers (`to_excel_date`, `from_excel_date`).][NNNN]
 - [`time_of_day` of a `Date_Time` column gives the time without the date and the
   time zone, in memory, in databases and in table expressions.][NNNN]
+- [Date columns have `work_days_until` and `add_work_days`, with holidays, as a
+  single `Date` has. They work in memory and in table expressions; on a database
+  column they are an error for now.][NNNN]
 - [Dividing `Decimal` values no longer fails when the result has no exact
   decimal form, as `1 / 3` has none: it is rounded to 34 significant digits, as
   in `Decimal` columns.][1211]

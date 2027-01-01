@@ -207,6 +207,14 @@ type DB_Date_Column_Implementation
         Value_Type_Checks.is_date column
         column.date_add (column.const 1 - column.day_of_week first_day) Date_Period.Day
 
+    work_days_until column end holidays include_end_date =
+        _ = [column, end, holidays, include_end_date]
+        Error.throw (Unsupported_Database_Operation.Error "work_days_until is not supported by database backends. Use `.read` to count in memory.")
+
+    add_work_days column days holidays =
+        _ = [column, days, holidays]
+        Error.throw (Unsupported_Database_Operation.Error "add_work_days is not supported by database backends. Use `.read` to shift in memory.")
+
 type DB_Date_Time_Column_Implementation
     at_time_zone column time_zone =
         _ = [column, time_zone]
