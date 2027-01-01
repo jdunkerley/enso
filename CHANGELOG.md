@@ -603,6 +603,9 @@
 
 #### Enso Standard Library
 
+- [Dividing `Decimal` values no longer fails when the result has no exact
+  decimal form, as `1 / 3` has none: it is rounded to 34 significant digits, as
+  in `Decimal` columns.][1211]
 - [A week starts on Sunday by default everywhere, as in Excel: also for
   `Date_Period.Week` (`start_of`, `end_of`) and `Date_Column.first_of_week`,
   which started on Monday, and in the date pickers. Pass `Day_Of_Week.Monday`
@@ -712,6 +715,7 @@
   respectively). Strava's `stats` function keeps its own `statistics` tag, which
   now has a real bar-chart icon rather than falling back to the logo too.
 
+[1211]: https://github.com/jdunkerley/enso/pull/1211
 [1201]: https://github.com/jdunkerley/enso/pull/1201
 [1157]: https://github.com/jdunkerley/enso/pull/1157
 [1212]: https://github.com/jdunkerley/enso/pull/1212
