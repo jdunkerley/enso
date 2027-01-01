@@ -1,6 +1,7 @@
 from Standard.Base import all
 
 import project.Column.Column
+import project.Internal.Date_Conversions
 
 ## A column that contains numeric values.
 type Numeric_Column
@@ -198,5 +199,36 @@ type Numeric_Column
         - base: The base of the logarithm.
     log self base=10 -> Column & Numeric_Column =
         if base==10 then self.log10 else self.ln / base.ln
+
+    ## ---
+       group: Standard.Base.Conversions
+       icon: convert
+       ---
+       The date-time of each number of seconds since the start of the Unix epoch,
+       1 January 1970 UTC. The column must hold integers.
+    from_unix_epoch_seconds self -> Column =
+        Date_Conversions.from_unix_epoch_seconds self.column
+
+    ## ---
+       group: Standard.Base.Conversions
+       icon: convert
+       ---
+       The date-time of each number of milliseconds since the start of the Unix
+       epoch, 1 January 1970 UTC. The column must hold integers.
+    from_unix_epoch_milliseconds self -> Column =
+        Date_Conversions.from_unix_epoch_milliseconds self.column
+
+    ## ---
+       group: Standard.Base.Conversions
+       icon: convert
+       ---
+       The date of each of Excel's date numbers, in the 1900 system: 1 is 1 January
+       1900, and 45000 is 15 March 2023.
+       Integers give a `Date` column. Other numbers give a `Date_Time` column, the
+       fraction being the time of day, to the millisecond.
+       There is no date for a number below 1, and none for 60, which is 29 February
+       1900 in Excel, a day that there was not.
+    from_excel_date self -> Column =
+        Date_Conversions.from_excel_date self.column
 
 private _radians_to_degrees = 180 / Math.pi

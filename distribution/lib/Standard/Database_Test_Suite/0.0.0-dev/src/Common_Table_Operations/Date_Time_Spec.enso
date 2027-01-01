@@ -242,6 +242,49 @@ add_specs suite_builder setup =
                 f (t.at "X") . should_fail_with Invalid_Value_Type
             data.times.at "A" . date_part ..Year_Of_Week . should_fail_with Illegal_Argument
 
+        group_builder.specify "should convert to and from Unix time" <|
+            utc = Time_Zone.utc
+            times = [Date_Time.new 2020 10 1 zone=utc, Date_Time.new 1970 zone=utc, Date_Time.new 1969 12 31 23 59 58 millisecond=500 zone=utc, Date_Time.new 2100 1 2 3 4 5 millisecond=678 zone=utc, Date_Time.new 2024 7 1 12 zone=(Time_Zone.parse "Europe/Paris"), Nothing]
+            t = table_builder [["A", times], ["X", [0, 1, 2, 3, 4, 5]]] . sort "X"
+            each_of f = times.map time-> time.if_not_nothing (f time)
+            seconds = t.evaluate_expression "to_unix_epoch_seconds([A])"
+            seconds.name . should_equal "to_unix_epoch_seconds([A])"
+            setup.expect_integer_type seconds
+            seconds.to_vector . should_equal (each_of .to_unix_epoch_seconds)
+            millis = t.evaluate_expression "to_unix_epoch_milliseconds([A])"
+            setup.expect_integer_type millis
+            millis.to_vector . should_equal (each_of .to_unix_epoch_milliseconds)
+
+            back = t.evaluate_expression "from_unix_epoch_milliseconds(to_unix_epoch_milliseconds([A]))" . to_vector
+            back.last . should_equal Nothing
+            back.drop (..Last 1) . should_equal_tz_agnostic (times.drop (..Last 1))
+            whole = each_of (time-> Date_Time.from_unix_epoch_seconds time.to_unix_epoch_seconds)
+            back_whole = t.evaluate_expression "from_unix_epoch_seconds(to_unix_epoch_seconds([A]))" . to_vector
+            back_whole.drop (..Last 1) . should_equal_tz_agnostic (whole.drop (..Last 1))
+            t.evaluate_expression "from_unix_epoch_seconds([X] + 0.5)" . should_fail_with Invalid_Value_Type
+
+        group_builder.specify "should convert to and from Excel's date numbers" <|
+            dates = [Date.new 1900 1 1, Date.new 1900 2 28, Date.new 1900 3 1, Date.new 2023 3 15, Date.new 1899 12 31, Nothing]
+            t = table_builder [["A", dates], ["N", [1, 59, 61, 45000, 60, 0]], ["X", [0, 1, 2, 3, 4, 5]]] . sort "X"
+            numbers = t.at "A" . to_excel_date
+            numbers.name . should_equal "to_excel_date([A])"
+            setup.expect_integer_type numbers
+            numbers.to_vector . should_equal [1, 59, 61, 45000, Nothing, Nothing]
+            back = t.evaluate_expression "from_excel_date([N])"
+            back.value_type . should_equal Value_Type.Date
+            back.to_vector . should_equal [Date.new 1900 1 1, Date.new 1900 2 28, Date.new 1900 3 1, Date.new 2023 3 15, Nothing, Nothing]
+
+        group_builder.specify "should convert to and from Excel's date numbers with a time of day, also when the clocks change" <|
+            # The clocks change on the last two days in many zones.
+            times = [Date_Time.new 2023 3 15 6, Date_Time.new 2023 3 15 23 59 59 millisecond=999, Date_Time.new 2023 3 15, Date_Time.new 2024 3 31 12, Date_Time.new 2024 10 27 12]
+            t = table_builder [["A", times], ["N", [45000.25, 45000.99999999, 45000.0, 45382.5, 45592.5]], ["X", [0, 1, 2, 3, 4]]] . sort "X"
+            numbers = t.at "A" . to_excel_date . to_vector
+            numbers.zip [45000.25, 45000.99999999, 45000.0, 45382.5, 45592.5] actual-> expected->
+                actual.should_equal expected epsilon=0.00000001
+            back = t.evaluate_expression "from_excel_date([N])"
+            back.value_type.is_date_time . should_be_true
+            back.to_vector . should_equal_tz_agnostic times
+
         group_builder.specify "should allow to get various date_part of Date_Time" <|
             a = data.datetimes.at "A"
             a.date_part Date_Period.Quarter . to_vector . should_equal [4, 1, 1, Nothing, 2]
