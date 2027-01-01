@@ -14,6 +14,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import org.enso.common.CachePreferences;
 import org.enso.interpreter.node.callable.FunctionCallInstrumentationNode;
 import org.enso.interpreter.service.ExecutionService;
@@ -123,8 +124,14 @@ final class RuntimeCacheImpl extends RuntimeCache
     return allInvalidatedAt > since || invalidatedAt.getOrDefault(key, 0L) > since;
   }
 
+  @Override
+  public synchronized <T> T writeUnlessInvalidated(
+      UUID key, long since, Supplier<T> write, Supplier<T> skipped) {
+    return isInvalidatedSince(key, since) ? skipped.get() : write.get();
+  }
+
   /** Remove the value from the cache. */
-  public Object remove(UUID key) {
+  public synchronized Object remove(UUID key) {
     invalidatedAt.put(key, invalidations.incrementAndGet());
     var ref = cache.remove(key);
     return ref == null ? null : ref.get();
@@ -150,7 +157,7 @@ final class RuntimeCacheImpl extends RuntimeCache
   }
 
   /** Clear the cached values. */
-  public void clear() {
+  public synchronized void clear() {
     allInvalidatedAt = invalidations.incrementAndGet();
     cache.clear();
   }

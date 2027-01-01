@@ -40,6 +40,27 @@ public final class CallSampleGuard {
    * recompute started before the selection.
    */
 
+  /* Note [A Run Writes Nothing That Changed Since It Started]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The program of an aborted run goes on to its end, without the run's locks
+   * (#996). Meanwhile an edit can be compiled and the values it makes old be
+   * invalidated. The old program still computed them from the old code, and put
+   * them back into the cache. The next run took them from there: the nodes
+   * showed values of a program that was no longer there, until something else
+   * invalidated them.
+   *
+   * The cache counts its invalidations and knows when each key was last
+   * invalidated (RuntimeCache.isInvalidatedSince). A run takes the number when
+   * it starts to use a frame's cache, and its writes to keys invalidated after
+   * that are dropped. A run that is not aborted hardly meets such a key, as an
+   * edit is compiled under a lock that waits for it; if it does (the
+   * invalidation of a single expression for a visualization), the value is
+   * computed once more by the next run.
+   *
+   * The number must be taken once for a run and a cache, not for each write
+   * (CallSamplesOfRun.guardCache).
+   */
+
   private final java.util.Map<Long, Set<UUID>> protectedByRun = new java.util.HashMap<>();
 
   /**
@@ -105,10 +126,30 @@ public final class CallSampleGuard {
     private final CallSampleGuard guard;
     private final long run;
 
+    /** See Note [A Run Writes Nothing That Changed Since It Started]. */
+    private final long startedAt;
+
     Guarded(RuntimeCache.Mutable cache, CallSampleGuard guard, long run) {
       this.cache = cache;
       this.guard = guard;
       this.run = run;
+      this.startedAt = cache.invalidations();
+    }
+
+    private <T> T write(UUID key, Supplier<T> write, Supplier<T> skipped) {
+      return guard.write(
+          key, run, () -> cache.writeUnlessInvalidated(key, startedAt, write, skipped), skipped);
+    }
+
+    @Override
+    public long invalidations() {
+      return cache.invalidations();
+    }
+
+    @Override
+    public <T> T writeUnlessInvalidated(
+        UUID key, long invalidations, Supplier<T> write, Supplier<T> skipped) {
+      return cache.writeUnlessInvalidated(key, invalidations, write, skipped);
     }
 
     @Override
@@ -133,16 +174,13 @@ public final class CallSampleGuard {
 
     @Override
     public RuntimeCache.CacheOfferResult offer(UUID key, Object value) {
-      return guard.write(
-          key,
-          run,
-          () -> cache.offer(key, value),
-          () -> new RuntimeCache.CacheOfferResult(true, false));
+      return write(
+          key, () -> cache.offer(key, value), () -> new RuntimeCache.CacheOfferResult(true, false));
     }
 
     @Override
     public TypeInfo putType(UUID key, TypeInfo typeInfo) {
-      return guard.write(key, run, () -> cache.putType(key, typeInfo), () -> cache.getType(key));
+      return write(key, () -> cache.putType(key, typeInfo), () -> cache.getType(key));
     }
 
     @Override
@@ -157,14 +195,13 @@ public final class CallSampleGuard {
 
     @Override
     public FunctionCallInfo putCall(UUID key, FunctionCallInfo call) {
-      return guard.write(key, run, () -> cache.putCall(key, call), () -> cache.getCall(key));
+      return write(key, () -> cache.putCall(key, call), () -> cache.getCall(key));
     }
 
     @Override
     public void updateEnterable(UUID key, FunctionCallInstrumentationNode.FunctionCall call) {
-      guard.write(
+      write(
           key,
-          run,
           () -> {
             cache.updateEnterable(key, call);
             return null;
