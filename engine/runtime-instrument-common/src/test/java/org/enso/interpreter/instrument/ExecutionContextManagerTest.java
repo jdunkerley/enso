@@ -17,7 +17,10 @@ import scala.collection.immutable.Map$;
 import scala.collection.immutable.Set$;
 import scala.collection.immutable.Vector$;
 
-/** The call-sample state of a context (function frames): parameters and stored samples. */
+/**
+ * The call-sample state of a context (function frames): parameters and stored samples, and which
+ * one-shot expressions a push takes.
+ */
 public class ExecutionContextManagerTest {
 
   @SuppressWarnings("unchecked")
@@ -77,6 +80,34 @@ public class ExecutionContextManagerTest {
       map = map.$plus(new Tuple2<>(s.sample().expressionId(), s));
     }
     return map;
+  }
+
+  private static OneshotExpression oneshot(UUID contextId, long requestOrder) {
+    return new OneshotExpression(
+        UUID.randomUUID(), UUID.randomUUID(), contextId, "x", requestOrder);
+  }
+
+  /**
+   * One asked for after a push can be registered before the push takes effect; it is for the frames
+   * pushed, and stays.
+   */
+  @Test
+  public void onlyOneshotExpressionsAskedBeforeARequestAreTakenForIt() {
+    var manager = new ExecutionContextManager();
+    var contextId = UUID.randomUUID();
+    manager.create(contextId);
+    var before = oneshot(contextId, 1);
+    var after = oneshot(contextId, 3);
+    manager.addOneshotExpression(contextId, after);
+    manager.addOneshotExpression(contextId, before);
+
+    var taken = manager.takeOneshotExpressionsAskedBefore(contextId, 2);
+
+    assertEquals(1, taken.size());
+    assertEquals(before, taken.head());
+    var waiting = manager.getVisualizationHolder(contextId).waitingOneshotExpressions();
+    assertEquals(1, waiting.size());
+    assertEquals(after, waiting.head());
   }
 
   @Test
