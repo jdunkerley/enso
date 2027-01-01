@@ -110,7 +110,10 @@ case object FullyQualifiedNames extends IRPass {
               if (allStarting.nonEmpty) {
                 ir.exports.foreach {
                   case m: Export.Module
-                      if m.name.name == resolution.qualifiedName.toString =>
+                      if m.name.name == resolution.qualifiedName.toString ||
+                      // `from project.X export X`
+                      m.name.name == exportedModule.getName.toString &&
+                      m.onlyNames.exists(_.exists(_.name == tpeName)) =>
                     m.addDiagnostic(
                       new warnings.Shadowed.TypeInModuleNameConflicts(
                         exportedModule.getName.toString,
