@@ -2,7 +2,7 @@
 import { expect, test } from 'vitest'
 import type { CatalogueEntry, LibraryInput } from './catalogue'
 import { buildModel } from './model'
-import { styleViolations } from './style'
+import { resultViolations, styleViolations } from './style'
 
 const DATE = 'Standard.Base.Data.Time.Date'
 const INT = 'Standard.Base.Data.Numbers.Integer'
@@ -26,8 +26,10 @@ const GOOD = [
   '```',
   'date = Date.new 2020 12 23',
   'later = date.add_days 7',
-  '# → 2020-12-30',
   '```',
+  'Returns a Date',
+  '',
+  '    2020-12-30',
 ].join('\n')
 
 /** A model with one instance method `Date.add_days` documented by `documentation`. */
@@ -145,9 +147,22 @@ test('an example that binds example_*', () => {
   ])
 })
 
-test('the result line must be last, and examples are numbered', () => {
-  const second = '```\ndate = Date.new 2020\n# → 2020\nnext = date.next\n```'
-  expect(rules(`${GOOD}\n\n### Another\n${second}`)).toEqual([
-    'example 2: the result line is not last',
+test('every example states what it gives after its code, numbered', () => {
+  const violations = (documentation: string, excused: string[] = []) =>
+    resultViolations(modelOf(documentation), new Set(excused)).map((v) => v.rule)
+  const block = (code: string[], after: string) => ['```', ...code, '```', after].join('\n')
+  const doc = [
+    GOOD,
+    '### B',
+    block(['date = Date.new 2020', '# → 2020'], 'Returns a Date'),
+    '### C',
+    block(['date = Date.new 2020'], 'A date.'),
+    '### D',
+    block(['IO.println 1'], 'Prints 1.'),
+  ].join('\n\n')
+  expect(violations(doc)).toEqual([
+    'example 2 states its result in a comment of the code, not in a "Returns …" line after it',
+    'example 3 states no result: put a "Returns …", "Prints …" or "Writes …" line after its code',
   ])
+  expect(violations(doc, [`${DATE}.Date.add_days 3`])).toHaveLength(1)
 })

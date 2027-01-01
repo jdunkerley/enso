@@ -73,6 +73,11 @@ polyglot java import org.enso.base.WithProblems
    ```
            7.to_text
    ```
+
+   Returns a Text
+
+         "7"
+
 Any.to_text self -> Text = Text_Helpers.any_to_text self
 
 ## ---
@@ -90,7 +95,7 @@ Any.to_text self -> Text = Text_Helpers.any_to_text self
 
    Returns a Text
 
-           7
+         "7"
 
    ### Getting the Enso code of the text Hello World!.
 
@@ -100,7 +105,8 @@ Any.to_text self -> Text = Text_Helpers.any_to_text self
 
    Returns a Text
 
-           'Hello World!'
+         "'Hello World!'"
+
 Any.pretty self -> Text = Text_Helpers.any_pretty self
 
 ## ---
@@ -130,6 +136,10 @@ Any.to_display_text self -> Text = Text_Helpers.any_to_display_text self
    ```
          "Hello, world!".reverse
    ```
+
+   Returns a Text
+
+         "!dlrow ,olleH"
 
    ## Remarks
 
@@ -202,8 +212,12 @@ Text.each self function =
    ### Get the individual characters in the text "건반(Korean)".
 
    ```
-         "건반(Korean)".at 1 == "반"
+         "건반(Korean)".at 1
    ```
+
+   Returns a Text
+
+         "반"
 
    ## Remarks
 
@@ -235,8 +249,12 @@ Text.at self index:Integer=0 =
    ### Get the individual characters in the text "건반(Korean)".
 
    ```
-         "건반(Korean)".get 1 == "반"
+         "건반(Korean)".get 1
    ```
+
+   Returns a Text
+
+         "반"
 
    ## Remarks
 
@@ -266,8 +284,12 @@ Text.get self index:Integer=0 ~if_missing=Nothing =
    ### Get the first character in the text "건반(Korean)".
 
    ```
-         "건반(Korean)".first == "건"
+         "건반(Korean)".first
    ```
+
+   Returns a Text
+
+         "건"
 
    ## Remarks
 
@@ -288,8 +310,12 @@ Text.first self = self.at 0
    ### Get the second character in the text "건반(Korean)".
 
    ```
-         "건반(Korean)".second == "반"
+         "건반(Korean)".second
    ```
+
+   Returns a Text
+
+         "반"
 
    ## Remarks
 
@@ -310,8 +336,12 @@ Text.second self = self.at 1
    ### Get the last character in the text "건반(Korean)".
 
    ```
-         "건반(Korean)".last == ")"
+         "건반(Korean)".last
    ```
+
+   Returns a Text
+
+         ")"
 
    ## Remarks
 
@@ -335,6 +365,10 @@ Text.last self = self.at -1
    ```
          "건반(Korean)".characters
    ```
+
+   Returns a Vector
+
+         ["건", "반", "(", "K", "o", "r", "e", "a", "n", ")"]
 
    ## Remarks
 
@@ -363,16 +397,25 @@ Text.characters self =
       sensitively.
 
    ## Examples
-   ### Find the first substring matching the regex.
+   ### Find the first match of a regular expression.
 
    ```
-         example_find =
-             ## This matches `abc` @ character 11
-             "aabbbbccccaabcaaaa".find "a[ab]c"
-         example_find_insensitive =
-             ## This matches `aBc` @ character 11
-             "aabbbbccccaaBcaaaa".find "a[ab]c" Case_Sensitivity.Insensitive
+         "aabbbbccccaabcaaaa".find "a[ab]c"
    ```
+
+   Returns a Match
+
+         Match "abc" [11, 14)
+
+   ### Find the first match ignoring the case of the letters.
+
+   ```
+         "aabbbbccccaaBcaaaa".find "a[ab]c" Case_Sensitivity.Insensitive
+   ```
+
+   Returns a Match
+
+         Match "aBc" [11, 14)
 
    ## Errors
     - If an empty regex is used, `find` throws an `Illegal_Argument` error.
@@ -400,16 +443,25 @@ Text.find self pattern:(Regex | Text)=".*" case_sensitivity:Case_Sensitivity=..S
       sensitively.
 
    ## Examples
-   ### Find the substring matching the regex.
+   ### Find all the matches of a regular expression.
 
    ```
-         example_find_all =
-              ## This matches `aabbbbc` @ character 0 and `abc` @ character 11
-             "aabbbbccccaabcaaaa".find_all "a[ab]+c"
-         example_find_all_insensitive =
-              ## This matches `aABbbbc` @ character 0 and `aBC` @ character 11
-             "aABbbbccccaaBCaaaa".find_all "a[ab]+c" Case_Sensitivity.Insensitive
+         "aabbbbccccaabcaaaa".find_all "a[ab]+c" . map .text
    ```
+
+   Returns a Vector
+
+         ["aabbbbc", "aabc"]
+
+   ### Find all the matches ignoring the case of the letters.
+
+   ```
+         "aABbbbccccaaBCaaaa".find_all "a[ab]+c" Case_Sensitivity.Insensitive . map .text
+   ```
+
+   Returns a Vector
+
+         ["aABbbbc", "aaBC"]
 
    ## Errors
     - If an empty regex is used, `find` throws an `Illegal_Argument` error.
@@ -434,18 +486,25 @@ Text.find_all self pattern:Text|Regex=".*" case_sensitivity:Case_Sensitivity=..S
       sensitively.
 
    ## Examples
-   ### Checks if whole text matches a basic email regex.
+   ### Match a regular expression.
 
    ```
-         example_match =
-             regex = ".+ct@.+"
-             # Evaluates to true
-             "contact@example.com".match regex
-         example_match_insensitive =
-             regex = ".+ct@.+"
-             # Evaluates to true
-             "CONTACT@example.com".match regex Case_Sensitivity.Insensitive
+         "contact@example.com".match ".+ct@.+"
    ```
+
+   Returns a Boolean
+
+         True
+
+   ### Match ignoring the case of the letters.
+
+   ```
+         "CONTACT@example.com".match ".+ct@.+" Case_Sensitivity.Insensitive
+   ```
+
+   Returns a Boolean
+
+         True
 
    ## Errors
     - If an empty regex is used, `find` throws an `Illegal_Argument` error.
@@ -501,26 +560,43 @@ Text.to_regex self case_insensitive=False = Regex.compile self case_insensitive
 
    ```
          text = "Namespace::package::package::Type"
-         text.split "::" == ["Namespace", "package", "package", "Type"]
+         text.split "::"
    ```
+
+   Returns a Vector
+
+         ["Namespace", "package", "package", "Type"]
 
    ### Split the text on a regex pattern.
 
    ```
-         "abc--def==>ghi".split "[-=>]+" use_regex=True == ["abc", "def", "ghi"]
+         "abc--def==>ghi".split "[-=>]+" use_regex=True
    ```
+
+   Returns a Vector
+
+         ["abc", "def", "ghi"]
 
    ### Split the text on any whitespace.
 
    ```
-         'abc  def\tghi'.split '\\s+' use_regex=True == ["abc", "def", "ghi"]
+         'abc  def\tghi'.split '\\s+' use_regex=True
    ```
+
+   Returns a Vector
+
+         ["abc", "def", "ghi"]
 
    ### Split with a vector of strings.
 
    ```
-         'azbzczdzezfzg'.split ['b', 'zez'] == ['az', 'zczd', 'fzg']
+         'azbzczdzezfzg'.split ['b', 'zez']
    ```
+
+   Returns a Vector
+
+         ["az", "zczd", "fzg"]
+
 @delimiter make_delimiter_selector
 Text.split : Text | Vector Text -> Case_Sensitivity -> Boolean -> Vector Text ! Illegal_Argument
 Text.split self delimiter="," case_sensitivity:Case_Sensitivity=..Sensitive use_regex=False =
@@ -573,21 +649,33 @@ Text.split self delimiter="," case_sensitivity:Case_Sensitivity=..Sensitive use_
    ### Split to blocks of 3 characters.
 
    ```
-        "ABCDEF" . tokenize  "..." == ["ABC","DEF"]
+        "ABCDEF" . tokenize  "..."
    ```
+
+   Returns a Vector
+
+         ["ABC", "DEF"]
 
    ### Split to blocks of 3 characters taking first and third letters.
 
    ```
-        "ABCDEF" . tokenize "(.).(.)" == ["AC","DF"]
+        "ABCDEF" . tokenize "(.).(.)"
    ```
+
+   Returns a Vector
+
+         ["AC", "DF"]
 
    ### Split a text on any white space.
 
    ```
         'Hello Big\r\nWide\tWorld\nGoodbye!' . tokenize "(\S+)(?:\s+|$)"
-            == ["Hello","Big","Wide","World","Goodbye!"]
    ```
+
+   Returns a Vector
+
+         ["Hello", "Big", "Wide", "World", "Goodbye!"]
+
 @pattern Widget.Text_Input
 Text.tokenize : Text|Regex -> Case_Sensitivity -> Vector Text
 Text.tokenize self pattern:Text|Regex=(Missing_Argument.throw "pattern") case_sensitivity:Case_Sensitivity=..Sensitive =
@@ -619,41 +707,72 @@ Text.tokenize self pattern:Text|Regex=(Missing_Argument.throw "pattern") case_se
    ### Replace letters in the text "aaa".
 
    ```
-         'aaa'.replace 'aa' 'b' == 'ba'
+         'aaa'.replace 'aa' 'b'
    ```
+
+   Returns a Text
+
+         "ba"
 
    ### Replace all occurrences of letters 'l' and 'o' with '#'.
 
    ```
-         "Hello World!".replace "[lo]".to_regex "#" == "He### W#r#d!"
+         "Hello World!".replace "[lo]".to_regex "#"
    ```
+
+   Returns a Text
+
+         "He### W#r#d!"
 
    ### Replace the first occurrence of letter 'l' with '#'.
 
    ```
-         "Hello World!".replace "l" "#" only_first=True == "He#lo World!"
+         "Hello World!".replace "l" "#" only_first=True
    ```
+
+   Returns a Text
+
+         "He#lo World!"
 
    ### Replace texts in quotes with parentheses.
 
    ```
-          '"abc" foo "bar" baz'.replace '"(.*?)"'.to_regex '($1)' == '(abc) foo (bar) baz'
+          '"abc" foo "bar" baz'.replace '"(.*?)"'.to_regex '($1)'
    ```
 
-   ### Extended partial matches in case-insensitive mode.
+   Returns a Text
+
+         "(abc) foo (bar) baz"
+
+   ### The letter ß matches `S` twice when case is ignored, as it folds to `ss`.
 
    ```
-         # The ß symbol matches the letter `S` twice in case-insensitive mode, because it folds to `ss`.
-         'ß'.replace 'S' 'A' case_sensitivity=Case_Sensitivity.Insensitive == 'AA'
-         # The 'ﬃ' ligature is a single grapheme cluster, so even if just a part of it is matched, the whole grapheme is replaced.
-         'aﬃb'.replace 'i' 'X' case_sensitivity=Case_Sensitivity.Insensitive == 'aXb'
+         'ß'.replace 'S' 'A' case_sensitivity=Case_Sensitivity.Insensitive
    ```
+
+   Returns a Text
+
+         "AA"
+
+   ### A ligature is replaced as a whole when a part of it matches.
+
+   ```
+         'aﬃb'.replace 'i' 'X' case_sensitivity=Case_Sensitivity.Insensitive
+   ```
+
+   Returns a Text
+
+         "aXb"
 
    ### Regexp replace.
 
    ```
-         '<a href="url">content</a>'.replace '<a href="(.*?)">(.*?)</a>'.to_regex '$2 is at $1' == 'content is at url'
+         '<a href="url">content</a>'.replace '<a href="(.*?)">(.*?)</a>'.to_regex '$2 is at $1'
    ```
+
+   Returns a Text
+
+         "content is at url"
 
    ## Errors
     - If an empty regex is used, `find` throws an `Illegal_Argument` error.
@@ -729,6 +848,9 @@ Text.replace self term:(Text | Regex) replacement:Text (case_sensitivity:Case_Se
    ```
          text.cleanse [..Leading_Whitespace, ..Trailing_Whitespace]
    ```
+
+   Returns a Text
+
 @remove make_data_cleanse_vector_selector
 Text.cleanse : Vector Named_Pattern -> Text
 Text.cleanse self remove =
@@ -755,14 +877,22 @@ Cleansable_Text.from (that:Text) = Cleansable_Text.Value (pattern->replace_with-
    ### Getting the words in the sentence "I have not one, but two cats."
 
    ```
-        "I have not one, but two cats.".words == ['I', 'have', 'not', 'one', ',', 'but', 'two', 'cats', '.']
+        "I have not one, but two cats.".words
    ```
+
+   Returns a Vector
+
+         ["I", "have", "not", "one", ",", "but", "two", "cats", "."]
 
    ### Getting the words in the Thai sentence "แมวมีสี่ขา"
 
    ```
-         "แมวมีสี่ขา".words == ['แมว', 'มี', 'สี่', 'ขา']
+         "แมวมีสี่ขา".words
    ```
+
+   Returns a Vector
+
+         ["แมว", "มี", "สี่", "ขา"]
 
    ## Remarks
 
@@ -803,20 +933,33 @@ Text.words self keep_whitespace:Boolean=False =
    ### Split the text 'a\nb\nc' into lines.
 
    ```
-        'a\nb\nc'.lines == ['a', 'b', 'c']
+        'a\nb\nc'.lines
    ```
+
+   Returns a Vector
+
+         ["a", "b", "c"]
 
    ### Split the text '\na\n\nb\n\n' into lines.
 
    ```
-        '\na\n\nb\n\n\n'.lines == ['', 'a', '', 'b', '', '']
+        '\na\n\nb\n\n\n'.lines
    ```
+
+   Returns a Vector
+
+         ["", "a", "", "b", "", ""]
 
    ### Split the text '\na\nb\n' into lines, keeping the line endings.
 
    ```
-        '\na\nb\n'.lines keep_endings=True == ['\n', 'a\n', 'b\n']
+        '\na\nb\n'.lines keep_endings=True
    ```
+
+   Returns a Vector
+
+         ['\n', 'a\n', 'b\n']
+
 Text.lines : Boolean -> Vector Text
 Text.lines self keep_endings:Boolean=False =
     Vector.from_polyglot_array (Text_Utils.split_on_lines self keep_endings)
@@ -838,10 +981,22 @@ Text.lines self keep_endings:Boolean=False =
    ### Insert text at a specified index
 
    ```
-         "Hello World!".insert 0 " Cruel" == " CruelHello World!"
-         "Hello World!".insert 5 " Cruel" == "Hello Cruel World!"
-         "Hello World!".insert -1 " Cruel" == "Hello World! Cruel"
+         "Hello World!".insert 5 " Cruel"
    ```
+
+   Returns a Text
+
+         "Hello Cruel World!"
+
+   ### Insert a text at the end.
+
+   ```
+         "Hello World!".insert -1 " Cruel"
+   ```
+
+   Returns a Text
+
+         "Hello World! Cruel"
 
    ## Remarks
 
@@ -876,11 +1031,12 @@ Text.insert self index:Integer that:Text =
    ### Check if an individual character is a digit:
 
    ```
-         "0".is_digit == True
-         "A0".is_digit == False
-         "A0".is_digit 1 == True
-         "건반(Korean)".is_digit 1 == False
+         ["0".is_digit, "A0".is_digit, "A0".is_digit 1, "건반(Korean)".is_digit 1]
    ```
+
+   Returns a Vector
+
+         [True, False, True, False]
 
    ## Remarks
 
@@ -904,9 +1060,13 @@ Text.is_digit self index:Integer=0 =
    ### Check if a text is whitespace only.
 
    ```
-         ' \t'.is_whitespace == True
-         "0 ".is_whitespace == False
+         [' \t'.is_whitespace, "0 ".is_whitespace]
    ```
+
+   Returns a Vector
+
+         [True, False]
+
 Text.is_whitespace : Boolean
 Text.is_whitespace self =
     Text_Utils.is_all_whitespace self
@@ -932,6 +1092,11 @@ Text.is_whitespace self =
    ```
          "Hello".bytes (Encoding.ascii)
    ```
+
+   Returns a Vector
+
+         [72, 101, 108, 108, 111]
+
 Text.bytes : Encoding -> Problem_Behavior -> Vector Integer
 Text.bytes self (encoding : Encoding = Encoding.utf_8) (on_problems : Problem_Behavior = ..Report_Warning) =
     result = Encoding_Utils.get_bytes self encoding.to_java_charset : ResultWithWarnings
@@ -957,6 +1122,11 @@ Text.bytes self (encoding : Encoding = Encoding.utf_8) (on_problems : Problem_Be
    ```
          Text.from_bytes [72, 101, 108, 108, 111] (Encoding.ascii)
    ```
+
+   Returns a Text
+
+         "Hello"
+
 Text.from_bytes : Vector Integer -> Encoding -> Problem_Behavior -> Text
 Text.from_bytes bytes (encoding : Encoding = Encoding.default) (on_problems : Problem_Behavior = ..Report_Error) =
     byte_vector = Vector.unify_vector_or_element bytes
@@ -983,6 +1153,11 @@ Text.from_bytes bytes (encoding : Encoding = Encoding.default) (on_problems : Pr
    ```
          "Hello".utf_8
    ```
+
+   Returns a Vector
+
+         [72, 101, 108, 108, 111]
+
 Text.utf_8 : Problem_Behavior -> Vector Integer
 Text.utf_8 self (on_problems : Problem_Behavior = ..Report_Warning) =
     self.bytes Encoding.utf_8 on_problems
@@ -1006,6 +1181,11 @@ Text.utf_8 self (on_problems : Problem_Behavior = ..Report_Warning) =
    ```
          Text.from_utf_8 [-32, -92, -107, -32, -91, -115, -32, -92, -73, -32, -92, -65]
    ```
+
+   Returns a Text
+
+         "क्षि"
+
 Text.from_utf_8 : Vector Integer -> Problem_Behavior -> Text
 Text.from_utf_8 bytes (on_problems : Problem_Behavior = ..Report_Error) =
     Text.from_bytes bytes Encoding.utf_8 on_problems
@@ -1023,6 +1203,11 @@ Text.from_utf_8 bytes (on_problems : Problem_Behavior = ..Report_Error) =
    ```
          "Hello".char_vector
    ```
+
+   Returns a Vector
+
+         [72, 101, 108, 108, 111]
+
 Text.char_vector : Vector Integer
 Text.char_vector self = Vector.from_polyglot_array (Text_Utils.get_chars self)
 
@@ -1053,6 +1238,11 @@ Text.from_char_vector chars = Text_Utils.from_chars chars
    ```
          "Hello".codepoints
    ```
+
+   Returns a Vector
+
+         [72, 101, 108, 108, 111]
+
 Text.codepoints : Vector Integer
 Text.codepoints self = Vector.from_polyglot_array (Text_Utils.get_codepoints self)
 
@@ -1069,6 +1259,11 @@ Text.codepoints self = Vector.from_polyglot_array (Text_Utils.get_codepoints sel
    ```
          Text.from_codepoints [129318, 127996, 8205, 9794, 65039]
    ```
+
+   Returns a Text
+
+         "🤦🏼‍♂️"
+
 Text.from_codepoints : Vector Integer -> Text
 Text.from_codepoints codepoints = Text_Utils.from_codepoints codepoints
 
@@ -1088,10 +1283,22 @@ Text.from_codepoints codepoints = Text_Utils.from_codepoints codepoints
    ### See if the text "Hello!" starts with the specified prefix.
 
    ```
-         "Hello!".starts_with "Hello" == True
-         "Hello!".starts_with "hello" == False
-         "Hello!".starts_with "hello" Case_Sensitivity.Insensitive == True
+         "Hello!".starts_with "hello"
    ```
+
+   Returns a Boolean
+
+         False
+
+   ### Ignore the case of the letters.
+
+   ```
+         "Hello!".starts_with "hello" Case_Sensitivity.Insensitive
+   ```
+
+   Returns a Boolean
+
+         True
 
    ## Remarks
 
@@ -1130,10 +1337,22 @@ Text.starts_with self prefix:Text case_sensitivity:Case_Sensitivity=..Sensitive 
    ### See if the text "Hello World" ends with the specified suffix.
 
    ```
-         "Hello World".ends_with "World" == True
-         "Hello World".ends_with "world" == False
-         "Hello World".ends_with "world" Case_Sensitivity.Insensitive == True
+         "Hello World".ends_with "world"
    ```
+
+   Returns a Boolean
+
+         False
+
+   ### Ignore the case of the letters.
+
+   ```
+         "Hello World".ends_with "world" Case_Sensitivity.Insensitive
+   ```
+
+   Returns a Boolean
+
+         True
 
    ## Remarks
 
@@ -1171,17 +1390,29 @@ Text.ends_with self suffix:Text case_sensitivity:Case_Sensitivity=..Sensitive = 
          "Hello".contains "ell"
    ```
 
+   Returns a Boolean
+
+         True
+
    ### See if the text "Cześć" contains the text 's\u{301}' (which folds to 'ś').
 
    ```
          "Cześć".contains 's\u{301}'
    ```
 
+   Returns a Boolean
+
+         True
+
    ### See if the text "Hello!" contains the text 'LO', ignoring case.
 
    ```
          "Hello!".contains "LO" Case_Sensitivity.Insensitive
    ```
+
+   Returns a Boolean
+
+         True
 
    ## Remarks
 
@@ -1219,14 +1450,23 @@ Text.contains self term:Text="" case_sensitivity:Case_Sensitivity=..Sensitive = 
    ### Repeat the text "A" five times.
 
    ```
-         "A" * 5 == "AAAAA"
+         "A" * 5
    ```
+
+   Returns a Text
+
+         "AAAAA"
 
    ### Repeat the text "Hello " twice.
 
    ```
-         "Hello " * 2 == "Hello Hello "
+         "Hello " * 2
    ```
+
+   Returns a Text
+
+         "Hello Hello "
+
 Text.* : Integer -> Text
 Text.* self count:Integer = self.repeat count
 
@@ -1245,14 +1485,23 @@ Text.* self count:Integer = self.repeat count
    ### Repeat the text "ABBA" five times.
 
    ```
-         "ABBA".repeat 5 == "ABBAABBAABBAABBAABBA"
+         "ABBA".repeat 5
    ```
+
+   Returns a Text
+
+         "ABBAABBAABBAABBAABBA"
 
    ### Repeat the text "Hello " twice.
 
    ```
-         "Hello ".repeat 2 == "Hello Hello "
+         "Hello ".repeat 2
    ```
+
+   Returns a Text
+
+         "Hello Hello "
+
 Text.repeat : Integer -> Text
 Text.repeat self count:Integer=1 =
     0.up_to count . fold "" acc-> _-> acc + self
@@ -1287,29 +1536,66 @@ Text.repeat self count:Integer=1 =
    The part of the input as specified by the range parameter.
 
    ## Examples
-   ### Various different ways to take part of "Hello World!"
+   ### Take the first characters.
 
    ```
-         "Hello World!".take ..First == "H"
-         "Hello World!".take (..First 5) == "Hello"
-         "Hello World!".take (..First 0) == ""
-         "Hello World!".take ..Last == "!"
-         "Hello World!".take (..Last 6) == "World!"
-         "Hello World!".take (..Before " ") == "Hello"
-         "Hello World!".take (..Before_Last "o") == "Hello W"
-         "Hello World!".take (..After " ") == "World!"
-         "Hello World!".take (..After_Last "o") == "rld!"
-         "Hello World!".take (..While c->c!=" ") == "Hello"
-         "Hello World!".take (3.up_to 5) == "lo"
-         "Hello World!".take (5.up_to 12) == " World!"
-         "Hello World!".take (6.up_to 12 . with_step 2) == "Wrd"
-         "Hello World!".take (..Every 2 first=6) == "Wrd"
-         "Hello World!".take (..Every 3) == "HlWl"
-         "Hello World!".take (..By_Index 0) == "H"
-         "Hello World!".take (..By_Index [1, 0, 0, 6, 0]) == "eHHWH"
-         "Hello World!".take (..By_Index [0.up_to 3, 6, 6.up_to 12 . with_step 2]) == "HelWWrd"
-         "Hello World!".take (..Sample 3 seed=42) == "l d"
+         "Hello World!".take (..First 5)
    ```
+
+   Returns a Text
+
+         "Hello"
+
+   ### Take the last characters.
+
+   ```
+         "Hello World!".take (..Last 6)
+   ```
+
+   Returns a Text
+
+         "World!"
+
+   ### Take the characters before a text.
+
+   ```
+         "Hello World!".take (..Before " ")
+   ```
+
+   Returns a Text
+
+         "Hello"
+
+   ### Take characters while a condition holds.
+
+   ```
+         "Hello World!".take (..While c->c!=" ")
+   ```
+
+   Returns a Text
+
+         "Hello"
+
+   ### Take the characters in a range of positions.
+
+   ```
+         "Hello World!".take (3.up_to 5)
+   ```
+
+   Returns a Text
+
+         "lo"
+
+   ### Take every third character.
+
+   ```
+         "Hello World!".take (..Every 3)
+   ```
+
+   Returns a Text
+
+         "HlWl"
+
 Text.take : (Text_Sub_Range | Index_Sub_Range | Range | Integer) -> Text ! Index_Out_Of_Bounds
 Text.take self range:(Text_Sub_Range | Index_Sub_Range | Range | Integer)=..First =
     ranges = Codepoint_Ranges.resolve self range
@@ -1337,29 +1623,66 @@ Text.take self range:(Text_Sub_Range | Index_Sub_Range | Range | Integer)=..Firs
    The part of the input as specified by the range parameter.
 
    ## Examples
-   ### Various different ways to take part of "Hello World!"
+   ### Drop the first characters.
 
    ```
-         "Hello World!".drop ..First == "ello World!"
-         "Hello World!".drop (..First 5) == " World!"
-         "Hello World!".drop (..First 0) == "Hello World!"
-         "Hello World!".drop ..Last == "Hello World"
-         "Hello World!".drop (..Last 6) == "Hello "
-         "Hello World!".drop (..Before " ") == " World!"
-         "Hello World!".drop (..Before_Last "o") == "orld!"
-         "Hello World!".drop (..After " ") == "Hello "
-         "Hello World!".drop (..After_Last "o") == "Hello Wo"
-         "Hello World!".drop (..While c->c!=" ") == " World!"
-         "Hello World!".drop (3.up_to 5) == "Hel World!"
-         "Hello World!".drop (5.up_to 12) == "Hello"
-         "Hello World!".drop (6.up_to 12 . with_step 2) == "Hello ol!"
-         "Hello World!".drop (..Every 2 first=6) == "Hello ol!"
-         "Hello World!".drop (..Every 3) == "elo ord!"
-         "Hello World!".drop (..By_Index 0) == "ello World!"
-         "Hello World!".drop (..By_Index [1, 0, 0, 6, 0]) == "llo orld!"
-         "Hello World!".drop (..By_Index [0.up_to 3, 6, 6.up_to 12 . with_step 2]) == "lo ol!"
-         "Hello World!".drop (..Sample 3 seed=42) == "HeloWorl!"
+         "Hello World!".drop (..First 5)
    ```
+
+   Returns a Text
+
+         " World!"
+
+   ### Drop the last characters.
+
+   ```
+         "Hello World!".drop (..Last 6)
+   ```
+
+   Returns a Text
+
+         "Hello "
+
+   ### Drop the characters before a text.
+
+   ```
+         "Hello World!".drop (..Before " ")
+   ```
+
+   Returns a Text
+
+         " World!"
+
+   ### Drop characters while a condition holds.
+
+   ```
+         "Hello World!".drop (..While c->c!=" ")
+   ```
+
+   Returns a Text
+
+         " World!"
+
+   ### Drop the characters in a range of positions.
+
+   ```
+         "Hello World!".drop (3.up_to 5)
+   ```
+
+   Returns a Text
+
+         "Hel World!"
+
+   ### Drop every third character.
+
+   ```
+         "Hello World!".drop (..Every 3)
+   ```
+
+   Returns a Text
+
+         "elo ord!"
+
 Text.drop : (Text_Sub_Range | Index_Sub_Range | Range | Integer) -> Text ! Index_Out_Of_Bounds
 Text.drop self range:(Text_Sub_Range | Index_Sub_Range | Range | Integer)=..First =
     ranges = Codepoint_Ranges.resolve self range
@@ -1395,16 +1718,24 @@ Text.drop self range:(Text_Sub_Range | Index_Sub_Range | Range | Integer)=..Firs
    ### Converting a text to lower case in the default locale:
 
    ```
-         "My TeXt!".to_case == "my text!"
+         "My TeXt!".to_case
    ```
+
+   Returns a Text
+
+         "my text!"
 
    ### Converting a text to upper case in a specified locale:
 
    ```
          from Standard.Base import all
 
-         example_case_with_locale = "i".to_case ..Upper (Locale.new "tr") == "İ"
+         example_case_with_locale = "i".to_case ..Upper (Locale.new "tr")
    ```
+
+   Returns a Text
+
+         "İ"
 
    ## Remarks
 
@@ -1447,16 +1778,33 @@ Text.to_case self case_option:Case=..Lower locale:Locale=Locale.default =
    ### Padding a text with whitespace at the end.
 
    ```
-         "Hello World!".pad 15 == "Hello World!   "
+         "Hello World!".pad 15
    ```
 
-   ### Behavior of padding if the `with_pad` string has to be truncated.
+   Returns a Text
+
+         "Hello World!   "
+
+   ### Add a pattern to the end until the text has a length.
 
    ```
-         "HELLO".pad 9 "AB" == "HELLOABAB"
-         "HELLO".pad 8 "AB" == "HELLOABA"
-         "HELLO".pad 8 "AB" ..Left == "BABHELLO"
+         "HELLO".pad 9 "AB"
    ```
+
+   Returns a Text
+
+         "HELLOABAB"
+
+   ### Add a pattern to the start.
+
+   ```
+         "HELLO".pad 8 "AB" ..Left
+   ```
+
+   Returns a Text
+
+         "BABHELLO"
+
 @length (Widget.Numeric_Input)
 @with_pad (Widget.Text_Input)
 @at (make_single_choice [["Left", "..Left"], ["Right", "..Right"]])
@@ -1497,17 +1845,53 @@ Text.pad self length:Integer=0 with_pad:Text=' ' at:Location=..Right = case at o
    ### Trimming whitespace from a string.
 
    ```
-         " Hello! ".trim == "Hello!"
-         " Hello! ".trim ..Left == "Hello! "
-         " Hello! ".trim ..Right == " Hello!"
+         " Hello! ".trim
    ```
+
+   Returns a Text
+
+         "Hello!"
+
+   ### Trim the start of a text.
+
+   ```
+         " Hello! ".trim ..Left
+   ```
+
+   Returns a Text
+
+         "Hello! "
+
+   ### Trim the end of a text.
+
+   ```
+         " Hello! ".trim ..Right
+   ```
+
+   Returns a Text
+
+         " Hello!"
 
    ### Trimming a specific set of letters from a string.
 
    ```
-        "ABC123".trim ..Left "ABC" == "123"
-        "ABBA123".trim ..Left "ABC" == "123"
+        "ABC123".trim ..Left "ABC"
    ```
+
+   Returns a Text
+
+         "123"
+
+   ### Any of the characters is trimmed, however often it occurs.
+
+   ```
+        "ABBA123".trim ..Left "ABC"
+   ```
+
+   Returns a Text
+
+         "123"
+
 @where (make_single_choice [["Both", "..Both"], ["Left", "..Left"], ["Right", "..Right"]])
 @what (Widget.Text_Input)
 Text.trim : Location -> (Text | (Text -> Boolean)) -> Text
@@ -1558,37 +1942,53 @@ Text.trim self where:Location=..Both what=_.is_whitespace =
    ### Finding location of a substring.
 
    ```
-         "Hello World!".locate "J" == Nothing
-         "Hello World!".locate "o" == Span.Value (4.up_to 5) "Hello World!"
-         "Hello World!".locate "o" mode=Matching_Mode.Last == Span.Value (7.up_to 8) "Hello World!"
+         "Hello World!".locate "o"
    ```
+
+   Returns a Span
+
+         Span "o" [4, 5)
+
+   ### Find the last occurrence of a text.
+
+   ```
+         "Hello World!".locate "o" mode=Matching_Mode.Last
+   ```
+
+   Returns a Span
+
+         Span "o" [7, 8)
+
+   ### Look for a text that is not there.
+
+   ```
+         "Hello World!".locate "J"
+   ```
+
+   Returns Nothing
 
    ### Match length differences in case-insensitive matching.
 
    ```
-         term = "straße"
          text = "MONUMENTENSTRASSE 42"
-         match = text . locate term case_sensitivity=Case_Sensitivity.Insensitive
-         term.length == 6
-         match.length == 7
+         match = text . locate "straße" case_sensitivity=Case_Sensitivity.Insensitive
+         match.length
    ```
+
+   Returns an Integer
+
+         7
 
    ### Extending matches to full grapheme clusters.
 
    ```
          ligatures = "ﬃﬄ"
-         ligatures.length == 2
-         term_1 = "IFF"
-         match_1 = ligatures . locate term_1 case_sensitivity=Case_Sensitivity.Insensitive
-         term_1.length == 3
-         match_1.length == 2
-         term_2 = "ffiffl"
-         match_2 = ligatures . locate term_2 case_sensitivity=Case_Sensitivity.Insensitive
-         term_2.length == 6
-         match_2.length == 2
-         # After being extended to full grapheme clusters, both terms "IFF" and "ffiffl" match the same span of grapheme clusters.
-         match_1 == match_2
+         ligatures . locate "IFF" case_sensitivity=Case_Sensitivity.Insensitive
    ```
+
+   Returns a Span
+
+         Span "ﬃﬄ" [0, 2)
 
    ## Remarks
 
@@ -1664,30 +2064,44 @@ Text.locate self term:Text="" mode:Matching_Mode=..First case_sensitivity:Case_S
    ### Finding locations of all occurrences of a substring.
 
    ```
-         "Hello World!".locate_all "J" == []
-         "Hello World!".locate_all "o" . map .start == [4, 7]
+         "Hello World!".locate_all "o" . map .start
    ```
+
+   Returns a Vector
+
+         [4, 7]
+
+   ### Look for a text that is not there.
+
+   ```
+         "Hello World!".locate_all "J"
+   ```
+
+   Returns a Vector
+
+         []
 
    ### Match length differences in case-insensitive matching.
 
    ```
-         term = "strasse"
          text = "MONUMENTENSTRASSE ist eine große Straße."
-         match = text . locate_all term case_sensitivity=Case_Sensitivity.Insensitive
-         term.length == 7
-         match . map .length == [7, 6]
+         text . locate_all "strasse" case_sensitivity=Case_Sensitivity.Insensitive . map .length
    ```
+
+   Returns a Vector
+
+         [7, 6]
 
    ### Extending matches to full grapheme clusters.
 
    ```
          ligatures = "ﬃﬄFFIFF"
-         ligatures.length == 7
-         match_1 = ligatures . locate_all "IFF" case_sensitivity=Case_Sensitivity.Insensitive
-         match_1 . map .length == [2, 3]
-         match_2 = ligatures . locate_all "ffiff" case_sensitivity=Case_Sensitivity.Insensitive
-         match_2 . map .length == [2, 5]
+         ligatures . locate_all "IFF" case_sensitivity=Case_Sensitivity.Insensitive . map .length
    ```
+
+   Returns a Vector
+
+         [2, 3]
 
    ## Remarks
 
@@ -1757,9 +2171,20 @@ Text.locate_all self term:Text="" case_sensitivity:Case_Sensitivity=..Sensitive 
    ### Finding location of a substring.
 
    ```
-         "Hello World!".index_of "J" == Nothing
-         "Hello World!".index_of "o" == 4
+         "Hello World!".index_of "o"
    ```
+
+   Returns an Integer
+
+         4
+
+   ### Look for a text that is not there.
+
+   ```
+         "Hello World!".index_of "J"
+   ```
+
+   Returns Nothing
 
    ## Remarks
 
@@ -1797,9 +2222,20 @@ Text.index_of self term:Text="" (start : Integer = 0) case_sensitivity:Case_Sens
    ### Finding location of a substring.
 
    ```
-         "Hello World!".last_index_of "J" == Nothing
-         "Hello World!".last_index_of "o" == 7
+         "Hello World!".last_index_of "o"
    ```
+
+   Returns an Integer
+
+         7
+
+   ### Look for a text that is not there.
+
+   ```
+         "Hello World!".last_index_of "J"
+   ```
+
+   Returns Nothing
 
    ## Remarks
 
@@ -1832,6 +2268,11 @@ Text.last_index_of self term:Text="" start=-1 case_sensitivity:Case_Sensitivity=
    ```
          "7.6".parse_float
    ```
+
+   Returns a Float
+
+         7.6
+
 Text.parse_float : Locale | Nothing -> Float ! Number_Parse_Error
 Text.parse_float self locale=Locale.default = Float.parse self locale
 
@@ -1854,6 +2295,11 @@ Text.parse_float self locale=Locale.default = Float.parse self locale
    ```
         "20220216".parse_integer
    ```
+
+   Returns an Integer
+
+         20220216
+
 Text.parse_integer self (radix:Integer = 10) -> Integer ! Number_Parse_Error = Integer.parse self radix
 
 ## ---
@@ -1870,6 +2316,11 @@ Text.parse_integer self (radix:Integer = 10) -> Integer ! Number_Parse_Error = I
    ```
         "[null, null, true, false]".parse_json
    ```
+
+   Returns a Vector
+
+         [Nothing, Nothing, True, False]
+
 Text.parse_json : JS_Object | Boolean | Number | Nothing | Text | Vector ! Invalid_JSON
 Text.parse_json self = Json.parse self
 
@@ -1895,6 +2346,10 @@ Text.parse_json self = Json.parse self
          example_parse = "2020-12-23".parse_date
    ```
 
+   Returns a Date
+
+         2020-12-23
+
    ### Recover from an error due to a wrong format.
 
    ```
@@ -1905,6 +2360,10 @@ Text.parse_json self = Json.parse self
              Date.new 2000 1 1
    ```
 
+   Returns a Date
+
+         2000-01-01
+
    ### Parse "1999-1-1" as Date using a custom format.
 
    ```
@@ -1912,6 +2371,10 @@ Text.parse_json self = Json.parse self
 
          example_parse = "1999-1-1".parse_date "yyyy-M-d"
    ```
+
+   Returns a Date
+
+         1999-01-01
 
    ### Recover from the parse error.
 
@@ -1923,6 +2386,10 @@ Text.parse_json self = Json.parse self
              date = "1999-1-1".parse_date "yyyy-MM-dd"
              date.catch Time_Error (_ -> Date.new 2000 1 1)
    ```
+
+   Returns a Date
+
+         2000-01-01
 
    ## Remarks
 
@@ -1992,6 +2459,10 @@ Text.parse_date self format:Date_Time_Formatter=Date_Time_Formatter.iso_date =
          example_parse = "2020-10-01T04:11:12Z".parse_date_time
    ```
 
+   Returns a Date_Time
+
+         2020-10-01 04:11:12[Z]
+
    ### Parse UTC-04:00 time.
 
    ```
@@ -1999,6 +2470,10 @@ Text.parse_date self format:Date_Time_Formatter=Date_Time_Formatter.iso_date =
 
          example_parse = "2020-10-01T04:11:12-04:00".parse_date_time
    ```
+
+   Returns a Date_Time
+
+         2020-10-01 04:11:12[-04:00]
 
    ### Parse UTC-04:00 time specifying New York timezone.
 
@@ -2008,6 +2483,10 @@ Text.parse_date self format:Date_Time_Formatter=Date_Time_Formatter.iso_date =
          example_parse = "2020-10-01T04:11:12-04:00[America/New_York]".parse_date_time
    ```
 
+   Returns a Date_Time
+
+         2020-10-01 04:11:12[America/New_York]
+
    ### Parse UTC-04:00 time with nanoseconds.
 
    ```
@@ -2015,6 +2494,10 @@ Text.parse_date self format:Date_Time_Formatter=Date_Time_Formatter.iso_date =
 
          example_parse = "2020-10-01T04:11:12.177528-04:00".parse_date_time
    ```
+
+   Returns a Date_Time
+
+         2020-10-01 04:11:12.177[-04:00]
 
    ### Recover from the parse error.
 
@@ -2025,6 +2508,10 @@ Text.parse_date self format:Date_Time_Formatter=Date_Time_Formatter.iso_date =
          example_parse = "2020-10-01".parse_date_time . catch Time_Error (_->Date_Time.now)
    ```
 
+   Returns a Date_Time, such as
+
+         2027-01-01 14:40:04.095
+
    ### Parse "2020-05-06 04:30:20" as Date_Time
 
    ```
@@ -2032,6 +2519,10 @@ Text.parse_date self format:Date_Time_Formatter=Date_Time_Formatter.iso_date =
 
          example_parse = "2020-05-06 04:30:20".parse_date_time "yyyy-MM-dd HH:mm:ss"
    ```
+
+   Returns a Date_Time
+
+         2020-05-06 04:30:20
 
    ### Parse "06 of May 2020 at 04:30AM" as Date_Tme
 
@@ -2041,6 +2532,10 @@ Text.parse_date self format:Date_Time_Formatter=Date_Time_Formatter.iso_date =
          example_parse =
             "06 of May 2020 at 04:30AM".parse_date_time "dd 'of' MMMM yyyy 'at' hh:mma"
    ```
+
+   Returns a Date_Time
+
+         2020-05-06 04:30:00
 
    ## Remarks
 
@@ -2123,6 +2618,10 @@ Text.parse_date_time self format:Date_Time_Formatter=Date_Time_Formatter.default
          example_parse = "15:05:30".parse_time_of_day
    ```
 
+   Returns a Time_Of_Day
+
+         15:05:30
+
    ### Recover from the parse error.
 
    ```
@@ -2133,6 +2632,10 @@ Text.parse_date_time self format:Date_Time_Formatter=Date_Time_Formatter.default
              Time_Of_Day.new
    ```
 
+   Returns a Time_Of_Day
+
+         00:00:00
+
    ### Parse "04:30:20" as Time_Of_Day.
 
    ```
@@ -2141,6 +2644,10 @@ Text.parse_date_time self format:Date_Time_Formatter=Date_Time_Formatter.default
          example_parse = "04:30:20".parse_time_of_day "HH:mm:ss"
    ```
 
+   Returns a Time_Of_Day
+
+         04:30:20
+
    ### Parse "4:30AM" as Time_Of_Day
 
    ```
@@ -2148,6 +2655,10 @@ Text.parse_date_time self format:Date_Time_Formatter=Date_Time_Formatter.default
 
          example_parse = "4:30AM".parse_time_of_day "h:mma"
    ```
+
+   Returns a Time_Of_Day
+
+         04:30:00
 
    ## Remarks
 
@@ -2199,6 +2710,10 @@ Text.parse_time_of_day self format:Date_Time_Formatter=Date_Time_Formatter.iso_t
          example_parse = "CET".parse_time_zone
    ```
 
+   Returns a Time_Zone
+
+         CET
+
    ### Get Moscow time.
 
    ```
@@ -2206,6 +2721,10 @@ Text.parse_time_of_day self format:Date_Time_Formatter=Date_Time_Formatter.iso_t
 
          example_parse = "Europe/Moscow".parse_time_zone
    ```
+
+   Returns a Time_Zone
+
+         Europe/Moscow
 
    ### Get time zone -06:00.
 
@@ -2215,6 +2734,10 @@ Text.parse_time_of_day self format:Date_Time_Formatter=Date_Time_Formatter.iso_t
          example_parse = "-06:00".parse_time_zone
    ```
 
+   Returns a Time_Zone
+
+         -06:00
+
    ### Get custom offset +03:02:01 of 3 hours 2 minutes an 1 second.
 
    ```
@@ -2222,6 +2745,11 @@ Text.parse_time_of_day self format:Date_Time_Formatter=Date_Time_Formatter.iso_t
 
          example_parse = "+03:02:01".parse_time_zone
    ```
+
+   Returns a Time_Zone
+
+         +03:02:01
+
 Text.parse_time_zone : Time_Zone ! Time_Error
 Text.parse_time_zone self = Time_Zone.parse self
 
@@ -2241,24 +2769,33 @@ Text.parse_time_zone self = Time_Zone.parse self
 
    ```
          d = "23.456".to_decimal
-         d == Decimal.new "23.456"
-         # => True
+         d
    ```
+
+   Returns a Decimal
+
+         23.456
 
    ### Convert a `Text` to a `Decimal` with an explicit scale.
 
    ```
          d = "23.456".to_decimal scale=4
-         d == Decimal.new "23.456"
-         # => True
+         d
    ```
+
+   Returns a Decimal
+
+         23.4560
 
    ### Get an error when using a scale that is too small.
 
    ```
          "23.456".to_decimal scale=2
-         # => Arithmetic_Error
    ```
+
+   Returns an error
+
+         Arithmetic error: Rounding necessary.
 
    ## Errors
     - If an explicit `scale` parameter is passed, and the scale is not
@@ -2286,14 +2823,36 @@ Text.to_decimal self (scale : Integer | Nothing = Nothing) -> Decimal =
    Part of the selected Text starting at start and stopping after length.
 
    ## Examples
-   ### Various different ways to take part of "Hello World!"
+   ### Take a number of characters from a position.
 
    ```
-         "Hello World!".substring 3 2 == "lo"
-         "Hello World!".substring 5 == " World!"
-         "Hello World!".substring 5 7 == " World!"
-         "Hello World!".substring -7 3 == " Wo"
+         "Hello World!".substring 5 7
    ```
+
+   Returns a Text
+
+         " World!"
+
+   ### Take all the characters from a position.
+
+   ```
+         "Hello World!".substring 5
+   ```
+
+   Returns a Text
+
+         " World!"
+
+   ### Count the position from the end.
+
+   ```
+         "Hello World!".substring -7 3
+   ```
+
+   Returns a Text
+
+         " Wo"
+
 Text.substring : Integer -> Integer -> Range ! Index_Out_Of_Bounds
 Text.substring self start:Integer length:Integer=self.length =
     if length < 0 then Error.throw (Illegal_Argument.Error "length must be greater than or equal to 0") else
@@ -2361,8 +2920,12 @@ Text.<= self that = Comparable.<= self=self that
         Therefore:
 
     ```
-            (('É' . equals_ignore_case 'é') && ('é' . equals_ignore_case 'e\u0301')) == True
+            (('É' . equals_ignore_case 'é') && ('é' . equals_ignore_case 'e\u0301'))
     ```
+
+    Returns a Boolean
+
+          True
 
     ## Remarks
 
@@ -2397,6 +2960,11 @@ Text.to_case_insensitive_key self (locale : Locale = Locale.default) -> Text =
     ```
             "a".compare_to_ignore_case "b"
     ```
+
+    Returns an Ordering
+
+          Ordering.Less
+
 Text.compare_to_ignore_case self that (locale : Locale = Locale.default) -> Ordering =
     if that.is_nothing then Panic.throw (Type_Error.Error Text that "Expected `that` to be a Text, but got {got}") else
         comparison_result = Text_Utils.compare_normalized_ignoring_case self that locale.java_locale

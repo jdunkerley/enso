@@ -1,4 +1,4 @@
-import type { NodeMetadataFields } from 'ydoc-shared/ast'
+import type { NodeMetadataFields, VisualizationSettings } from 'ydoc-shared/ast'
 
 /**
  * Node data that is copied to the clipboard. Used for serializing and deserializing the node
@@ -10,4 +10,5 @@ export interface CopiedNode {
   binding?: string
   documentation?: string | undefined
   metadata?: NodeMetadataFields
+  visualizationSettings?: VisualizationSettings | undefined
 }

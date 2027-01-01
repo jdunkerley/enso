@@ -13,7 +13,10 @@ no JDBC driver: each backend library carries its own (`std-bits/postgres`,
 - `audit/` — the wrappers: `LocalAuditedConnection` logs each statement to the
   `Standard.Database.Connection` logger at INFO; `CloudAuditedConnection` sends
   it to the Enso Cloud audit log instead (data links opened while signed in).
-- `JDBCBatchInsert`, `JDBCValueSetter`, `fetchers/` — bulk insert, parameter
+- `BulkInsert` — how an upload writes an in-memory table: `JDBCBatchInsert` by
+  default; `Standard.Postgres` gives `JDBC_Connection.create` its `COPY` one
+  (`std-bits/postgres`).
+- `JDBCBatchInsert`, `JDBCValueSetter`, `fetchers/` — batched insert, parameter
   binding and column reading.
 - `Transaction` — runs an action with auto-commit off and rolls back unless it
   committed, also after an engine interrupt; closes the connection when it
