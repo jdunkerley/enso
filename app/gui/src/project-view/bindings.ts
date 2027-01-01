@@ -141,3 +141,27 @@ export const selectionMouseBindings = defineKeybinds('selection', {
 export const nodeEditBindings = defineKeybinds('node-edit', {
   edit: ['Mod+PointerMain'],
 })
+
+/**
+ * Whether a press or click is the node's, not the widget's under it: with Ctrl (Cmd on macOS) it
+ * opens the node's code, and with Shift it toggles the node's selection. In a text or number being
+ * edited, Shift extends the text selection instead. A widget that takes clicks lets the node's
+ * through.
+ */
+export function isNodeClick(event: MouseEvent): boolean {
+  return event.ctrlKey || event.metaKey || (event.shiftKey && !isInEditedText(event.target))
+}
+
+function isInEditedText(target: EventTarget | null): boolean {
+  const field = target instanceof Element ? target.closest('input, [contenteditable="true"]') : null
+  return field != null && field === document.activeElement
+}
+
+/**
+ * For the `pointerdown` of a control on a node: the press is kept from the node, unless it is the
+ * node's, and then the control does not take the focus.
+ */
+export function keepPressUnlessNodeClick(event: PointerEvent): void {
+  if (isNodeClick(event)) event.preventDefault()
+  else event.stopPropagation()
+}

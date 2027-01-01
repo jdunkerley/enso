@@ -19,6 +19,8 @@ export type AgGridTableViewProps<TData, TValue> = {
     ((params: ProcessDataFromClipboardParams<TData>) => string[][] | null) | undefined
   datasource?: IDatasource | boolean | undefined
   isServerSideModel?: boolean
+  /** Keep the sorting, order and widths of the columns when `gridIdHash` changes but they do not. */
+  keepColumnState?: boolean
   /** Stay at the scroll position when `rowData` changes: AG Grid goes to the top by default. */
   keepScrollOnNewData?: boolean
   gridIdHash?: string | null | undefined
@@ -143,6 +145,7 @@ import { modKey } from '@/composables/events'
 import { registerHandlers } from '@/providers/action'
 import { useAutoBlur } from '@/util/autoBlur'
 import type {
+  BodyScrollEndEvent,
   CellContextMenuEvent,
   CellEditingStartedEvent,
   CellEditingStoppedEvent,
@@ -159,6 +162,7 @@ import type {
   GridApi,
   GridPreDestroyedEvent,
   GridReadyEvent,
+  GridState,
   ICellEditorComp,
   IDatasource,
   IHeaderComp,
@@ -211,7 +215,11 @@ import {
  * (see `GridPopupMenu.vue`'s own comment for the visualization-side half of that story). Do not
  * "fix" this by moving it back.
  */ import GridPopupMenu from '@/components/GridPopupMenu.vue'
-import { resolveGridMenuItems, type GridMenuItem } from './AgGridTableView/gridPopupMenuItems'
+import {
+  resolveGridMenuItems,
+  type ColumnMenus,
+  type GridMenuItem,
+} from './AgGridTableView/gridPopupMenuItems'
 
 const props = defineProps<AgGridTableViewProps<TData, TValue>>()
 const emit = defineEmits<{
@@ -223,6 +231,7 @@ const emit = defineEmits<{
   sortOrFilterUpdated: [event: SortChangedEvent]
   columnVisibleChanged: [event: ColumnVisibleEvent]
   columnMoved: [event: ColumnMovedEvent]
+  bodyScrollEnd: [event: BodyScrollEndEvent]
 }>()
 defineOptions({ inheritAttrs: false })
 
@@ -304,6 +313,23 @@ const gridKey = computed(() =>
     `${props.gridIdHash}-${gridKeyIncrement.value}`
   : `grid-${gridKeyIncrement.value}`,
 )
+
+/** What a grid made for another version of the same columns starts with. */
+const initialState = shallowRef<GridState>()
+// Just before the render that replaces the grid: the props are the new ones, and the old grid is
+// still there to ask.
+watch(gridKey, () => {
+  const ids = (columns: (string | undefined)[] | undefined) => JSON.stringify(columns?.sort())
+  const api = gridApi.value
+  const sameColumns =
+    props.keepColumnState &&
+    api != null &&
+    ids(api.getColumns()?.map((column) => column.getColId())) ===
+      ids(props.columnDefs?.map((column) => ('field' in column ? column.field : undefined)))
+  if (!sameColumns) return (initialState.value = undefined)
+  const { sort, columnOrder, columnVisibility, columnSizing } = api.getState()
+  initialState.value = definedOnly({ sort, columnOrder, columnVisibility, columnSizing })
+})
 
 const forceGridRefresh = () => {
   // With a server-side datasource this forces the grid to 'refresh' and call getRows.
@@ -509,8 +535,8 @@ function resolveColumnOrGridContextMenuItems(
     return resolved instanceof Promise ? [] : resolved
   }
 
-  const columnItems = event.column?.getColDef()?.contextMenuItems
-  if (columnItems != null) return resolve(columnItems)
+  const menus: ColumnMenus | undefined = event.column?.getColDef()?.context
+  if (menus?.contextMenuItems != null) return menus.contextMenuItems
   const gridItems = props.getContextMenuItems
   if (gridItems == null) return []
   return resolve(gridItems(params))
@@ -755,6 +781,7 @@ const conditionalGridOptions = computed(() => ({
     processDataFromClipboard: props.processDataFromClipboard,
     components: mappedComponents.value,
     datasource: infiniteDatasourceValue.value,
+    initialState: initialState.value,
   }),
   ...(rowModelType.value === 'clientSide' ? { getRowHeight } : { cacheBlockSize: 1000 }),
 }))
@@ -785,8 +812,8 @@ const customLocale = {
     @mouseover="onCellMouseOver"
   >
     <!-- The `cacheBlockSize` value of `1000` below must stay in sync with the backend's
-         `max_rows` in `get_rows_for_table`
-         (distribution/lib/Standard/Table/0.0.0-dev/src/Internal/In_Memory_Viz_Source.enso) —
+         `server_page_rows`
+         (distribution/lib/Standard/Visualization/0.0.0-dev/src/Internal/View_Json.enso) —
          nothing currently links them, so a one-sided change would silently break paging. -->
     <AgGridVue
       v-bind="{ ...$attrs, ...conditionalGridOptions }"
@@ -823,6 +850,7 @@ const customLocale = {
       @contextmenu="stopIfPrevented"
       @cellContextMenu="onCellContextMenu"
       @bodyScroll="onBodyScroll"
+      @bodyScrollEnd="emit('bodyScrollEnd', $event)"
     />
     <VueComponentHost :host="vueHost" />
     <GridPopupMenu

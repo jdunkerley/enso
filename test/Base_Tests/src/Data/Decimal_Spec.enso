@@ -103,8 +103,26 @@ add_specs suite_builder =
 
             d1.divide d4 (Math_Context.new Unlimited) . should_equal 0.25
             d1.divide d3 (Math_Context.new 12) . internal_representation . should_equal [333333333333, 12, 12]
-            d1.divide d3 . should_fail_with Arithmetic_Error
             d1.divide d3 (Math_Context.new Unlimited) . should_fail_with Arithmetic_Error
+
+        group_builder.specify "should round a quotient with no exact decimal form to 34 digits" <|
+            one = Decimal.new "1"
+            two = Decimal.new "2"
+            three = Decimal.new "3"
+
+            third = one.divide three
+            third . should_equal (Decimal.new "0.3333333333333333333333333333333333")
+            Problems.assume_no_problems third
+            (two / three) . should_equal (Decimal.new "0.6666666666666666666666666666666667")
+            (Decimal.new "-2" / three) . should_equal (Decimal.new "-0.6666666666666666666666666666666667")
+            (Decimal.new "1E40" / three) . should_equal (Decimal.new "3333333333333333333333333333333333000000")
+
+        group_builder.specify "should keep an exact quotient exact, however many digits it has" <|
+            one = Decimal.new "1"
+            (one / Decimal.new "4") . should_equal (Decimal.new "0.25")
+            (one / (Decimal.new "2" . pow 60)) . should_equal (Decimal.new "8.67361737988403547205962240695953369140625E-19")
+            long = Decimal.new "1234567890123456789012345678901234567890.5"
+            (long / one) . should_equal long
 
         group_builder.specify "should report precision loss accurately" <|
             mc4 = Math_Context.new 4
@@ -555,8 +573,9 @@ add_specs suite_builder =
             (3 * Decimal.from_integer 4) . should_be_a Decimal
             (3 / Decimal.from_integer 4) . should_be_a Decimal
 
-        group_builder.specify "should get an aritmetic error when a result is a nonterminating decimal expansion" <|
-            (Decimal.from_integer 1 / Decimal.from_integer 3) . should_fail_with Arithmetic_Error
+        group_builder.specify "should get an aritmetic error when dividing by zero" <|
+            (Decimal.from_integer 1 / Decimal.from_integer 0) . should_fail_with Arithmetic_Error
+            (Decimal.from_integer 0 / Decimal.from_integer 0) . should_fail_with Arithmetic_Error
 
         group_builder.specify "should negate values correctly" <|
             Decimal.from_integer 5 . negate . should_equal -5
@@ -735,7 +754,7 @@ add_specs suite_builder =
             Decimal.new "12" . div (Decimal.new "0") . should_fail_with Arithmetic_Error
 
             nt_error = Arithmetic_Error.Error "Non-terminating decimal expansion; no exact representable decimal result. Please use `.divide` with an explicit `Math_Context` to limit the numeric precision."
-            ((Decimal.new "1") / (Decimal.new "3")) . should_fail_with nt_error
+            (Decimal.new "1") . divide (Decimal.new "3") (Math_Context.new Unlimited) . should_fail_with nt_error
 
     suite_builder.group "(Decimal_Spec) pow" group_builder->
         group_builder.specify "should define pow" <|

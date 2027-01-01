@@ -11,13 +11,18 @@ import { flushPromises } from '@vue/test-utils'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { defineComponent, h, ref } from 'vue'
 import ErrorBoundary from '../ErrorBoundary.vue'
+import '../ErrorDisplay.vue'
 import SuspenseLoader from '../SuspenseLoader.vue'
 
 usePrimitiveTestEnvironment()
 
 vi.mock('@sentry/vue', () => ({ captureException: vi.fn() }))
 
-/** Wait for the error display, which is loaded on first use (slowly in a test: it is transformed). */
+/**
+ * Wait for the error display, which is loaded on first use. The import of `ErrorDisplay.vue` above
+ * gets it transformed before any test's time runs: on a busy machine that alone took over 10 s. The
+ * limit is below the test's own, so that a failure says what was missing.
+ */
 const errorDisplay = () =>
   vi.waitFor(
     () => {
@@ -25,7 +30,7 @@ const errorDisplay = () =>
       if (display == null) throw new Error('No error display yet')
       return display
     },
-    { timeout: 10_000 },
+    { timeout: 4_000 },
   )
 
 let shouldThrow = true
@@ -136,8 +141,7 @@ describe('ErrorBoundary with `onlyRenderErrors` (the route and tab roots)', () =
       appErrors.push(error)
     }
     byTestId('content')!.click()
-    // Long enough for the display to load, had the boundary caught the error.
-    await import('../ErrorDisplay.vue')
+    // The display is loaded already, so this is enough for it to show, had the error been caught.
     await flushPromises()
     expect(byTestId('content')).not.toBeNull()
     expect(byTestId('error-display')).toBeNull()

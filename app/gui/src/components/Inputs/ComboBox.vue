@@ -59,7 +59,6 @@ const props = withDefaults(
     description?: string | undefined
     /** An explanation behind an (i) beside the label. */
     help?: string | undefined
-    contextualHelp?: string | undefined
     placeholder?: string | undefined
     isDisabled?: boolean | undefined
     isRequired?: boolean | undefined
@@ -167,7 +166,6 @@ const accessibleName = computed(() => props.ariaLabel ?? props.label ?? 'Combo b
     :label="label"
     :description="description"
     :help="help"
-    :contextualHelp="contextualHelp"
     :isRequired="field.isRequired.value"
     :isInvalid="field.isInvalid.value"
     :fullWidth="true"

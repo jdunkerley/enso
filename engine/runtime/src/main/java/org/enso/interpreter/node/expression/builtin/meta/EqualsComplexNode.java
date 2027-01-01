@@ -28,10 +28,9 @@ import org.enso.interpreter.runtime.callable.UnresolvedSymbol;
 import org.enso.interpreter.runtime.data.Type;
 import org.enso.interpreter.runtime.data.atom.Atom;
 import org.enso.interpreter.runtime.data.hash.EnsoHashMap;
-import org.enso.interpreter.runtime.data.hash.HashMapInsertAllNode;
-import org.enso.interpreter.runtime.data.hash.HashMapSizeNode;
 import org.enso.interpreter.runtime.library.dispatch.TypesLibrary;
 import org.enso.interpreter.runtime.scope.ModuleScope;
+import org.enso.interpreter.runtime.warning.MergeWarningsNode;
 import org.enso.interpreter.runtime.warning.WarningsLibrary;
 
 @GenerateUncached
@@ -112,8 +111,7 @@ abstract class EqualsComplexNode extends Node {
       @CachedLibrary("selfWithWarnings") WarningsLibrary selfWarnLib,
       @CachedLibrary("otherWithWarnings") WarningsLibrary otherWarnLib,
       @Shared("equalsNode") @Cached EqualsNode equalsNode,
-      @Cached HashMapInsertAllNode insertAllNode,
-      @Cached HashMapSizeNode sizeNode) {
+      @Cached MergeWarningsNode mergeNode) {
     try {
       var all = EnsoHashMap.empty();
       var max = EnsoContext.get(this).getWarningsLimit();
@@ -122,17 +120,17 @@ abstract class EqualsComplexNode extends Node {
       if (selfWarnLib.hasWarnings(selfWithWarnings)) {
         self = selfWarnLib.removeWarnings(selfWithWarnings);
         var toAdd = selfWarnLib.getWarnings(selfWithWarnings, false);
-        all = insertAllNode.executeInsertAll(frame, all, toAdd, max);
+        all = mergeNode.execute(frame, all, toAdd, max);
       }
       if (otherWarnLib.hasWarnings(otherWithWarnings)) {
         other = otherWarnLib.removeWarnings(otherWithWarnings);
         var toAdd = otherWarnLib.getWarnings(otherWithWarnings, false);
-        all = insertAllNode.executeInsertAll(frame, all, toAdd, max - sizeNode.execute(all));
+        all = mergeNode.execute(frame, all, toAdd, max);
       }
       var res = equalsNode.execute(frame, self, other);
       if (res.getWarnings() != null) {
         var toAdd = res.getWarnings();
-        all = insertAllNode.executeInsertAll(frame, all, toAdd, max - sizeNode.execute(all));
+        all = mergeNode.execute(frame, all, toAdd, max);
       }
       return EqualsAndInfo.valueOf(res.isTrue(), all);
     } catch (UnsupportedMessageException e) {

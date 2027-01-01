@@ -1,5 +1,4 @@
 from Standard.Base import all
-import Standard.Base.Data.Vector.Builder
 
 import project.Viz_Cell.Viz_Cell
 import project.Viz_Table.Viz_Table
@@ -14,147 +13,9 @@ max_columns = 250
 ## ---
    private: true
    ---
-   The view of a vector: a grid with a row-number column. A vector of vectors
-   has one column per item (at most `max_columns`), a vector of records one
-   per field, any other vector one `Value` column. Shows at most `max_rows`
-   rows.
-vector_view (vector : Vector) (max_rows : Integer) -> Text = Warning.clear <|
-    shown = vector.length.min max_rows . max 0
-    some_values = (0.up_to shown).any (i-> Nothing != vector.at i)
-    if some_values.not then _values_view vector shown else
-        if (0.up_to shown).all (i-> _is_matrix_row (vector.at i)) then _matrix_view vector shown else
-            records = _record_rows (Builder.new shown) vector shown
-            if records.is_nothing.not then _record_view records vector.length else
-                _values_view vector shown
-
-## The JSON array of the first `count` values, each rendered.
-private _rendered_json (count : Integer) (value_at : Integer -> Any) -> Text =
-    (0.up_to count . map i-> Viz_Cell.render_value (value_at i)) . to_json
-
-private _values_view (vector : Vector) (shown : Integer) -> Text =
-    column = View_Column.Value "Value" number_format=False
-    grid_json [column.to_json_text] [_rendered_json shown (i-> vector.at i)] vector.length (View_Link.Value "at {{#index}}") options=["disable_sort_when_partial"]
-
-private _is_matrix_row row -> Boolean = case row of
-    Nothing -> True
-    _ : Vector -> True
-    _ : Array -> True
-    _ -> False
-
-## The cell of a matrix row, or `missing_cell` for a `Nothing` row or a row
-   too short to have it.
-private _matrix_cell row (column : Integer) = if row.is_nothing || (column >= row.length) then missing_cell else
-    Viz_Cell.render_value (row.at column)
-
-private _matrix_view (vector : Vector) (shown : Integer) -> Text =
-    column_count = (0.up_to shown).fold 0 count-> r->
-        row = vector.at r
-        if row.is_nothing then count else count.max (row.length.min max_columns)
-    columns = (0.up_to column_count).map c-> (View_Column.Value c.to_text).to_json_text
-    data = (0.up_to column_count).map c->
-        (0.up_to shown . map r-> _matrix_cell (vector.at r) c) . to_json
-    grid_json columns data vector.length (View_Link.Value "at {{#index}}") options=["disable_sort_when_partial"]
-
-## ---
-   private: true
-   ---
-   One row of a vector of records: its field names in order, and its rendered
-   values by name. (A `JS_Object` would hand a field back through
-   `make_enso`, which turns a date's JSON into a `Date` and loses the display
-   text.)
-type Record_Row
-    ## ---
-       private: true
-       ---
-    Value (names : Vector Text) (values : Dictionary Text Any)
-
-    ## ---
-       private: true
-       ---
-       The row of rendered `[name, value]` pairs.
-    from_pairs (pairs : Vector) -> Record_Row =
-        Record_Row.Value (pairs.map .first) (Dictionary.from_vector pairs error_on_duplicates=False)
-
-## Each of the first `shown` items as a `Record_Row` of rendered fields
-   (`Nothing` for a `Nothing` item): a Dictionary's entries, a record's
-   `Viz_Cell` pairs, or an atom's `to_js_object`; `Nothing` when some item is
-   none of these (dates and times included).
-private _record_rows (current : Builder) (vector : Vector) (shown : Integer) (idx : Integer = 0) -> Vector | Nothing = if idx == shown then current.to_vector else
-    row = vector.at idx
-    to_append = case row of
-        Nothing -> Nothing
-        _ : Date -> False
-        _ : Time_Of_Day -> False
-        _ : Date_Time -> False
-        _ : Duration -> False
-        _ : Period -> False
-        _ : Dictionary ->
-            Record_Row.from_pairs (row.keys.map k-> [k.to_text, Viz_Cell.render_value (row.get k)])
-        _ ->
-            record = (Viz_Cell.from row).pairs
-            if record.is_nothing.not then Record_Row.from_pairs (record.map p-> [p.first, Viz_Cell.render_value p.second]) else
-                js_object = row.to_js_object
-                if js_object.is_a JS_Object . not then False else
-                    if js_object.field_names.sort == ["constructor", "type"] then False else
-                        Record_Row.from_pairs (js_object.field_names.map f-> [f, Viz_Cell.render_value (js_object.get f)])
-    if to_append == False then Nothing else
-        current.append to_append
-        @Tail_Call _record_rows current vector shown idx+1
-
-private _record_view (rows : Vector) (row_count : Integer) -> Text =
-    names = _record_columns rows
-    columns = names.map n-> (View_Column.Value n number_format=False).to_json_text
-    data = names.map n->
-        (rows.map r-> if r.is_nothing then missing_cell else (r.values.get n missing_cell)) . to_json
-    grid_json columns data row_count (View_Link.Value "at {{#index}}") options=["disable_sort_when_partial"]
-
-## The columns of a vector of records: each record's fields in the order the
-   IDE has always shown them (`JSON.parse` puts integer-like names first, in
-   ascending order), a name not seen before appended.
-private _record_columns (rows : Vector) -> Vector Text =
-    names = Vector.build builder->
-        rows.each r-> if r.is_nothing.not then
-            (_browser_order r.names).each n-> builder.append n
-    names.distinct
-
-private _browser_order (names : Vector Text) -> Vector Text =
-    is_index n = n.match "0|[1-9][0-9]{0,8}"
-    if names.any is_index . not then names else
-        indices = names.filter is_index . sort on=(n-> Integer.parse n)
-        indices + (names.filter (n-> (is_index n).not))
-
-## ---
-   private: true
-   ---
-   The view of a Dictionary: a `key` column that links to the entry, and a
-   `value` column. Shows at most `max_items` entries.
-dictionary_view (dict : Dictionary) (max_items : Integer) -> Text =
-    pairs = dict.to_vector
-    shown = pairs.length.min max_items . max 0
-    columns = [View_Column.Value "key" (View_Link.Value "at {{#key}}" "value"), View_Column.Value "value"]
-    keys = (0.up_to shown . map i-> (pairs.at i . first).to_text) . to_json
-    Warning.clear <| grid_json (columns.map .to_json_text) [keys, _rendered_json shown (i-> pairs.at i . second)] dict.size
-
-## ---
-   private: true
-   ---
-   The view of a Hashset: one `key` column. Shows at most `max_items` items.
-hashset_view (hashset : Hashset) (max_items : Integer) -> Text =
-    items = hashset.to_vector
-    shown = items.length.min max_items . max 0
-    Warning.clear <| grid_json [(View_Column.Value "key").to_json_text] [_rendered_json shown (i-> items.at i)] hashset.size
-
-## ---
-   private: true
-   ---
-   The view of a JS_Object: `key` and `value` columns. Shows at most
-   `max_items` fields.
-js_object_view (js_object : JS_Object) (max_items : Integer) -> Text =
-    fields = js_object.field_names
-    shown = fields.length.min max_items . max 0
-    columns = [View_Column.Value "key", View_Column.Value "value"]
-    keys = (0.up_to shown . map i-> fields.at i) . to_json
-    Warning.clear <| grid_json (columns.map .to_json_text) [keys, _rendered_json shown (i-> js_object.get (fields.at i))] fields.length
+   The rows of a page the IDE asks for: must be the same as `cacheBlockSize` in
+   its AgGridTableView.vue. A list no longer than this is sent whole.
+server_page_rows = 1000
 
 ## ---
    private: true
@@ -249,14 +110,14 @@ type Table_View
    The view message of a grid.
    - `columns`: one JSON object per column (`View_Column.to_json_text`, or a
      source's fragments).
-   - `data`: one JSON array per column, or `Nothing` when the server pages.
+   - `data`: one JSON array per column. When the server pages: the first rows,
+     which the IDE then need not ask for, or `Nothing`.
    - `row_count`: the rows the value has; `Nothing` shows no row count.
    - `index`: the row-number column's link, or `Nothing` for none.
    - `version_hash`: the table's version, or `Nothing`.
    - `server`: whether the server sorts, filters and pages the rows.
-   - `options`: the options that are on, among `"status_bar"` (the row counts
-     below the grid) and `"disable_sort_when_partial"` (no sorting or filtering
-     when fewer rows are sent than the value has).
+   - `options`: the options that are on: `"status_bar"` (the row counts below
+     the grid).
 grid_json (columns : Vector Text) (data : Vector Text | Nothing) (row_count : Integer | Nothing = Nothing) (index : View_Link | Nothing = Nothing) (version_hash : Text | Nothing = Nothing) (server : Boolean = False) (options : Vector Text = []) -> Text =
     count_part = if row_count.is_nothing then "" else ',"row_count":' + row_count.to_text
     index_part = if index.is_nothing then "" else ',"index":' + index.to_json_text
@@ -302,9 +163,11 @@ error_json (message : Text) -> Text = '{"kind":"error","error":' + message.to_js
    private: true
    ---
    A page of the server-side rows: `index` holds each row's number (in the
-   table before sorting and filtering), `data` one JSON array per column.
-rows_page_json (row_count : Integer) (index : Text) (data : Vector Text) -> Text =
-    '{"row_count":' + row_count.to_text + ',"index":' + index + ',"data":[' + (data.join ",") + ']}'
+   table before sorting and filtering), `data` one JSON array per column, and
+   `version_hash` the version of the value the rows are of, as in its view: the
+   IDE leaves out the rows of a value it no longer shows.
+rows_page_json (row_count : Integer) (index : Text) (data : Vector Text) (version_hash : Text) -> Text =
+    '{"row_count":' + row_count.to_text + ',"index":' + index + ',"data":[' + (data.join ",") + '],"version_hash":' + version_hash.to_json + '}'
 
 ## ---
    private: true

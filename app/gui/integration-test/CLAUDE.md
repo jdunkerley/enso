@@ -197,6 +197,10 @@ description and ticks it off. The flake baseline it compares against is
 
 - Use page-object-style helpers from `actions/`, not raw selectors.
 - Mock at the boundary (HTTP / LS), not inside components.
+- **The mock's state is reset for each test** by the automatic `mockState`
+  fixture (`resetMockState` in `mock/lsHandler.ts`): overrides set with
+  `setMock*`, the documents served and the request logs. New module state in the
+  mock belongs in that reset; a spec needs no `afterEach` for it.
 - **No cloud requests.** The auto fixture `cloudRequests` (`base.ts`) aborts
   every request matching `CLOUD_URL` (`mock/registerMocks.ts`) and fails the
   test that made it. Local data comes from `localApi` (`addRootDirectory`,

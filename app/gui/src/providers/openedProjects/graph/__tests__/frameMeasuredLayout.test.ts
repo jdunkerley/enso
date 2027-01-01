@@ -2,7 +2,10 @@
  * @file The frame's rectangle comes from its measured body nodes, and the nodes around it make room
  * whenever it changes: not only when it opens, closes or a body visualization is changed.
  */
-import { setupFrameStore } from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
+import {
+  SAVED_PUSHES,
+  setupFrameStore,
+} from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
 import { FRAME_SHRINK_SETTLE_MS } from '$/providers/openedProjects/graph/frameRelayout'
 import { assert } from '@/util/assert'
 import { Vec2 } from '@/util/data/vec2'
@@ -42,7 +45,15 @@ const AFTER_Y = 500
  * everything measured.
  */
 function setup(afterY = AFTER_Y) {
-  const ctx = setupFrameStore(CODE, spans, 'host', { open: true, call: 1 })
+  const ctx = setupFrameStore(
+    CODE,
+    spans,
+    'host',
+    { open: true, call: 1 },
+    undefined,
+    false,
+    SAVED_PUSHES,
+  )
   const { store, nodeId } = ctx
   const place = (name: 'host' | 'after', y: number) => {
     const node = store.db.nodeIdToNode.get(nodeId(name))
@@ -246,7 +257,7 @@ test('a frame closed while its host was away is not laid out when the host retur
 })
 
 test('a frame opened on a host that is not placed yet pushes once the host is', async () => {
-  const ctx = setupFrameStore(CODE, spans, 'host', undefined)
+  const ctx = setupFrameStore(CODE, spans, 'host', undefined, undefined, false, SAVED_PUSHES)
   const { store, nodeId, mod } = ctx
   const node = (name: 'host' | 'after') => {
     const n = store.db.nodeIdToNode.get(nodeId(name))

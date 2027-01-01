@@ -1,3 +1,4 @@
+import { assert } from '@/util/assert'
 import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
@@ -49,6 +50,7 @@ test('a graph of many nodes too big for the viewport is shown from its left-top 
     Rect.XYWH((i % 5) * 300, Math.floor(i / 5) * 200, 240, 32),
   )
   const bounds = Rect.Bounding(...nodes)
+  assert(bounds != null)
   expect(bounds.width).toBeGreaterThan(VIEWPORT.x)
   expect(bounds.height).toBeGreaterThan(VIEWPORT.y)
   const shown = new Rect(placeAtFullSize(bounds, VIEWPORT), VIEWPORT)

@@ -96,9 +96,12 @@ This server:
   `MAX_REJECTIONS` times in a row stays here and in the GUI, and is sent again
   when something changes. An edit that the GUI made before the change reached it
   is concurrent with it, and Yjs keeps only one of two concurrent edits of a
-  block: such an edit is found and merged as text (Note [Edits Made Before The
-  GUI Got A Change]; #1079 is open for edits that are concurrent for any other
-  reason). The merge (`mergeOutsideChange`) is the same as
+  block: such an edit is merged as text (Note [Edits Made Before The GUI Got A
+  Change]). The GUI says which changes it has, in the module's own document:
+  Note [The GUI Says Which Changes It Has] in `ydoc-shared/src/changesSeen.ts`.
+  For a client that does not (`answerChanges`), and once a second client was
+  connected (`WSSharedDoc.clients`), the server guesses, and may garble a line
+  that is typed on just then. The merge (`mergeOutsideChange`) is the same as
   `OutsideChange.scala`'s, and both are tested with the cases in
   `engine/language-server/src/test/resources/org/enso/languageserver/text/outside-change-cases.json`:
   change them together.
@@ -106,14 +109,19 @@ This server:
   `file/read` from its buffer**, as `__tests__/textServer.ts` does; the one in
   `languageServerSession.test.ts` does neither, which hid #1101. A stand-in for
   the GUI must observe its module (`module.observe`), as the module store does:
-  only then it repairs a tree that a merge broke, and sends the repair.
-  `__tests__/guiFuzz.test.ts` has a person and another program change one file
-  at random, with a simulated clock: a few fixed seeds, or with
-  `ENSO_FUZZ_RUNS=150` many, and a table of what went wrong. Run many after a
-  change to `GuiState`. `__tests__/realEngine.test.ts` runs a real engine and
-  this server, changes files outside and compares them with what both sides
-  typed. It is skipped, in CI too, unless `ENSO_TEST_ENGINE` names a built
-  engine package: run it after a change to the sync or to `CollaborativeBuffer`.
+  only then it repairs a tree that a merge broke, and sends the repair. It must
+  also `answerChanges`. `__tests__/guiFuzz.test.ts` has a person and another
+  program change one file at random, with a simulated clock: a few fixed seeds,
+  or with `ENSO_FUZZ_RUNS=150` many, and a table of what went wrong. Run many
+  after a change to `GuiState`: every run is to end with the right text, but for
+  the profile of a GUI that does not answer. `__tests__/realEngine.test.ts` runs
+  a real engine and this server, changes files outside and compares them with
+  what both sides typed. It is skipped, in CI too, unless `ENSO_TEST_ENGINE`
+  names a built engine package: run it after a change to the sync or to
+  `CollaborativeBuffer`.
+- When a socket opens, no update goes either way before each side has what it
+  missed: Note [Updates Wait Until Both Sides Have Caught Up] in `ydoc.ts`. A
+  stand-in for a GUI's socket must answer the server's sync step 1.
 - Binary messages use a custom framing (`YjsBinaryChannel`); don't assume plain
   Yjs awareness protocol works end-to-end.
 - **The binary data channel is shared and reference-counted, not per socket.**

@@ -4,6 +4,16 @@ import { toggledAction } from '@/providers/action'
 import * as iter from 'enso-common/src/utilities/data/iter'
 import { computed, toValue } from 'vue'
 
+/** Why some of `nodes` cannot be deleted, if any cannot: only components can be. */
+export function undeletableMessage(nodes: Iterable<Node>): string | undefined {
+  const types = Array.from(nodes, (node) => node.type).filter((type) => type !== 'component')
+  const inputs = types.filter((type) => type === 'input').length
+  if (types.length === 0) return undefined
+  if (inputs === 0) return "The output node can't be deleted."
+  if (inputs < types.length) return "Input and output nodes can't be deleted."
+  return inputs === 1 ? "The input node can't be deleted." : "Input nodes can't be deleted."
+}
+
 /**
  * Register handlers of actions for many selected components.
  */

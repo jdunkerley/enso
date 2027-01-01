@@ -26,7 +26,6 @@ const props = withDefaults(
     description?: string | undefined
     /** An explanation behind an (i), for what need not be on screen. */
     help?: string | undefined
-    contextualHelp?: string | undefined
     /** Overrides the field's error. */
     error?: string | null | undefined
     isDisabled?: boolean | undefined
@@ -77,7 +76,6 @@ const styles = computed(() =>
     :description="description"
     :help="help"
     :helpSubject="label"
-    :contextualHelp="contextualHelp"
     :error="error"
     :isRequired="field.isRequired.value"
     :isInvalid="field.isInvalid.value"

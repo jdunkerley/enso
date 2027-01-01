@@ -14,9 +14,6 @@ import com.oracle.truffle.api.profiles.ConditionProfile;
 import org.enso.interpreter.dsl.AcceptsWarning;
 import org.enso.interpreter.dsl.BuiltinMethod;
 import org.enso.interpreter.runtime.EnsoContext;
-import org.enso.interpreter.runtime.data.hash.EnsoHashMap;
-import org.enso.interpreter.runtime.data.hash.HashMapInsertNode;
-import org.enso.interpreter.runtime.data.hash.HashMapSizeNode;
 
 @BuiltinMethod(
     type = "Warning",
@@ -84,19 +81,12 @@ public abstract class SetWarningsNode extends Node {
       Object object,
       Warning[] warnings,
       @Shared @CachedLibrary(limit = "3") InteropLibrary interop,
-      @Shared @Cached HashMapInsertNode mapInsertNode,
       @Shared @Cached ConditionProfile isWithWarnsProfile) {
-    var warnMap = EnsoHashMap.empty();
-    for (var warn : warnings) {
-      warnMap = mapInsertNode.execute(frame, warnMap, warn.getSequenceId(), warn);
+    var oldest = OldestWarnings.create(EnsoContext.get(this).getWarningsLimit());
+    for (var warning : warnings) {
+      oldest.add(warning);
     }
-    var maxWarns = EnsoContext.get(this).getWarningsLimit();
-    var isLimitReached = warnings.length >= maxWarns;
-    if (isWithWarnsProfile.profile(object instanceof WithWarnings)) {
-      return new WithWarnings(((WithWarnings) object).value, maxWarns, isLimitReached, warnMap);
-    } else {
-      return new WithWarnings(object, maxWarns, isLimitReached, warnMap);
-    }
+    return set(object, oldest, isWithWarnsProfile);
   }
 
   @Specialization(guards = {"!isEmpty(warnings, interop)", "!isWarnArray(warnings)"})
@@ -105,28 +95,28 @@ public abstract class SetWarningsNode extends Node {
       Object object,
       Object warnings,
       @Shared @CachedLibrary(limit = "3") InteropLibrary interop,
-      @Shared @Cached HashMapInsertNode mapInsertNode,
-      @Cached HashMapSizeNode mapSizeNode,
       @Shared @Cached ConditionProfile isWithWarnsProfile) {
     assert !(warnings instanceof Warning[]);
-    var warnMap = EnsoHashMap.empty();
     var ctx = EnsoContext.get(this);
     try {
+      var oldest = OldestWarnings.create(ctx.getWarningsLimit());
       var size = interop.getArraySize(warnings);
       for (long i = 0; i < size; i++) {
-        var warn = (Warning) interop.readArrayElement(warnings, i);
-        warnMap = mapInsertNode.execute(frame, warnMap, warn.getSequenceId(), warn);
+        oldest.add((Warning) interop.readArrayElement(warnings, i));
       }
-      var maxWarns = ctx.getWarningsLimit();
-      var isLimitReached = mapSizeNode.execute(warnMap) >= maxWarns;
-      if (isWithWarnsProfile.profile(object instanceof WithWarnings)) {
-        return new WithWarnings(((WithWarnings) object).value, maxWarns, isLimitReached, warnMap);
-      } else {
-        return new WithWarnings(object, maxWarns, isLimitReached, warnMap);
-      }
+      return set(object, oldest, isWithWarnsProfile);
     } catch (ClassCastException | UnsupportedMessageException | InvalidArrayIndexException e) {
       throw ctx.raiseAssertionPanic(this, "Expected Warning, got something else", e);
     }
+  }
+
+  private Object set(Object object, OldestWarnings oldest, ConditionProfile isWithWarnsProfile) {
+    var plain =
+        isWithWarnsProfile.profile(object instanceof WithWarnings)
+            ? ((WithWarnings) object).value
+            : object;
+    var limit = EnsoContext.get(this).getWarningsLimit();
+    return new WithWarnings(plain, limit, false, oldest.toMap());
   }
 
   protected static boolean isEmpty(Object warns, InteropLibrary interop) {

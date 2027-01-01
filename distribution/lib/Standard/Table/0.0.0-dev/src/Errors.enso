@@ -1,5 +1,9 @@
 from Standard.Base import all
+import Standard.Base.Errors.Common.Ignored_Nothing_Values
 import Standard.Base.Errors.No_Such_Key.No_Such_Key
+
+# It was defined here before vectors reported it, too.
+export Standard.Base.Errors.Common.Ignored_Nothing_Values
 
 import project.Expression.Expression_Error
 import project.Value_Type.Value_Type
@@ -185,21 +189,6 @@ type Ignored_NaN_Values
     to_display_text : Text
     to_display_text self =
         "The column "+self.column+" contained NaN values in rows " + self.rows.short_display_text + " which were ignored."
-
-## Indicates that Nothing values were found and ignored.
-type Ignored_Nothing_Values
-    ## ---
-       private: true
-       ---
-    Warning (column:Text) (rows:(Vector Integer | Array Integer))
-
-    ## ---
-       private: true
-       ---
-       Create a human-readable version of the error.
-    to_display_text : Text
-    to_display_text self =
-        "The column "+self.column+" contained Nothing values in rows " + self.rows.short_display_text + " which were ignored."
 
 ## Indicates that a text value with a delimiter was included in a concatenation
    without any quote character

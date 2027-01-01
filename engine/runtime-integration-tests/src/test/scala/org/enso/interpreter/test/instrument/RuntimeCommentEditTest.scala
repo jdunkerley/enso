@@ -11,8 +11,9 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 import org.slf4j.LoggerFactory
 
-import java.io.ByteArrayOutputStream
+import java.io.{ByteArrayOutputStream, File}
 import java.nio.charset.StandardCharsets
+import java.nio.file.Files
 import java.util.UUID
 import java.util.concurrent.{CountDownLatch, TimeUnit}
 import java.util.logging.Level
@@ -34,6 +35,15 @@ class RuntimeCommentEditTest
   class TestContext(strict: Boolean = false)
       extends InstrumentTestContext("Test") {
     val out: ByteArrayOutputStream = new ByteArrayOutputStream()
+
+    def writeInSrcDir(moduleName: String, contents: String): File =
+      Files
+        .writeString(
+          pkg.sourceDir.toPath.resolve(s"$moduleName.enso"),
+          contents
+        )
+        .toFile
+
     protected val context: Context =
       Context
         .newBuilder(LanguageInfo.ID)
@@ -121,6 +131,32 @@ class RuntimeCommentEditTest
       |    if latch.is_nothing then n else Polyglot.invoke latch "await" []
       |""".stripMargin.replace("\r\n", "\n")
 
+  /** A program whose nodes are each computed from the one before. */
+  private val chain =
+    """from Standard.Base import all
+      |polyglot java import java.lang.System as Java_System
+      |
+      |main =
+      |    IO.println "started"
+      |    a = 3
+      |    b = a + 1
+      |    await_latch b
+      |    c = b * 2
+      |    d = c + 3
+      |    IO.println "ended"
+      |    d
+      |
+      |await_latch n =
+      |    latch = Java_System.getProperties.get "comment-latch"
+      |    if latch.is_nothing then n else Polyglot.invoke latch "await" []
+      |""".stripMargin.replace("\r\n", "\n")
+
+  private val chainNodes = Seq("3", "a + 1", "b * 2", "c + 3")
+
+  /** The values of the nodes of `chain` when `a` is a number. */
+  private def chainValues(a: Int): Seq[String] =
+    Seq(a, a + 1, (a + 1) * 2, (a + 1) * 2 + 3).map(_.toString)
+
   /** The code with the ids in its metadata. */
   private def withMetadata: String = {
     val ids = idMap.values.map { case (span, id) =>
@@ -132,19 +168,27 @@ class RuntimeCommentEditTest
   /** Opens the program and runs `main`.
     *
     * @param idsInText whether the text has the ids, instead of an id map
+    * @param text the program
+    * @param withIds the expressions that have an id
     */
-  private def openAndRun(idsInText: Boolean = false): Unit = {
-    code  = program
-    nodes = Seq("3", "plus_one x").map(_ -> UUID.randomUUID())
+  private def openAndRun(
+    idsInText: Boolean   = false,
+    text: String         = program,
+    withIds: Seq[String] = Seq("3", "plus_one x")
+  ): Unit = {
+    code  = text
+    nodes = withIds.map(_ -> UUID.randomUUID())
     val requestId = UUID.randomUUID()
-    val text      = if (idsInText) withMetadata else code
-    val mainFile  = context.writeMain(text)
+    val contents  = if (idsInText) withMetadata else code
+    val mainFile  = context.writeMain(contents)
     // the commands do not wait for each other
     context.send(Api.Request(requestId, Api.CreateContextRequest(contextId)))
     receiveUntil(
       _ == Api.Response(requestId, Api.CreateContextResponse(contextId))
     )
-    context.send(Api.Request(requestId, Api.OpenFileRequest(mainFile, text)))
+    context.send(
+      Api.Request(requestId, Api.OpenFileRequest(mainFile, contents))
+    )
     receiveUntil(_ == Api.Response(Some(requestId), Api.OpenFileResponse))
     context.send(Api.Request(requestId, Api.StartBackgroundProcessing()))
     if (!idsInText) {
@@ -291,10 +335,10 @@ class RuntimeCommentEditTest
     }
   }
 
-  /** Receives until nothing comes for two seconds. */
-  private def drain(): Seq[Api.Response] = {
+  /** Receives until nothing comes for some seconds. */
+  private def drain(seconds: Long = 2): Seq[Api.Response] = {
     val rest = Iterator
-      .continually(context.receiveWithTimeout(2))
+      .continually(context.receiveWithTimeout(seconds))
       .takeWhile(_.isDefined)
       .flatten
       .toSeq
@@ -392,7 +436,9 @@ class RuntimeCommentEditTest
   /** Waits until so many edits have been taken in: it is decided then whether
     * each stops the program.
     */
-  private def awaitEditsHandled(count: Int)(send: => Unit): Unit = {
+  private def awaitEditsHandled(count: Int, seconds: Long = 60)(
+    send: => Unit
+  ): Unit = {
     val handled = new CountDownLatch(count)
     observing("org.enso.interpreter.instrument.command.Command") { message =>
       if (message.startsWith("Command") && message.contains("EditFileCmd")) {
@@ -400,7 +446,7 @@ class RuntimeCommentEditTest
       }
     } {
       send
-      handled.await(60, TimeUnit.SECONDS) shouldBe true
+      handled.await(seconds, TimeUnit.SECONDS) shouldBe true
     }
   }
 
@@ -740,5 +786,281 @@ class RuntimeCommentEditTest
           ) =>
         update.updates.toString
     }.mkString should include("to a number.")
+  }
+
+  /** Sends ids alone. */
+  private def sendIds(execute: Boolean): Unit =
+    context.send(
+      Api.Request(
+        Api.EditFileNotification(
+          context.pkg.mainFile,
+          Seq(),
+          execute = execute,
+          idMap   = Some(idMap)
+        )
+      )
+    )
+
+  for (
+    (kind, change) <- Seq[(String, () => Unit)](
+      (
+        "the file is opened with another text",
+        () => {
+          code = withOtherValue(code)
+          open(code)
+        }
+      ),
+      ("an edit that was not executed", () => sendOtherValueUnexecuted())
+    )
+  )
+    it should s"show no old value when ids are sent for an execution after $kind" in {
+      runOnce()
+      val vis = attach(id("plus_one x"))
+      awaitValue(vis) shouldEqual Seq("4")
+      change()
+      drain()
+      sendIds(execute = true)
+      receiveUntil(isCompletion)
+      drain()
+      valuesOf(vis).last shouldEqual "6"
+      replace("unused = 7\n", "unused = 7 # why\n")
+      runsIn(drain()) shouldEqual 0
+    }
+
+  it should "show the right values after a comment is typed above them while the program runs" in withLatch {
+    latch =>
+      // `b * 2` has none: another id must not stay where it is now
+      val withIds = chainNodes.filterNot(_ == "b * 2")
+      openAndRun(text = chain, withIds = withIds)
+      awaitPrinted("started", 1)
+      val line = lineOf("a = 3")
+      awaitEditsHandled(23) {
+        edit(line, 0, "    # \n")
+        typeAt(line + 6, "Twenty-two characters.")
+      }
+      latch.countDown()
+      receiveUntil(isCompletion)
+      drain()
+      val shown = withIds.map(node => attach(id(node)))
+      shown.map(awaitValue(_).last) shouldEqual Seq("3", "4", "11")
+  }
+
+  it should "show each value at its node when a comment comes with ids that change places" in {
+    openAndRun(text = chain, withIds = chainNodes)
+    receiveUntil(isCompletion)
+    drain()
+    val (first, second) = (id("a + 1"), id("b * 2"))
+    val shown           = Seq(first, second).map(attach)
+    shown.map(awaitValue(_).last) shouldEqual Seq("4", "8")
+    nodes = nodes.map {
+      case ("a + 1", _) => "a + 1" -> second
+      case ("b * 2", _) => "b * 2" -> first
+      case node         => node
+    }
+    insertBefore("await_latch n =", "# why\n")
+    receiveUntil(isCompletion)
+    drain()
+    shown.map(valuesOf(_).last) shouldEqual Seq("8", "4")
+  }
+
+  for (
+    (kind, request) <- Seq[(String, File => Api.Request)](
+      "closed" -> (file => Api.Request(Api.CloseFileNotification(file))),
+      "opened with another text" -> (file =>
+        Api.Request(
+          UUID.randomUUID(),
+          Api.OpenFileRequest(file, "other = 2\n")
+        )
+      )
+    )
+  )
+    it should s"take in an edit while a comment waits for the program and a file is $kind" in withLatch {
+      latch =>
+        val other =
+          context.writeInSrcDir("Other", "other = 1\n")
+        openAndRun()
+        awaitPrinted("started", 1)
+        awaitEditsHandled(1)(replace("unused = 7\n", "unused = 7 # why\n"))
+        // the compilation of the comment waits for the program now
+        Thread.sleep(500)
+        context.send(request(other))
+        awaitEditsHandled(1, seconds = 20)(replace("x = 3", "x = 5"))
+        latch.countDown()
+        receiveUntil(_ => printed("ended") > 0)
+    }
+
+  it should "show no old value of a real edit after the file is opened with a comment more" in {
+    runOnce()
+    val vis = attach(id("plus_one x"))
+    awaitValue(vis) shouldEqual Seq("4")
+    code = code.replace("    x = 3\n", "    # why\n    x = 3\n")
+    open(code)
+    replace("x = 3", "x = 5")
+    receiveUntil(isCompletion)
+    drain()
+    valuesOf(vis).last shouldEqual "6"
+  }
+
+  it should "drop the edits that wait when the file is opened with another text" in withLatch {
+    latch =>
+      openAndRun()
+      awaitPrinted("started", 1)
+      awaitEditsHandled(1)(replace("unused = 7\n", "unused = 7 # why\n"))
+      Thread.sleep(500)
+      code = withOtherValue(code.replace(" # why", ""))
+      open(code)
+      latch.countDown()
+      receiveUntil(isCompletion)
+      drain()
+      val vis = attach(id("plus_one x"))
+      replace("unused = 7\n", "unused = 7 # because\n")
+      drain()
+      valuesOf(vis).last shouldEqual "6"
+  }
+
+  /* Edits of all kinds in a random order. Whatever was left without an
+   * execution, the comment at the end asks for it, so each node has to show the
+   * value of the program as it is then. A step that asks for an execution itself
+   * waits for it; all others follow each other at once, so that they meet
+   * compilations, executions and background jobs at work.
+   *
+   * COMMENT_EDIT_SEQUENCES and SEED make it look further. A fault can need a few
+   * hundred sequences to show: the race of #1218 (a text put back over the one
+   * just opened) came once in about 100.
+   */
+  it should "show the values of the program after edits in a random order" in {
+    def fromEnv(name: String, otherwise: Int): Int =
+      sys.env.get(name).fold(otherwise)(_.toInt)
+    val firstSeed = fromEnv("SEED", 0)
+
+    openAndRun(text = chain, withIds = chainNodes)
+    receiveUntil(isCompletion)
+    drain()
+    var value = 3
+    val shown = nodes.map { case (_, id) => id -> attach(id) }.toMap
+    shown.values.foreach(awaitValue)
+
+    for (
+      seed <- firstSeed until firstSeed + fromEnv("COMMENT_EDIT_SEQUENCES", 12)
+    ) {
+      val random = new scala.util.Random(seed)
+      val steps  = ListBuffer[String]()
+
+      def word(): String =
+        random.alphanumeric
+          .filter(_.isLetter)
+          .take(1 + random.nextInt(9))
+          .mkString
+      def lines: Vector[String] = code.linesWithSeparators.toVector
+
+      /** The start of a line in the body of `main`. */
+      def anyLine(): Int = {
+        val from = lines.indexWhere(_.contains("started"))
+        val to   = lines.indexWhere(_.contains("ended"))
+        lines.take(from + random.nextInt(to - from + 1)).map(_.length).sum
+      }
+      def awaitRun(): Unit = {
+        receiveUntil(isCompletion)
+        drain(1)
+      }
+
+      /** Gives `a` another number in the text of the client. */
+      def setValue(): (Int, Int) = {
+        val old = value.toString
+        val at  = code.indexOf(s"a = $old") + "a = ".length
+        value = 10 + (value - 9 + random.nextInt(89)) % 90
+        nodes = nodes.map {
+          case (`old`, id) => value.toString -> id
+          case node        => node
+        }
+        (at, old.length)
+      }
+      def editValue(execute: Boolean): Unit = {
+        val at    = code.indexOf(s"a = $value") + "a = ".length
+        val old   = value.toString.length
+        val range = model.Range(positionOf(at), positionOf(at + old))
+        setValue()
+        code = code.patch(at, value.toString, old)
+        context.send(
+          Api.Request(
+            Api.EditFileNotification(
+              context.pkg.mainFile,
+              Seq(model.TextEdit(range, value.toString)),
+              execute = execute,
+              idMap   = Some(idMap)
+            )
+          )
+        )
+      }
+      def typeComment(): Unit = {
+        val line = anyLine()
+        edit(line, 0, "    # \n")
+        typeAt(line + 6, word())
+      }
+      def withoutComments: String =
+        lines.filterNot(_.trim.startsWith("#")).mkString
+      def openOther(): Unit = {
+        code = withoutComments
+        if (random.nextBoolean()) {
+          val (at, length) = setValue()
+          code = code.patch(at, value.toString, length)
+        }
+        if (random.nextBoolean()) code = code.patch(anyLine(), "    # w\n", 0)
+        open(code)
+        if (random.nextBoolean()) sendIds(execute = false)
+      }
+
+      for (_ <- 0 until 3 + random.nextInt(7)) {
+        val (name, step) = random.nextInt(10) match {
+          case 0 | 1 | 2 => "type a comment" -> (() => typeComment())
+          case 3 =>
+            "comment at the end of a line" -> { () =>
+              val line = anyLine()
+              edit(code.indexOf('\n', line), 0, " # " + word())
+            }
+          case 4 =>
+            "remove the comments" -> { () =>
+              lines.zipWithIndex.reverse.foreach { case (line, i) =>
+                if (line.trim.startsWith("#")) {
+                  edit(lines.take(i).map(_.length).sum, line.length, "")
+                }
+              }
+            }
+          case 5 =>
+            "another value" -> { () =>
+              editValue(execute = true)
+              awaitRun()
+            }
+          case 6 =>
+            "another value, not executed" -> (() => editValue(execute = false))
+          case 7 =>
+            "ids for an execution" -> { () =>
+              sendIds(execute = true)
+              awaitRun()
+            }
+          case 8 =>
+            "open with another text" -> (() => openOther())
+          case _ =>
+            "close and open" -> { () =>
+              context.send(
+                Api.Request(Api.CloseFileNotification(context.pkg.mainFile))
+              )
+              openOther()
+            }
+        }
+        steps += name
+        step()
+      }
+      typeComment()
+      drain()
+      val values = nodes.map { case (_, id) => valuesOf(shown(id)).last }
+      withClue(s"seed $seed: ${steps.mkString(", ")}\n$code\n") {
+        values shouldEqual chainValues(value)
+      }
+      received.clear()
+      // every node is shown again in the next sequence
+      editValue(execute = true)
+      awaitRun()
+    }
   }
 }

@@ -264,12 +264,13 @@ dependency. The Enterprise features they would otherwise use are our own code in
 `project-view/components/shared/AgGridTableView/` and
 `visualizations/TableVisualization/`: cell-range selection
 (`communityCellRange.ts`), copy, cut and paste (`communityClipboard.ts`), the
-context and column menus (`gridPopupMenuItems.ts`, `GridPopupMenu.vue`), the set
-filter (`CommunitySetFilter.ts`), and the row counts below the table.
-Server-side sorting and filtering runs on the Infinite Row Model. An
-Enterprise-only grid or column option is not an error at build time: AG Grid
-only logs a missing-module error in the console when the grid is created, so
-check the console after adding one.
+context and column menus (`gridPopupMenuItems.ts`, `GridPopupMenu.vue`; a
+column's own entries are its `colDef.context`, `ColumnMenus`), the set filter
+(`CommunitySetFilter.ts`), and the row counts below the table. Server-side
+sorting and filtering runs on the Infinite Row Model. An Enterprise-only grid or
+column option is not an error at build time: AG Grid only logs a missing-module
+error in the console when the grid is created, so check the console after adding
+one.
 
 ## Gotcha: node memory
 
@@ -286,11 +287,11 @@ The `typecheck` script (what CI's `ci:typecheck` runs) checks
 never checked in CI and had quietly accumulated ~20 errors) and
 `tsconfig.app.tests.json` (the app with its unit tests).
 
-**Unit tests are type-checked only in some folders** (#1026):
-`tsconfig.app.tests.json` excludes the `__tests__` of the folders that still
-have errors. Remove an exclusion once its folder has none; never add one. A new
-folder is checked from the start. (`tsconfig.app.vitest.json` is the editor's
-view of all the tests; nothing runs it.)
+**Not all unit tests are type-checked yet** (#1026): `tsconfig.app.tests.json`
+excludes the tests that still have errors. Remove an exclusion once its tests
+have none; never add one. A new folder is checked from the start.
+(`tsconfig.app.vitest.json` is the editor's view of all the tests; nothing runs
+it.)
 
 `tsconfig.node.json` is a **composite** project (inherited from `tsconfig.json`
 via `extends`), so TypeScript requires every file the checker reaches —

@@ -67,12 +67,7 @@ const gridSchema = z.object({
   data: z.array(z.array(z.unknown())).nullable(),
   version_hash: z.string().optional(),
   server: z.boolean().optional(),
-  options: z
-    .object({
-      status_bar: z.boolean().optional(),
-      disable_sort_when_partial: z.boolean().optional(),
-    })
-    .optional(),
+  options: z.object({ status_bar: z.boolean().optional() }).optional(),
 })
 
 /** The table view message (`Standard.Visualization.Internal.View_Json`). */
@@ -87,6 +82,7 @@ const rowsPageSchema = z.object({
   row_count: z.number(),
   index: z.array(z.unknown()),
   data: z.array(z.array(z.unknown())),
+  version_hash: z.string().optional(),
 })
 
 /** A column's distinct values (`get_distinct_values_for_column`). */
@@ -100,7 +96,10 @@ type ViewColumn = z.infer<typeof columnSchema>
 
 /** What `buildTableView` needs from the component. */
 export interface TableViewContext {
-  /** Whether the server sorts, filters and pages the rows. */
+  /**
+   * Whether the server sorts, filters and pages the rows. It does not where it cannot be asked,
+   * though the view says it would: the rows that came with the view are then all there are.
+   */
   isSSRM: boolean
   /** Fetches a set filter's values from the server. */
   getFilterValues: (params: SetFilterValuesFuncParams<any, string>) => Promise<void>
@@ -113,6 +112,9 @@ export interface TableView {
   columnDefs: ColDef[]
   /** `undefined`: the server pages the rows. */
   rowData: Record<string, any>[] | undefined
+  /** The first rows of those the server pages, when they came with the view (a long list). */
+  firstRows: Record<string, any>[] | undefined
+  /** Whether the server has more rows and cannot be asked for them: these cannot be sorted. */
   isTruncated: boolean
   /** Per column: whether its numbers group their digits. */
   dataGrouping: Map<string, boolean>
@@ -124,7 +126,10 @@ export interface TableView {
 export interface TableViewFlags {
   allRowCount: number | undefined
   versionHash: string | null
+  /** Whether the server can sort, filter and page the rows. */
   isSSRM: boolean
+  /** Whether rows came with the view. */
+  hasRows: boolean
   bottomStatusBarRequested: boolean
   /** The column names that server-side requests index into. */
   columnNames: string[]
@@ -302,6 +307,8 @@ export function linkPattern(row: Record<string, unknown>, template: string) {
   return actionPattern({ kind: 'chain', template }, values)
 }
 
+const TEXT: ValueType = { constructor: 'Char', display_text: 'Char' }
+
 interface LinkFieldOptions {
   tooltipValue?: string | undefined
   headerName?: string | undefined
@@ -327,7 +334,14 @@ function toLinkField(fieldName: string, options: LinkFieldOptions, ctx: TableVie
       : null,
     cellStyle: { 'padding-left': '13px', 'border-right': '1px solid #C0C0C0' },
     headerClass: 'indexColumnHeader',
-    filter: fieldName != INDEX_FIELD_NAME,
+    // The cells are shown as text: a server filters them as such (`convertFilterModel`).
+    ...(fieldName === INDEX_FIELD_NAME ? { filter: false }
+    : ctx.isSSRM ?
+      {
+        filter: getFilterType('Char', false),
+        filterParams: getFilterParams(true, TEXT, ctx.getFilterValues),
+      }
+    : { filter: true }),
   }
 }
 
@@ -398,21 +412,22 @@ function buildGrid(message: GridMessage, ctx: TableViewContext): TableView {
         ),
     )
   }
-  const rowData = message.data == null ? undefined : createRows(columnDefs, message.data)
-  const rowsSent = message.data?.[0]?.length ?? 0
+  const rows = message.data == null ? undefined : createRows(columnDefs, message.data)
   const dataGrouping = new Map<string, boolean>()
   if (message.index) dataGrouping.set(INDEX_FIELD_NAME, false)
   for (const column of message.columns) {
-    dataGrouping.set(column.name, column.number_format ?? needsGrouping(rowData ?? [], column.name))
+    dataGrouping.set(column.name, column.number_format ?? needsGrouping(rows ?? [], column.name))
   }
+  const isTruncated =
+    message.server === true && !ctx.isSSRM && (total ?? 0) > (message.data?.[0]?.length ?? 0)
   return {
-    columnDefs,
-    rowData,
-    isTruncated:
-      message.options?.disable_sort_when_partial === true &&
-      message.data != null &&
-      total != null &&
-      total !== rowsSent,
+    columnDefs:
+      isTruncated ?
+        columnDefs.map((column) => ({ ...column, sortable: false, filter: false }))
+      : columnDefs,
+    rowData: ctx.isSSRM ? undefined : rows,
+    firstRows: ctx.isSSRM ? rows : undefined,
+    isTruncated,
     dataGrouping,
     rowCount: total ?? 1,
     showRowCount: total != null,
@@ -426,6 +441,7 @@ export function buildTableView(data: unknown, ctx: TableViewContext): TableView 
     return {
       columnDefs: [],
       rowData: [],
+      firstRows: undefined,
       isTruncated: false,
       dataGrouping: new Map(),
       rowCount: 1,
@@ -437,6 +453,7 @@ export function buildTableView(data: unknown, ctx: TableViewContext): TableView 
       return {
         columnDefs: [{ field: 'Error', cellStyle: { 'white-space': 'normal' } }],
         rowData: [{ Error: message.error }],
+        firstRows: undefined,
         isTruncated: false,
         dataGrouping: new Map([['Error', false]]),
         rowCount: 1,
@@ -446,6 +463,7 @@ export function buildTableView(data: unknown, ctx: TableViewContext): TableView 
       return {
         columnDefs: [toField('Value', { total: undefined }, ctx)],
         rowData: [{ Value: message.value }],
+        firstRows: undefined,
         isTruncated: false,
         dataGrouping: new Map([['Value', false]]),
         rowCount: 1,
@@ -473,6 +491,7 @@ export function tableViewFlags(data: unknown): TableViewFlags {
       allRowCount: 0,
       versionHash: null,
       isSSRM: false,
+      hasRows: false,
       bottomStatusBarRequested: false,
       columnNames: [],
       columnTypes: new Map(),
@@ -482,6 +501,7 @@ export function tableViewFlags(data: unknown): TableViewFlags {
     allRowCount: message.row_count ?? 0,
     versionHash: message.version_hash ?? null,
     isSSRM: message.server === true,
+    hasRows: message.data != null,
     bottomStatusBarRequested: message.options?.status_bar === true,
     columnNames: message.columns.map((column) => column.name),
     columnTypes: new Map<string, string>(
@@ -506,11 +526,12 @@ export function pageFailureMessage(error: { payload: unknown }): string {
 export function rowsFromPage(
   columnDefs: ColDef[],
   page: unknown,
-): { rows: Record<string, any>[]; rowCount: number } {
+): { rows: Record<string, any>[]; rowCount: number; versionHash: string | undefined } {
   const parsed = rowsPageSchema.parse(page)
   return {
     rows: createRows(columnDefs, parsed.data, parsed.index),
     rowCount: parsed.row_count,
+    versionHash: parsed.version_hash,
   }
 }
 

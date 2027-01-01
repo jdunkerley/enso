@@ -1,3 +1,4 @@
+import type { Column } from 'ag-grid-community'
 import { describe, expect, test, vi } from 'vitest'
 import {
   cellCoordFromEvent,
@@ -118,7 +119,7 @@ describe('cellCoordFromEvent', () => {
 })
 
 describe('displayedColumnIds', () => {
-  const column = (id: string) => ({ getColId: () => id })
+  const column = (id: string) => ({ getColId: () => id }) as Column
 
   test('lists the displayed columns in order', () => {
     const api = {

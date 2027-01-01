@@ -715,6 +715,109 @@ test.describe('Dynamic configuration updates', () => {
   })
 })
 
+/** Ctrl+click (Cmd on macOS) on a part of a node opens its code, whatever the part does itself. */
+async function expectModClickEditsNode(page: Page, part: Locator, code: string | RegExp) {
+  await part.click({ modifiers: ['ControlOrMeta'] })
+  await expect(locate.componentBrowser(page)).toBeVisible()
+  await expect(locate.componentBrowserInput(page)).toHaveText(code)
+  await expect(page.locator('.DropdownWidget')).toHaveCount(0)
+}
+
+test.describe('Ctrl+click on a widget opens the node code', () => {
+  test('a dropdown', async ({ editorPage, page }) => {
+    const node = await dataReadNodeWithMethodCallInfo(editorPage)
+    await expectModClickEditsNode(page, node.locator('.WidgetSelection').first(), 'Data.read')
+  })
+
+  test('a list of choices', async ({ editorPage, page }) => {
+    await editorPage
+    await mockMethodCallInfo(page, 'selected', {
+      methodPointer: {
+        module: 'Standard.Table.Table',
+        definedOnType: 'Standard.Table.Table.Table',
+        name: 'select_columns',
+      },
+      notAppliedArguments: [1],
+    })
+    const node = locate.graphNodeByBinding(page, 'selected')
+    await expectModClickEditsNode(page, node.locator('.WidgetMultiSelection'), 'select_columns')
+  })
+
+  test('a number', async ({ editorPage, page }) => {
+    await editorPage
+    const node = locate.graphNodeByBinding(page, 'five')
+    await expectModClickEditsNode(page, node.locator('.WidgetNumber'), '5')
+  })
+
+  test('a text', async ({ editorPage, page }) => {
+    await editorPage
+    const node = locate.graphNodeByBinding(page, 'text')
+    await expectModClickEditsNode(page, node.getByTestId('widget-text-content'), "'test'")
+  })
+})
+
+test.describe('Shift+click on a widget toggles the node selection', () => {
+  async function expectShiftClickToggles(page: Page, node: locate.Node, part: Locator) {
+    await expect(node).not.toBeSelected()
+    await part.click({ modifiers: ['Shift'] })
+    await expect(node).toBeSelected()
+    await expect(page.locator('.DropdownWidget')).toHaveCount(0)
+    // A second click on the node within 200 ms would be a double click.
+    await page.waitForTimeout(300)
+    await part.click({ modifiers: ['Shift'] })
+    await expect(node).not.toBeSelected()
+    await expect(page.locator('.DropdownWidget')).toHaveCount(0)
+  }
+
+  test('on a dropdown', async ({ editorPage, page }) => {
+    await dataReadNodeWithMethodCallInfo(editorPage)
+    const node = locate.graphNodeByBinding(page, 'data')
+    await expectShiftClickToggles(page, node, node.locator('.WidgetSelection').first())
+  })
+
+  test('on a number, unless it is being edited', async ({ editorPage, page }) => {
+    await editorPage
+    const node = locate.graphNodeByBinding(page, 'five')
+    const number = node.locator('.WidgetNumber')
+    await expectShiftClickToggles(page, node, number)
+    await expect(number).not.toBeFocused()
+
+    await page.waitForTimeout(300)
+    await number.click()
+    await expect(number).toBeFocused()
+    // Editing selects the node, and the Shift+click must not take it out of the selection.
+    await expect(node).toBeSelected()
+    await page.keyboard.press('Home')
+    const box = (await number.boundingBox())!
+    await number.click({ position: { x: box.width - 2, y: box.height / 2 }, modifiers: ['Shift'] })
+    const selected = () =>
+      number.evaluate((input: HTMLInputElement) =>
+        input.value.slice(input.selectionStart!, input.selectionEnd!),
+      )
+    await expect.poll(selected).toBe('5')
+    await expect(node).toBeSelected()
+  })
+
+  test('on a text, unless it is being edited', async ({ editorPage, page }) => {
+    await editorPage
+    const node = locate.graphNodeByBinding(page, 'text')
+    const text = node.getByTestId('widget-text-content')
+    await expectShiftClickToggles(page, node, text)
+    await expect(text).not.toBeFocused()
+
+    await page.waitForTimeout(300)
+    await text.click()
+    await expect(text).toBeFocused()
+    // Editing selects the node, and the Shift+click must not take it out of the selection.
+    await expect(node).toBeSelected()
+    await page.keyboard.press('Home')
+    const box = (await text.boundingBox())!
+    await text.click({ position: { x: box.width - 1, y: box.height / 2 }, modifiers: ['Shift'] })
+    await expect.poll(() => page.evaluate(() => getSelection()!.toString())).toBe('test')
+    await expect(node).toBeSelected()
+  })
+})
+
 test('Selection widgets in Data.read node', async ({ editorPage, page }) => {
   const node = await dataReadNodeWithMethodCallInfo(editorPage)
   // Check initially visible arguments
@@ -1197,6 +1300,63 @@ test('Autoscoped constructors', async ({ editorPage }) => {
   ])
 })
 
+test('The wheel scrolls a table with rows out of view, not the canvas', async ({
+  editorPage,
+  page,
+}) => {
+  await editorPage
+  const rows = Array.from({ length: 40 }, (_, i) => `'${i}'`).join(', ')
+  const node = await actions.createTableNode(page, `[['a', [${rows}]]]`)
+  const viewport = node.locator('.WidgetTableEditor .ag-grid-viewport')
+  const scrolled = () => viewport.evaluate((element) => element.scrollTop)
+  await expect(node.locator('.WidgetTableEditor .ag-cell').first()).toBeVisible()
+  const before = await node.boundingBox()
+
+  await node.locator('.WidgetTableEditor .ag-cell').first().hover()
+  await page.mouse.wheel(0, 200)
+  await expect.poll(scrolled).toBeGreaterThan(0)
+  expect(await node.boundingBox()).toEqual(before)
+
+  // As over a table visualization, Ctrl+wheel does not zoom the canvas from here.
+  await page.keyboard.down('Control')
+  await page.mouse.wheel(0, -200)
+  await page.keyboard.up('Control')
+  expect(await node.boundingBox()).toEqual(before)
+})
+
+test('The wheel scrolls a table with columns out of view, not the canvas', async ({
+  editorPage,
+  page,
+}) => {
+  await editorPage
+  const columns = Array.from({ length: 12 }, (_, i) => `['column ${i}', ['1']]`).join(', ')
+  const node = await actions.createTableNode(page, `[${columns}]`)
+  const viewport = node.locator('.WidgetTableEditor .ag-grid-viewport')
+  const scrolled = () => viewport.evaluate((element) => element.scrollLeft)
+  await expect(node.locator('.WidgetTableEditor .ag-cell').first()).toBeVisible()
+  const before = await node.boundingBox()
+
+  await node.locator('.WidgetTableEditor .ag-cell').first().hover()
+  await page.mouse.wheel(200, 0)
+  await expect.poll(scrolled).toBeGreaterThan(0)
+  expect(await node.boundingBox()).toEqual(before)
+})
+
+test('The wheel moves the canvas over a table with nothing to scroll', async ({
+  editorPage,
+  page,
+}) => {
+  await editorPage
+  const node = await actions.createTableNode(page)
+  const widget = node.locator('.WidgetTableEditor')
+  await expect(widget.locator('.ag-cell').first()).toBeVisible()
+  const before = (await node.boundingBox())!
+
+  await widget.locator('.ag-cell').first().hover()
+  await page.mouse.wheel(0, 100)
+  await expect.poll(async () => (await node.boundingBox())!.y).toBeLessThan(before.y)
+})
+
 test('Table widget', async ({ editorPage, page }) => {
   await editorPage
 
@@ -1247,6 +1407,29 @@ test('Table widget', async ({ editorPage, page }) => {
   // await expect(widget.locator('.ag-text-field-input')).toHaveCount(1)
   await page.keyboard.press('Escape')
   await expect(widget.locator('.ag-text-field-input')).toHaveCount(0)
+})
+
+test("A table's menus have their entries, and AG Grid logs no error for it", async ({
+  editorPage,
+  page,
+}) => {
+  await editorPage
+  const errors: string[] = []
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text())
+  })
+  const node = await actions.createTableNode(page)
+  const widget = node.locator('.WidgetTableEditor')
+  await widget.getByRole('button', { name: 'Add new column' }).click()
+  await expect(widget.locator('.ag-header-cell-text')).toHaveText(['#', 'Column 1'])
+
+  await widget.locator('.ag-header-cell-text', { hasText: 'Column 1' }).click({ button: 'right' })
+  await expect(page.getByText('Remove Column')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await widget.locator('.valueCell').first().click({ button: 'right' })
+  await expect(page.getByText('Remove Row')).toBeVisible()
+  await expect(page.getByText('Remove Column')).toBeVisible()
+  expect(errors.filter((error) => error.startsWith('AG Grid'))).toEqual([])
 })
 
 test('Text widget can be refocused after focus is lost in an unexpected way (#12571)', async ({
@@ -1362,6 +1545,15 @@ test.describe('Date widget', () => {
     await open()
     await expect(menu.locator('[aria-selected="true"]')).toHaveText('15')
     await page.keyboard.press('Escape')
+    await expect(menu).toBeHidden()
+  })
+
+  test('Ctrl+click on a date argument opens the node code, not the calendar', async ({
+    editorPage,
+    page,
+  }) => {
+    const { widget, menu } = await dateNode(editorPage, page)
+    await expectModClickEditsNode(page, widget, 'Data.days_since')
     await expect(menu).toBeHidden()
   })
 
@@ -2187,6 +2379,15 @@ test.describe('Boolean widget', () => {
     return { node, widget, checkbox: widget.locator('.Checkbox') }
   }
 
+  test('Ctrl+click on the checkbox opens the node code and writes nothing', async ({
+    editorPage,
+    page,
+  }) => {
+    await editorPage
+    const { checkbox } = await booleanNode(editorPage, page, 'kept')
+    await expectModClickEditsNode(page, checkbox, /keep_rows True$/)
+  })
+
   test('a set argument shows the checkbox and its code, and the checkbox flips it both ways', async ({
     editorPage,
     page,
@@ -2573,6 +2774,19 @@ test.describe('Kind picker', () => {
     // Selected by that click: the icon is now a button, and no list opened by itself.
     await expect(changeKind(node, 'Integer')).toBeVisible()
     await expect(list(page).dropDownAnyState).toHaveCount(0)
+  })
+
+  test('Ctrl+click on the kind button opens the node code, not its list', async ({
+    editorPage,
+    page,
+  }) => {
+    await editorPage
+    const method = unionMethod('int_nothing', `${INTEGER} | ${NOTHING}`)
+    const node = await kindNode(editorPage, page, 'intn', method)
+    await select(page, node)
+    // A second click on the node within 200 ms would be a double click.
+    await page.waitForTimeout(300)
+    await expectModClickEditsNode(page, changeKind(node, 'Integer'), 'Data.int_nothing')
   })
 
   test('Integer | Nothing: choosing Nothing writes Nothing, which is a button only while selected', async ({

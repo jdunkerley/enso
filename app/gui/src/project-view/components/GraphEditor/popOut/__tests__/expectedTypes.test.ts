@@ -1,5 +1,6 @@
 import type { MethodCallInfo } from '$/providers/openedProjects/graph/graphDatabase'
 import type { SuggestionEntry } from '$/providers/openedProjects/suggestionDatabase/entry'
+import { SuggestionKind } from '$/providers/openedProjects/suggestionDatabase/entry'
 import {
   makeArgument,
   makeConstructor,
@@ -129,6 +130,7 @@ const delimited = makeConstructor(`${DELIMITED_FORMAT}.Delimited`, {
 
 /** A database that knows `entry` as the call at each of `ids`. */
 function callDb(entry: SuggestionEntry, ids: Ast.AstId[]) {
+  assert(entry.kind === SuggestionKind.Method || entry.kind === SuggestionKind.Constructor)
   const info = (id: Ast.AstId): MethodCallInfo => ({
     methodCall: {
       methodPointer: {

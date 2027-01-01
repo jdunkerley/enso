@@ -42,6 +42,7 @@ import java.util.UUID
 import java.util.function.Consumer
 import scala.jdk.CollectionConverters._
 import scala.jdk.OptionConverters._
+import scala.util.control.NonFatal
 
 /** A job that ensures that specified files are compiled.
   *
@@ -134,11 +135,15 @@ class EnsureCompiledJob(
         case _                   => false
       }
       if (isRunNeeded) executeAll()
+      val haveIdsMoved = need == RunNeed.IfIdsMoved && isRunNeeded
       compiled
         .map { _ =>
           // Side-effect: ensures that module's source is correctly initialized.
           module.getSource()
-          if (need != RunNeed.No && ctx.state.programs.takeOldValues(file)) {
+          // values are kept by id, so those of ids that moved are of other
+          // expressions
+          val areValuesOld = ctx.state.programs.takeOldValues(file)
+          if (areValuesOld || haveIdsMoved) {
             ctx.contextManager.getAllContexts.values
               .foreach(CacheInvalidation.invalidateAll)
           }
@@ -148,7 +153,7 @@ class EnsureCompiledJob(
             if (isProgramKept) changeset.copy(invalidated = Set())
             else changeset
           )
-          if (need == RunNeed.AskedFor || isRunNeeded) {
+          if (need == RunNeed.AskedFor || isRunNeeded || areValuesOld) {
             CallSamplesOfRun.dropOutdated()
           }
           val state =
@@ -300,6 +305,9 @@ class EnsureCompiledJob(
         ctx.locking.withPendingEditsLock(
           this.getClass,
           () => {
+            val module = ctx.executionService.getContext
+              .getModuleForFile(file)
+              .orElseThrow(() => new ModuleNotFoundForFileException(file))
             val pendingEdits = ctx.state.pendingEdits.dequeue(file)
             val idMap        = ctx.state.pendingEdits.removeIdMap(file)
             logger.trace(
@@ -318,15 +326,22 @@ class EnsureCompiledJob(
             if (need == RunNeed.NotAskedFor) {
               ctx.state.programs.runAskedFor(file, None)
             }
-            val isCompiled = pendingEdits.isEmpty || need != RunNeed.No
-            val module = ctx.executionService.getContext
-              .getModuleForFile(file)
-              .orElseThrow(() => new ModuleNotFoundForFileException(file))
+            val isCompiled =
+              pendingEdits.isEmpty || need != RunNeed.No ||
+              ctx.state.programs.hasOldValues(file)
             val changesetBuilder = new ChangesetBuilder(
               module.getLiteralSource,
               module.getIr
             )
-            val changeset = changesetBuilder.build(pendingEdits, idMap)
+            // the edits are no longer in the queue: if they do not get into the
+            // text now, it is never again the text of the client
+            val changeset =
+              try changesetBuilder.build(pendingEdits, idMap)
+              catch {
+                case e @ (NonFatal(_) | _: StackOverflowError) =>
+                  logger.error("Cannot tell what the edits invalidate.", e)
+                  changesetBuilder.invalidateAll(idMap)
+              }
             ctx.executionService.modifyModuleSources(
               module,
               edits,

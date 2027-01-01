@@ -99,7 +99,9 @@ class EditFileCmd(request: Api.EditFileNotification)
    * the one of the last execution again (`FilePrograms`). If the comment comes
    * first and such an edit is applied together with it, `EnsureCompiledJob` asks
    * for the execution. What such a change made old was never invalidated, so the
-   * execution starts without any value.
+   * execution starts without any value. So does that of a real edit after the
+   * file was opened with a text that differs only in comments: the changeset
+   * looks for the edited expressions where they were in the text before.
    *
    * The ids of the expressions are not part of the program: whether each is still
    * on the same expression is only known once the new id map is compiled. If one
@@ -108,6 +110,11 @@ class EditFileCmd(request: Api.EditFileNotification)
    *
    * An edit to be executed that leaves the code as it is to the letter is
    * executed: its client has another reason to ask for it, such as new ids.
+   *
+   * A comment asks for no execution that something else has taken away or left
+   * out: after the user has stopped the program, or after a push that is not to
+   * be executed, the nodes stay as they are until the next real edit (or an
+   * execution that is asked for). Before #999 a comment ran them.
    */
   private def changesProgram(implicit ctx: RuntimeContext): Boolean = {
     val programs = ctx.state.programs
@@ -142,10 +149,13 @@ class EditFileCmd(request: Api.EditFileNotification)
           logger.warn("Cannot tell whether an edit changes the program.", e)
           true
       }
-    if (request.execute) programs.runAskedFor(request.path, texts.map(_._1))
-    else if (changes) {
-      texts.foreach { case (before, _) =>
-        programs.changedWithoutRun(request.path, before)
+    if (changes) {
+      if (request.execute) {
+        programs.runAskedFor(request.path, texts.map(_._1))
+      } else {
+        texts.foreach { case (before, _) =>
+          programs.changedWithoutRun(request.path, before)
+        }
       }
     }
     changes

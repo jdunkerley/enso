@@ -278,7 +278,8 @@ class LayoutEdit {
   /** Nodes settled by an earlier edit return to the homes they had, where nothing speaks against it. */
   goBack() {
     const settled = [...this.nodes.values()]
-      .filter(({ id, earlier }) => earlier && !this.fixedNow.has(id))
+      // (Of one that is not measured it is not known what it would lie on.)
+      .filter((node) => node.earlier && !this.fixedNow.has(node.id) && isUsable(node))
       .sort((a, b) => a.earlier!.y - b.earlier!.y)
       .map(({ id }) => id)
     // One that returns can make way for another.

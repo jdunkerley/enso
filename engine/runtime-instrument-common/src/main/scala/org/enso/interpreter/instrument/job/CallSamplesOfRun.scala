@@ -1065,11 +1065,13 @@ private[job] object CallSamplesOfRun {
     message: String,
     deliver: (=> Unit) => Unit
   )(implicit ctx: RuntimeContext): Unit = {
-    val response = Api.Response(
-      Api.VisualizationEvaluationFailed(
-        Api.VisualizationContext(visualizationId, contextId, expressionId),
-        message,
-        None
+    val response = ctx.endpoint.prepare(
+      Api.Response(
+        Api.VisualizationEvaluationFailed(
+          Api.VisualizationContext(visualizationId, contextId, expressionId),
+          message,
+          None
+        )
       )
     )
     deliver(ctx.endpoint.sendToClient(response))

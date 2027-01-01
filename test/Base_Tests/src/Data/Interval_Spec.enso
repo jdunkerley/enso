@@ -35,6 +35,8 @@ add_specs suite_builder =
             interval = Interval.new 1 5
             interval.start . should_equal (Bound.Inclusive 1)
             interval.end . should_equal (Bound.Exclusive 5)
+        group_builder.specify "should accept an autoscoped interval type" <|
+            Interval.new 1 5 ..Inclusive . end . should_equal (Bound.Inclusive 5)
         group_builder.specify "should allow constructing inclusive intervals" <|
             interval = Interval.new 1 5 Interval_Type.Inclusive
             interval.start . should_equal (Bound.Inclusive 1)

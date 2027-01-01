@@ -36,7 +36,7 @@
 - Standard.Base.Data.Text.Text.last self -> Standard.Base.Any.Any
 - Standard.Base.Data.Text.Text.last_index_of self term:Standard.Base.Data.Text.Text= start:Standard.Base.Any.Any= case_sensitivity:Standard.Base.Data.Text.Case_Sensitivity.Case_Sensitivity= -> Standard.Base.Any.Any
 - Standard.Base.Data.Text.Text.lines self keep_endings:Standard.Base.Data.Boolean.Boolean= -> Standard.Base.Any.Any
-- Standard.Base.Data.Text.Text.locate self term:Standard.Base.Data.Text.Text= mode:Standard.Base.Any.Any= case_sensitivity:Standard.Base.Data.Text.Case_Sensitivity.Case_Sensitivity= -> Standard.Base.Any.Any
+- Standard.Base.Data.Text.Text.locate self term:Standard.Base.Data.Text.Text= mode:Standard.Base.Data.Text.Matching_Mode.Matching_Mode= case_sensitivity:Standard.Base.Data.Text.Case_Sensitivity.Case_Sensitivity= -> Standard.Base.Any.Any
 - Standard.Base.Data.Text.Text.locate_all self term:Standard.Base.Data.Text.Text= case_sensitivity:Standard.Base.Data.Text.Case_Sensitivity.Case_Sensitivity= -> Standard.Base.Any.Any
 - Standard.Base.Data.Text.Text.match self pattern:(Standard.Base.Data.Text.Text|Standard.Base.Data.Text.Regex.Regex)= case_sensitivity:Standard.Base.Data.Text.Case_Sensitivity.Case_Sensitivity= -> Standard.Base.Data.Boolean.Boolean!(Standard.Base.Data.Text.Regex.Regex_Syntax_Error|Standard.Base.Errors.Illegal_Argument.Illegal_Argument)
 - Standard.Base.Data.Text.Text.pad self length:Standard.Base.Data.Numbers.Integer= with_pad:Standard.Base.Data.Text.Text= at:Standard.Base.Data.Text.Location.Location= -> Standard.Base.Any.Any

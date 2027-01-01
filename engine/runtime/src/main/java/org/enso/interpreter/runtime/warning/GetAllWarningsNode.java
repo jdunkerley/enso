@@ -14,7 +14,6 @@ import java.util.Comparator;
 import org.enso.interpreter.dsl.AcceptsWarning;
 import org.enso.interpreter.dsl.BuiltinMethod;
 import org.enso.interpreter.runtime.EnsoContext;
-import org.enso.interpreter.runtime.data.hash.HashMapInsertAllNode;
 import org.enso.interpreter.runtime.data.vector.ArrayLikeHelpers;
 
 @BuiltinMethod(
@@ -35,8 +34,8 @@ public abstract class GetAllWarningsNode extends Node {
       boolean shouldWrap,
       @Shared @CachedLibrary(limit = "3") WarningsLibrary warningsLib,
       @Shared @CachedLibrary(limit = "3") InteropLibrary interop,
-      @Cached HashMapInsertAllNode mapInsertAllNode) {
-    var warns = value.getWarningsArray(shouldWrap, warningsLib, mapInsertAllNode, interop);
+      @Cached MergeWarningsNode mergeNode) {
+    var warns = value.getWarningsArray(shouldWrap, warningsLib, mergeNode, interop);
     sortArray(warns);
     return ArrayLikeHelpers.asVectorEnsoObjects(warns);
   }

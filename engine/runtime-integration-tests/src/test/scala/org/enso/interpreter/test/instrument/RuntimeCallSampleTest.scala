@@ -2407,7 +2407,7 @@ class RuntimeCallSampleTest
   }
 
   // N5: a step that comes while the run of the step before it is going.
-  // That run is not stopped (#980); only the latest selection is answered
+  // That run is not stopped (#996); only the latest selection is answered
   it should "answer only the latest selection when the selection changes during a run" in {
     context.close()
     startContext(sequential = false)
@@ -2464,9 +2464,11 @@ class RuntimeCallSampleTest
   // === What is asked for during a Live run (#987) ===========================
 
   /** The map program with a binding after the host, `pause`, that prints
-    * `pause` and waits for the latch `cs-pause`, if there is one, and one,
-    * `after`, that calls a method of the module. Then every run prints `turn`
-    * and acquires the semaphore `cs-turns`, if there is one.
+    * `pause` and waits for the latch `cs-pause`, if there is one, one,
+    * `after`, that calls a method of the module, and one, `written`, that
+    * prints `live` in a Live run and `design` in another. In the method,
+    * `noted` prints `inner live` or `inner design`. Then every run prints
+    * `turn` and acquires the semaphore `cs-turns`, if there is one.
     */
   private def pausableProgram: Program = {
     val lambda = "item->\n        gross = item * rate\n        gross + 1"
@@ -2476,6 +2478,7 @@ class RuntimeCallSampleTest
          |    result = prices.map $lambda
          |    pause = await_latch prices
          |    after = plus_one rate
+         |    written = write
          |    await_turn
          |    prices
          |""".stripMargin,
@@ -2486,24 +2489,42 @@ class RuntimeCallSampleTest
         ("gross", "item * rate", "item * rate"),
         ("pause", "pause = await_latch prices", "await_latch prices"),
         ("after", "after = plus_one rate", "plus_one rate"),
-        ("y", "y = x + 1", "x + 1")
+        ("written", "written = write", "write"),
+        ("y", "y = x + 1", "x + 1"),
+        ("noted", "noted = note x", "note x")
       ),
       header =
-        "from Standard.Base import all\npolyglot java import java.lang.System as Java_System\n",
+        "from Standard.Base import all\nfrom Standard.Base.Runtime.Context import Output\npolyglot java import java.lang.System as Java_System\n",
       trailer =
-        "\nplus_one x =\n    y = x + 1\n    y\n\nawait_latch x =\n    latch = Java_System.getProperties.get \"cs-pause\"\n    if latch.is_nothing then x else\n        IO.println \"pause\"\n        Polyglot.invoke latch \"await\" []\n        x\n\nawait_turn =\n    turns = Java_System.getProperties.get \"cs-turns\"\n    if turns.is_nothing.not then\n        IO.println \"turn\"\n        Polyglot.invoke turns \"acquire\" []\n"
+        "\nwrite = IO.println (if Output.is_enabled then \"live\" else \"design\")\n\nnote x =\n    IO.println (if Output.is_enabled then \"inner live\" else \"inner design\")\n    x\n\nplus_one x =\n    y = x + 1\n    noted = note x\n    y\n\nawait_latch x =\n    latch = Java_System.getProperties.get \"cs-pause\"\n    if latch.is_nothing then x else\n        IO.println \"pause\"\n        Polyglot.invoke latch \"await\" []\n        x\n\nawait_turn =\n    turns = Java_System.getProperties.get \"cs-turns\"\n    if turns.is_nothing.not then\n        IO.println \"turn\"\n        Polyglot.invoke turns \"acquire\" []\n"
     )
   }
+
+  /** The request of a Live run that evaluates some bindings again. */
+  private def liveRun(contextId: UUID, expressionIds: UUID*): ApiRequest =
+    Api.RecomputeContextRequest(
+      contextId,
+      Some(
+        Api.InvalidatedExpressions.Expressions(expressionIds.toVector, "test")
+      ),
+      Some(Api.ExecutionEnvironment.Live()),
+      Seq()
+    )
 
   /** Opens the program with call 2 selected, holds a Live run of it in
     * `pause`, runs `during` and lets the run go on.
     *
+    * @param evaluated the bindings the Live run evaluates
     * @param answered whether what was received has what the test waits for; it
     *                 fails if that never comes
     * @return what was received from `during` on, until `answered` and then
     *         until nothing came for two seconds
     */
-  private def duringLiveRun(program: Program, contextId: UUID)(
+  private def duringLiveRun(
+    program: Program,
+    contextId: UUID,
+    evaluated: Seq[String] = Seq("pause")
+  )(
     during: => Unit
   )(answered: List[Api.Response] => Boolean): List[Api.Response] = {
     openAndPush(program, contextId)
@@ -2516,17 +2537,7 @@ class RuntimeCallSampleTest
       context.send(
         Api.Request(
           UUID.randomUUID(),
-          Api.RecomputeContextRequest(
-            contextId,
-            Some(
-              Api.InvalidatedExpressions.Expressions(
-                Vector(program.id("pause")),
-                "test"
-              )
-            ),
-            Some(Api.ExecutionEnvironment.Live()),
-            Seq()
-          )
+          liveRun(contextId, evaluated.map(program.id): _*)
         )
       )
       awaitOutput("pause")
@@ -2536,6 +2547,49 @@ class RuntimeCallSampleTest
       receiveUntil(received)(answered(received.toList))
       received.toList ++ drainFor(contextId)._2
     }
+  }
+
+  // Note [A Superseded Run Writes No Cache] in CallSampleGuard: the run of the
+  // new selection keeps the Live one from writing the host only
+  it should "keep what a Live run evaluates after the selection changed" in {
+    context.close()
+    startContext(sequential = false)
+    val lambda = "item->\n        item * rate"
+    val program = new Program(
+      s"""    prices = [12.5, 8, 20]
+         |    rate = 2
+         |    result = prices.map $lambda
+         |    pause = await_latch prices
+         |    written = write rate
+         |    prices
+         |""".stripMargin,
+      Seq(
+        ("result", s"prices.map $lambda", s"prices.map $lambda"),
+        ("lambda", lambda, lambda),
+        ("pause", "pause = await_latch prices", "await_latch prices"),
+        ("written", "written = write rate", "write rate")
+      ),
+      header =
+        "from Standard.Base import all\npolyglot java import java.lang.System as Java_System\n",
+      trailer =
+        "\nwrite x =\n    IO.println \"written\"\n    x\n\nawait_latch x =\n    latch = Java_System.getProperties.get \"cs-pause\"\n    if latch.is_nothing then x else\n        IO.println \"pause\"\n        Polyglot.invoke latch \"await\" []\n        x\n"
+    )
+    val contextId = UUID.randomUUID()
+    val lambdaId  = program.id("lambda")
+    var selected  = 0L
+    val received = duringLiveRun(
+      program,
+      contextId,
+      evaluated = Seq("pause", "written")
+    ) {
+      selected = sendCallSamples(contextId, lambdaId -> 3)._2
+      Thread.sleep(500)
+      outputCount("written") shouldEqual 0
+    }(sampleUpdates(_).exists(_.revision == selected))
+    sampleUpdates(received).last.samples.map(brief) shouldEqual
+    Seq(sampled(lambdaId, 3, 3))
+    // by the Live run; the one that answers the selection takes its value
+    outputCount("written") shouldEqual 1
   }
 
   // the language server lets as many jobs run at once as there are processors
@@ -2599,10 +2653,56 @@ class RuntimeCallSampleTest
         .map(visualizationTexts(received, _).lastOption) shouldEqual
       Seq(Some("2"), Some("3"), Some("[12.5, 8, 20]"))
     }
+
+    // Notes [One Run Of A Context At A Time] and [A Live Run Invalidates For
+    // Itself] in ExecuteJob: when the first Live run ends, both the second one
+    // and the run of the change can start
+    for {
+      change      <- Seq("a selection", "an edit")
+      isLiveFirst <- Seq(true, false)
+    } {
+      val order = if (isLiveFirst) "before" else "after"
+      it should s"make a Live run asked for during another one, $order $change ($parallelism jobs at once)" in {
+        context.close()
+        startContext(sequential = false, parallelism = parallelism)
+        val program   = pausableProgram
+        val contextId = UUID.randomUUID()
+        val lambdaId  = program.id("lambda")
+        def askForLiveRun(): Unit = {
+          context.send(
+            Api.Request(
+              UUID.randomUUID(),
+              liveRun(contextId, program.id("written"))
+            )
+          )
+          Thread.sleep(300)
+        }
+        val received = duringLiveRun(program, contextId) {
+          if (isLiveFirst) askForLiveRun()
+          if (change == "a selection") sendCallSamples(contextId, lambdaId -> 3)
+          else
+            editFile(
+              program.position("rate = 2", 7),
+              program.position("rate = 2", 8),
+              "3"
+            )
+          Thread.sleep(300)
+          if (!isLiveFirst) askForLiveRun()
+        }(completions(contextId)(_) >= 3)
+        outputCount("live") shouldEqual 1
+        outputCount("design") shouldEqual 0
+        sampleUpdates(received).last.samples.map(brief) shouldEqual Seq(
+          sampled(lambdaId, if (change == "a selection") 3 else 2, 3)
+        )
+      }
+    }
   }
 
   private val schedulerLogger =
     "org.enso.interpreter.instrument.execution.JobExecutionEngine"
+
+  private val executeJobLogger =
+    "org.enso.interpreter.instrument.job.ExecuteJob"
 
   /** Logs what becomes of the jobs that are to be cancelled late. */
   private val cancellationsLogger = s"$schedulerLogger.ForceJobCancellations"
@@ -2631,6 +2731,40 @@ class RuntimeCallSampleTest
     }
   }
 
+  /** Runs `body` while the first thread that logs a message is held there,
+    * once `arm` was called.
+    *
+    * @param name the logger
+    * @param message what the message starts with
+    * @param body gets `arm`, a function that waits until the thread is held,
+    *             and one that lets it go on
+    */
+  private def withThreadHeldAt[T](name: String, message: String)(
+    body: (() => Unit, () => Unit, () => Unit) => T
+  ): Unit = {
+    val isArmed  = new java.util.concurrent.atomic.AtomicBoolean()
+    val held     = new java.util.concurrent.CountDownLatch(1)
+    val released = new java.util.concurrent.CountDownLatch(1)
+    onMessageOf(name) { logged =>
+      if (
+        logged.startsWith(message) &&
+        isArmed.compareAndSet(true, false)
+      ) {
+        held.countDown()
+        val _ = released.await(60, java.util.concurrent.TimeUnit.SECONDS)
+      }
+    } {
+      try {
+        val _ = body(
+          () => isArmed.set(true),
+          () =>
+            held.await(60, java.util.concurrent.TimeUnit.SECONDS) shouldBe true,
+          () => released.countDown()
+        )
+      } finally released.countDown()
+    }
+  }
+
   /** Runs `body` with another time after which an aborted job is cancelled. */
   private def withLateCancellationAfter(millis: Int)(body: => Unit): Unit = {
     context.close()
@@ -2640,6 +2774,13 @@ class RuntimeCallSampleTest
       body
     } finally System.clearProperty("enso.jobs.forceInterruptTimeout")
   }
+
+  /** Lets the run that is held in `pause` go on. */
+  private def releasePause(): Unit =
+    System.getProperties
+      .get("cs-pause")
+      .asInstanceOf[java.util.concurrent.CountDownLatch]
+      .countDown()
 
   private def completions(
     contextId: UUID
@@ -2783,6 +2924,163 @@ class RuntimeCallSampleTest
     completions(contextId)(received) shouldEqual 2
   }
 
+  // Note [A Run Of A Function That Was Left] in ExecuteJob: the run of `main`
+  // is before that of `plus_one` in the queue
+  it should "not run a function that was left while its run was in the queue" in {
+    context.close()
+    startContext(sequential = false)
+    val program   = pausableProgram
+    val contextId = UUID.randomUUID()
+    val received = duringLiveRun(program, contextId) {
+      queueRun(contextId)
+      enter(contextId, program)
+      leave(contextId)
+    }(completions(contextId)(_) >= 2)
+    completions(contextId)(received) shouldEqual 2
+    sampleUpdates(received).last.samples.map(brief) shouldEqual
+    Seq(sampled(program.id("lambda"), 2, 3))
+  }
+
+  // Note [A Duplicate Must Not Drop A Needed Job] in JobExecutionEngine: the
+  // first Live run has let go of its locks, but is still in the queue
+  it should "keep a Live run that waits for another one when the selection changes" in {
+    context.close()
+    startContext(sequential = false, parallelism = 8)
+    val program   = pausableProgram
+    val contextId = UUID.randomUUID()
+    val lambdaId  = program.id("lambda")
+    withThreadHeldAt(executeJobLogger, "Finished ExecuteJob") {
+      (arm, awaitHeld, release) =>
+        val received = duringLiveRun(program, contextId) {
+          arm()
+          releasePause()
+          awaitHeld()
+          awaitRunRequested(liveRun(contextId, program.id("written")))
+          sendCallSamples(contextId, lambdaId -> 3)
+          Thread.sleep(500)
+          release()
+        }(completions(contextId)(_) >= 3)
+        outputCount("live") shouldEqual 1
+        outputCount("design") shouldEqual 0
+        sampleUpdates(received).last.samples.map(brief) shouldEqual
+        Seq(sampled(lambdaId, 3, 3))
+    }
+  }
+
+  // somebody asked for its effects; but its answer would be about a function
+  // that is not shown
+  for (parallelism <- Seq(1, 8)) {
+    it should s"make a Live run of a function that was left, and answer no selection with it ($parallelism jobs at once)" in {
+      context.close()
+      startContext(sequential = false, parallelism = parallelism)
+      val program   = pausableProgram
+      val contextId = UUID.randomUUID()
+      val received = duringLiveRun(program, contextId) {
+        enter(contextId, program)
+        context.send(
+          Api.Request(
+            UUID.randomUUID(),
+            liveRun(contextId, program.id("noted"))
+          )
+        )
+        Thread.sleep(300)
+        leave(contextId)
+      }(_ => outputCount("inner live") > 0)
+      outputCount("inner live") shouldEqual 1
+      outputCount("inner design") shouldEqual 0
+      sampleUpdates(received).last.samples.map(brief) shouldEqual
+      Seq(sampled(program.id("lambda"), 2, 3))
+    }
+  }
+
+  /** Opens the program and enters `plus_one`, then starts a Live run of it and
+    * holds that when it has let go of its locks. `during` runs while it is held,
+    * and gets a function that lets it go on.
+    */
+  private def afterLiveRunOfTheFunction(program: Program, contextId: UUID)(
+    during: (() => Unit) => Unit
+  ): Unit = {
+    context.close()
+    startContext(sequential = false, parallelism = 8)
+    openAndPush(program, contextId)
+    furtherRuns(contextId)
+    enter(contextId, program)
+    furtherRuns(contextId)
+    context.out.reset()
+    withThreadHeldAt(executeJobLogger, "Finished ExecuteJob") {
+      (arm, awaitHeld, release) =>
+        arm()
+        context.send(
+          Api.Request(UUID.randomUUID(), liveRun(contextId, program.id("y")))
+        )
+        awaitHeld()
+        context.out.reset()
+        during(release)
+    }
+  }
+
+  it should "make a Live run that waits for another one once its function was left" in {
+    val program   = pausableProgram
+    val contextId = UUID.randomUUID()
+    afterLiveRunOfTheFunction(program, contextId) { release =>
+      awaitRunRequested(liveRun(contextId, program.id("noted")))
+      leave(contextId)
+      release()
+      furtherRuns(contextId)
+      outputCount("inner live") shouldEqual 1
+      outputCount("inner design") shouldEqual 0
+
+      // nothing of the request is left for the next Live run
+      context.send(
+        Api.Request(UUID.randomUUID(), liveRun(contextId, program.id("rate")))
+      )
+      furtherRuns(contextId)
+      outputCount("inner live") shouldEqual 1
+    }
+  }
+
+  it should "not make a Live run once its context is destroyed" in {
+    val program   = pausableProgram
+    val contextId = UUID.randomUUID()
+    afterLiveRunOfTheFunction(program, contextId) { release =>
+      awaitRunRequested(liveRun(contextId, program.id("noted")))
+      context.send(
+        Api.Request(UUID.randomUUID(), Api.DestroyContextRequest(contextId))
+      )
+      val received = ListBuffer[Api.Response]()
+      receiveUntil(received)(
+        received.exists(_.payload == Api.DestroyContextResponse(contextId))
+      )
+      release()
+      furtherRuns(contextId)
+      outputCount("inner live") shouldEqual 0
+    }
+  }
+
+  // Note [A Live Run Invalidates For Itself] in ExecuteJob: the first request's
+  // job has run its hooks, and the second request counts on it
+  it should "evaluate what a Live run is asked for when it waits for its locks" in {
+    context.close()
+    startContext(sequential = false, parallelism = 8)
+    val program   = pausableProgram
+    val contextId = UUID.randomUUID()
+    openAndPush(program, contextId)
+    furtherRuns(contextId)
+    context.out.reset()
+    withThreadHeldAt(executeJobLogger, "Hooks are run") {
+      (arm, awaitHeld, release) =>
+        arm()
+        context.send(
+          Api.Request(UUID.randomUUID(), liveRun(contextId, program.id("rate")))
+        )
+        awaitHeld()
+        awaitRunRequested(liveRun(contextId, program.id("written")))
+        release()
+        furtherRuns(contextId) shouldEqual 1
+        outputCount("live") shouldEqual 1
+    }
+  }
+
   it should "run a function returned to at the very moment of the late cancellation" in
   withLateCancellationAfter(3000) {
     val program   = pausableProgram
@@ -2833,26 +3131,36 @@ class RuntimeCallSampleTest
     completions(contextId)(received) shouldEqual 2
   }
 
+  // the job is that of `main`. When its turn comes, `main` is not shown, so it
+  // does nothing, but a job that was cancelled would not even get there
   it should "give a job aborted again its whole time" in
   withLateCancellationAfter(6000) {
     val program   = pausableProgram
     val contextId = UUID.randomUUID()
-    val received = duringLiveRun(program, contextId) {
-      awaitLateCancellations(cancelled = 1, spared = 1) {
-        // the time of the first abort is over when the last one comes
-        withLateCancellationHeld("Timeout is reached for job") {
-          (awaitHeld, release) =>
-            queueRun(contextId)
-            enter(contextId, program)
-            leave(contextId)
-            awaitHeld()
-            enter(contextId, program)
-            release()
-        }
+    val skipped   = new java.util.concurrent.atomic.AtomicInteger()
+    onMessageOf(executeJobLogger) { message =>
+      if (message.startsWith("Skipping ExecuteJob")) {
+        val _ = skipped.incrementAndGet()
       }
-    }(completions(contextId)(_) >= 3)
-    // the Live run, the one of `main`, and the one of the second push
-    completions(contextId)(received) shouldEqual 3
+    } {
+      val received = duringLiveRun(program, contextId) {
+        awaitLateCancellations(cancelled = 1, spared = 1) {
+          // the time of the first abort is over when the last one comes
+          withLateCancellationHeld("Timeout is reached for job") {
+            (awaitHeld, release) =>
+              queueRun(contextId)
+              enter(contextId, program)
+              leave(contextId)
+              awaitHeld()
+              enter(contextId, program)
+              release()
+          }
+        }
+      }(completions(contextId)(_) >= 2)
+      // the Live run, and the one of the second push
+      completions(contextId)(received) shouldEqual 2
+      skipped.get shouldEqual 1
+    }
   }
 
   // an explicit push on a stack that is not empty is refused: nothing is asked

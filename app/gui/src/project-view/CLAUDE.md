@@ -85,11 +85,50 @@ sizes are measured from widgets that render after the graph first appears.
 
 ## Nodes make room
 
-Showing, hiding or resizing a node's visualization moves the nodes in its way
-and puts them back afterwards. The rule is the pure function
-`components/GraphEditor/nodeDisplacement.ts`; the graph store's side is
-`$/providers/openedProjects/graph/displacement.ts`. A pushed node's home is
-saved in its metadata (`displaced`). Five things to keep:
+What is open on a node (its visualization, its function frame, its arguments in
+rows) moves the nodes in its way, and they go back when it closes. **A saved
+`position` is where the user put the node, its home** (marked `home: true`,
+`Node.home`). What pushes it is worked out on each client from the homes and the
+present sizes, and never saved: `$/providers/openedProjects/graph/nodePlaces.ts`
+with the pure functions `derivePushes`, `layoutEdit` and `solveSavedPicture` in
+`components/GraphEditor/`. `Node.position` is where the node is drawn. The
+design is
+`docs/superpowers/specs/2026-12-30-pushed-nodes-are-derived-design.md`.
+
+- **Only an edit of the user writes a position**, and the first automatic
+  placing of a new node. A measurement writes nothing. An edit may give a new
+  home to a node that was not touched, when it would come back onto another
+  ("settling").
+- **Two sizes.** `PlacesNode.bare` is the node's first line, on one line, which
+  says in which direction it pushes; its whole size, with what is open on it, is
+  what others are kept clear of.
+- **A smaller size waits 500 ms** when only a measurement made it so; whatever
+  is saved of the size (`PlacesNode.savedSize`), and a change of rows, is used
+  at once. What only selecting a node adds to its width is not laid out
+  (`useSizesWithoutSelection`).
+- **A method saved by an older version** has no marks, and places where nodes
+  were drawn. Its homes are found once all is measured, again while its nodes
+  still grow as the engine answers, and kept in memory for each method. The
+  first edit of the layout writes them all, in its own undo step. So does the
+  first edit of its code by the user while something is open (`convertWithCode`,
+  through `module.beforeEditApplied`), or the room that the edit makes would be
+  lost.
+- **Only a layout edit settles** what would come back onto another node, with
+  the sizes known at that moment: a visualization, a frame or the node's rows
+  closed. Something that gets smaller by a measurement (after a new height,
+  typing, rows closed inside it) settles nothing, since that would be a write
+  that no undo step holds.
+- **The first picture:** the sizes of open and pushed nodes are saved in
+  `cachedAppearance` (`useNodeAppearanceCache`, from `graph.sizesToCache`), off
+  the undo stack, once all is measured, the method has run or the user has
+  edited it (`graph.canSaveSizes`), and they have stayed the same for 1 s. They
+  are used, node by node, until each is measured. The saved view and the first
+  fit wait for `graph.areSizesKnown`, for 2.5 s at most (`stores/persisted.ts`).
+- **Tests:** `homes*.test.ts` on the store (`homesHarness.ts`),
+  `nodePlaces.test.ts`. `EXHAUSTIVE=1` runs every sequence of up to four actions
+  in `homesSequences.test.ts`; run it after a change of the store's side.
+
+For every edit of the layout:
 
 - **One layout edit is one call of `graph.editLayout`**: the nodes that are
   opened, closed or resized, moved by hand, created and removed, and the
@@ -105,14 +144,17 @@ saved in its metadata (`displaced`). Five things to keep:
   only place that sets it to one), so edges, frames and snap lines follow the
   pointer. What lays the graph out reads `GraphDb.placeOf`, the place under the
   draft; a drag that finds that place changed (`graph.savedPlaceOf`) lets go of
-  the node. `setNodePositions` makes every node it is given forget its home,
-  moved or not (Tidy up over the whole graph clears every home), so a finished
-  drag passes only the nodes that actually moved: a click is not a move.
+  the node. `setNodePositions` puts every node it is given where it says, moved
+  or not, so a finished drag passes only the nodes that actually moved: a click
+  is not a move.
 - **`editLayout` calls `saveLostPlaces` first**, and so must any other edit of
   the user that changes the layout (a height, a frame's size). When two clients
   move a node at once and this one undoes, the node's position is gone from the
   metadata; it stays where it was, and the user's next layout edit saves the
-  place (`$/providers/openedProjects/graph/lastPlaces.ts`).
+  place (`$/providers/openedProjects/graph/lastPlaces.ts`). A line that leaves a
+  function frame gets a place in the method; when the dedent is undone it is
+  back at its place in the frame, which this client remembers until the line is
+  moved (`framePlaces.ts`).
 - **Call a layout setter at most once per outer transaction**, passing every
   node in that one call: the node database it lays out against is updated only
   when the transaction commits, so a second call in the same `batchEdits` or
@@ -134,36 +176,14 @@ saved in its metadata (`displaced`). Five things to keep:
   `stopCapturing()` from anything else (the deselect-all boundary) still ends
   it.
 
-The design is `docs/superpowers/specs/2026-11-13-node-displacement-design.md`.
-
-**The other way, off in the app.** `createGraphStore`'s option `savesHomes`
-keeps the nodes clear without saving a push
-(`docs/superpowers/specs/2026-12-30-pushed-nodes-are-derived-design.md`): a
-saved `position` is the node's home (`home: true`, `Node.home`), and
-`$/providers/openedProjects/graph/nodePlaces.ts` works out `Node.position` from
-the homes and the present sizes, on each client. The option is read once, in
-`graph.ts`, where `layoutRules` is chosen: `savedPushes` is all that is
-described above, `derivedPushes` the other. What differs between the two goes in
-`LayoutRules`, not in a test of the option elsewhere. With it on:
-
-- Only an edit of the user writes a position, and the first automatic placing of
-  a new node. A measurement writes nothing.
-- A smaller size waits 500 ms when only a measurement made it so; whatever is
-  saved of the size (`PlacesNode.savedSize`) is used at once.
-- A method saved with drawn places has no marks. Its homes are found once all is
-  measured, kept in memory, and written by the first edit of the layout.
-- The sizes of open and pushed nodes are saved in `cachedAppearance`
-  (`useNodeAppearanceCache`, from `graph.sizesToCache`), off the undo stack,
-  once all is measured, the method has run or the user has edited the layout
-  (`graph.canSaveSizes`), and the sizes have stayed the same for 1 s. The first
-  picture uses them, node by node, until each is measured. The saved view and
-  the first fit wait for `graph.areSizesKnown`, for 2.5 s at most
-  (`stores/persisted.ts`).
-- What only selecting a node adds to its width is not laid out
-  (`useSizesWithoutSelection`), nor saved.
-- Tests: `homes*.test.ts` on the store (`homesHarness.ts`),
-  `nodePlaces.test.ts`. `EXHAUSTIVE=1` runs every sequence of up to four actions
-  in `homesSequences.test.ts`; run it after a change of the store's side.
+**The old way, still in the code.** With `createGraphStore`'s option
+`savesHomes` off, which only tests use (`SAVED_PUSHES`), every push is saved
+with the place it came from (`displaced`): `nodeDisplacement.ts`,
+`displacement.ts`, `frameRelayout.ts` and `rowsRelayout.ts`
+(`docs/superpowers/specs/2026-11-13-node-displacement-design.md`). It goes with
+step 10 of `docs/superpowers/plans/2026-12-30-pushed-nodes-are-derived.md`. What
+differs between the two ways is in `LayoutRules` in `graph.ts`, where the option
+is read once: `derivedPushes` is the app's, `savedPushes` the old one.
 
 ## Function frames
 
@@ -676,38 +696,12 @@ it: `docs/superpowers/specs/2026-12-13-function-frames-editing-design.md`):
   `nodeHasMessage` and `nodeMessageWidths`; the layout reserves the fixed
   message height under the node and the measured width beside it, so the frame
   contains it and the `return` chip is below it), with estimates
-  (`DEFAULT_BODY_NODE_SIZE`, `chipWidth`) until each is measured. Displacement
-  reads a host's frame from the size it was last laid out with
-  (`frameRelayout.laidOutSize`), never the live measurement, so a change has an
-  old box to compare with. Opening, closing and changing a body visualization
-  lay out in their own edit (`layOut`, which records the size). Any other change
-  of the measured size (the first measurement after opening, a widget growing, a
-  line added or removed, a close by undo or another client, the host removed
-  with its frame open, which `displacement.layOut` treats as a removal and so
-  releases what the frame pushed) is laid out by `frameRelayout.ts`: at once
-  when the frame grows, after `FRAME_SHRINK_SETTLE_MS` when it shrinks (a widget
-  settling, say), only once every part is measured, and in a
-  `local:derivedMetadata` batch (view state, not an undo step). A size equal to
-  the one laid out writes nothing. Nodes being dragged (`setNodesDragged`) are
-  fixed, so a frame growing mid-drag does not pull a node from under the
-  pointer. That set is local to the client: another client laying out a growing
-  frame can move a node this one is dragging (the drag then lets go of it), and
-  a frame that grew over a node during a drag that is cancelled is not laid out
-  again until its size next changes. A frame this client has not laid out (open
-  when the project was loaded, or opened by another client or by undo) takes its
-  first measured size as laid out and moves nothing, so loading a project never
-  pushes a node the user placed; only a size change seen in this session, or the
-  user opening the frame, displaces. Two cases count as the user's own layout
-  all the same, and lay out the first measured size as growth (`frameRelayout`'s
-  `toLayOut` marks): a host that was laid out in this session and is away for a
-  moment (its line edited into something that is not a node and retyped: it
-  comes back with the same id and `frame.open` set) after its neighbours were
-  released, if it is back within `FRAME_RETURN_MEMORY_MS` (5 minutes) and its
-  frame was not closed meanwhile; and a frame opened where it could not be sized
-  yet (the host not placed, so `frames.frameSize` is undefined), through
-  `setNodeFrame`. A host that stays away or is removed for good still releases
-  its neighbours. Each client lays out for itself; the writes agree, except
-  around a node one client is dragging (above).
+  (`DEFAULT_BODY_NODE_SIZE`, `chipWidth`) until each is measured. The nodes
+  around it follow from the frame's present size, whatever changed it
+  (`nodePlaces.ts`, which leaves out the size of a resize that is not saved yet,
+  `FrameChange.withoutDrafts`): a frame that grows pushes at once, one that a
+  measurement shows to be smaller lets go after 500 ms, and nothing is written.
+  A frame that is not measured keeps the size it had.
 - **A body node's method call** is also read from the `functionSchema` of the
   value the engine reported (a partially applied function). The view that hides
   a body node's value keeps that, as it keeps the type and `methodCall`, so the
@@ -777,26 +771,11 @@ node's menu, `Mod+Alt+E`). Lists are not cut into rows yet. The design is
 - **Size.** An open node ignores its saved height. `graph.nodeBareSizes` has the
   measured size and `graph.nodeMeasuredInRows` how the node was drawn then: a
   size is only that of the rows once the two agree.
-- **Making room** (`$/providers/openedProjects/graph/rowsRelayout.ts`, meant to
-  be replaced when pushed places are computed rather than saved) is
-  `useFrameRelayout` with a first part of its own. What the user does holds the
-  undo step until the nodes are measured (`ACTION_TIMEOUT_MS`), and lays out
-  inside it, so undo and redo bring rows and positions back together. A later
-  change of size is laid out off the undo stack, as a frame's is. A node in a
-  frame lays its frame out instead.
-- **Sizes taken as laid out, moving nothing:** the size after an undo or redo
-  (`restored`), unless the node has made room off the undo stack, which these do
-  not bring back, or was edited since; the size of a node that left the graph
-  with the nodes around it and is back at it (the user entered a function); a
-  node that was not opened here (loaded, or opened by another client), also
-  while the rest of its rows arrive (`ARRIVAL_MS` after its first measurement;
-  an edit of its line ends that); and the width that only selecting a node adds
-  (`useSizesWithoutSelection`), so selecting never moves anything (a node edited
-  at the same moment counts as grown by the edit). A node closed by an undo lets
-  its neighbours go once it is measured on one line: it may be wider there than
-  in rows.
-- **Limit** (a frame's too): after such later growth, undo can skip a move of a
-  node it pushed.
+- **Making room** is as for anything open (see "Nodes make room"): the rows are
+  the node's open size, and its first line, as wide as the node was on one line,
+  its bare size (`useRowSizes` in `graph.ts`). `changingRows` is the edit. Rows
+  that come back by an undo have their last size until they are measured. A node
+  in a frame changes the size of its frame instead.
 - **A closed nested call saves `{ open: false }`**, it does not remove the key:
   `Y.UndoManager` may not bring a removed key back once another write to it was
   undone and dropped.

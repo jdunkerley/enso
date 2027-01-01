@@ -4,7 +4,14 @@ import {
   encodeAwarenessUpdate,
   removeAwarenessStates,
 } from 'y-protocols/awareness'
-import { readSyncMessage, writeSyncStep1, writeUpdate } from 'y-protocols/sync'
+import {
+  messageYjsSyncStep1,
+  messageYjsSyncStep2,
+  messageYjsUpdate,
+  readSyncMessage,
+  writeSyncStep1,
+  writeUpdate,
+} from 'y-protocols/sync'
 import * as Y from 'yjs'
 
 import * as decoding from 'lib0/decoding'
@@ -36,6 +43,8 @@ export class WSSharedDoc {
    */
   conns: Map<ConnectionId, Set<number>>
   awareness: Awareness
+  /** Every client that was ever connected (see {@link clientOf}). */
+  readonly clients = new Set<unknown>()
 
   /** Create a {@link WSSharedDoc}. */
   constructor(gc = true) {
@@ -68,13 +77,14 @@ export class WSSharedDoc {
     this.doc.on('update', (update, origin) => this.updateHandler(update, origin))
   }
 
-  /** Send a message to all connected clients, except any client whose connection is passed as `exclude`. */
-  broadcast(message: Uint8Array, exclude?: YjsConnection | undefined): void {
-    for (const [conn] of this.conns) {
-      if (typeof conn === 'string') continue
-      if (conn === exclude) continue
-      conn.send(message)
-    }
+  /** Which client made an update with this origin: the same one after it connected again. */
+  clientOf(origin: unknown): unknown {
+    return origin instanceof YjsConnection ? origin.client : origin
+  }
+
+  /** Send a message to all connected clients. */
+  broadcast(message: Uint8Array): void {
+    for (const conn of this.conns.keys()) if (conn instanceof YjsConnection) conn.send(message)
   }
 
   /** Process an update event from the YDoc document. */
@@ -82,8 +92,9 @@ export class WSSharedDoc {
     const encoder = encoding.createEncoder()
     encoding.writeVarUint(encoder, messageSync)
     writeUpdate(encoder, update)
-    const exclude = origin instanceof YjsConnection ? origin : undefined
-    this.broadcast(encoding.toUint8Array(encoder), exclude)
+    const message = encoding.toUint8Array(encoder)
+    for (const conn of this.conns.keys())
+      if (conn instanceof YjsConnection && conn !== origin) conn.sendUpdate(message)
   }
 }
 
@@ -153,7 +164,8 @@ export function setupGatewayClient(
     if (!dataSocket.channel.releasedByAll) lsSession.channelLost()
   })
 
-  const connection = new YjsConnection(ws, wsDoc)
+  // Each GUI has a data channel of its own, which it asks for again when it connects again.
+  const connection = new YjsConnection(ws, wsDoc, dataUrl ?? undefined)
   connection.once('close', async () => {
     try {
       stopWatchingData?.()
@@ -220,13 +232,32 @@ export interface YjsSocket {
  * Connection that synchronizes state of given shared doc using specified websocket.
  */
 export class YjsConnection extends ObservableV2<{ close(): void }> {
+  /* Note [Updates Wait Until Both Sides Have Caught Up]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * When a connection opens, each side sends what it has (sync step 1), and the other answers with
+   * all that is missing (sync step 2). An update made meanwhile is in that answer. Sent by itself, it
+   * would arrive before what was missed while there was no connection, and Yjs takes in what it can
+   * of it: the other side has a part of a later change then, without the ones before it. For a
+   * module that means text put together from both, and answers to changes that the GUI does not have
+   * (Note [The GUI Says Which Changes It Has] in `ydoc-shared/src/changesSeen.ts`).
+   *
+   * So no update is sent to a client before its step 1 was answered, and none is taken from it before
+   * its step 2 has come: `y-websocket` sends them as soon as the socket is open.
+   */
+  private isClientStateKnown = false
+  private hasMissing = false
+
   ws: YjsSocket
   wsDoc: WSSharedDoc
+  /** The client at the other end: its name, or this connection if it did not give any. */
+  readonly client: unknown
   /** Create new connection between specified websocket and document */
-  constructor(ws: YjsSocket, wsDoc: WSSharedDoc) {
+  constructor(ws: YjsSocket, wsDoc: WSSharedDoc, client?: string) {
     super()
     this.ws = ws
     this.wsDoc = wsDoc
+    this.client = client ?? this
+    wsDoc.clients.add(this.client)
     const isLoaded = wsDoc.conns.size > 0
     wsDoc.conns.set(this, new Set())
     ws.on('message', (message: ArrayBuffer | Buffer) =>
@@ -277,6 +308,11 @@ export class YjsConnection extends ObservableV2<{ close(): void }> {
     }
   }
 
+  /** Send a message with an update, unless the client still gets it with all that it is missing. */
+  sendUpdate(message: Uint8Array): void {
+    if (this.isClientStateKnown) this.send(message)
+  }
+
   /** Send raw message over websocket. */
   send(message: Uint8Array): void {
     if (this.ws.readyState !== WebSocket.CONNECTING && this.ws.readyState !== WebSocket.OPEN) {
@@ -296,6 +332,9 @@ export class YjsConnection extends ObservableV2<{ close(): void }> {
       const messageType = decoding.readVarUint(decoder)
       switch (messageType) {
         case messageSync: {
+          const step = decoding.peekVarUint(decoder)
+          if (step === messageYjsSyncStep2) this.hasMissing = true
+          else if (step === messageYjsUpdate && !this.hasMissing) break
           encoding.writeVarUint(encoder, messageSync)
           readSyncMessage(decoder, encoder, this.wsDoc.doc, this)
           // If the `encoder` only contains the type of reply message and no
@@ -304,6 +343,7 @@ export class YjsConnection extends ObservableV2<{ close(): void }> {
           if (encoding.length(encoder) > 1) {
             this.send(encoding.toUint8Array(encoder))
           }
+          if (step === messageYjsSyncStep1) this.isClientStateKnown = true
           break
         }
         case messageAwareness: {

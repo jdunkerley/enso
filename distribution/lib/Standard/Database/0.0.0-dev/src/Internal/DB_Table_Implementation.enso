@@ -57,6 +57,7 @@ from Standard.Table.Errors import all
 from Standard.Table.Internal.Filter_Condition_Helpers import make_filter_column
 
 import project.DB_Column.DB_Column
+import project.Dialects.Dialect_Flag.Dialect_Flag
 import project.Dialects.Feature.Feature
 import project.Internal.Aggregate_Helper
 import project.Internal.Base_Generator
@@ -1095,10 +1096,11 @@ _join_or_cross_join (this_table : Table & DB_Table) (right : Table & DB_Table) j
         new_table_name = table_name_deduplicator.make_unique <|
             left.name + "_" + right.name
 
+        full_join_by_union = _needs_full_join_by_union this_table.connection.dialect join_kind on
         needed_indicators = case join_kind of
             Join_Kind.Left_Exclusive  -> Pair.new False True
             Join_Kind.Right_Exclusive -> Pair.new True False
-            _ -> Pair.new False False
+            _ -> Pair.new full_join_by_union False
         subquery_setups = Database_Join_Helper.prepare_subqueries this_table.connection left right needed_indicators.first needed_indicators.second
         left_setup = subquery_setups.first
         right_setup = subquery_setups.second
@@ -1133,9 +1135,43 @@ _join_or_cross_join (this_table : Table & DB_Table) (right : Table & DB_Table) j
             Join_Kind_Cross           -> SQL_Join_Kind.Cross
 
         problem_builder.attach_problems_before on_problems <|
-            new_from = SQL_IR_From_Part.Join sql_join_kind left_setup.subquery right_setup.subquery on_expressions
-            new_ctx = SQL_IR_Source.for_subquery new_from . set_where_filters where_expressions
-            DB_Table.new new_table_name this_table.connection result_columns new_ctx
+            if full_join_by_union then _full_join_by_union this_table.connection new_table_name result_columns left_setup right_setup on_expressions else
+                new_from = SQL_IR_From_Part.Join sql_join_kind left_setup.subquery right_setup.subquery on_expressions
+                new_ctx = SQL_IR_Source.for_subquery new_from . set_where_filters where_expressions
+                DB_Table.new new_table_name this_table.connection result_columns new_ctx
+
+## ---
+   private: true
+   ---
+   Whether this is a `Full` join that the backend's `FULL JOIN` cannot make.
+_needs_full_join_by_union dialect join_kind on -> Boolean =
+    if join_kind != Join_Kind.Full || dialect.flagged Dialect_Flag.Supports_Range_Full_Join then False else
+        conditions = case on of
+            _ : Vector -> on
+            _ -> [on]
+        conditions.any condition-> case condition of
+            _ : Text -> False
+            Join_Condition.Equals _ _ -> False
+            Join_Condition.Equals_Ignore_Case _ _ _ -> False
+            _ -> True
+
+## ---
+   private: true
+   ---
+   A `Full` join made of the `Left` join and then the rows of the right table
+   that matched nothing, which the `Right` join gives where the left side is
+   missing. `left_setup` must have its indicator column.
+_full_join_by_union connection name result_columns left_setup right_setup on_expressions =
+    pairs = result_columns.map column-> [column.name, column.expression]
+    select_from kind filters =
+        from_part = SQL_IR_From_Part.Join kind left_setup.subquery right_setup.subquery on_expressions
+        SQL_IR_Statement.Select pairs (SQL_IR_Source.for_subquery from_part . set_where_filters filters)
+    is_left_missing = SQL_IR_Expression.Operation "IS_NULL" [left_setup.indicator_column.expression]
+    queries = [select_from SQL_Join_Kind.Left [], select_from SQL_Join_Kind.Right [is_left_missing]]
+    new_ctx = SQL_IR_Source.for_subquery (SQL_IR_From_Part.Union queries name)
+    new_columns = result_columns.map column->
+        Internal_Column.Value column.name column.sql_type_reference (SQL_IR_Expression.Column name column.name)
+    DB_Table.new name connection new_columns new_ctx
 
 private expect_spatial_type column:Column dialect ~action =
     is_valid = case column.value_type of

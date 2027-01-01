@@ -87,6 +87,8 @@ export const [providePersisted, usePersisted] = createContextStore(
       const before = view()
       await until(() => graphStore.areSizesKnown || view() !== before).toBe(true, {
         timeout: SIZES_TIMEOUT_MS,
+        // Not `sync`: whether they are known reads the AST, which must not happen inside Yjs.
+        flush: 'post',
       })
       return view() !== before
     }

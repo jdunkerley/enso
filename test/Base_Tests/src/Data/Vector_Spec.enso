@@ -780,6 +780,10 @@ type_spec suite_builder name alter = suite_builder.group name group_builder->
         small_expected = alter [T.Value -1 10, T.Value 1 8, T.Value 1 3, T.Value -1 1, T.Value -20 0, T.Value 4 0]
         small_vec.sort (on = _.b) (by = l -> r -> Ordering.compare r l) . should_equal small_expected
 
+    group_builder.specify "should accept an autoscoped sort direction" <|
+        alter [3, 1, 2] . sort ..Descending . should_equal [3, 2, 1]
+        alter [3, 1, 2] . sort order=..Ascending . should_equal [1, 2, 3]
+
     group_builder.specify "should be able to sort in descending order" <|
         small_vec = alter [2, 7, -3, 383, -392, 28, -90]
         small_expected = alter [383, 28, 7, 2, -3, -90, -392]

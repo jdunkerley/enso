@@ -29,10 +29,7 @@ final class PendingFileEdits(
 
   /** @inheritdoc */
   override def updateIdMap(file: File, idMap: IdMap): Unit =
-    idMaps.updateWith(file) {
-      case Some(v) => Some(IdMap(v.values :++ idMap.values))
-      case None    => Some(idMap)
-    }
+    idMaps.update(file, idMap)
 
   /** @inheritdoc */
   override def removeIdMap(file: File): Option[IdMap] =

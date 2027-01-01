@@ -60,10 +60,14 @@ polyglot java import org.enso.base.numeric.Decimal_Utils
      result; results are rounded to this precision.
    - rounding_mode: the method to use for rounding. See `Rounding_Mode` for
      details about each rounding method.
-   When a `Math_Context` value is used in an operation, and causes a loss of
-   precision, a `Loss_Of_Numeric_Precision` warning is attached to the result.
-   If no `Math_Context` value is supplied, the default is to make all operations
-   exact. A `Math_Context` with a precision of `0` has the same effect.
+   When a `Math_Context` value is used to construct a `Decimal`, and causes a
+   loss of precision, a `Loss_Of_Numeric_Precision` warning is attached to the
+   result. The arithmetic operations round to the `Math_Context` without a
+   warning.
+   If no `Math_Context` value is supplied, `add`, `subtract` and `multiply` are
+   exact. `divide` is exact when the quotient has a finite decimal expansion, and
+   otherwise rounds it to 34 significant digits, without a warning. A
+   `Math_Context` with a precision of `0` makes every operation exact.
    A `Decimal` can represent any `Float` precisely. However, some `Float`
    literals, such as `0.1`, cannot be represented exactly to infinite precision
    by a `Float`. For this reason, constructing a `Decimal` from a `Float` always
@@ -75,11 +79,9 @@ polyglot java import org.enso.base.numeric.Decimal_Utils
    also use the usual operators `+`, `-`, `*`, `/`, which are the same as the
    named methods, but which cannot take a `Math_Context`.
    In the case of `divide`, it is possible that the result will have a
-   non-terminating decimal expansion. If the operation did not specify a
-   `Math_Context`, or specified an explicit `Math_Context` with infinite
-   precision, then it is impossible to represent the result as requested, and an
-   `Arithmetic_Error` will be thrown. In this case, the solution is to specify an
-   explicit precision using a `Math_Context`.
+   non-terminating decimal expansion, as `1 / 3` does. If the operation specified
+   an explicit `Math_Context` with infinite precision, then it is impossible to
+   represent the result as requested, and an `Arithmetic_Error` will be thrown.
 type Decimal
     ## ---
        private: true
@@ -697,8 +699,10 @@ type Decimal
        icon: math
        ---
        Divide a `Decimal` by another `Decimal` or other kind of number, or divide
-       another kind of number by a `Decimal`. A `Math_Context` value can be
-       specified to set the precision and `Rounding_Mode`.
+       another kind of number by a `Decimal`. The result is exact when it has a
+       finite decimal expansion, and otherwise rounded to 34 significant digits.
+       A `Math_Context` value can be specified to set the precision and
+       `Rounding_Mode` instead.
 
        Arguments to `divide` will undergo automatic conversions such that you
        need not convert other numeric types to `Decimal` manually.
@@ -728,16 +732,23 @@ type Decimal
              # => Decimal.new 45.7
        ```
 
+       ### Dividing 1 by 3, which has no exact decimal form.
+
+       ```
+             c = (Decimal.new "1").divide (Decimal.new "3")
+             # => Decimal.new "0.3333333333333333333333333333333333"
+       ```
+
        ## Errors
-        - If the precision specified in `math_context` is 0, or if
-          `match_context` is unspecified, and the quotient has a non-terminating
-          decimal expansion, an `Arithmetic_Error` is thrown.
+        - If the precision specified in `math_context` is 0, and the quotient has
+          a non-terminating decimal expansion, an `Arithmetic_Error` is thrown.
+        - If `that` is 0, an `Arithmetic_Error` is thrown.
     divide : Decimal -> Math_Context | Nothing -> Decimal ! Arithmetic_Error
     divide self (that : Decimal) (math_context : Math_Context | Nothing = Nothing) -> Decimal ! Arithmetic_Error =
         extra_message = " Please use `.divide` with an explicit `Math_Context` to limit the numeric precision."
         error_if_from_float self that <| handle_java_exception extra_message=extra_message <|
             case math_context of
-                Nothing -> Decimal.Value (self.big_decimal.divide that.big_decimal)
+                Nothing -> Decimal.Value (Decimal_Utils.divide self.big_decimal that.big_decimal)
                 _ -> Decimal.Value (self.big_decimal.divide that.big_decimal math_context.math_context)
 
     ## ---

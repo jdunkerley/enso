@@ -4,7 +4,8 @@
  *
  * The calendar is Reka's `Calendar` (as the dashboard's `DatePicker` uses for its popover): arrows
  * move between days, Enter picks one (and then emits `enter`, so a menu can write it as Enter in a
- * time field does), PageUp and PageDown change the month.
+ * time field does), PageUp and PageDown change the month. Weeks start on Sunday in every locale, as
+ * `Date_Period.Week` does.
  */
 import { CalendarDate, type DateValue } from '@internationalized/date'
 import {
@@ -89,6 +90,7 @@ defineExpose({
     :maxValue="maxValue"
     :preventDeselect="true"
     :fixedWeeks="true"
+    :weekStartsOn="0"
     @update:modelValue="pick"
     @keydown.enter.capture="onEnter"
   >

@@ -5,6 +5,7 @@ import org.slf4j.LoggerFactory
 import com.oracle.truffle.api.exception.AbstractTruffleException
 import com.oracle.truffle.api.source.SourceSection
 import org.enso.interpreter.instrument.{
+  Endpoint,
   InstrumentFrame,
   MethodCallsCache,
   RuntimeCache,
@@ -416,7 +417,7 @@ object ProgramExecutionSupport {
     // Note [A Run Owns One Snapshot] in CallSamplesOfRun
     val callSamples = new CallSamplesOfRun(
       contextId,
-      ctx.contextManager.snapshotCallSamples(contextId),
+      ctx.contextManager.snapshotCallSamples(contextId, stack),
       env
     )
     // whether the run failed by an interrupt or an abort
@@ -1202,15 +1203,18 @@ object ProgramExecutionSupport {
       visualizationId,
       expressionId,
       expressionValue
-    ).foreach(sendPrepared(syncState, visualizationId, _))
+    ).map(ctx.endpoint.prepare)
+      .foreach(sendPrepared(syncState, visualizationId, _))
 
   /** Sends a prepared visualization outcome and marks the visualization
-    * synchronised; it runs no guest code.
+    * synchronised; it runs no guest code. The outcome is serialized already:
+    * this can run under the context manager's lock, for which every command
+    * waits.
     */
   private[job] def sendPrepared(
     syncState: UpdatesSynchronizationState,
     visualizationId: UUID,
-    response: Api.Response
+    response: Endpoint.PreparedResponse
   )(implicit ctx: RuntimeContext): Unit =
     syncState.runAndSetVisualizationSync(
       visualizationId,
@@ -1351,7 +1355,7 @@ object ProgramExecutionSupport {
         visualization.id,
         expressionId,
         expressionValue
-      ),
+      ).map(ctx.endpoint.prepare),
       deliver
     )(sendPrepared(syncState, visualization.id, _))
   }

@@ -24,7 +24,7 @@ import { Ast } from '@/util/ast'
 import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
 import { Err } from 'enso-common/src/utilities/data/result'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { nextTick, ref, shallowRef } from 'vue'
 import {
   applyNodeMetadataFromFile,
@@ -417,7 +417,7 @@ test('a body node is never placed left of the frame or into the row', async () =
 
 test('a frame that is opened and closed without an edit writes nothing but its open flag', async () => {
   const { store, nodeId, metadataOf, module } = await liveFrame()
-  const before = module.batchEdits.mock.calls.length
+  const batches = vi.spyOn(module, 'batchEdits')
   store.setNodeFrame(nodeId('host'), { open: false, call: 1 })
   await nextTick()
   store.setNodeFrame(nodeId('host'), { open: true, call: 1 })
@@ -429,7 +429,7 @@ test('a frame that is opened and closed without an edit writes nothing but its o
     expect(metadata.get('displaced')).toBeUndefined()
   }
   // Two edits: the closing and the opening.
-  expect(module.batchEdits.mock.calls.length - before).toBeLessThanOrEqual(2)
+  expect(batches.mock.calls.length).toBeLessThanOrEqual(2)
 })
 
 test('the height of a body node with no place is saved with the place it is laid out at', async () => {
@@ -468,7 +468,8 @@ test('the first height saved in a frame saves the other lines’ places too, in 
   mod.unobserve(handle)
   expect(metadataOf('grossExpr').get('position')).toMatchObject(grossPlace.xy())
   expect(metadataOf('roundExpr').get('position')).toMatchObject({ h: 90 })
-  expect(updates).toEqual([2])
+  // The two lines, and their host: this is its first edit, which saves it as at home.
+  expect(updates).toEqual([3])
 })
 
 /**
@@ -1304,7 +1305,11 @@ test('a resized line re-indented out of a frame keeps its height when the normal
   const node = store.db.nodeIdToNode.get(gross)!
   expect(node.position.equals(Vec2.Infinity)).toBe(false)
   // Only the place is not carried across blocks: the height stays.
-  expect(metadataOf('grossExpr').get('position')).toEqual({ ...node.position.xy(), h: 70 })
+  expect(metadataOf('grossExpr').get('position')).toEqual({
+    ...node.position.xy(),
+    h: 70,
+    home: true,
+  })
   expect(node.height).toBe(70)
 })
 
@@ -1597,6 +1602,133 @@ async function liveWithRate(frame: { open: boolean; call: number }) {
   return ctx
 }
 
+const DEDENTED = MOVE.replace('        gross.round', '    gross.round')
+
+/** Dedent the last line of the lambda of {@link MOVE} as an edit of the code, and give it a place in the method. */
+async function dedentRound(ctx: Awaited<ReturnType<typeof liveFrame>>) {
+  const { store, module, nodeId } = ctx
+  assert('doc' in module)
+  const undo = new NodesUndoManager(module.doc.getMap('nodes'), {
+    captureTimeout: 0,
+    trackedOrigins: new Set(localUserActionOrigins),
+  })
+  module.edit((edit) => void edit.getVersion(edit.root()!).syncToCode(DEDENTED), {
+    origin: 'local:userAction:CodeEditor',
+  })
+  await nextTick()
+  const round = nodeId('roundExpr')
+  const node = () => store.db.nodeIdToNode.get(round)!
+  expect(node().frameHost).toBeUndefined()
+  store.updateNodeRect(round, new Rect(Vec2.Infinity, new Vec2(160, 32)))
+  await nextTick()
+  await nextTick()
+  expect(node().position.equals(Vec2.Infinity)).toBe(false)
+  return { undo, round, node }
+}
+
+test('undoing a dedent brings a line of a frame back to its place there', async () => {
+  const PLACE = { x: 250, y: 120, inFrame: true } as const
+  const ctx = await liveFrame((mod, id) =>
+    mod.get(id('roundExpr')).mutableNodeMetadata().set('position', PLACE),
+  )
+  const { undo, node } = await dedentRound(ctx)
+  const inMethod = node().position
+  undo.undo()
+  await nextTick()
+  await nextTick()
+  expect(node().frameHost).toBe(ctx.nodeId('host'))
+  expect(node().framePosition).toEqual(new Vec2(250, 120))
+  // Saved, too: it is there when the project is opened again.
+  expect(ctx.metadataOf('roundExpr').get('position')).toEqual(PLACE)
+  // The redo is still there. The line gets a place in the method again, and is brought back again.
+  expect(undo.redoStack).toHaveLength(1)
+  undo.redo()
+  await nextTick()
+  expect(node().frameHost).toBeUndefined()
+  ctx.store.updateNodeRect(ctx.nodeId('roundExpr'), new Rect(Vec2.Infinity, new Vec2(160, 32)))
+  await nextTick()
+  await nextTick()
+  expect(node().position).toEqual(inMethod)
+  undo.undo()
+  await nextTick()
+  expect(node().framePosition).toEqual(new Vec2(250, 120))
+})
+
+test.each([false, true])(
+  'a dedented line that was moved since (and back: %s) is stacked by the frame it comes back to',
+  async (back) => {
+    const ctx = await liveFrame((mod, id) =>
+      mod
+        .get(id('roundExpr'))
+        .mutableNodeMetadata()
+        .set('position', { x: 250, y: 120, inFrame: true }),
+    )
+    const { round, node } = await dedentRound(ctx)
+    const start = node().position
+    ctx.store.setNodePositions([[round, new Vec2(900, 700)]])
+    await nextTick()
+    // Moved back, too: where it was put is where it was left last.
+    if (back) {
+      ctx.store.setNodePositions([[round, start]])
+      await nextTick()
+    }
+    // Typed in again, not undone.
+    ctx.module.edit((edit) => void edit.getVersion(edit.root()!).syncToCode(MOVE))
+    await nextTick()
+    await nextTick()
+    expect(node().frameHost).toBe(ctx.nodeId('host'))
+    expect(node().framePosition).toBeUndefined()
+    expect(ctx.metadataOf('roundExpr').get('position')?.inFrame).toBeUndefined()
+  },
+)
+
+test('a dedented line that comes into another frame is stacked by it', async () => {
+  const code = MOVE.replace(
+    '    result\n',
+    '    other = prices.map i->\n        i + 1\n    result\n',
+  )
+  const ctx = setupFrameStore(
+    code,
+    spansIn(code, {
+      host: `prices.map item->
+        gross = item * 2
+        gross.round`,
+      other: `prices.map i->
+        i + 1`,
+      roundExpr: 'gross.round',
+    }),
+    'host',
+    { open: true, call: 1 },
+    (mod, id) => {
+      mod.get(id('other')).mutableNodeMetadata().set('frame', { open: true })
+      mod
+        .get(id('roundExpr'))
+        .mutableNodeMetadata()
+        .set('position', { x: 250, y: 120, inFrame: true })
+    },
+    true,
+  )
+  await nextTick()
+  const round = ctx.nodeId('roundExpr')
+  const node = () => ctx.store.db.nodeIdToNode.get(round)!
+  const typeIn = async (text: string) => {
+    ctx.module.edit((edit) => void edit.getVersion(edit.root()!).syncToCode(text))
+    await nextTick()
+  }
+  await typeIn(code.replace('        gross.round', '    gross.round'))
+  expect(node().frameHost).toBeUndefined()
+  ctx.store.updateNodeRect(round, new Rect(Vec2.Infinity, new Vec2(160, 32)))
+  await nextTick()
+  await nextTick()
+  await typeIn(
+    code
+      .replace('        gross.round\n', '')
+      .replace('        i + 1\n', '        gross.round\n        i + 1\n'),
+  )
+  expect(node().frameHost).toBe(ctx.nodeId('other'))
+  expect(node().framePosition).toBeUndefined()
+})
+
 test.each([{ open: true }, { open: false }])(
   'a line with a place in its frame re-indented out of it (frame open: $open) waits for the normal placement',
   async ({ open }) => {
@@ -1652,9 +1784,9 @@ test('a place in a frame survives saving and opening again, and still means noth
   const gross = ctx.nodeId('grossExpr')
   ctx.store.setNodePositions([[gross, ctx.origin().add(new Vec2(250, 120))]])
   await nextTick()
-  // The file form of the host (a node of the method) is as it always was.
+  // The host, a node of the method, is at home.
   expect(JSON.stringify(nodeMetadataToFile(ctx.metadataOf('host'))?.position)).toBe(
-    '{"vector":[100,-50]}',
+    '{"vector":[100,-50],"home":true}',
   )
   expect(nodeMetadataToFile(ctx.metadataOf('grossExpr'))?.position).toEqual({
     vector: [250, -120],

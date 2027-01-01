@@ -35,6 +35,7 @@ export function textServer(content: string) {
   const held: (() => void)[] = []
   const waitingReads: (() => void)[] = []
   const rejected: string[] = []
+  let editsReceived = 0
   let channel: YjsChannel<string> | undefined
   const notify = (method: string, params: object) =>
     channel?.send(JSON.stringify({ jsonrpc: '2.0', method, params }))
@@ -122,6 +123,7 @@ export function textServer(content: string) {
         return { result: { contents: buffer ?? state.disk } }
       case 'text/applyEdit': {
         const { oldVersion, newVersion, edits } = params.edit
+        editsReceived += 1
         if (buffer == null) return { error: { code: 3001, message: 'File not opened' } }
         if (state.refuseEdits) {
           rejected.push(newVersion)
@@ -192,6 +194,7 @@ export function textServer(content: string) {
     server,
     state,
     rejected,
+    editsReceived: () => editsReceived,
     code: () => splitFileContents(state.disk).code,
     /** Another program writes the file. */
     changeOutside: (text: string) => {

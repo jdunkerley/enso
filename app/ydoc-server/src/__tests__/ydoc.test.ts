@@ -1,7 +1,11 @@
-import { afterEach, beforeEach, describe, expect, test } from 'vitest'
+import * as decoding from 'lib0/decoding'
+import * as encoding from 'lib0/encoding'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { readSyncMessage, writeSyncStep1, writeUpdate } from 'y-protocols/sync'
 import { YjsChannel, type YjsChannelServer } from 'ydoc-channel'
+import * as Y from 'yjs'
 import { LanguageServerSession } from '../languageServerSession'
-import { setupGatewayClient, type YjsSocket } from '../ydoc'
+import { setupGatewayClient, WSSharedDoc, YjsConnection, type YjsSocket } from '../ydoc'
 import type { JavaByteBuffer, JavaByteBufferClass } from '../YjsBinaryChannel'
 
 // Polyfill DOM event types that are missing from some Node.js versions.
@@ -123,6 +127,85 @@ async function binaryRequest(dataUrl: string): Promise<number[]> {
 
 /** Let the asynchronous `close` handlers of `setupGatewayClient` (session release) run. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 10))
+
+test('a GUI that connects again is the same client, another one is not', async () => {
+  const binary: YjsChannelServer<JavaByteBuffer> = { onConnect: () => {} }
+  const first = connect(binary, 'gui-data-clients-1')
+  const wsDoc = Array.from(LanguageServerSession.sessions.values()).at(-1)!.indexDoc
+  const again = connect(binary, 'gui-data-clients-1')
+  const origins = Array.from(wsDoc.conns.keys())
+  expect(wsDoc.clients.size).toBe(1)
+  expect(new Set(origins.map((origin) => wsDoc.clientOf(origin))).size).toBe(1)
+  const others = [connect(binary, 'gui-data-clients-2'), connect(binary, null)]
+  expect(wsDoc.clients.size).toBe(3)
+  for (const socket of [first, again, ...others]) socket.close()
+  await settle()
+})
+
+test('no update goes either way before both sides have what they missed', () => {
+  const wsDoc = new WSSharedDoc()
+  const client = new Y.Doc()
+  const sent: Uint8Array[] = []
+  const listeners: Record<string, (message?: Uint8Array) => void> = {}
+  const receive = (message: Uint8Array) => listeners.message!(message)
+  const socket: YjsSocket = {
+    binaryType: 'arraybuffer',
+    readyState: WebSocket.OPEN,
+    on(event: string, listener: (...args: any[]) => void) {
+      listeners[event] = listener
+      return this
+    },
+    send: (message) => sent.push(message),
+    ping: () => {},
+    close: () => {},
+  }
+  const message = (write: (encoder: encoding.Encoder) => void) =>
+    encoding.encode((encoder) => {
+      encoding.writeVarUint(encoder, 0)
+      write(encoder)
+    })
+  /** The client takes in what was sent, and answers it. */
+  const deliver = () => {
+    for (const data of sent.splice(0)) {
+      const decoder = decoding.createDecoder(data)
+      expect(decoding.readVarUint(decoder)).toBe(0)
+      const reply = message((encoder) => readSyncMessage(decoder, encoder, client, 'server'))
+      if (reply.length > 1) receive(reply)
+    }
+  }
+  const text = (doc: Y.Doc) => doc.getText('text').toString()
+  const type = (doc: Y.Doc, typed: string) =>
+    doc.getText('text').insert(doc.getText('text').length, typed)
+  client.on('update', (update: Uint8Array, origin: unknown) => {
+    if (origin !== 'server') listeners.message?.(message((encoder) => writeUpdate(encoder, update)))
+  })
+  const missed = vi.fn()
+  // An update that lacks something is taken in in part, or waits here.
+  for (const doc of [client, wsDoc.doc])
+    doc.on('update', () => doc.store.pendingStructs && missed())
+
+  // Both sides have something that the other one does not.
+  type(client, 'a')
+  type(wsDoc.doc, 'b')
+  new YjsConnection(socket, wsDoc)
+  expect(sent.length).toBe(1)
+  type(wsDoc.doc, 'c')
+  type(client, 'd')
+  expect(sent.length).toBe(1)
+  expect(text(wsDoc.doc)).toBe('bc')
+
+  receive(message((encoder) => writeSyncStep1(encoder, client)))
+  deliver()
+  expect(Array.from(text(client)).sort()).toEqual(['a', 'b', 'c', 'd'])
+  expect(text(wsDoc.doc)).toBe(text(client))
+  type(wsDoc.doc, 'e')
+  type(client, 'f')
+  deliver()
+  expect(Array.from(text(client)).sort()).toEqual(['a', 'b', 'c', 'd', 'e', 'f'])
+  expect(text(wsDoc.doc)).toBe(text(client))
+  expect(missed).not.toHaveBeenCalled()
+  listeners.close!()
+})
 
 describe('setupGatewayClient binary channel (#396)', () => {
   const open: MockSocket[] = []

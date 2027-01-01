@@ -3,13 +3,18 @@
  * clock: the session is the real one, the Language Server is {@link textServer}, and the GUI gets the
  * server's changes late. Every line is written once, so the lines that must be in the file are known.
  */
+import * as decoding from 'lib0/decoding'
+import * as encoding from 'lib0/encoding'
 import { vi } from 'vitest'
+import { readSyncMessage, writeSyncStep1, writeUpdate } from 'y-protocols/sync'
 import * as Ast from 'ydoc-shared/ast'
+import { answerChanges } from 'ydoc-shared/changesSeen'
 import { splitFileContents } from 'ydoc-shared/ensoFile'
 import { NodesUndoManager } from 'ydoc-shared/nodesUndoManager'
 import { moduleState } from 'ydoc-shared/ydocControl'
 import * as Y from 'yjs'
 import { withUnixLineEnds } from '../outsideChange'
+import { YjsConnection, type WSSharedDoc, type YjsSocket } from '../ydoc'
 import { seedCrypto, seededRandom } from './seededRandom'
 import { openWithGui } from './sessionTestKit'
 import { textServer } from './textServer'
@@ -30,10 +35,21 @@ export interface FuzzOptions {
   refuse?: boolean
   /** The GUI loses its connection at times. */
   reconnect?: boolean
+  /**
+   * The GUI and the server are on the two ends of a socket, as they really are: when it opens, each
+   * asks the other for what it missed, which takes a round trip.
+   */
+  hasSocket?: boolean
   /** How long it takes to apply an update, in ms. */
   cost?: number
   /** The session ends with the last edit, instead of after everything has settled. */
   endAtOnce?: boolean
+  /** The GUI does not say which changes it has. */
+  isSilent?: boolean
+  /** Another GUI is open, too. It gets every change at once and says so, and nobody types in it. */
+  isWatched?: boolean
+  /** The server starts again at times, when all is saved. */
+  restart?: boolean
   /** Of a long module. */
   methods?: number
   linesInMethod?: number
@@ -46,6 +62,63 @@ const INDENT = '    '
 const isDeletable = (line: string) => /^[mgo]\d/.test(line)
 
 let sessions = 0
+
+const syncMessage = (write: (encoder: encoding.Encoder) => void) =>
+  encoding.encode((encoder) => {
+    encoding.writeVarUint(encoder, 0)
+    write(encoder)
+  })
+
+/** Take in a message about `doc`. What is to be sent back, if anything. */
+function answerSyncMessage(doc: Y.Doc, message: Uint8Array, origin: unknown) {
+  const decoder = decoding.createDecoder(message)
+  // The others are of who is there.
+  if (decoding.readVarUint(decoder) !== 0) return
+  const reply = syncMessage((encoder) => readSyncMessage(decoder, encoder, doc, origin))
+  return reply.length > 1 ? reply : undefined
+}
+
+/** The server's end of a socket. */
+class FakeSocket implements YjsSocket {
+  binaryType = 'arraybuffer' as const
+  readyState: YjsSocket['readyState'] = WebSocket.OPEN
+  private readonly listeners: [event: string, listener: (...args: any[]) => void][] = []
+  constructor(readonly send: (message: Uint8Array) => void) {}
+  on(event: string, listener: (...args: any[]) => void): this {
+    this.listeners.push([event, listener])
+    return this
+  }
+  private emit(event: string, ...args: unknown[]) {
+    for (const [of, listener] of this.listeners) if (of === event) listener(...args)
+  }
+  receive(message: Uint8Array) {
+    this.emit('message', message)
+  }
+  ping() {
+    this.emit('pong')
+  }
+  close() {
+    if (this.readyState === WebSocket.CLOSED) return
+    this.readyState = WebSocket.CLOSED
+    this.emit('close')
+  }
+}
+
+/** A GUI in which nobody types, which gets every change at once and says so. */
+function openWatcher(wsDoc: WSSharedDoc) {
+  // As its connection does.
+  wsDoc.clients.add('watcher')
+  const doc = new Y.Doc({ guid: wsDoc.doc.guid })
+  Y.applyUpdate(doc, Y.encodeStateAsUpdate(wsDoc.doc))
+  new Ast.MutableModule(doc).observe(() => {})
+  wsDoc.doc.on('update', (update: Uint8Array, origin: unknown) => {
+    if (origin !== 'watcher') Y.applyUpdate(doc, update, 'server')
+  })
+  doc.on('update', (update: Uint8Array, origin: unknown) => {
+    if (origin !== 'server') Y.applyUpdate(wsDoc.doc, update, 'watcher')
+  })
+  answerChanges(doc)
+}
 
 /** What went wrong with this seed. */
 export async function fuzz(seed: number, options: FuzzOptions = {}): Promise<string[]> {
@@ -67,7 +140,7 @@ export async function fuzz(seed: number, options: FuzzOptions = {}): Promise<str
       vi.setSystemTime(Date.now() + cost)
       return applyUpdate.call(this, update, origin)
     })
-  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const warnings = vi.spyOn(console, 'warn').mockImplementation(() => {})
   vi.spyOn(console, 'error').mockImplementation(() => {})
 
   const problems: string[] = []
@@ -104,21 +177,26 @@ export async function fuzz(seed: number, options: FuzzOptions = {}): Promise<str
   record('', code)
 
   const ls = textServer(code)
-  const opening = openWithGui(`ws://fuzz-${sessions++}`, ls)
-  let isOpen = false
-  void opening.then(() => (isOpen = true))
-  while (!isOpen) await pass(25)
-  const { session, flushModules, answers } = await opening
-  await pass(500)
-  const serverDoc = session.model.modules.get('Main.enso')!
-
-  // The GUI.
-  const doc = new Y.Doc({ guid: serverDoc.guid })
-  Y.applyUpdate(doc, Y.encodeStateAsUpdate(serverDoc))
-  const module = new Ast.MutableModule(doc)
-  module.observe(() => {})
-  const undoManager = new NodesUndoManager(doc.getMap('nodes'))
-  undoManager.addTrackedOrigin('local:userAction')
+  const { isSilent = false } = options
+  const url = `ws://fuzz-${sessions++}`
+  const openModule = async () => {
+    const opening = openWithGui(url, ls, undefined, { isSilent })
+    let isOpen = false
+    void opening.then(() => (isOpen = true))
+    while (!isOpen) await pass(25)
+    const { session, flushModules, answers } = await opening
+    await pass(500)
+    const serverDoc = session.model.modules.get('Main.enso')!
+    // The GUI.
+    const doc = new Y.Doc({ guid: serverDoc.guid })
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(serverDoc))
+    const module = new Ast.MutableModule(doc)
+    module.observe(() => {})
+    const undoManager = new NodesUndoManager(doc.getMap('nodes'))
+    undoManager.addTrackedOrigin('local:userAction')
+    return { session, flushModules, answers, serverDoc, doc, module, undoManager }
+  }
+  let { session, flushModules, answers, serverDoc, doc, module, undoManager } = await openModule()
   const shown = () => module.root()!.code()
   const maxDown = options.maxDown ?? pick([0, 30, 300, 1500, 4000])
   const down = chance(0.3) ? maxDown : below(maxDown + 1)
@@ -150,27 +228,76 @@ export async function fuzz(seed: number, options: FuzzOptions = {}): Promise<str
       },
     }
   }
+  let socket: FakeSocket | undefined
   const toGui = connect(
     () => (options.jitter ? below(down + 1) : down),
-    (update) => Y.applyUpdate(doc, update, 'server'),
+    (message) => {
+      if (!options.hasSocket) Y.applyUpdate(doc, message, 'server')
+      else {
+        const reply = answerSyncMessage(doc, message, 'server')
+        if (reply) toServer.send(reply)
+      }
+    },
   )
   const toServer = connect(
     () => up,
-    (update) => Y.applyUpdate(serverDoc, update, 'gui'),
+    (message) =>
+      options.hasSocket ? socket!.receive(message) : Y.applyUpdate(serverDoc, message, 'gui'),
   )
-  serverDoc.on('update', (update: Uint8Array, origin: unknown) => {
-    if (origin !== 'gui') toGui.send(update)
-  })
-  doc.on('update', (update: Uint8Array, origin: unknown) => {
-    if (origin !== 'server') toServer.send(update)
-  })
+  /** As `y-websocket` does it in the GUI. */
+  const openSocket = () => {
+    socket = new FakeSocket((message) => toGui.send(message))
+    new YjsConnection(socket, session.getYDoc(serverDoc.guid)!, 'gui')
+    toServer.send(syncMessage((encoder) => writeSyncStep1(encoder, doc)))
+  }
+  /** Connect the GUI's document with the server's. */
+  const link = () => {
+    if (options.hasSocket) openSocket()
+    else
+      serverDoc.on('update', (update: Uint8Array, origin: unknown) => {
+        if (origin !== 'gui') toGui.send(update)
+      })
+    doc.on('update', (update: Uint8Array, origin: unknown) => {
+      if (origin === 'server') return
+      toServer.send(
+        options.hasSocket ? syncMessage((encoder) => writeUpdate(encoder, update)) : update,
+      )
+    })
+    if (!isSilent) answerChanges(doc)
+    if (options.isWatched) openWatcher(session.getYDoc(serverDoc.guid)!)
+  }
+  link()
+  const close = async () => {
+    let isReleased = false
+    void session.release().then(() => (isReleased = true))
+    await pass(5_000)
+    if (!isReleased) problems.push('the session does not end')
+  }
+  const restart = async () => {
+    // What becomes of an edit that is not saved is up to the GUI (`carryOver.ts` there).
+    ls.touch()
+    await pass(20_000)
+    if (shown() !== ls.code()) problems.push('not saved before the server starts again')
+    checkFlushes()
+    toGui.drop()
+    toServer.drop()
+    await close()
+    ;({ session, flushModules, answers, serverDoc, doc, module, undoManager } = await openModule())
+    link()
+  }
   const disconnect = () => {
     isConnected = false
     connection += 1
     toGui.drop()
     toServer.drop()
+    socket?.close()
   }
   const reconnect = () => {
+    if (options.hasSocket) {
+      isConnected = true
+      openSocket()
+      return
+    }
     const missing = Y.encodeStateAsUpdate(serverDoc, Y.encodeStateVector(doc))
     const missed = Y.encodeStateAsUpdate(doc, Y.encodeStateVector(serverDoc))
     // The GUI's repair of the merged tree comes after what the server missed.
@@ -234,6 +361,7 @@ export async function fuzz(seed: number, options: FuzzOptions = {}): Promise<str
     Ast.visitRecursive(edit.root()!, (ast) => {
       if (ast instanceof Ast.MutableAssignment) nodes.push(ast)
     })
+    if (nodes.length === 0) return
     pick(nodes).setNodeMetadata({ position: { x: below(10_000), y: 0 } })
     module.applyEdit(edit, 'local:userAction')
   }
@@ -337,6 +465,7 @@ export async function fuzz(seed: number, options: FuzzOptions = {}): Promise<str
         awayFor = 1 + below(6)
       }
       if (options.flush && isConnected && chance(0.08)) flush(`version ${i}`)
+      if (options.restart && chance(0.06)) await restart()
       await pass(chance(0.2) ? 0 : below(pace * 2))
       checkFlushes()
     }
@@ -355,10 +484,9 @@ export async function fuzz(seed: number, options: FuzzOptions = {}): Promise<str
       await pass(15_000)
       if (shown() !== ls.code()) problems.push('the GUI shows another text')
     }
-    let isReleased = false
-    void session.release().then(() => (isReleased = true))
-    await pass(5_000)
-    if (!isReleased) problems.push('the session does not end')
+    for (const [warning, error] of warnings.mock.calls)
+      if (String(warning).startsWith('Cannot tell what the GUI has')) problems.push(`${error}`)
+    await close()
 
     const written = ls
       .code()

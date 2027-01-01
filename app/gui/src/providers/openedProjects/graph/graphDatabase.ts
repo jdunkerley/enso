@@ -1,4 +1,5 @@
 import { MAX_FRAME_SIDE } from '$/providers/openedProjects/graph/frameLayout'
+import { FramePlaces } from '$/providers/openedProjects/graph/framePlaces'
 import { LastPlaces, type SavedPosition } from '$/providers/openedProjects/graph/lastPlaces'
 import {
   ComputedValueRegistry,
@@ -82,6 +83,7 @@ export class GraphDb {
   private readonly nodeSources = new Map<NodeId, { data: NodeSource; stop: WatchStopHandle }>()
   private highestZIndex = 0
   readonly lastPlaces = new LastPlaces()
+  readonly framePlaces = new FramePlaces()
   /**
    * Whether the graph store works out where the nodes of the method are drawn from their saved
    * positions, their homes (`nodePlaces.ts`), and tells it with {@link setPlaces}.
@@ -872,7 +874,10 @@ export class GraphDb {
         argumentRows: nodeMeta.get('argumentRows') === true,
         cachedAppearance: sanitizeCachedAppearance(nodeMeta.get('cachedAppearance')),
         ...(frameHost != null ? NO_FRAME_FIELDS : frameFieldsOfMetadata(nodeMeta)),
-        framePosition: frameHost != null ? bodyPositionFromMetadata(pos) : undefined,
+        framePosition:
+          frameHost != null ?
+            bodyPositionFromMetadata(this.framePlaces.positionIn(frameHost, nodeId, pos))
+          : undefined,
       }
       this.nodeIdToNode.set(nodeId, {
         ...newNode,
@@ -894,7 +899,8 @@ export class GraphDb {
       } = newNode
       const node = resumeReactivity(oldNode)
       if (oldNode.type !== type) node.type = type
-      if (oldNode.frameHost !== newFrameHost) {
+      const oldFrameHost = oldNode.frameHost
+      if (oldFrameHost !== newFrameHost) {
         node.frameHost = newFrameHost
         this.placesUnderDrafts.delete(nodeId)
         // The line was re-indented into or out of a lambda, keeping its id. Its saved position is
@@ -904,13 +910,16 @@ export class GraphDb {
         // line that entered one is stacked by its frame. Nothing is written for it here.
         const pos = rootExpr.nodeMetadata.get('position')
         if (newFrameHost == null) {
+          if (oldFrameHost != null) this.framePlaces.left(nodeId, oldFrameHost)
           const place = scenePositionFromMetadata(pos)
           node.position = place ?? Vec2.Infinity
           node.home = place && pos
           node.framePosition = undefined
         } else {
           node.home = undefined
-          node.framePosition = bodyPositionFromMetadata(pos)
+          node.framePosition = bodyPositionFromMetadata(
+            this.framePlaces.positionIn(newFrameHost, nodeId, pos),
+          )
           this.lastPlaces.forget(nodeId)
         }
       }
@@ -1093,6 +1102,7 @@ export class GraphDb {
   updateMetadata(astId: Ast.AstId, changes: NodeMetadata, byOwnUndo = false) {
     const nodeId = asNodeId(this.idToExternal(astId))
     if (nodeId == null) return
+    if (changes.has('position')) this.framePlaces.changed(nodeId, changes.get('position'))
     // Also for a node that is not in the graph now (another method is shown).
     const backTo =
       changes.has('position') && !changes.get('position') ?
@@ -1114,6 +1124,9 @@ export class GraphDb {
         if (newPos && newPosVec) this.lastPlaces.arrived(nodeId, newPos)
         const place = newPosVec ?? scenePositionFromMetadata(backTo)
         if (place) node.home = newPosVec ? newPos : backTo
+        // Its first placing is undone: it pushes nothing any more. It stays where it is drawn, though: placed
+        // again by itself, that would be saved, and the redo could not bring its own place back.
+        else if (this.savesHomes && !newPos && !this.lastPlaces.lost(nodeId)) node.home = undefined
         if (place && !this.savesHomes) this.setPlace(nodeId, node, place)
       }
       // The height is saved in the position: with no position (an undo of the first resize of a line
