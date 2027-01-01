@@ -68,10 +68,12 @@ too).
 - Value previews are `<name>.to_display_text` (5 s) for each node with a value
   in `get_graph`, at most `GRAPH_PREVIEW_CHARS` (2,000) characters each, and
   `<name>.to_text` (10 s) in `get_node`, at most `NODE_PREVIEW_CHARS` (20,000).
-  A longer text is cut and ends with `…`; a failed preview is left out. Previews
-  do not interrupt the execution context on timeout; `evaluate_expression` does
-  (25 s budget). Its error text is made by `evaluationErrors.ts`
-  (`formatLsError`, `translateEngineError`).
+  A longer text is cut and ends with `…`; a failed preview is left out. When the
+  time of a preview, or of `evaluate_expression` (25 s), is up, its slot goes
+  and the engine ends that evaluation only. No tool sends
+  `executionContext/interrupt`: that is the user's Stop. The error text of
+  `evaluate_expression` is made by `evaluationErrors.ts` (`formatLsError`,
+  `translateEngineError`).
 - **Nothing else limits the evaluations**: `queuedExecuteExpressionRaw` starts
   each one at once, and main does not cap a tool's result. So `get_graph` runs
   at most `GRAPH_PREVIEW_CONCURRENCY` (8) previews at a time and starts none

@@ -395,19 +395,13 @@ export function createProjectStore(
   /**
    * Variant of {@link queuedExecuteExpression} that returns the raw decoded text the LS produced
    * (no JSON parsing). Failure semantics match {@link queuedExecuteExpression}.
-   *
-   * `onTimeout` fires after the awaiting promise has resolved on timer expiry — callers use it
-   * to issue out-of-band cleanup that shouldn't block the resolved Promise. The MCP
-   * `evaluate_expression` tool uses this to send `executionContext/interrupt` so a stuck eval
-   * doesn't block the calls after it.
    */
   function queuedExecuteExpressionRaw(
     expressionId: ExternalId,
     expression: string,
     timeoutMs: number = 5000,
-    onTimeout?: () => void,
   ): Promise<Result<string> | null> {
-    return runExecuteExpressionSlot(expressionId, expression, timeoutMs, onTimeout)
+    return runExecuteExpressionSlot(expressionId, expression, timeoutMs)
   }
 
   /**
@@ -415,14 +409,14 @@ export function createProjectStore(
    * {@link queuedExecuteExpression}, and {@link queuedExecuteExpressionRaw}. If
    * `timeoutMs` is `null`, wait indefinitely for the slot to terminate;
    * otherwise resolve with `Err(timeout)` once the deadline passes. Either way
-   * the slot is removed from the subdoc before the returned promise settles.
-   * `onTimeout` is forwarded to {@link awaitExecuteSlot} — see its doc.
+   * the slot is removed from the subdoc before the returned promise settles. The
+   * engine then ends the evaluation, if it is still going, and nothing else: the
+   * execution that it is part of goes on.
    */
   function runExecuteExpressionSlot(
     expressionId: ExternalId,
     expression: string,
     timeoutMs: number | null,
-    onTimeout?: () => void,
   ): Promise<Result<string> | null> {
     const visDoc = visualizationsDoc.value
     if (!visDoc) {
@@ -446,7 +440,7 @@ export function createProjectStore(
       },
       requestId,
     )
-    return awaitExecuteSlot(vis, requestId, timeoutMs, onTimeout).finally(() => {
+    return awaitExecuteSlot(vis, requestId, timeoutMs).finally(() => {
       vis.removeSlot(requestId)
     })
   }
@@ -455,17 +449,11 @@ export function createProjectStore(
    * Observe slot `requestId` until it lands in a terminal state: `ready` → `Ok(text)` (UTF-8
    * decoded), `failed` → `Err(message)`, timeout → `Err(timeout)`. Always resolves; rejection
    * is reserved for catastrophic failures.
-   *
-   * `onTimeout`, if provided, fires after the awaiting promise has resolved on timer expiry —
-   * callers use it to issue out-of-band cleanup (e.g. `executionContext/interrupt`) that
-   * shouldn't block the resolved Promise but should run before the next consumer of the
-   * execution context.
    */
   function awaitExecuteSlot(
     vis: Visualizations,
     requestId: VisRequestId,
     timeoutMs: number | null,
-    onTimeout?: () => void,
   ): Promise<Result<string> | null> {
     return new Promise<Result<string> | null>((resolve) => {
       let unobserve: (() => void) | null = null
@@ -520,7 +508,6 @@ export function createProjectStore(
       if (timeoutMs != null) {
         timer = setTimeout(() => {
           finish(Err('executeExpression: Execution timed out.'))
-          onTimeout?.()
         }, timeoutMs)
       }
     })

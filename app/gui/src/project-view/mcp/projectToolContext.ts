@@ -106,8 +106,6 @@ export function graphDeps({ currentProject }: ProjectToolContext): GraphToolDeps
       return ast.ok ? ast.value.module.root() : undefined
     },
     printType: (type) => projectNames.printProjectPath(type),
-    // No interrupt on timeout here: an interrupt stops everything running in the execution
-    // context, which a preview that is merely slow does not justify.
     evaluate: (scope, expression, timeoutMs) =>
       project.queuedExecuteExpressionRaw(scope, expression, timeoutMs),
   }

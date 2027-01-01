@@ -124,12 +124,9 @@ export function readHandlers(ctx: ProjectToolContext): Record<string, McpToolHan
         {
           db: graph.db,
           currentMethod: graph.currentMethod,
-          // On timeout, interrupt the execution context so that the
-          // abandoned evaluation does not hold up the next call.
+          // On timeout the engine ends this evaluation, so that it does not hold up the next call.
           evaluateRaw: (scope, text) =>
-            project.queuedExecuteExpressionRaw(scope, text, EVALUATE_TIMEOUT_MS, () => {
-              void project.lsRpcConnection.interruptExecutionContext(project.executionContext.id)
-            }),
+            project.queuedExecuteExpressionRaw(scope, text, EVALUATE_TIMEOUT_MS),
           isLive: () => isLive(project),
         },
         node_id != null ? { expression, node_id } : { expression },

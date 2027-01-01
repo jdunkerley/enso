@@ -455,8 +455,10 @@ export type Notifications = {
   /**
    * The execution has really ended: none of its code runs any more, and its expression updates and
    * call samples have been sent. `wasStopped` if `executionContext/interrupt` came since it began;
-   * this is the answer to all of those. An interrupt that finds nothing running is answered by an
-   * `executionEnded` with no `executionStarted` before it, maybe ahead of the response.
+   * this is the answer to all of those. Also if the execution ended at an expression that an earlier
+   * one has stopped, as one for a visualization does: asking again brings the same. An interrupt that
+   * finds nothing running is answered by an `executionEnded` with no `executionStarted` before it,
+   * maybe ahead of the response.
    */
   'executionContext/executionEnded': (param: { contextId: ContextId; wasStopped: boolean }) => void
   'executionContext/callSamples': (param: {
