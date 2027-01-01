@@ -748,16 +748,16 @@ describe('save', () => {
     test('a save queued behind a committing one has its own outcome', async () => {
       const commits = [deferred<{ id: string | null }>(), deferred<{ id: string | null }>()]
       const commitVersion = vi.fn(async (_id: ProjectId, _message: string) => {
-        return commits[commitVersion.mock.calls.length - 1].promise
+        return commits[commitVersion.mock.calls.length - 1]!.promise
       })
       const { store } = setup({ commitVersion })
       store.watchProject(PROJECT, FLUSHED)
       const first = store.save(PROJECT)
       await vi.waitFor(() => expect(commitVersion).toHaveBeenCalledTimes(1))
       const second = store.save(PROJECT, 'again')
-      commits[0].resolve({ id: 'a'.repeat(40) })
+      commits[0]!.resolve({ id: 'a'.repeat(40) })
       await vi.waitFor(() => expect(commitVersion).toHaveBeenCalledTimes(2))
-      commits[1].resolve({ id: null })
+      commits[1]!.resolve({ id: null })
       expect(await first).toEqual({ kind: 'saved' })
       expect(await second).toEqual({ kind: 'nothingToSave' })
     })

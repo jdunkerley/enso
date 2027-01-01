@@ -97,7 +97,7 @@ export function setupFrameStore<T extends Record<string, SourceRange>>(
     on: runEvents.on.bind(runEvents),
     off: runEvents.off.bind(runEvents),
     /** Whether the engine has the method that is shown. */
-    isStackSynced: () => true,
+    isStackSynced: (): boolean => true,
     /** Whether it has run that already. */
     hasRunStack: () => hasRun,
     getStackTop: () => ({ type: 'ExplicitCall' as const, methodPointer: pointer }),
@@ -205,7 +205,7 @@ function staticModule(
     source: { text: code, getSpan },
     observe: () => () => {},
     edit: vi.fn((f: (edit: Ast.MutableModule) => unknown) => f(mod)),
-    batchEdits: vi.fn((f: () => void) => f()),
+    batchEdits: vi.fn((f: () => void, _origin?: Origin) => f()),
     beforeEditApplied: () => () => {},
     mutableNodeMetadata: vi.fn((node: Ast.AstId | undefined, edit?: Ast.MutableModule) =>
       node != null ? (edit ?? mod).tryGet(node)?.mutableNodeMetadata() : undefined,
@@ -305,7 +305,7 @@ function liveModule(
       beforeEdits.add(f)
       return () => beforeEdits.delete(f)
     },
-    batchEdits: (f: () => void, origin?: Origin) => mod.transact(f, origin),
+    batchEdits: vi.fn((f: () => void, origin?: Origin) => mod.transact(f, origin)),
     mutableNodeMetadata: (node: Ast.AstId | undefined, edit?: Ast.MutableModule) =>
       node != null ? (edit ?? mod).tryGet(node)?.mutableNodeMetadata() : undefined,
     /** The method of that name, else the first (a test may change the method to none). */

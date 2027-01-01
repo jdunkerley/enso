@@ -16,7 +16,7 @@ class CloseFileCmd(request: Api.CloseFileNotification)
     ctx: RuntimeContext,
     ec: ExecutionContext
   ): Unit = {
-    ctx.locking.withReadCompilationLock(
+    ctx.locking.withReadCompilationLockAheadOfWaiting(
       this.getClass,
       () =>
         ctx.locking.withFileLock(
@@ -26,7 +26,9 @@ class CloseFileCmd(request: Api.CloseFileNotification)
             ctx.locking.withPendingEditsLock(
               this.getClass,
               () => {
-                ctx.state.pendingEdits.dequeue(request.path)
+                // the text goes back to that of the file
+                ReplacedText.dropEdits(request.path)
+                ctx.state.programs.close(request.path)
                 ctx.executionService.resetModuleSources(request.path)
               }
             )

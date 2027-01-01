@@ -58,8 +58,7 @@ import org.enso.interpreter.runtime.instrument.Timer;
 import org.enso.interpreter.runtime.library.dispatch.TypeOfNode;
 import org.enso.interpreter.runtime.scope.ModuleScope;
 import org.enso.interpreter.runtime.state.ExecutionEnvironment;
-import org.enso.interpreter.runtime.state.GetStateNode;
-import org.enso.interpreter.runtime.state.PutStateNode;
+import org.enso.interpreter.runtime.state.ExecutionEnvironmentScope;
 import org.enso.interpreter.runtime.state.RunStateNode;
 import org.enso.interpreter.runtime.state.State;
 import org.enso.interpreter.service.error.FailedToApplyEditsException;
@@ -305,14 +304,10 @@ public final class ExecutionService {
                         service.bind(
                             module, call.getFunction().getCallTarget(), callbacks, this.timer));
           }
-          Object prevEnv = null;
+          ExecutionEnvironmentScope environment = null;
           try {
             if (envOrNull != null) {
-              prevEnv =
-                  GetStateNode.getUncached()
-                      .forClass(
-                          ExecutionEnvironment.class, EnsoContext::getGlobalExecutionEnvironment);
-              PutStateNode.getUncached().executePut(ExecutionEnvironment.class, envOrNull, true);
+              environment = ExecutionEnvironmentScope.open(this.context, envOrNull);
             }
             var rootNode = execute.getCallTarget().getRootNode();
             var callFn =
@@ -338,8 +333,8 @@ public final class ExecutionService {
                 callSampleRunOrNull.finishQuietly();
               }
             } finally {
-              if (prevEnv != null) {
-                PutStateNode.getUncached().executePut(ExecutionEnvironment.class, prevEnv, false);
+              if (environment != null) {
+                environment.close();
               }
             }
           }
@@ -848,7 +843,18 @@ public final class ExecutionService {
   }
 
   private <T> GuestTask<T> submitExecution(Supplier<T> action) {
-    return GuestTask.submit(context.getThreadManager()::submit, action);
+    return GuestTask.submit(
+        context.getThreadManager()::submit,
+        () -> {
+          // the guest thread is used again: Note [A Node's Execution Environment Ends With It] in
+          // IdExecutionInstrument
+          var environment = ExecutionEnvironmentScope.open(context);
+          try {
+            return action.get();
+          } finally {
+            environment.close();
+          }
+        });
   }
 
   private static final class ExecuteRootNode extends RootNode {

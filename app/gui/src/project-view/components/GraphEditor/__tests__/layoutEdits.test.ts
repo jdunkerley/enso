@@ -104,13 +104,7 @@ const EDITS: Record<string, (ctx: Ctx) => unknown> = {
   'a deletion': ({ store, nodeId }) => store.deleteNodes([nodeId('a')]),
   'a collapse': (ctx) => collapse(ctx, 'a', 'm'),
   'a creation': ({ module, store }) =>
-    useNodeCreation(
-      module as never,
-      store,
-      ref(undefined) as never,
-      undefined,
-      () => {},
-    ).createNodes([
+    useNodeCreation(module as never, store, ref(undefined) as never, null, () => {}).createNodes([
       { placement: { type: 'fixed', position: new Vec2(20, 900) }, expression: 'f 1' },
     ]),
   'a creation by an agent': ({ module, store }) =>

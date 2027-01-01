@@ -516,9 +516,9 @@ type In_Memory_Column_Implementation
         Value_Type_Checks.has_date this_column
         apply_unary_operation this_column DatePartOperation.DAY_OF_YEAR_INSTANCE
 
-    day_of_week (this_column : Column & In_Memory_Column) =
+    day_of_week (this_column : Column & In_Memory_Column) (first_day : Day_Of_Week) =
         Value_Type_Checks.has_date this_column
-        apply_unary_operation this_column DatePartOperation.DAY_OF_WEEK_INSTANCE
+        apply_unary_operation this_column (DatePartOperation.dayOfWeek first_day.to_java)
 
     hour (this_column : Column & In_Memory_Column) =
         Value_Type_Checks.has_time this_column

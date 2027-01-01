@@ -7,7 +7,6 @@ import com.oracle.truffle.api.instrumentation.EventBinding;
 import com.oracle.truffle.api.interop.TruffleObject;
 import java.util.ArrayList;
 import java.util.Set;
-import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
@@ -15,8 +14,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.Function;
-import java.util.function.Predicate;
 import org.enso.common.MethodNames;
 import org.enso.interpreter.runtime.instrument.Timer;
 import org.enso.interpreter.test.Metadata;
@@ -183,9 +180,5 @@ public class TailCallInstrumentTest {
     public Object getExecutionEnvironment(IdExecutionService.Info info) {
       return null;
     }
-
-    @Override
-    public void updateLocalExecutionEnvironment(
-        UUID uuid, Predicate<Object> shouldUpdate, Function<Object, Object> onSuccess) {}
   }
 }

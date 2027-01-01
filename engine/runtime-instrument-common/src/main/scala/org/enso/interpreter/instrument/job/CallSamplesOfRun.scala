@@ -1199,6 +1199,24 @@ private[job] object CallSamplesOfRun {
    * run after it.
    */
 
+  /* Note [An Attach Counts On The Run Of A Pending Edit]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The compilation of an edit waits for the run that is going; an attach does
+   * not. So an attach that comes right after the edit looks in the code from
+   * before it. An expression that the edit adds is unknown there, was taken for
+   * one outside every frame, and asked for a run beside the one of the edit
+   * (#1049). An attach of any other deferred visualization did the same.
+   *
+   * While an edit that is to be executed is pending, its run is still to be
+   * asked for: that happens when its compilation is done, and the compilation
+   * has yet to take the edit. The visualization is registered by then, so that
+   * run evaluates it, and the attach asks for none. Whatever aborts that
+   * compilation (a later edit) or its run (also a step, or a change of the
+   * frames) asks for another run. An edit that leaves the program as it is
+   * brings none (Note [A Comment Runs Nothing] in EditFileCmd) and does not
+   * count.
+   */
+
   /** What a body expression of a selected lambda has for a visualization. */
   sealed trait SampledBody
 

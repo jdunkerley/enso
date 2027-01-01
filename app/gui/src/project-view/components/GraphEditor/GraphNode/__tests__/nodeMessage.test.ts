@@ -96,3 +96,22 @@ test('the error text of a body node comes from the snapshot, as an ordinary node
   await nextTick()
   expect(messageOf('grossExpr').value?.message).toBe('Type error in the sampled call')
 })
+
+test('warnings the engine could give no text for still make a message', () => {
+  const { store, registry, eid, nodeId } = setupFrameStore(CODE, spans, 'host', {
+    open: false,
+    call: 1,
+  })
+  registry.db.set(eid('host'), {
+    typeInfo: undefined,
+    methodCall: undefined,
+    payload: { type: 'Value', warnings: { count: 2 } },
+    profilingInfo: [],
+    evaluationId: 0,
+  })
+  const message = useNodeMessage({ graphDb: store.db, expand: true, nodeId: nodeId('host') })
+  expect(message.visibleMessage.value).toEqual({
+    type: 'warning',
+    message: 'Warning: its text could not be read',
+  })
+})
