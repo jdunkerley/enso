@@ -57,6 +57,17 @@ add_specs suite_builder =
                 _ : Float -> v.should_equal (expected.at i) epsilon=double_error
                 _ -> v.should_equal (expected.at i)
 
+    suite_builder.group "Regression models as text" group_builder->
+        group_builder.specify "should show the model" <|
+            Regression.Model.Linear . to_display_text . should_equal "Linear"
+            Regression.Model.Linear 1 . to_display_text . should_equal "Linear(intercept: 1)"
+            Regression.Model.Exponential 2.5 . to_display_text . should_equal "Exponential(intercept: 2.5)"
+
+        group_builder.specify "should show the fitted model" <|
+            fitted = Regression.fit_least_squares [1, 2, 3] [2, 4, 6]
+            fitted.to_display_text . should_equal "2.0 * X + 0.0"
+            fitted.to_text . should_equal "Fitted_Model(2.0 * X + 0.0)"
+
     suite_builder.group "Statistics" group_builder->
         simple_set = [1, 2, 3, 4, 5]
         number_set = [0.4, -18.56, -16.99, -16.43, -45.84, 13.44, -6.85, 9.68, -8.55, 10.87, 10.38, 33.85, -41.02, 1.87, -26.52, -13.87, -39.06, 25.92, -16.01, 42.01]
@@ -201,6 +212,55 @@ add_specs suite_builder =
             Problems.assume_no_problems <| [1, Nothing, 3].running
             Problems.assume_no_problems <| [1, Nothing, 3].running_bulk [..Count]
 
+
+    suite_builder.group "Statistics - Decimal and big Integer" group_builder->
+        floats = [2.5, 1.25, Nothing, 10.75, 1.25, 4.0]
+        decimals = floats.map v-> if v.is_nothing then Nothing else Decimal.new v.to_text
+        others = [3, 1, 4, 1, 5, 9]
+        float_statistics = [Statistic.Variance, Statistic.Variance True, Statistic.Standard_Deviation, Statistic.Skew, Statistic.Skew True, Statistic.Kurtosis, Statistic.Covariance others, Statistic.Pearson others, Statistic.Spearman others, Statistic.R_Squared others]
+
+        group_builder.specify "should be exact for the sum, the product and the mean of Decimals" <|
+            tenths = ["0.1", "0.2", "0.3"].map (Decimal.new _)
+            [[Statistic.Sum, "0.6"], [Statistic.Product, "0.006"], [Statistic.Mean, "0.2"]].each p->
+                r = tenths.compute p.first
+                r.should_be_a Decimal
+                r.should_equal (Decimal.new p.second)
+                Problems.assume_no_problems r
+            decimals.compute Statistic.Minimum . should_equal (Decimal.new "1.25")
+            decimals.compute Statistic.Maximum . should_equal (Decimal.new "10.75")
+
+        group_builder.specify "should be floats for the other statistics of Decimals, as they are for Floats" <|
+            float_statistics.each statistic->
+                r = decimals.compute statistic
+                r.should_be_a Float
+                r.should_equal (floats.compute statistic)
+            Statistic.covariance_matrix [decimals, others] . should_equal (Statistic.covariance_matrix [floats, others])
+            Statistic.spearman_correlation [decimals, others] . should_equal (Statistic.spearman_correlation [floats, others])
+
+        group_builder.specify "should allow a running computation on Decimals" <|
+            sums = decimals.running Statistic.Sum
+            sums.should_equal (floats.running Statistic.Sum)
+            sums.each s-> s.should_be_a Decimal
+            decimals.running Statistic.Product . should_equal (floats.running Statistic.Product)
+            decimals.running Statistic.Mean . last . should_equal (Decimal.new "3.95")
+            decimals.running Statistic.Standard_Deviation . last . should_equal (floats.compute Statistic.Standard_Deviation)
+
+        group_builder.specify "should allow Decimals among Integers" <|
+            [1, Decimal.new "0.5", 2].compute Statistic.Sum . should_equal (Decimal.new "3.5")
+            [Decimal.new "0.5", 1, 2].compute Statistic.Product . should_equal (Decimal.new 1)
+            [1, Decimal.new "0.5", 2].compute (Statistic.Variance True) . should_equal ([1, 0.5, 2].compute (Statistic.Variance True))
+
+        group_builder.specify "should fail as + does on a Decimal and a Float" <|
+            [Statistic.Sum, Statistic.Product].each statistic->
+                [Decimal.new "0.5", 1.5].compute statistic . should_fail_with Illegal_Argument unwrap_errors=False
+
+        group_builder.specify "should compute correlations of big Integers" <|
+            big = others.map v-> v * 10^30
+            big.compute (Statistic.Pearson others) . should_equal 1 epsilon=double_error
+            big.compute (Statistic.Spearman others) . should_equal 1 epsilon=double_error
+
+        group_builder.specify "should rank Decimals" <|
+            Statistic.rank_data (["2.5", "1", "2.50", "9"].map (Decimal.new _)) . should_equal [2.5, 4, 2.5, 1]
 
     suite_builder.group "Statistics - empty Vector " group_builder->
         group_builder.specify "should be able to count and sum and product on empty Vector" <|

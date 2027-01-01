@@ -97,6 +97,36 @@ test('the error text of a body node comes from the snapshot, as an ordinary node
   expect(messageOf('grossExpr').value?.message).toBe('Type error in the sampled call')
 })
 
+test.each`
+  count  | reachedMaxCount | text         | title
+  ${1}   | ${false}        | ${undefined} | ${undefined}
+  ${2}   | ${false}        | ${'2'}       | ${'Show all 2 warnings'}
+  ${99}  | ${false}        | ${'99'}      | ${'Show all 99 warnings'}
+  ${100} | ${true}         | ${'100+'}    | ${'Show warnings: 100 or more'}
+`(
+  'a value with $count warnings (limit reached: $reachedMaxCount) shows $text',
+  ({ count, reachedMaxCount, text, title }) => {
+    const { store, registry, eid, nodeId } = setupFrameStore(CODE, spans, 'host', {
+      open: false,
+      call: 1,
+    })
+    registry.db.set(eid('host'), {
+      typeInfo: undefined,
+      methodCall: undefined,
+      payload: { type: 'Value', warnings: { count, value: 'first', reachedMaxCount } },
+      profilingInfo: [],
+      evaluationId: 0,
+    })
+    const badge = text == null ? undefined : { text, title }
+    // The number is there with the message and with the icon alone.
+    for (const expand of [true, false]) {
+      const message = useNodeMessage({ graphDb: store.db, expand, nodeId: nodeId('host') })
+      expect(message.warningCount.value).toEqual(badge)
+      expect(message.visibleMessage.value?.message).toBe(expand ? 'Warning: first' : undefined)
+    }
+  },
+)
+
 test('warnings the engine could give no text for still make a message', () => {
   const { store, registry, eid, nodeId } = setupFrameStore(CODE, spans, 'host', {
     open: false,
@@ -113,5 +143,6 @@ test('warnings the engine could give no text for still make a message', () => {
   expect(message.visibleMessage.value).toEqual({
     type: 'warning',
     message: 'Warning: its text could not be read',
+    count: { text: '2', title: 'Show all 2 warnings' },
   })
 })

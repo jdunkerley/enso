@@ -48,9 +48,29 @@ write_file (table : Table & In_Memory_Table) format:Delimited_Format (file : Wri
             # Override Encoding.default to be just UTF-8 for writing a new file.
             amended_format = if format.encoding != Encoding.default then format else
                 format.clone encoding=Encoding.utf_8
-            file.write_handling_dry_run on_existing_file effective_file-> stream->
-                r = write_to_stream table amended_format stream on_problems related_file=effective_file
-                r.if_not_error effective_file
+            check_format amended_format . if_not_error <|
+                file.write_handling_dry_run on_existing_file effective_file-> stream->
+                    r = write_to_stream table amended_format stream on_problems related_file=effective_file
+                    r.if_not_error effective_file
+
+## ---
+   private: true
+   ---
+   Fails for a delimiter, quote or comment character that cannot be written. A
+   file being overwritten is emptied when it is opened, so this comes first.
+check_format format:Delimited_Format =
+    Illegal_Argument.handle_java_exception <| Java_Problems.with_problem_aggregator Problem_Behavior.Ignore java_problem_aggregator->
+        quote_characters = quote_characters_of format
+        _ = DelimitedWriter.new StringWriter.new [] format.delimiter '\n' quote_characters.first quote_characters.second format.comment_character WriteQuoteBehavior.NECESSARY False java_problem_aggregator
+        Nothing
+
+## ---
+   private: true
+   ---
+quote_characters_of format:Delimited_Format -> Pair = case format.quote_style of
+    Quote_Style.No_Quotes -> Pair.new Nothing Nothing
+    Quote_Style.With_Quotes quote quote_escape -> Pair.new quote quote_escape
+    Quote_Style.Always_Quote quote quote_escape -> Pair.new quote quote_escape
 
 ## ---
    private: true
@@ -171,10 +191,7 @@ write_to_writer (table : Table & In_Memory_Table) format java_writer separator_o
         Quote_Style.No_Quotes -> WriteQuoteBehavior.NEVER
         Quote_Style.With_Quotes _ _ -> WriteQuoteBehavior.NECESSARY
         Quote_Style.Always_Quote _ _ -> WriteQuoteBehavior.ALWAYS
-    quote_characters = case format.quote_style of
-        Quote_Style.No_Quotes -> Pair.new Nothing Nothing
-        Quote_Style.With_Quotes quote quote_escape -> Pair.new quote quote_escape
-        Quote_Style.Always_Quote quote quote_escape -> Pair.new quote quote_escape
+    quote_characters = quote_characters_of format
     write_headers = should_write_headers format.headers
     newline = separator_override.if_nothing <|
         case format.line_endings of
@@ -182,7 +199,7 @@ write_to_writer (table : Table & In_Memory_Table) format java_writer separator_o
             endings -> endings.to_text
     if needs_leading_newline then
         java_writer.write newline
-    Java_Problems.with_problem_aggregator Problem_Behavior.Report_Warning java_problem_aggregator->
+    Illegal_Argument.handle_java_exception <| Java_Problems.with_problem_aggregator Problem_Behavior.Report_Warning java_problem_aggregator->
         writer = DelimitedWriter.new java_writer column_formatters format.delimiter newline quote_characters.first quote_characters.second format.comment_character quote_behavior write_headers java_problem_aggregator
         writer.write (table:In_Memory_Table).java_table
 

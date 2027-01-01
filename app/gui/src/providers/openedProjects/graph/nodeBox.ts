@@ -1,9 +1,21 @@
 /** @file The rectangle of a node with what is open on it. */
 import { visualizationSize } from '@/components/GraphEditor/GraphVisualization/visualizationSize'
-import { boxAt, type Box } from '@/components/GraphEditor/nodeDisplacement'
+import type { Point } from '@/components/GraphEditor/nodePushes'
 import type { Opt } from '@/util/data/opt'
 import type { Vec2 } from '@/util/data/vec2'
 import type { VisualizationMetadata } from 'ydoc-shared/yjsModel'
+
+export interface Box {
+  left: number
+  top: number
+  right: number
+  bottom: number
+}
+
+/** The rectangle of a node at `pos` with `size`. */
+function boxAt(pos: Point, size: Point): Box {
+  return { left: pos.x, top: pos.y, right: pos.x + size.x, bottom: pos.y + size.y }
+}
 
 /**
  * A node's rectangle, computed, not measured: the measured rectangles lag the metadata by a frame

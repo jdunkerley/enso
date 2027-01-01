@@ -41,7 +41,17 @@ class DestroyContextCmd(
         contextLock,
         this.getClass,
         () => {
+          val holder =
+            ctx.contextManager.getVisualizationHolder(request.contextId)
           ctx.contextManager.destroy(request.contextId)
+          // Note [Every One-Shot Expression Is Answered]: none can be added now
+          holder
+            .takeAllOneshotExpressions()
+            .foreach(oneshot =>
+              ctx.endpoint.sendToClient(
+                oneshot.failed("The execution context was destroyed.")
+              )
+            )
           reply(Api.DestroyContextResponse(request.contextId))
         }
       )

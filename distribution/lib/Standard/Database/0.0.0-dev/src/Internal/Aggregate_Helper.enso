@@ -113,7 +113,22 @@ make_aggregate_column table aggregate as dialect infer_return_type problem_build
             sql_type_ref = infer_return_type op_kind [c] expression
             Internal_Column.Value as sql_type_ref expression
         Aggregate_Column.Sum c _ -> simple_aggregate "SUM" [c]
+        Aggregate_Column.Product c _ -> simple_aggregate "PRODUCT" [c]
         Aggregate_Column.Average c _ -> simple_aggregate "AVG" [c]
+        Aggregate_Column.Weighted_Average c weight _ ->
+            op_kind = "WEIGHTED_AVERAGE"
+            # Whole numbers times whole numbers would overflow, and their sums
+            # would divide as whole numbers.
+            value = dialect.cast_op_type op_kind [c, weight] c.expression
+            # The weights are also summed on their own, which can overflow too:
+            # they are cast as the value is, and where that leaves them as they
+            # are (a `Decimal` value), as for a sum of them.
+            cast_weight = dialect.cast_op_type op_kind [c, weight] weight.expression
+            total_weight = if cast_weight != weight.expression then cast_weight else
+                dialect.cast_op_type "SUM" [weight] weight.expression
+            expression = SQL_IR_Expression.Operation op_kind [value, weight.expression, total_weight]
+            sql_type_ref = infer_return_type op_kind [c, weight] expression
+            Internal_Column.Value as sql_type_ref expression
         Aggregate_Column.Median c _ -> simple_aggregate "MEDIAN" [c]
         Aggregate_Column.SQL fn columns _ -> custom_sql fn columns
         Aggregate_Column.ST_Union c _ -> simple_aggregate "ST_UNION_AGG" [c]
@@ -289,7 +304,9 @@ map_column_inputs f:Function aggregate_column:Aggregate_Column -> Aggregate_Colu
         Aggregate_Column.Count_Not_Empty c as -> Aggregate_Column.Count_Not_Empty (f c) as
         Aggregate_Column.Count_Empty c as -> Aggregate_Column.Count_Empty (f c) as
         Aggregate_Column.Sum c as -> Aggregate_Column.Sum (f c) as
+        Aggregate_Column.Product c as -> Aggregate_Column.Product (f c) as
         Aggregate_Column.Average c as -> Aggregate_Column.Average (f c) as
+        Aggregate_Column.Weighted_Average c w as -> Aggregate_Column.Weighted_Average (f c) (f w) as
         Aggregate_Column.Median c as -> Aggregate_Column.Median (f c) as
         Aggregate_Column.Percentile p c as -> Aggregate_Column.Percentile p (f c) as
         Aggregate_Column.Mode c as -> Aggregate_Column.Mode (f c) as

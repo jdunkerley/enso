@@ -114,11 +114,6 @@ export const EXAMPLE_EXCEPTIONS: readonly ExampleException[] = [
     fails: 'The name `My_Type` could not be found.',
   },
   {
-    example: 'Standard.Base.Network.HTTP.HTTP.clear_response_cache 1',
-    reason: 'bug: it calls `EnsoSecretHelper.getCache`, which does not exist',
-    fails: 'getCache',
-  },
-  {
     example: 'Standard.Base.Panic.Panic.recover 1',
     reason: 'shows an error on purpose',
     fails: 'Illegal Argument: Oh!',
@@ -237,11 +232,6 @@ export const EXAMPLE_EXCEPTIONS: readonly ExampleException[] = [
     example: 'Standard.Base.System.Process.run 1',
     reason: 'starts a process',
     notRun: 'process',
-  },
-  {
-    example: 'Standard.Table.Table.Table.aggregate 2',
-    reason: 'the order of the groups is not defined',
-    differs: true,
   },
   {
     example: 'Standard.Table.Table.Table.take 1',

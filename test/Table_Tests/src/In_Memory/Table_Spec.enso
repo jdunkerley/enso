@@ -8,7 +8,7 @@ import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 import Standard.Base.Runtime.Debug
 
 from Standard.Table import Table, Column, Aggregate_Column, Blank_Selector, Value_Type, Auto
-from Standard.Table.Errors import Invalid_Column_Names, Invalid_Value_Type, Duplicate_Output_Column_Names, Loss_Of_Decimal_Precision, No_Such_Column, Row_Count_Mismatch
+from Standard.Table.Errors import Invalid_Column_Names, Invalid_Value_Type, Duplicate_Output_Column_Names, Loss_Of_Decimal_Precision, No_Such_Column, Row_Count_Mismatch, Invalid_Format
 
 import Standard.Visualization
 
@@ -441,6 +441,130 @@ add_specs suite_builder =
             i.at "Maximum" . to_vector . should_equal ["b", 2, Nothing]
             i.at "# Empty" . to_vector . should_equal [0, Nothing, Nothing]
             i.at "Types and Counts" . to_vector . should_equal [Nothing, Nothing, 'Char: 2\nInteger: 1\nOther: 1']
+
+    # Only in memory: a database gives its groups in no fixed order. See Note [Groups In Order Of First Appearance] in `MultiValueIndex.java`.
+    suite_builder.group "Order of groups" group_builder->
+        # 200 different keys, in neither the order of the keys nor of their hashes, and then all of them again from the last to the first.
+        keys = 0.up_to 200 . map i-> "key " + ((i * 7919) % 1009).to_text
+        t = Table.new [["k", keys + keys.reverse], ["i", 1.up_to 401 . to_vector]]
+
+        group_builder.specify "aggregate gives them in the order in which they first appear" <|
+            r = t.aggregate ["k"] [..Count, ..First "i"]
+            r.at "k" . to_vector . should_equal keys
+            r.at "First i" . to_vector . should_equal (1.up_to 201 . to_vector)
+            numbers = t.at "i" . map i-> if i % 50 == 0 then Nothing else (i * 7919) % 1009
+            t.set numbers "n" . aggregate ["n"] [..Count] . at "n" . to_vector . should_equal numbers.to_vector.distinct
+
+        group_builder.specify "aggregate by two columns does, too" <|
+            t2 = Table.new [["x", ["pear", "fig", "pear", "apple", "fig", "pear"]], ["y", [70001, 3, 12, 70001, 3, 70001]]]
+            r = t2.aggregate ["y", "x"] [..Count]
+            r.column_names . should_equal ["y", "x", "Count"]
+            r.rows . map .to_vector . should_equal [[70001, "pear", 2], [3, "fig", 2], [12, "pear", 1], [70001, "apple", 1]]
+
+        group_builder.specify "cross_tab gives its columns and its rows in that order" <|
+            r = t.cross_tab [] "k"
+            r.column_names . should_equal keys
+            r2 = t.cross_tab "k" "k" (..First "i")
+            r2.column_names . should_equal (["k"] + keys)
+            r2.at "k" . to_vector . should_equal keys
+            r2.at keys.last . to_vector . should_equal ((Vector.fill 199 Nothing) + [200])
+            # A column and a row that first appear together with ones that are there already.
+            t3 = Table.new [["row", ["r9", "r1", "r9", "r5", "r1"]], ["name", ["pear", "fig", "apple", "fig", "zebra"]]]
+            r3 = t3.cross_tab "row" "name"
+            r3.column_names . should_equal ["row", "pear", "fig", "apple", "zebra"]
+            r3.at "row" . to_vector . should_equal ["r9", "r1", "r5"]
+
+        group_builder.specify "join gives the rows without a match in that order" <|
+            big = Table.new [["k", Vector.fill 500 "other"]]
+            [big, big.take 10].each other->
+                other.join t ..Right_Exclusive "k" . at "k" . to_vector . distinct . should_equal keys
+                t.join other ..Left_Exclusive "k" . at "k" . to_vector . distinct . should_equal keys
+
+        group_builder.specify "the problems of parse list the cells in that order" <|
+            cells = keys.map (+ " 1")
+            r = Column.from_vector "k" (["1"] + cells + cells) . parse ..Integer
+            Problems.get_attached_warnings r . should_equal [Invalid_Format.Error "k" Value_Type.Integer 400 cells]
+
+    suite_builder.group "Statistics of decimals and big integers" group_builder->
+        d text = Decimal.new text
+        decimals = Table.new [["g", ["a", "a", "a", "b", "b", "c"]], ["x", [d "0.1", d "0.2", Nothing, d "10.75", d "1.25", Nothing]]]
+        integers = Table.new [["g", ["a", "a", "a", "b", "b", "c"]], ["x", [10^30, 10^30+3, Nothing, 5, 5, Nothing]]]
+        aggregates = [..Sum "x", ..Average "x", ..Minimum "x", ..Maximum "x", ..Mode "x", ..First "x", ..Last "x", ..Median "x", ..Percentile 0.4 "x", ..Standard_Deviation "x"]
+
+        group_builder.specify "should sum decimals exactly" <|
+            r = decimals.aggregate ["g"] [..Sum "x"]
+            r.at 1 . value_type . should_equal Value_Type.Decimal
+            r.at 1 . to_vector . should_equal [d "0.3", d "12.00", Nothing]
+            Problems.assume_no_problems r
+            decimals.cross_tab [] "g" (..Sum "x") . at "b" . to_vector . should_equal [d 12]
+
+        group_builder.specify "should have each aggregation, of decimals or floats as they can be" <|
+            [decimals, integers].each t->
+                r = t.aggregate [] aggregates
+                r.column_count . should_equal aggregates.length
+                exact = if t.at "x" . value_type == Value_Type.Decimal then Value_Type.Decimal else Value_Type.Decimal scale=0
+                r.columns.map .value_type . should_equal [exact, Value_Type.Decimal, exact, exact, exact, exact, exact, Value_Type.Float, Value_Type.Float, Value_Type.Float]
+                r.columns.each c-> c.at 0 . should_not_equal Nothing
+
+        group_builder.specify "should have each statistic of a column, and each running one" <|
+            [decimals, integers].each t->
+                [Statistic.Sum, Statistic.Product, Statistic.Mean, Statistic.Minimum, Statistic.Maximum, Statistic.Variance, Statistic.Standard_Deviation, Statistic.Skew, Statistic.Kurtosis].each statistic->
+                    of_column = t.at "x" . compute statistic
+                    of_column.should_succeed
+                    t.at "x" . running statistic . should_succeed
+                    t.running statistic "x" . at -1 . should_succeed
+                t.at "x" . compute_bulk [Statistic.Sum, Statistic.Mean] . at 0 . at 0 . should_equal (t.at "x" . compute Statistic.Sum)
+            decimals.at "x" . running Statistic.Sum . to_vector . should_equal [d "0.1", d "0.3", d "0.3", d "11.05", d "12.3", d "12.3"]
+
+    suite_builder.group "Equal numbers of different types" group_builder->
+        d text = Decimal.new text
+        f text = Float.parse text
+        # Each is one value to Enso, and so to a table; the last is another.
+        groups = Dictionary.from_vector <|
+            [["decimals", [d "2.5", d "2.50", d "2.500", d "2.51"]], ["whole decimals", [d "2", d "2.0", d "2E0", d "3"]], ["an integer, a float and a decimal", [2, 2.0, d "2.00", "2"]], ["a float and a decimal", [2.5, d "2.5", d "2.50", "x"]]]
+                + [["a float and the decimal it is written as", [0.1, d "0.1", d "0.10", "x"]], ["large integers and decimals", [10^30, d "1E30", d "10E29", 10^31]], ["a large float and integer", [2^64, f "18446744073709551616.0", 2^64, "x"]]]
+        groups.each_with_key name-> values->
+            group_builder.specify "are one value for each operation that hashes: "+name <|
+                same = values.length - 1
+                values.take same . each v-> (v == values.first) . should_be_true
+                t = Table.new [["k", values], ["v", 0.up_to values.length . to_vector]]
+                t.distinct ["k"] . at "v" . to_vector . should_equal [0, same]
+                t.aggregate ["k"] [Aggregate_Column.Count "n"] . at "n" . to_vector . sort . should_equal [1, same]
+                t.aggregate [] [Aggregate_Column.Count_Distinct "k"] . at 0 . to_vector . should_equal [2]
+                (t.aggregate [] [Aggregate_Column.Mode "k"] . at 0 . at 0 == values.first) . should_be_true
+                t.join t ..Inner on="k" . row_count . should_equal (same*same + 1)
+                t.cross_tab [] "k" . rows . first . to_vector . sort . should_equal [1, same]
+                t.duplicates ["k"] . row_count . should_equal same
+                t.at "k" . duplicate_count . to_vector . should_equal ((0.up_to same . to_vector) + [0])
+                values.take same . each v->
+                    t.filter "k" (..Is_In [v]) . at "v" . to_vector . should_equal (0.up_to same . to_vector)
+                    t.filter "k" (..Equal v) . at "v" . to_vector . should_equal (0.up_to same . to_vector)
+                    t.filter "k" (..Not_Equal v) . at "v" . to_vector . should_equal [same]
+                Table.new [["k", [values.first]], ["w", [1]]] . join t ..Inner on="k" . row_count . should_equal same
+
+        group_builder.specify "keep numbers apart that are not equal" <|
+            exact = d "0.1000000000000000055511151231257827021181583404541015625"
+            [[f "1.0E300", f "2.0E300"], [f "9223372036854775808.0", 9223372036854775807, d "9223372036854775808.5"], [exact, 0.1, d "0.2"], [10^30, 10^30+1], [Number.positive_infinity, Number.negative_infinity, f "1.0E308"], [9007199254740993, 9007199254740992]].each values->
+                # The text comes first, so that no number is converted to the type of another.
+                t = Table.new [["k", ["x"] + values], ["v", 0.up_to values.length+1 . to_vector]]
+                t.distinct ["k"] . row_count . should_equal values.length+1
+                t.join t ..Inner on="k" . row_count . should_equal values.length+1
+            floats = Column.from_vector "k" [f "1.0E300", f "2.0E300", 3.5]
+            floats.is_in [f "2.0E300"] . to_vector . should_equal [False, True, False]
+            Column.from_vector "k" [9223372036854775807, 1] . is_in [f "1.0E300"] . to_vector . should_equal [False, False]
+
+        group_builder.specify "do not make a very large exponent slow" <|
+            t = Table.new [["k", [d "1E1000000", d "10E999999", d "1E-1000000"]]]
+            t.distinct ["k"] . row_count . should_equal 2
+
+        group_builder.specify "match across tables, a decimal key with a float or an integer one" <|
+            decimals = Table.new [["k", [d "2.50", d "3", d "4.5"]]]
+            floats = Table.new [["k", [2.5, 3.0, 9.0]]]
+            integers = Table.new [["k", [3, 2, 1]]]
+            decimals.join floats ..Inner on="k" . row_count . should_equal 2
+            floats.join decimals ..Inner on="k" . row_count . should_equal 2
+            decimals.join integers ..Inner on="k" . row_count . should_equal 1
+            integers.join decimals ..Inner on="k" . row_count . should_equal 1
 
     suite_builder.group "Sorting Tables" group_builder->
         group_builder.specify 'should respect defined comparison operations for custom types' <|

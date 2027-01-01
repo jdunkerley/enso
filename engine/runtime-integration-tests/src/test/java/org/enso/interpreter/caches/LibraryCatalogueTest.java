@@ -121,6 +121,35 @@ public class LibraryCatalogueTest {
     assertEquals(Set.of("local.Catalogued.Main.other"), added);
   }
 
+  /** `from ... export ...` re-exports the names it lists, and nothing else (#1275). */
+  @Test
+  public void theCatalogueHasTheReexportsOfAFromExport() throws IOException {
+    var shapes =
+        "type Shape\n    Circle r\n\ntype Other\n    O\n\nsame x = x\n\nnot_exported = 1\n";
+    var reexported = new java.util.ArrayList<Set<String>>();
+    for (var main :
+        List.of(
+            "from project.Shapes export Shape, same\n",
+            "export project.Shapes.Shape\nexport project.Shapes.same\n")) {
+      var projDir = tmpFolder.newFolder().toPath();
+      ProjectUtils.createProject(
+          "Catalogued",
+          Set.of(
+              new SourceModule(QualifiedName.fromString("Main"), main),
+              new SourceModule(QualifiedName.fromString("Shapes"), shapes)),
+          projDir);
+      compile(projDir);
+      reexported.add(
+          entries(readCatalogue(projDir)).stream()
+              .filter(s -> reexports(s).contains("local.Catalogued.Main"))
+              .map(Suggestion::name)
+              .collect(Collectors.toSet()));
+    }
+    assertTrue(reexported.toString(), reexported.get(0).containsAll(Set.of("Shape", "same")));
+    assertFalse(reexported.toString(), reexported.get(0).contains("not_exported"));
+    assertEquals(reexported.get(1), reexported.get(0));
+  }
+
   @Test
   public void aLibraryCanDeclineACatalogue() throws IOException {
     var projDir = createLibrary();
@@ -171,6 +200,15 @@ public class LibraryCatalogueTest {
 
   private static String sourceHash(Path projDir) {
     return PackageManager$.MODULE$.Default().loadPackage(projDir.toFile()).get().sourceHash();
+  }
+
+  private static scala.collection.immutable.Set<String> reexports(Suggestion suggestion) {
+    return switch (suggestion) {
+      case Suggestion.Type t -> t.reexports();
+      case Suggestion.Constructor c -> c.reexports();
+      case Suggestion.Method m -> m.reexports();
+      default -> new scala.collection.immutable.HashSet<>();
+    };
   }
 
   private static List<Suggestion> entries(LibraryCatalogue catalogue) {

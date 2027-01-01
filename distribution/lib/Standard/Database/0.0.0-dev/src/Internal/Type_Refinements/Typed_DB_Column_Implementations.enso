@@ -11,7 +11,7 @@ import Standard.Table.Internal.Value_Type_Checks
 import project.DB_Column.DB_Column
 import project.Internal.Helpers
 import project.Errors.Unsupported_Database_Operation
-from project.Internal.DB_Column_Implementation import make_binary_op, make_op, make_text_case_op, make_unary_op, naming_helper
+from project.Internal.DB_Column_Implementation import DB_Column_Implementation, make_binary_op, make_op, make_text_case_op, make_unary_op, naming_helper
 
 type DB_Numeric_Column_Implementation
     abs (column : Column & DB_Column) =
@@ -94,6 +94,9 @@ type DB_Numeric_Column_Implementation
         make_unary_op column "LOG10" new_name
 
 type DB_Text_Column_Implementation
+    substitute column old new =
+        DB_Column_Implementation.text_replace column old new ..Sensitive False
+
     to_case column case_option:Case=..Lower locale:Locale=Locale.default =
         if locale != Locale.default then
             Unimplemented.throw "Locale-specific to_case is not supported by database backends."
@@ -206,6 +209,14 @@ type DB_Date_Column_Implementation
     first_of_week (column : Column & DB_Column) (first_day:Day_Of_Week) =
         Value_Type_Checks.is_date column
         column.date_add (column.const 1 - column.day_of_week first_day) Date_Period.Day
+
+    work_days_until column end holidays include_end_date =
+        _ = [column, end, holidays, include_end_date]
+        Error.throw (Unsupported_Database_Operation.Error "work_days_until is not supported by database backends. Use `.read` to count in memory.")
+
+    add_work_days column days holidays =
+        _ = [column, days, holidays]
+        Error.throw (Unsupported_Database_Operation.Error "add_work_days is not supported by database backends. Use `.read` to shift in memory.")
 
 type DB_Date_Time_Column_Implementation
     at_time_zone column time_zone =

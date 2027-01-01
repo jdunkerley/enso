@@ -7,6 +7,7 @@ import org.enso.compiler.context.ModuleContext;
 import org.enso.compiler.core.IR;
 import org.enso.compiler.core.ir.Expression;
 import org.enso.compiler.core.ir.Module;
+import org.enso.compiler.core.ir.Name;
 import org.enso.compiler.core.ir.expression.errors.ImportExport;
 import org.enso.compiler.core.ir.module.scope.Export;
 import org.enso.compiler.core.ir.module.scope.Import;
@@ -147,6 +148,16 @@ public final class PrivateModuleAnalysis implements MiniPassFactory {
                 return null;
               });
 
+      // The same for the names in `from project.Dir export Leaf`, which has `Dir` as its target.
+      if (!isSynthetic) {
+        for (var resolvedImp : CollectionConverters.asJava(bindingsMap.resolvedImports())) {
+          for (var exp : CollectionConverters.asJava(resolvedImp.exports())) {
+            exp.onlyNames()
+                .foreach(names -> exportErrors.addAll(privateModulesIn(names, resolvedImp)));
+          }
+        }
+      }
+
       scala.collection.immutable.List<Import> convertedImports =
           importErrors.isEmpty()
               ? moduleIr.imports()
@@ -158,6 +169,24 @@ public final class PrivateModuleAnalysis implements MiniPassFactory {
 
       return moduleIr.copyWithImportsAndExports(convertedImports, convertedExports);
     }
+  }
+
+  private static List<Export> privateModulesIn(
+      scala.collection.immutable.List<Name.Literal> names, BindingsMap.ResolvedImport imp) {
+    var errors = new ArrayList<Export>();
+    for (var name : CollectionConverters.asJava(names)) {
+      for (var resolved : CollectionConverters.asJava(imp.findExportedSymbolsFor(name.name()))) {
+        if (resolved instanceof BindingsMap.ResolvedModule resolvedModule) {
+          var mod = resolvedModule.module().unsafeAsModule("should succeed");
+          if (mod.isPrivate() && !mod.isSynthetic()) {
+            errors.add(
+                ImportExport.create(
+                    name, new ImportExport.ExportPrivateModule(mod.getName().toString())));
+          }
+        }
+      }
+    }
+    return errors;
   }
 
   /** Returns true iff the given Module's IR contains an export that is not synthetic. */

@@ -56,7 +56,10 @@ make_aggregate_column_selector table -> Widget =
     longest = Option "..Longest" "..Longest" [text_column]
 
     sum = Option "..Sum" "..Sum" [numeric_column]
+    product = Option "..Product" "..Product" [numeric_column]
     average = Option "..Average" "..Average" [numeric_column]
+    weight_column = ["weight", make_column_name_selector plain add_expression=True kinds=[Column_Kind.Numeric]]
+    weighted_average = Option "..Weighted_Average" "..Weighted_Average" [numeric_column, weight_column]
     median = Option "..Median" "..Median" [numeric_column]
     percentile = Option "..Percentile" "..Percentile" [numeric_column]
     mode = Option "..Mode" "..Mode" [any_column]
@@ -76,7 +79,7 @@ make_aggregate_column_selector table -> Widget =
     sql_function = if plain.underlying.is_a In_Memory_Table then [] else
         [Option "<SQL Function>" "..SQL" [["arguments", col_list_selector]]]
 
-    Single_Choice values=[count, sum, average, maximum, minimum, count_distinct, first, last, count_not_nothing, count_nothing, count_not_empty, count_empty, concatenate, shortest, longest, median, percentile, mode, standard_deviation]+spatial_aggregations+sql_function
+    Single_Choice values=[count, sum, product, average, weighted_average, maximum, minimum, count_distinct, first, last, count_not_nothing, count_nothing, count_not_empty, count_empty, concatenate, shortest, longest, median, percentile, mode, standard_deviation]+spatial_aggregations+sql_function
 
 ## ---
    private: true

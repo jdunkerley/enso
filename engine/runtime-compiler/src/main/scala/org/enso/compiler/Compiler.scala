@@ -622,9 +622,13 @@ class Compiler(
     // Consider a case when an exported symbol is referenced but the module that defines the symbol
     // has not yet registered the method in its scope. This will result in No_Such_Method method during runtime;
     // the symbol brought to the scope has not been properly resolved yet.
-    val sortedCachedModules =
-      new ExportsResolution(context).runSort(modulesImportedWithCachedBindings)
-    val allSortedModules = sortedCachedModules ++ requiredModules
+    // Either of the two can export a module of the other, so they are sorted together.
+    val allSortedModules =
+      if (modulesImportedWithCachedBindings.isEmpty) requiredModules
+      else
+        new ExportsResolution(context).runSort(
+          (modulesImportedWithCachedBindings ++ requiredModules).distinct
+        )
     allSortedModules.foreach { mod =>
       val newModIr =
         ExportSymbolAnalysis.analyseModule(mod.getIr, packageRepository)

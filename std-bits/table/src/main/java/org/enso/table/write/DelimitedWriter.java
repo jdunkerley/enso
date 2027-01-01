@@ -12,12 +12,19 @@ import org.enso.table.formatting.DataFormatter;
 import org.enso.table.problems.ColumnAggregatedProblemAggregator;
 import org.enso.table.problems.ProblemAggregator;
 import org.enso.table.read.DelimitedReader;
+import org.enso.table.read.LongDelimiter;
 
 public class DelimitedWriter {
   private final String newline;
   private final Writer output;
   private final DataFormatter[] columnFormatters;
   private final char delimiter;
+
+  /**
+   * Set where the delimiter is longer than one character, and then {@link #delimiter} is unused.
+   */
+  private final LongDelimiter longDelimiter;
+
   private final String quote;
   private final String quoteEscape;
 
@@ -54,10 +61,12 @@ public class DelimitedWriter {
       throw new IllegalArgumentException("Empty delimiters are not supported.");
     }
     if (delimiter.length() > 1) {
-      throw new IllegalArgumentException(
-          "Delimiters consisting of multiple characters or code units are not supported.");
+      this.longDelimiter = new LongDelimiter(delimiter).validated(quote, quoteEscape, comment);
+      this.delimiter = LongDelimiter.PLACEHOLDER;
+    } else {
+      this.longDelimiter = null;
+      this.delimiter = delimiter.charAt(0);
     }
-    this.delimiter = delimiter.charAt(0);
 
     if (quote != null) {
       if (quote.isEmpty()) {
@@ -177,8 +186,10 @@ public class DelimitedWriter {
     output.write(processed);
     if (isLastInRow) {
       output.write(newline);
-    } else {
+    } else if (longDelimiter == null) {
       output.write(delimiter);
+    } else {
+      output.write(longDelimiter.delimiter());
     }
   }
 
@@ -217,6 +228,10 @@ public class DelimitedWriter {
       if (containsQuote && containsQuoteEscape) {
         break;
       }
+    }
+
+    if (longDelimiter != null && !containsCharactersThatNeedQuoting) {
+      containsCharactersThatNeedQuoting = longDelimiter.isFoundIn(value);
     }
 
     if (!quotingEnabled()) {

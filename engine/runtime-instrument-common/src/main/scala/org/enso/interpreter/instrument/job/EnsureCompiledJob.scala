@@ -48,10 +48,16 @@ import scala.util.control.NonFatal
   *
   * @param files a files to compile
   * @param isCancellable a flag indicating if the job is cancellable
+  * @param whenCompiled what the job does before it lets go of the compilation
+  *                     lock: no run of the new code has started by then, so one
+  *                     that is asked for here is not made beside one that waits
+  *                     (Note [An Attach Counts On The Run Of A Pending Edit] in
+  *                     CallSamplesOfRun)
   */
 class EnsureCompiledJob(
   protected val files: Iterable[File],
-  isCancellable: Boolean = true
+  isCancellable: Boolean   = true,
+  whenCompiled: () => Unit = () => ()
 ) extends Job[EnsureCompiledJob.CompilationStatus](
       List.empty,
       isCancellable,
@@ -71,6 +77,7 @@ class EnsureCompiledJob(
             logger
           )
         setCacheWeights()
+        whenCompiled()
         compilationResult
       }
     )
@@ -485,7 +492,9 @@ class EnsureCompiledJob(
     err.reason match {
       case resolverErr: expression.errors.Resolution.ResolverError =>
         resolverErr.explain().isInstanceOf[BindingsMap.ResolutionNotFound.type]
-      case _ => false
+      // A name that a type is no longer asked for, or is newly held by its module.
+      case _: expression.errors.Resolution.OnlyInModule => true
+      case _                                            => false
     }
   }
 

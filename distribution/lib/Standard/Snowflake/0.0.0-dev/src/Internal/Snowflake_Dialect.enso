@@ -228,8 +228,10 @@ type Snowflake_Dialect
        used only to override the type in cases where the default one that the
        database uses is not what we want.
     cast_op_type self (op_kind:Text) (args:(Vector Internal_Column)) (expression:SQL_IR_Expression) =
-        _ = [op_kind, args]
-        expression
+        _ = args
+        # Keeps the average of whole numbers a floating point number.
+        if op_kind != "WEIGHTED_AVERAGE" then expression else
+            SQL_IR_Expression.Operation "CAST" [expression, SQL_IR_Expression.Literal "FLOAT"]
 
     ## ---
        private: true
@@ -260,6 +262,7 @@ type Snowflake_Dialect
         Aggregate_Column.ST_Intersection _ _ -> Error.throw (Unsupported_Database_Operation.Error "ST_Intersection")
         Aggregate_Column.ST_Extent _ _ -> Error.throw (Unsupported_Database_Operation.Error "ST_Extent")
         Aggregate_Column.Array_Agg _ _ _ _ -> Error.throw (Unsupported_Database_Operation.Error "Array_Agg")
+        Aggregate_Column.Product _ _ -> Error.throw (Unsupported_Database_Operation.Error "Product")
         _ -> True
 
     ## ---
@@ -474,10 +477,11 @@ make_dialect_operations =
     stddev_samp = ["STDDEV_SAMP", Base_Generator.make_function "stddev_samp"]
     stats = [agg_median, agg_mode, agg_percentile, stddev_pop, stddev_samp]
     date_ops =
-        trivial = ["year", "quarter", "month", "week", "day", "hour", "minute", "second"]
+        trivial = ["year", "quarter", "month", "day", "hour", "minute", "second"]
             . map name-> [name, Base_Generator.make_function name]
         fractional = [extract_just_milliseconds, extract_just_microseconds, extract_just_nanoseconds]
-        other = [["day_of_year", Base_Generator.make_function "DAYOFYEAR"], ["day_of_week", Base_Generator.make_function "DAYOFWEEKISO"]]
+        # `WEEK` would follow the settings of the session.
+        other = [["week", Base_Generator.make_function "WEEKISO"], ["day_of_year", Base_Generator.make_function "DAYOFYEAR"], ["day_of_week", Base_Generator.make_function "DAYOFWEEKISO"]]
         operations = [["date_add", make_date_add], ["date_diff", make_date_diff], ["date_trunc_to_day", make_date_trunc_to_day]]
         month = [["first_of_month", make_first_of_month], ["end_of_month", make_end_of_month]]
         trivial + fractional + other + operations + month

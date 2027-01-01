@@ -4,6 +4,14 @@ from Standard.Test import all
 
 
 add_specs suite_builder =
+    suite_builder.group "Process results as text" group_builder->
+        group_builder.specify "should show an exit code" <|
+            Exit_Code.Failure 3 . to_display_text . should_equal "Failure 3"
+
+        group_builder.specify "should show the result of a process" pending=(if Platform.os == Platform.OS.Windows then "printf and false are not on Windows") <|
+            Process.run "printf" ["hi"] . to_display_text . should_equal "Success(hi)"
+            Process.run "false" . to_display_text . should_equal "Failure 1()"
+
     suite_builder.group "Process" group_builder->
         group_builder.specify "should call simple command" <|
             result = case Platform.os of

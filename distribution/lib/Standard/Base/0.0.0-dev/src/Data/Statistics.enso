@@ -1,4 +1,5 @@
 import project.Any.Any
+import project.Data.Decimal.Decimal
 import project.Data.Numbers.Float
 import project.Data.Numbers.Integer
 import project.Data.Numbers.Number
@@ -397,7 +398,7 @@ wrap_java_call ~function =
    Given two series, get a computed CorrelationStatistics object
 calculate_correlation_statistics : Vector -> Vector -> CorrelationStatistics
 calculate_correlation_statistics x_data y_data =
-    wrap_java_call <| CorrelationStatistics.compute x_data y_data
+    wrap_java_call <| CorrelationStatistics.compute (x_data.map as_float) (y_data.map as_float)
 
 ## ---
    private: true
@@ -405,7 +406,7 @@ calculate_correlation_statistics x_data y_data =
    Given two series, get a compute the Spearman Rank correlation
 calculate_spearman_rank : Vector -> Vector -> Float
 calculate_spearman_rank x_data y_data =
-    wrap_java_call <| CorrelationStatistics.spearmanRankCorrelation x_data y_data
+    wrap_java_call <| CorrelationStatistics.spearmanRankCorrelation (x_data.map as_float) (y_data.map as_float)
 
 ## ---
    private: true
@@ -413,7 +414,7 @@ calculate_spearman_rank x_data y_data =
    Given a set of series get CorrelationStatistics objects
 calculate_correlation_statistics_matrix : Vector Vector -> Vector CorrelationStatistics
 calculate_correlation_statistics_matrix data =
-    data_array = Vector.new data.length i->(data.at i).to_array
+    data_array = Vector.new data.length i->((data.at i).map as_float).to_array
     stats_array = wrap_java_call <| CorrelationStatistics.computeMatrix data_array
     Vector.new stats_array.length i->(Vector.from_polyglot_array (stats_array.at i))
 
@@ -449,6 +450,25 @@ is_valid v = case v of
 ## ---
    private: true
    ---
+   Is the value one to calculate with? `Decimal` is no `Number`.
+is_numeric v = case v of
+    _ : Number -> True
+    _ : Decimal -> True
+    _ -> False
+
+## ---
+   private: true
+   ---
+   The `Float` of a number, for the statistics that are floats whatever type of
+   numbers they are of. Other values are left for the caller to refuse.
+as_float v = case v of
+    _ : Decimal -> v.to_float
+    _ : Integer -> v.to_float
+    _ -> v
+
+## ---
+   private: true
+   ---
 type Accumulator
     ## ---
        private: true
@@ -471,9 +491,7 @@ type Accumulator
             minimum = if self.min_max then Accumulator.perform_comparison self.minimum value Ordering.Less else Nothing
             maximum = if self.min_max then Accumulator.perform_comparison self.maximum value Ordering.Greater else Nothing
             product = if self.calc_product.not then Nothing else
-                case value of
-                    _ : Number -> self.product * value
-                    _ -> Nothing
+                if is_numeric value then self.product * value else Nothing
             Accumulator.Value self.count+1 self.min_max minimum maximum (self.update_moments value) self.calc_product product
 
     ## ---
@@ -486,10 +504,28 @@ type Accumulator
     ## ---
        private: true
        ---
+       The sum of decimals is exact. Their higher moments are floats, as only
+       statistics that are floats are made of them.
     update_moments self value = if self.moments.is_nothing then Nothing else
         case value of
-            _ : Number -> self.moments.map_with_index i->v-> v + value^(i+1)
+            _ : Number -> self.moments.map_with_index on_problems=No_Wrap.Value i->v-> v + value^(i+1)
+            _ : Decimal ->
+                float = value.to_float
+                self.moments.map_with_index on_problems=No_Wrap.Value i->v-> if i == 0 then v + value else v + float^(i+1)
             _ -> Nothing
+
+    ## ---
+       private: true
+       ---
+       The sum and the mean for the statistics that are floats.
+    float_total self = case self.moments.first of
+        total : Decimal -> total.to_float
+        total -> total
+
+    ## ---
+       private: true
+       ---
+    float_mean self = self.float_total / self.count
 
     ## ---
        private: true
@@ -515,18 +551,18 @@ type Accumulator
         min_points = if population then 1 else 2
         if self.count < min_points then Number.nan else
             denominator = if population then self.count else self.count-1
-            (self.moments.second - self.moments.first^2 / self.count) / denominator
+            (self.moments.second - self.float_total^2 / self.count) / denominator
 
     ## ---
        private: true
        ---
     skew self population =
         if self.count < 3 then Number.nan else
-            mean = self.compute (Statistic.Mean)
+            mean = self.float_mean
             standard_deviation = self.compute (Statistic.Standard_Deviation population)
             denominator = if population then self.count else ((self.count-1)*(self.count-2)/self.count)
             scale = 1.0 / (standard_deviation^3) / denominator
-            ((self.moments.at 2) - 3 * mean * self.moments.second + 2 * mean * mean * self.moments.first) * scale
+            ((self.moments.at 2) - 3 * mean * self.moments.second + 2 * mean * mean * self.float_total) * scale
 
     ## ---
        private: true
@@ -534,11 +570,11 @@ type Accumulator
     kurtosis self =
         if self.count < 4 then Number.nan else
             n = self.count
-            mean = self.compute (Statistic.Mean)
+            mean = self.float_mean
             variance = self.compute (Statistic.Variance False)
             scale = n * (n+1) / ((n-1)*(n-2)*(n-3)*variance*variance)
             shift = 3*(n-1)*(n-1)/((n-2)*(n-3))
-            ((self.moments.at 3) - 4 * mean * (self.moments.at 2) + 6 * mean * mean * self.moments.second - 3 * mean * mean * mean * self.moments.first) * scale - shift
+            ((self.moments.at 3) - 4 * mean * (self.moments.at 2) + 6 * mean * mean * self.moments.second - 3 * mean * mean * mean * self.float_total) * scale - shift
 
     ## ---
        private: true

@@ -17,6 +17,8 @@ export project.Data_Formatter.Data_Formatter
 export project.Delimited.Delimited_Format.Delimited_Format
 export project.Delimited.Quote_Style.Quote_Style
 
+export project.Date_Part.Date_Part
+
 export project.Expression.expr
 
 export project.Extensions.Column_Vector_Extensions.to_column

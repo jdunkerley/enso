@@ -50,4 +50,64 @@ public class RuntimeExecutionHooksTest {
     hooks.run(context, false);
     assertEquals(List.of("hook"), ran);
   }
+
+  @Test
+  public void aHookAskedForWhileAnEqualOneRunsIsRunToo() {
+    hooks.add(new AsksAgain(1));
+    hooks.run(context, false);
+    assertEquals(List.of("hook"), ran);
+    assertTrue(hooks.hasHooks(context, false));
+
+    hooks.run(context, false);
+    assertEquals(List.of("hook", "hook"), ran);
+    assertFalse(hooks.hasHooks(context, false));
+  }
+
+  @Test
+  public void aRunRemovesOnlyTheHookItHasTaken() {
+    // The other run takes the hook as well, and ends first. What is asked for after that is equal,
+    // but not what this run has taken
+    hooks.add(
+        new AsksAgain(0) {
+          private boolean isTakenTwice;
+
+          @Override
+          public void run() {
+            if (!isTakenTwice) {
+              isTakenTwice = true;
+              hooks.run(context, false);
+              hooks.add(new AsksAgain(0));
+            }
+          }
+        });
+    hooks.run(context, false);
+    assertTrue(hooks.hasHooks(context, false));
+  }
+
+  /** All of these are equal. The first ones to run ask for another one. */
+  private class AsksAgain implements Runnable {
+    private int times;
+
+    AsksAgain(int times) {
+      this.times = times;
+    }
+
+    @Override
+    public void run() {
+      ran.add("hook");
+      if (times-- > 0) {
+        hooks.add(new AsksAgain(times));
+      }
+    }
+
+    @Override
+    public boolean equals(Object other) {
+      return other instanceof AsksAgain;
+    }
+
+    @Override
+    public int hashCode() {
+      return 1;
+    }
+  }
 }

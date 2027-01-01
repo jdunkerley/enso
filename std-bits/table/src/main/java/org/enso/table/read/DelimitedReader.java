@@ -50,6 +50,10 @@ public class DelimitedReader {
   private static final char noQuoteCharacter = '\0';
   private static final long invalidRowsLimit = 10;
   private final char delimiter;
+
+  /** Set where the delimiter is longer than one character; {@link #delimiter} stands for it. */
+  private final LongDelimiter longDelimiter;
+
   private final char quoteCharacter;
   private final char quoteEscapeCharacter;
   private final HeaderBehavior headerBehavior;
@@ -74,9 +78,9 @@ public class DelimitedReader {
   /**
    * Creates a new reader.
    *
-   * @param delimiter the delimiter, should be a single character, but is a String for proper
-   *     interoperability with Enso; if a string that does not fit in a single character is
-   *     provided, an exception is raised
+   * @param delimiter the delimiter, of any length; empty to read each line into a single cell; one
+   *     longer than a character may not contain the quote, quote escape or comment character or a
+   *     line end
    * @param quote the quote character to use, should be a single character or {@code null}, but is a
    *     String for proper interoperability with Enso; if a string that does not fit in a single
    *     character is provided, an exception is raised
@@ -116,14 +120,16 @@ public class DelimitedReader {
       String commentCharacter,
       boolean warningsAsErrors,
       ProblemAggregator problemAggregator) {
-    if (delimiter.length() > 1) {
-      throw new IllegalArgumentException(
-          "Delimiters consisting of multiple characters or code units are not supported.");
-    }
+    this.longDelimiter =
+        delimiter.length() > 1
+            ? new LongDelimiter(delimiter).validated(quote, quoteEscape, commentCharacter)
+            : null;
     if (delimiter.isEmpty()) {
       // User wants to read each row into a single cell. So we delimit on a character that we assume
       // is not in user data
       this.delimiter = UNUSED_CHARACTER;
+    } else if (longDelimiter != null) {
+      this.delimiter = LongDelimiter.PLACEHOLDER;
     } else {
       this.delimiter = delimiter.charAt(0);
     }
@@ -237,7 +243,16 @@ public class DelimitedReader {
     long line = parser.getContext().currentLine() + 1;
     String[] cells = parser.parseNext();
     if (cells == null) return null;
+    if (longDelimiter != null) {
+      for (int i = 0; i < cells.length; i++) {
+        cells[i] = longDelimiter.restore(cells[i]);
+      }
+    }
     return new Row(line, cells);
+  }
+
+  private void beginParsing(Reader input) {
+    parser.beginParsing(longDelimiter == null ? input : longDelimiter.replacingIn(input));
   }
 
   private record Row(long lineNumber, String[] cells) {}
@@ -376,7 +391,7 @@ public class DelimitedReader {
   public DelimitedFileMetadata readMetadata(Reader input) {
     markUsed();
     try {
-      parser.beginParsing(input);
+      beginParsing(input);
       detectHeaders();
       boolean hasAnyContent = getVisitedCharactersCount() > 0;
       return new DelimitedFileMetadata(
@@ -470,7 +485,7 @@ public class DelimitedReader {
     markUsed();
     Context context = Context.getCurrent();
     try {
-      parser.beginParsing(input);
+      beginParsing(input);
       detectHeaders();
       int columnCount = getColumnCount();
       if (columnCount == 0) {

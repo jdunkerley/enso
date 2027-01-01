@@ -1,10 +1,8 @@
-package org.enso.interpreter.instrument.command
+package org.enso.interpreter.instrument.delays
 
+import org.enso.interpreter.instrument.command.EditFileCmd
 import org.enso.interpreter.instrument.execution.RuntimeContext
-import org.enso.interpreter.instrument.job.{
-  EnsureCompiledJob,
-  SlowEnsureCompiledJob
-}
+import org.enso.interpreter.instrument.job.EnsureCompiledJob
 import org.enso.polyglot.runtime.Runtime.Api
 
 import scala.concurrent.ExecutionContext
@@ -16,9 +14,7 @@ class SlowEditFileCmd(request: Api.EditFileNotification, delay: Boolean)
     ctx: RuntimeContext,
     ec: ExecutionContext
   ): Unit = {
-    if (
-      ctx.executionService.getContext.isRandomDelayedCommandExecution && delay
-    ) {
+    if (delay) {
       try {
         Thread.sleep(2000)
       } catch {
@@ -28,7 +24,8 @@ class SlowEditFileCmd(request: Api.EditFileNotification, delay: Boolean)
     super.executeSynchronously(ctx, ec)
   }
 
-  override protected def compileJob(): EnsureCompiledJob = {
-    new SlowEnsureCompiledJob(Seq(request.path))
-  }
+  override protected def compileJob(
+    whenCompiled: () => Unit
+  ): EnsureCompiledJob =
+    new SlowEnsureCompiledJob(Seq(request.path), whenCompiled)
 }

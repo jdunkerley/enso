@@ -2,6 +2,7 @@ from Standard.Base import all
 import Standard.Base.Data.Json.Invalid_JSON
 import Standard.Base.Data.Read.Many_Files_List.Many_Files_List
 import Standard.Base.Data.Time.Errors.Date_Time_Format_Parse_Error
+import Standard.Base.Data.Vector.No_Wrap
 import Standard.Base.Errors.Common.Additional_Warnings
 import Standard.Base.Errors.Common.Floating_Point_Equality
 import Standard.Base.Errors.Common.Incomparable_Values
@@ -161,7 +162,8 @@ type Table
        ```
     @header (Widget.Vector_Editor item_editor=Widget.Text_Input item_default='"Column"')
     from_rows header:Vector rows:Vector -> Table & In_Memory_Table & Any =
-        columns = header.map_with_index i-> name-> [name, rows.map (_.at i)]
+        # The error of a row is wrapped once, with the row's index.
+        columns = header.map_with_index on_problems=No_Wrap.Value i-> name-> [name, rows.map (_.at i)]
         Table.new columns
 
     ## ---
@@ -1246,7 +1248,9 @@ type Table
        macros:
         - count: columns=[..Count]
         - sum: columns=[..Sum]
+        - product: columns=[..Product]
         - average: columns=[..Average]
+        - weighted average: columns=[..Weighted_Average]
         - mean: columns=[..Mean]
         - maximum: columns=[..Maximum]
         - minimum: columns=[..Minimum]
@@ -1274,6 +1278,8 @@ type Table
        Groups the rows in the table.
        The columns argument specifies which additional aggregations to perform
        and to return.
+       For the in-memory table, the groups will be in the order they first
+       occurred in the input (this is not guaranteed for database operations).
 
        ## Arguments
         - `group_by`: A list of columns to group by. These will be included at
@@ -3527,6 +3533,9 @@ type Table
        Returns a new table using a chosen field as the column header and then
        aggregating the rows within each value as specified. Optionally, a set of
        fields can be used to group the rows.
+       For the in-memory table, the new columns and the groups will be in the
+       order they first occurred in the input (this is not guaranteed for
+       database operations).
 
        ## Arguments
         - `group_by`: Set of fields to group by. If not provided, a single row

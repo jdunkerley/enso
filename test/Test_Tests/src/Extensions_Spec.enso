@@ -149,3 +149,22 @@ add_specs suite_builder =
             src = Frame_Hider.get_top_stack_frame
             loc = "Extensions_Spec.enso:149:19-49"
             src.take (..Last loc.length) . should_equal loc
+
+    suite_builder.group "assertions outside a spec" group_builder->
+        # here, in the group's body, the assertion runs outside any spec
+        ignoring_order = Panic.recover Any <| [1, 2].should_equal_ignoring_order [2, 1]
+        with_clue = Panic.recover Any <| Test.with_clue "a clue: " <| 1 . should_equal 1
+
+        group_builder.specify "should_equal_ignoring_order should work outside a spec" <|
+            ignoring_order.is_error . should_be_false
+
+        group_builder.specify "with_clue should work outside a spec" <|
+            with_clue.is_error . should_be_false
+
+        group_builder.specify "with_clue should nest, and be gone afterwards" <|
+            nested = expect_test_failure <|
+                Test.with_clue "a: " <| Test.with_clue "b: " <| Test.fail "c"
+            nested.message . should_equal "a: b: c"
+            after = expect_test_failure <|
+                Test.fail "d"
+            after.message . should_equal "d"

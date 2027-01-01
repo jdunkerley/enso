@@ -472,6 +472,9 @@ class RuntimeCommentEditTest
       runOnce()
       val vis = attach(id("plus_one x"))
       awaitValue(vis) shouldEqual Seq("4")
+      // it can have needed a run, whose end comes after the value
+      drain()
+      context.out.reset()
       val line = lineOf("y = plus_one x")
       edit(line, 0, start)
       1 + typeAt(line + at, typed) shouldEqual 13
@@ -916,6 +919,46 @@ class RuntimeCommentEditTest
       replace("unused = 7\n", "unused = 7 # because\n")
       drain()
       valuesOf(vis).last shouldEqual "6"
+  }
+
+  // the program of an aborted execution goes on to its end (#996)
+  it should "not show a value that the program of an aborted execution computed after the edit" in {
+    context.close()
+    System.setProperty("enso.jobs.forceInterruptTimeout", "500")
+    try startContext()
+    finally System.clearProperty("enso.jobs.forceInterruptTimeout")
+    openAndRun(text = chain, withIds = chainNodes)
+    receiveUntil(isCompletion)
+    drain()
+    val shown = nodes.map { case (_, id) => attach(id) }
+    shown.map(awaitValue(_).last) shouldEqual chainValues(3)
+    withLatch { latch =>
+      context.out.reset()
+      context.send(
+        Api.Request(
+          UUID.randomUUID(),
+          Api.RecomputeContextRequest(
+            contextId,
+            Some(Api.InvalidatedExpressions.All()),
+            None,
+            Seq()
+          )
+        )
+      )
+      // `a` and `b` are computed, `c` and `d` are not
+      awaitPrinted("started", 1)
+      nodes = nodes.map {
+        case ("3", id) => "5" -> id
+        case node      => node
+      }
+      awaitEditsHandled(1)(replace("a = 3", "a = 5"))
+      // the execution is aborted, and the edit is compiled
+      drain()
+      latch.countDown()
+      receiveUntil(isCompletion)
+      drain()
+    }
+    shown.map(valuesOf(_).last) shouldEqual chainValues(5)
   }
 
   /* Edits of all kinds in a random order. Whatever was left without an

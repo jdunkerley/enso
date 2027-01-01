@@ -164,6 +164,8 @@ public class ProgramTextTest {
 
   @Test
   public void documentationWhereItIsNoStatement() {
+    // it is an error among the lines of an operator block
+    assertDifferent("main =\n    1\n        + 2\n", "main =\n    1\n        + 2\n        ## Why\n");
     assertDifferentAfter("        2\n", "        ## why\n        2\n");
     var before = "main =\n    if True then\n        1\n    else\n        2\n";
     assertDifferent(before, before.replace("    else", "    ## why\n    else"));

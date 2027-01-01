@@ -2,6 +2,7 @@ from Standard.Base import all
 
 from Standard.Test import Test
 
+import project.DuckDB_Bulk_Load_Spec
 import project.DuckDB_Extra_Pending_Spec
 import project.DuckDB_In_Memory_Spec
 import project.DuckDB_Parquet_Spec
@@ -10,6 +11,7 @@ import project.DuckDB_Widgets_Spec
 
 main filter=Nothing =
     suite = Test.build suite_builder->
+        DuckDB_Bulk_Load_Spec.add_specs suite_builder
         DuckDB_Extra_Pending_Spec.add_specs suite_builder
         DuckDB_In_Memory_Spec.add_specs suite_builder
         DuckDB_Parquet_Spec.add_specs suite_builder

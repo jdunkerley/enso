@@ -214,9 +214,17 @@ type SQLServer_Dialect
        private: true
        ---
     adapt_unified_column : Internal_Column -> Value_Type -> (SQL_IR_Expression -> SQL_Type_Reference) -> SQL_Type_Mapping -> Internal_Column
-    adapt_unified_column self column approximate_result_type infer_result_type_from_database_callback mapping =
-        _ = [column, approximate_result_type, infer_result_type_from_database_callback, mapping]
-        column
+    adapt_unified_column self (column : Internal_Column) approximate_result_type infer_result_type_from_database_callback mapping =
+        if approximate_result_type.is_text.not then column else
+            db_type = mapping.sql_type_to_value_type column.sql_type_reference.get
+            case db_type of
+                ## The database reports a fixed length where the unified type has a
+                   variable one. The cast corrects the type; values that were
+                   already padded stay padded.
+                Value_Type.Char _ _ -> if db_type == approximate_result_type then column else
+                    target_type = mapping.value_type_to_sql approximate_result_type Problem_Behavior.Report_Error
+                    self.make_cast column mapping target_type infer_result_type_from_database_callback
+                _ -> column
 
     ## ---
        private: true
@@ -229,17 +237,27 @@ type SQLServer_Dialect
        used only to override the type in cases where the default one that the
        database uses is not what we want.
     cast_op_type self (op_kind:Text) (args:(Vector Internal_Column)) (expression:SQL_IR_Expression) =
-        is_int ic =
+        is_int ic:Internal_Column =
             typeid = ic.sql_type_reference.get.typeid
-            typeid == Java_Types.SMALLINT || typeid == Java_Types.INTEGER || typeid == Java_Types.BIGINT
+            typeid == Java_Types.TINYINT || typeid == Java_Types.SMALLINT || typeid == Java_Types.INTEGER || typeid == Java_Types.BIGINT
+        is_decimal ic:Internal_Column =
+            typeid = ic.sql_type_reference.get.typeid
+            typeid == Java_Types.DECIMAL || typeid == Java_Types.NUMERIC
 
         cast_to = case op_kind of
             "AVG" ->
                 if is_int (args.at 0) then "FLOAT" else Nothing
+            "WEIGHTED_AVERAGE" ->
+                # Also with a floating point value: a `SUM` of `INT` weights is an
+                # `INT` here, and overflows.
+                if is_decimal (args.at 0) || is_decimal (args.at 1) then Nothing else "FLOAT"
             "STDDEV_POP" ->
                 if is_int (args.at 0) then "FLOAT" else Nothing
             "STDDEV_SAMP" ->
                 if is_int (args.at 0) then "FLOAT" else Nothing
+            # A `SUM` of `INT` is an `INT` here, and overflows.
+            "SUM" ->
+                if is_int (args.at 0) then "BIGINT" else Nothing
             _ -> Nothing
 
         if cast_to.is_nothing then expression else
@@ -292,7 +310,9 @@ type SQLServer_Dialect
             Aggregate_Column.Standard_Deviation _ _ _ -> True
             Aggregate_Column.Concatenate _ _ _ _ _ _ -> True
             Aggregate_Column.Sum _ _ -> True
+            Aggregate_Column.Product _ _ -> unsupported "Product"
             Aggregate_Column.Average _ _ -> True
+            Aggregate_Column.Weighted_Average _ _ _ -> True
             Aggregate_Column.Median _ _ -> unsupported "Median"
             Aggregate_Column.SQL _ _ _ -> True
             Aggregate_Column.ST_Union _ _ -> unsupported "ST_Union"
@@ -321,6 +341,21 @@ type SQLServer_Dialect
             Feature.Aggregate -> True
             Feature.Offset -> True
             Feature.Add_Group_Number -> True
+            Feature.Integration_Tests -> True
+            Feature.Make_Table_From -> True
+            Feature.Replace -> True
+            Feature.Merge -> True
+            Feature.Cross_Join -> True
+            # Off: rounding, text, regex, `is_in` and numeric operations still write SQL that SQL Server rejects.
+            Feature.Column_Operations -> False
+            # Off: `prepare_distinct` writes `DISTINCT ON`, which SQL Server does not have.
+            Feature.Distinct -> False
+            # Off: it replaces by regular expression, and SQL Server 2022 has no `REGEXP_REPLACE`.
+            Feature.Text_Cleanse -> False
+            # Off: SQL Server ignores an `ORDER BY` in a subquery, so numbered rows come back unordered.
+            Feature.Add_Row_Number -> False
+            # Off: `take` and `drop` number the rows with `add_row_number`.
+            Feature.Sample -> False
             Feature.Spatial -> False
             _ -> False
 
@@ -481,7 +516,7 @@ private _generate_expression dialect base_gen expr expression_kind:Expression_Ki
         wrapped = case value of
             Nothing -> SQL_Builder.code "NULL"
             _ -> SQL_Builder.interpolation value
-        pair wrapped [wrapped]
+        pair (_align_type wrapped Expression_Kind.Value expression_kind) [wrapped]
     SQL_IR_Expression.Literal value ->
         modified_value = case value of
             "TRUE" -> "1"
@@ -495,8 +530,11 @@ private _generate_expression dialect base_gen expr expression_kind:Expression_Ki
     SQL_IR_Expression.Operation op_kind arguments metadata ->
         op = dialect.dialect_operations.operations_dict.get op_kind (Error.throw <| Unsupported_Database_Operation.Error op_kind)
         materialize_child_null_check = _op_needs_to_materialize_null_checks op_kind
-        is_branch i = op_kind == "IIF" && i > 0
-        parsed_args_and_null_checks = arguments.map_with_index (i->c-> _generate_expression dialect base_gen c (_op_expected_kind op_kind i) (materialize_child_null_check || is_branch i))
+        # The conditions of a `CASE` are at the even positions, before its fallback.
+        is_case_condition i = op_kind == "CASE" && i % 2 == 0 && i != arguments.length-1
+        is_branch i = (op_kind == "IIF" && i > 0) || (op_kind == "CASE" && is_case_condition i . not)
+        expected_kind i = if is_case_condition i then Expression_Kind.Boolean_Condition else _op_expected_kind op_kind i
+        parsed_args_and_null_checks = arguments.map_with_index (i->c-> _generate_expression dialect base_gen c (expected_kind i) (materialize_child_null_check || is_branch i))
         parsed_args = parsed_args_and_null_checks.map .first
         ## An IIF is null if its condition is, but a null in the branch that is not taken does not count.
            So each branch checks for nulls itself.
@@ -508,13 +546,19 @@ private _generate_expression dialect base_gen expr expression_kind:Expression_Ki
            becomes the expression.
         expr_result = if op_kind == "IS_NULL" then _generate_is_null_expr null_checks else
             base_gen.apply_op_generator_with_metadata op parsed_args metadata
-        null_checks_result = if op_kind == "IS_NULL" || materialize_child_null_check then [] else null_checks
+        # `IS_EMPTY` is true of a `NULL`, so it is never `NULL` itself.
+        null_checks_result = if op_kind == "IS_NULL" || op_kind == "IS_EMPTY" || materialize_child_null_check then [] else null_checks
         has_kind = _op_return_kind op_kind
         converted_expr = _align_type expr_result has_kind expression_kind
-        final_expr = if materialize_null_check then _generate_null_check_sql_builder null_checks_result converted_expr else 
-            converted_expr
-
-        pair final_expr null_checks_result
+        case op_kind of
+            "AND" -> _connective_result expr_result expression_kind
+            "OR" -> _connective_result expr_result expression_kind
+            # Each result has checked itself, but an operation around the `CASE` has to check it.
+            "CASE" -> pair converted_expr [_align_type expr_result has_kind Expression_Kind.Value]
+            _ ->
+                final_expr = if materialize_null_check then _generate_null_check_sql_builder null_checks_result converted_expr else
+                    converted_expr
+                pair final_expr null_checks_result
     SQL_IR_Expression.List values ->
         parsed_args_and_null_checks = values.map (v-> _generate_expression dialect base_gen v expression_kind materialize_null_check)
         final_expr = SQL_Builder.join ", " (parsed_args_and_null_checks.map p->p.first)
@@ -529,6 +573,15 @@ private _generate_expression dialect base_gen expr expression_kind:Expression_Ki
 type Expression_Kind
     Boolean_Condition
     Value
+
+## An `AND` or `OR` can be known although an operand is not: `NULL OR TRUE` is
+   true. So its value has to be `NULL` exactly where the condition is unknown,
+   not where an operand is, and that value is what an operation around it checks
+   for `NULL`.
+private _connective_result condition (expected_kind : Expression_Kind) =
+    value = SQL_Builder.code "CASE WHEN " ++ condition ++ " THEN CAST(1 AS BIT) WHEN NOT " ++ condition.paren ++ " THEN CAST(0 AS BIT) END"
+    result = if expected_kind == Expression_Kind.Value then value else condition
+    pair result [value]
 
 private _align_type expr (has_kind : Expression_Kind) (expected_kind : Expression_Kind) =
     if has_kind == expected_kind then expr else
@@ -552,15 +605,17 @@ private _generate_is_null_expr null_checks:Vector -> SQL_Builder =
 private _op_expected_kind op arg_pos -> Expression_Kind =
     case op of
         "NOT" -> Expression_Kind.Boolean_Condition
+        "AND" -> Expression_Kind.Boolean_Condition
+        "OR" -> Expression_Kind.Boolean_Condition
         "IIF" -> [Expression_Kind.Boolean_Condition, Expression_Kind.Value, Expression_Kind.Value] . at arg_pos
         _ -> Expression_Kind.Value
 
 private _op_return_kind op -> Expression_Kind = 
-    return_bool_ops = ["NOT", "BETWEEN", ">=", ">", "<=", "<", "!=", "==", "IN", "IS_NULL", "LIKE", "STARTS_WITH", "ENDS_WITH", "CONTAINS", "EQUALS_IGNORE_CASE", "IS_EMPTY"]
+    return_bool_ops = ["NOT", "AND", "OR", "BETWEEN", ">=", ">", "<=", "<", "!=", "==", "IN", "IS_NULL", "LIKE", "STARTS_WITH", "ENDS_WITH", "CONTAINS", "EQUALS_IGNORE_CASE", "IS_EMPTY"]
     if return_bool_ops.contains op then Expression_Kind.Boolean_Condition else Expression_Kind.Value
 
 private _op_needs_to_materialize_null_checks op -> Boolean =
-    ["FILL_NULL", "COALESCE", "COUNT_IS_NULL", "COUNT_EMPTY", "COUNT_NOT_EMPTY", "COUNT", "SUM", "AVG", "LONGEST", "SHORTEST", "COUNT_DISTINCT", "COUNT_DISTINCT_INCLUDE_NULL", "STDDEV_POP", "STDDEV_SAMP", "CONCAT", "CONCAT_QUOTE_IF_NEEDED", "MIN", "MAX"].contains op
+    ["FILL_NULL", "COALESCE", "COUNT_IS_NULL", "COUNT_EMPTY", "COUNT_NOT_EMPTY", "COUNT", "SUM", "AVG", "WEIGHTED_AVERAGE", "LONGEST", "SHORTEST", "COUNT_DISTINCT", "COUNT_DISTINCT_INCLUDE_NULL", "STDDEV_POP", "STDDEV_SAMP", "CONCAT", "CONCAT_QUOTE_IF_NEEDED", "MIN", "MAX", "RUNTIME_ERROR"].contains op
 
 ## ---
    private: true
@@ -569,7 +624,7 @@ make_dialect_operations =
     cases = [["LOWER", Base_Generator.make_function "LOWER"], ["UPPER", Base_Generator.make_function "UPPER"]]
     text = [starts_with, contains, ends_with, like, agg_shortest, agg_longest, make_case_sensitive, ["REPLACE", replace], left, right, ["SUBSTR", _make_mid], index_of, last_index_of, ["REVERSE", Base_Generator.make_function "REVERSE"], _make_pad "PAD_LEFT", _make_pad "PAD_RIGHT"]+concat_ops+cases+trim_ops
     counts = [agg_count_is_null, agg_count_empty, agg_count_not_empty, ["COUNT_DISTINCT", agg_count_distinct], ["COUNT_DISTINCT_INCLUDE_NULL", agg_count_distinct_include_null]]
-    arith_extensions = [floating_point_div, mod_op, decimal_div, decimal_mod, ["ROW_MIN", Base_Generator.make_function "LEAST"], ["ROW_MAX", Base_Generator.make_function "GREATEST"]]
+    arith_extensions = [floating_point_div, mod_op, decimal_div, decimal_mod, ["ROW_MIN", _make_row_extreme "LEAST"], ["ROW_MAX", _make_row_extreme "GREATEST"]]
     bool = [bool_or]
 
     stddev_pop = ["STDDEV_POP", Base_Generator.make_function "STDEVP"]
@@ -577,11 +632,23 @@ make_dialect_operations =
     stats = [stddev_pop, stddev_samp]
     date_ops = [["year", Base_Generator.make_function "year"], make_datepart "quarter", ["month", Base_Generator.make_function "month"], make_datepart "week" "iso_week", ["day", Base_Generator.make_function "day"], make_datepart "hour", make_datepart "minute", make_datepart "day_of_year" "dayofyear", make_day_of_week, make_datepart "second", make_datepart "millisecond", make_extract_microsecond, ["date_add", make_date_add], ["date_diff", make_date_diff], ["date_trunc_to_day", make_date_trunc_to_day], ["first_of_month", make_first_of_month], ["end_of_month", make_end_of_month]]
     special_overrides = [is_empty, ["IIF", _make_iif]]
-    other = [["RUNTIME_ERROR", make_runtime_error_op]]
+    other = [["RUNTIME_ERROR", make_runtime_error_op], ["ROW_NUMBER_IN_GROUP", _make_row_number_in_group]]
     windows = [["LEAD", _make_lead_lag "LEAD"], ["LAG", _make_lead_lag "LAG"], ["LEAD_CLOSEST", _make_lead_lag_closest_value "LEAD"], ["LAG_CLOSEST", _make_lead_lag_closest_value "LAG"], ["GROUP_NUMBER_STANDARD_DEVIATION_POPULATION", make_group_number_standard_deviation "STDEVP"], ["GROUP_NUMBER_STANDARD_DEVIATION_SAMPLE", make_group_number_standard_deviation "STDEV"]]
     my_mappings = text + counts + arith_extensions + bool + stats + date_ops + special_overrides + other + windows
     base = Base_Generator.base_dialect_operations . extend_with my_mappings
     Base_Generator.Dialect_Operations.Value (base.operations_dict.remove "IS_IN")
+
+## `ROW_NUMBER` needs an `ORDER BY` here; any order will do.
+private _make_row_number_in_group arguments:Vector -> SQL_Builder =
+    SQL_Builder.code "row_number() OVER (PARTITION BY " ++ SQL_Builder.join ", " arguments ++ " ORDER BY (SELECT NULL))"
+
+## `LEAST` and `GREATEST` take at most 254 arguments, so more of them are nested.
+private _make_row_extreme function_name =
+    generator arguments:Vector =
+        if arguments.length <= 254 then SQL_Builder.code function_name+"(" ++ SQL_Builder.join ", " arguments ++ ")" else
+            first = generator (arguments.take (..First 254))
+            @Tail_Call generator ([first] + arguments.drop (..First 254))
+    generator
 
 private _make_iif arguments:Vector -> SQL_Builder =
     case arguments.length of
@@ -1075,7 +1142,8 @@ make_runtime_error_op arguments =
     error_message = arguments.at 0
     variable_to_defer = arguments.at 1
 
-    SQL_Builder.code "CAST('[ENSO INVARIANT VIOLATED: '||" ++ error_message ++ "||'] '||COALESCE(" ++ variable_to_defer ++ "::TEXT,'NULL') AS BOOLEAN)"
+    # The cast of this text to `BIT` fails, and the message shows it.
+    SQL_Builder.code "CAST(CONCAT('[ENSO INVARIANT VIOLATED: ', " ++ error_message ++ ", '] ', COALESCE(CAST(" ++ variable_to_defer ++ " AS NVARCHAR(MAX)), 'NULL')) AS BIT)"
 
 ## ---
    private: true
