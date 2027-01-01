@@ -45,6 +45,11 @@
   `prices.map`, shows a `+`. Pressing it writes a function that passes its first
   parameter through (`item-> item`) and opens it as a frame, ready for
   components to be added. One undo removes both.][1006]
+- [Long lists are easier to read and edit: on one line a list shows its first
+  three items and how many more there are, and its arrow opens all of them below
+  it, one to a line, to drag, change, remove and add. In a node whose arguments
+  are in rows, a list opens the same way inside the node, and each item takes a
+  connection of its own.][1171]
 - [Components can be added inside an open function frame with the component
   browser, by the same gestures as on the graph: the `+` under a component,
   Enter, or an edge dragged from a component or a parameter to empty space in
@@ -739,6 +744,7 @@
 [1005]: https://github.com/jdunkerley/enso/pull/1005
 [997]: https://github.com/jdunkerley/enso/pull/997
 [977]: https://github.com/jdunkerley/enso/pull/977
+[1171]: https://github.com/jdunkerley/enso/pull/1171
 [976]: https://github.com/jdunkerley/enso/pull/976
 [967]: https://github.com/jdunkerley/enso/pull/967
 [960]: https://github.com/jdunkerley/enso/pull/960

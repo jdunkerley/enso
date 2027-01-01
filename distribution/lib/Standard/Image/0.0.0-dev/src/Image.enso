@@ -1,5 +1,6 @@
 from Standard.Base import all
 import Standard.Base.Errors.File_Error.File_Error
+import Standard.Base.Internal.Project_Data_Folder
 import Standard.Base.Runtime.Context
 import Standard.Base.System.File.Generic.Writable_File.Writable_File
 from Standard.Base.Metadata import Widget
@@ -124,6 +125,7 @@ type Image
             _ -> [flags]
         int_flags = MatOfInt.new (write_flags.flat_map x-> [x.to_integer, x.value])
         write_to_local_file file:File =
+            Project_Data_Folder.ensure_data_folder file
             Panic.catch JException (Java_Codecs.write file.path self.opencv_mat int_flags) _->
                  Error.throw (File_Error.IO_Error path.file 'Failed to write to the file')
         r = if path.is_local then write_to_local_file path.file else
