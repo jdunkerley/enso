@@ -17,7 +17,7 @@ import Standard.Base.Errors.Common.Floating_Point_Equality
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 from Standard.Base.Data.Statistics import check_running_support
 
-from Standard.Table import Bits, Column, Fill_With, Previous_Value, Set_Mode, Table, Value_Type
+from Standard.Table import Bits, Fill_With, Set_Mode, Value_Type
 import Standard.Table.Internal.Add_Row_Number
 import Standard.Table.Internal.Problem_Builder.Problem_Builder
 import Standard.Table.Internal.Table_Helpers
