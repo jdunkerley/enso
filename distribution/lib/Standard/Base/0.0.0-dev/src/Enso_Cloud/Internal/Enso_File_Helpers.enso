@@ -62,16 +62,18 @@ generic_create_asset (destination : Enso_File) (allow_existing : Boolean) (creat
                     File_Error.Not_Found _ -> Nothing
                     _ -> Error.throw error
             if existing_asset.is_nothing.not && allow_existing.not then Error.throw (File_Error.Already_Exists destination) else
+                ## Currently we just report the race condition and request the user to re-run.
+                   We don't retry automatically because it is harder than it seems - the `create_action` usually
+                   depends on some user code that is writing to a stream (the callback given to `with_output_stream`).
+                   This action is generally not expected to be run more than once, but a simple retry logic would do exactly that.
+                   If ever needed, we could implement a more sophisticated retry mechanism, that saves the payload
+                   into memory or a temporary file and relies on that for the retry.
+                   For now, reporting the race condition in a sane way seemed like the simplest choice.
+                   This situation should be very rare.
+                handle_already_exists _ =
+                    Error.throw (Illegal_State.Error "A race-condition has been encountered - another process has created a colliding resource at "+destination.path+". Please try re-running the operation.")
                 error_handlers = if existing_asset.is_nothing.not then Dictionary.empty else
-                    ## Currently we just report the race condition and request the user to re-run.
-                       We don't retry automatically because it is harder than it seems - the `create_action` usually
-                       depends on some user code that is writing to a stream (the callback given to `with_output_stream`).
-                       This action is generally not expected to be run more than once, but a simple retry logic would do exactly that.
-                       If ever needed, we could implement a more sophisticated retry mechanism, that saves the payload
-                       into memory or a temporary file and relies on that for the retry.
-                       For now, reporting the race condition in a sane way seemed like the simplest choice.
-                       This situation should be very rare.
-                    Dictionary.from_vector [["resource_already_exists", Error.throw (Illegal_State.Error "A race-condition has been encountered - another process has created a colliding resource at "+destination.path+". Please try re-running the operation.")]]
+                    Dictionary.from_vector [["resource_already_exists", handle_already_exists]]
                 create_action parent_directory_asset existing_asset error_handlers
 
 ## ---
