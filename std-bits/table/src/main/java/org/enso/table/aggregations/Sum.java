@@ -1,5 +1,6 @@
 package org.enso.table.aggregations;
 
+import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.List;
 import org.enso.base.polyglot.NumericConverter;
@@ -9,6 +10,7 @@ import org.enso.table.data.column.storage.ColumnDoubleStorage;
 import org.enso.table.data.column.storage.ColumnLongStorage;
 import org.enso.table.data.column.storage.ColumnStorage;
 import org.enso.table.data.column.storage.ColumnStorageWithInferredStorage;
+import org.enso.table.data.column.storage.type.BigDecimalType;
 import org.enso.table.data.column.storage.type.BigIntegerType;
 import org.enso.table.data.column.storage.type.FloatType;
 import org.enso.table.data.column.storage.type.IntegerType;
@@ -36,6 +38,8 @@ public class Sum extends Aggregator {
       case IntegerType integerType -> new InferredIntegerBuilder(size, problemAggregator);
       case BigIntegerType bigIntegerType -> Builder.getForBigInteger(size, problemAggregator);
       case FloatType floatType -> Builder.getForDouble(floatType, size, problemAggregator);
+      case BigDecimalType bigDecimalType ->
+          Builder.getForType(bigDecimalType, size, problemAggregator);
       case NullType nullType -> Builder.getForType(nullType, size, problemAggregator);
       default ->
           throw new IllegalStateException("Unexpected input type for Sum aggregate: " + inputType);
@@ -56,6 +60,7 @@ public class Sum extends Aggregator {
       case IntegerType integerType -> new IntegerSumAccumulator();
       case BigIntegerType bigIntegerType -> new IntegerSumAccumulator();
       case FloatType floatType -> new FloatSumAccumulator();
+      case BigDecimalType _ -> new DecimalSumAccumulator();
       case NullType nullType -> new NullAccumulator();
       default ->
           throw new IllegalStateException("Unexpected input type for Sum aggregate: " + inputType);
@@ -195,6 +200,28 @@ public class Sum extends Aggregator {
     }
 
     Double summarize() {
+      return accumulator;
+    }
+  }
+
+  private static final class DecimalSumAccumulator extends SumAccumulator {
+    private BigDecimal accumulator = null;
+
+    @Override
+    void accumulate(List<Integer> indexes, ColumnStorage<?> storage) {
+      Context context = Context.getCurrent();
+      for (int row : indexes) {
+        Object value = storage.getItemBoxed(row);
+        if (value != null) {
+          BigDecimal decimal = NumericConverter.coerceToBigDecimal(value);
+          accumulator = accumulator == null ? decimal : accumulator.add(decimal);
+        }
+        context.safepoint();
+      }
+    }
+
+    @Override
+    Object summarize() {
       return accumulator;
     }
   }
