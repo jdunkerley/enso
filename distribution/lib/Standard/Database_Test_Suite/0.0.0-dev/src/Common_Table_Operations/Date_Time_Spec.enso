@@ -2,7 +2,7 @@ from Standard.Base import all
 import Standard.Base.Errors.Common.Type_Error
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 
-from Standard.Table import Table, Value_Type
+from Standard.Table import Column, Table, Value_Type
 from Standard.Table.Errors import Inexact_Type_Coercion, Invalid_Value_Type
 import Standard.Table.Expression.Expression_Error
 
@@ -275,6 +275,11 @@ add_specs suite_builder setup =
             back.value_type . should_equal Value_Type.Date
             back.to_vector . should_equal [Date.new 1900 1 1, Date.new 1900 2 28, Date.new 1900 3 1, Date.new 2023 3 15, Nothing, Nothing]
 
+        ## What the clock shows, as the database sees it. The instants may differ: SQL Server has no time
+           zone of its own, and uses UTC.
+        by_the_clock column = [column.truncate, column.hour, column.minute, column.second].map .to_vector
+        by_the_clock_of times = [times.map .date, times.map .hour, times.map .minute, times.map .second]
+
         group_builder.specify "should convert to and from Excel's date numbers with a time of day, also when the clocks change" <|
             # The clocks change on the last two days in many zones.
             times = [Date_Time.new 2023 3 15 6, Date_Time.new 2023 3 15 23 59 59 millisecond=999, Date_Time.new 2023 3 15, Date_Time.new 2024 3 31 12, Date_Time.new 2024 10 27 12]
@@ -284,7 +289,23 @@ add_specs suite_builder setup =
                 actual.should_equal expected epsilon=0.00000001
             back = t.evaluate_expression "from_excel_date([N])"
             back.value_type.is_date_time . should_be_true
-            back.to_vector . should_equal_tz_agnostic times
+            by_the_clock back . should_equal (by_the_clock_of times)
+
+        group_builder.specify "should allow to truncate a Date_Time to its date" <|
+            t = table_builder [["A", [Date_Time.new 2020 12 31 23 59 59, Date_Time.new 2024 2 29, Nothing]], ["X", [0, 1, 2]]] . sort "X"
+            r = t.at "A" . truncate
+            r.value_type . should_equal Value_Type.Date
+            r.to_vector . should_equal [Date.new 2020 12 31, Date.new 2024 2 29, Nothing]
+
+        group_builder.specify "should allow to calculate with the day of the week, and to find the first and the last day of a period" <|
+            # Sunday 2022-09-11 to Saturday 2022-09-17.
+            dates = 0.up_to 7 . map i-> Date.new 2022 9 11+i
+            t = table_builder [["A", dates]] . sort "A"
+            t.evaluate_expression "10 - day_of_week([A], ..Monday) * 2" . to_vector . should_equal [-4, 8, 6, 4, 2, 0, -2]
+            [Day_Of_Week.Sunday, Day_Of_Week.Monday, Day_Of_Week.Wednesday].each first_day->
+                t.at "A" . first_of_week first_day . to_vector . should_equal (dates.map d-> d.start_of (Date_Period.Week first_day))
+            t.at "A" . first_of_month . to_vector . distinct . should_equal [Date.new 2022 9 1]
+            t.at "A" . end_of_month . to_vector . distinct . should_equal [Date.new 2022 9 30]
 
         group_builder.specify "should allow to get the time of day of a Date_Time" <|
             # Also on a day on which the clocks change in many zones, and in another zone.
@@ -301,9 +322,12 @@ add_specs suite_builder setup =
             times = [31, 27].zip [3, 10] day-> month-> [0, 3, 12, 22, 23].map hour-> Date_Time.new 2024 month day hour 30
             more = [Date_Time.new 2024 4 25 23 30, Date_Time.new 2024 4 26 1 30, Date_Time.new 2024 4 26 23 30]
             all_times = times.flatten + more
-            t = table_builder [["A", all_times], ["X", 0.up_to all_times.length . to_vector]] . sort "X"
-            # Compared as the database gives them back: DuckDB's driver reads some of them an hour off in Egypt.
-            t.evaluate_expression "from_excel_date(to_excel_date([A]))" . to_vector . should_equal_tz_agnostic (t.at "A" . to_vector)
+            numbers = Column.from_vector "N" all_times . to_excel_date . to_vector
+            t = table_builder [["A", all_times], ["N", numbers], ["X", 0.up_to all_times.length . to_vector]] . sort "X"
+            back = t.evaluate_expression "from_excel_date([N])"
+            by_the_clock back . should_equal (by_the_clock_of all_times)
+            t.evaluate_expression "to_excel_date([A])" . to_vector . zip numbers actual-> expected->
+                actual.should_equal expected epsilon=0.00000001
 
         group_builder.specify "gives missing parts for a column of missing values only" <|
             if setup.is_database.not then

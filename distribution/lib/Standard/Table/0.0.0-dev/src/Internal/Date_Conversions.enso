@@ -55,11 +55,12 @@ private _excel_number (column : Column & Any) has_time:Boolean =
 from_excel_date (column : Column & Any) -> Column & Any =
     Value_Type_Checks.is_numeric column
     is_date = column.value_type.is_integer
-    number = if is_date then _as_operand column else _to_integer column.floor
+    number = if is_date then _as_operand column else _whole_part column
     days = (number < 60).iif (number + 1) number
-    date = column.const excel_epoch . date_add (((number < 1) || (number == 60)).iif Nothing days) Date_Period.Day
+    valid_days = (number < 1).iif Nothing ((number == 60).iif Nothing days)
+    date = column.const excel_epoch . date_add valid_days Date_Period.Day
     result = if is_date then date else
-        millis = _to_integer ((column - number) * millis_per_day + 0.5).floor
+        millis = _whole_part (column % 1 * millis_per_day + 0.5)
         _at_millis_of_day date millis
     result.rename (_name "from_excel_date" column)
 
@@ -78,6 +79,12 @@ private millis_per_day = 86400000
    Gives whole numbers the type of integers, which databases may not.
 private _to_integer (column : Column & Any) =
     if column.value_type.is_integer then column else column.cast Value_Type.Integer
+
+## ---
+   private: true
+   ---
+   The number without its fraction. Not every database has `floor` for decimals.
+private _whole_part (column : Column & Any) = _to_integer (column - column % 1)
 
 ## ---
    private: true
