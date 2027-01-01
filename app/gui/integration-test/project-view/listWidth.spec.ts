@@ -51,6 +51,24 @@ async function box(locator: Locator) {
   return box!
 }
 const widthOf = async (node: Locator) => (await box(node)).width
+/**
+ * The width of a node once it has held still: selected, it shows more (the buttons of its items),
+ * and grows into that in steps over the next half second or so.
+ */
+const settledWidthOf = (node: Locator) =>
+  node.evaluate(
+    (element) =>
+      new Promise<number>((resolve) => {
+        let [width, since] = [0, 0]
+        const look = (time: number) => {
+          const now = element.getBoundingClientRect().width
+          if (now !== width) [width, since] = [now, time]
+          if (time - since > 500) resolve(width)
+          else requestAnimationFrame(look)
+        }
+        requestAnimationFrame(look)
+      }),
+  )
 
 async function answer(page: Page, ...names: string[]) {
   for (const name of names) {
@@ -349,7 +367,7 @@ test.describe('A node made wider', () => {
     await page.keyboard.press('Space')
     const panel = node.locator('.GraphVisualization')
     await expect(panel).toBeVisible()
-    const before = await widthOf(node)
+    const before = await settledWidthOf(node)
     await resize(page, node, 300)
     await expect.poll(() => widthOf(node)).toBeGreaterThan(before + 299)
     await expect.poll(async () => (await widthOf(panel)) - (await widthOf(node))).toBeLessThan(2)
