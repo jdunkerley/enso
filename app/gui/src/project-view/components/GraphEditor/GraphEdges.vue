@@ -124,11 +124,11 @@ function edgeInteractionClick() {
   // whose name means another binding there) changes nothing, dropped on a port that refuses it or
   // anywhere else on a node that cannot take it. Such a drop is never one on the empty graph: it
   // ends the drag, and an edge whose end was being moved keeps its connection.
-  const refused = graph.value.mouseEditedEdge.target == null ? selection?.refusedPort : undefined
+  const refused = graph.value.mouseEditedEdge.target == null && selection?.isDropRefused === true
   const droppedOn = targetNode ?? selection?.hoveredNode
   if (
     source != null &&
-    (refused != null || (droppedOn != null && !graph.value.canConnect(source, droppedOn, target)))
+    (refused || (droppedOn != null && !graph.value.canConnect(source, droppedOn, target)))
   ) {
     graph.value.mouseEditedEdge = undefined
     return true
@@ -241,10 +241,6 @@ async function createEdge(source: AstId, target: PortId) {
       const targetType = castNeeded && findCompatibleType(connectionType?.hiddenTypes, expectedType)
       let portValueToSet = undefined
       if (targetType) {
-        module.value.addMissingImports(
-          edit,
-          requiredImports(suggestionDb.value.entries, targetType),
-        )
         if (!Ast.isIdentifier(targetType.name)) {
           console.error(
             'SuggestionDB has a type which is not an identifier:',
@@ -255,6 +251,11 @@ async function createEdge(source: AstId, target: PortId) {
             edit,
             identAst,
             Ast.Ident.new(edit, targetType.name),
+          )
+          module.value.addMissingImports(
+            edit,
+            requiredImports(suggestionDb.value.entries, targetType),
+            portValueToSet,
           )
         }
       }

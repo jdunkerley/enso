@@ -57,7 +57,8 @@ add_filter_specs suite_builder setup =
             t.filter "X" (..Equal to=100) . at "X" . to_vector . should_equal [100]
             t.filter "X" (Filter_Condition.Equal to=123) . at "X" . to_vector . should_equal []
 
-            case setup.flagged ..Supports_Infinity of
+            # A database with no infinity may still answer that every number is finite.
+            case setup.is_operation_supported "IS_FINITE" of
                 True ->
                     t.filter "X" (Filter_Condition.Is_Finite) . at "ix" . to_vector . should_equal [1, 2, 4, 5]
                     t.filter "X" (Filter_Condition.Is_Infinite) . at "ix" . to_vector . should_equal []

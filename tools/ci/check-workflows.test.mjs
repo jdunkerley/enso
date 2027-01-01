@@ -1240,6 +1240,33 @@ describe('checkPublicTypes', () => {
       [`${at} \`public-types\` is [Geo, Old] but Main.enso exports [Geo]`],
     )
   })
+  test('reports an exported type that is documented as private', () => {
+    const files = lib('name: Geo\npublic-types: [Geo]\n', main)
+    files['distribution/lib/Standard/Geo/0.0.0-dev/src/Geo.enso'] = [
+      '## ---',
+      '   private: true',
+      '   ---',
+      '   A place.',
+      'type Geo',
+      '    ## A public constructor.',
+      '    Point',
+    ].join('\n')
+    assert.deepEqual(checkPublicTypes(fixture({}, files)), [
+      'distribution/lib/Standard/Geo/0.0.0-dev/src/Main.enso: exports `Geo`, whose doc comment says `private: true`, so it has no help',
+    ])
+  })
+  test('accepts a public type with private parts', () => {
+    const files = lib('name: Geo\npublic-types: [Geo]\n', main)
+    files['distribution/lib/Standard/Geo/0.0.0-dev/src/Geo.enso'] = [
+      '## A place.',
+      'type Geo',
+      '    ## ---',
+      '       private: true',
+      '       ---',
+      '    Value',
+    ].join('\n')
+    assert.deepEqual(checkPublicTypes(fixture({}, files)), [])
+  })
   test('reports an export of Main.enso it cannot read', () => {
     assert.deepEqual(
       checkPublicTypes(

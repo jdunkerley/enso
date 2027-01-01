@@ -9,7 +9,6 @@ import org.enso.interpreter.Constants;
 import org.enso.interpreter.dsl.BuiltinMethod;
 import org.enso.interpreter.node.expression.builtin.text.util.ExpectStringNode;
 import org.enso.interpreter.node.expression.foreign.HostValueToEnsoNode;
-import org.enso.interpreter.runtime.EnsoContext;
 
 @BuiltinMethod(
     type = "Polyglot",
@@ -23,13 +22,13 @@ public class GetMemberNode extends Node {
   private final BranchProfile err = BranchProfile.create();
 
   Object execute(Object object, Object member_name) {
+    var name = expectStringNode.execute(member_name);
     try {
-      var value = library.readMember(object, expectStringNode.execute(member_name));
+      var value = library.readMember(object, name);
       return fromHost.execute(value);
     } catch (UnsupportedMessageException | UnknownIdentifierException e) {
       err.enter();
-      var ctx = EnsoContext.get(this);
-      throw ctx.raiseAssertionPanic(this, null, e);
+      throw InteropPanics.noSuchMember(this, object, name);
     }
   }
 }

@@ -20,6 +20,8 @@ const props = defineProps<{
   disabled?: boolean | undefined
   title?: string | undefined
   extraClickZone?: number | undefined
+  /** Whether a click is not for the button, but for what it is on. */
+  ignoresClick?: ((event: MouseEvent) => boolean) | undefined
 }>()
 const tooltipTrigger = ref<ComponentExposed<typeof TooltipTrigger>>()
 const emit = defineEmits<{ activate: [] }>()
@@ -31,7 +33,9 @@ const style = computed(() =>
 const button = useTemplateRef<HTMLElement>('button')
 const { stateBeforeClick } = useStateBeforePointerdown(button, () => toggledOn.value)
 
-function onActivate() {
+function onActivate(event: MouseEvent) {
+  if (props.ignoresClick?.(event)) return
+  event.stopPropagation()
   tooltipTrigger.value?.hideTooltip()
   if (props.disabled) return
   if (stateBeforeClick.value != null) toggledOn.value = !stateBeforeClick.value
@@ -52,7 +56,7 @@ function onActivate() {
         v-bind="triggerProps"
         type="button"
         @pointerdown.prevent
-        @click.stop="onActivate"
+        @click="onActivate"
         @keydown.enter.stop
       >
         <slot />

@@ -526,6 +526,9 @@ const xPicker = (page: Page) => page.getByRole('button', { name: 'Choose X Axis 
 
 /** Chooses `option` as x, and waits for the request; returns its arguments. */
 async function chooseX(page: Page, localApi: MockLocalApi, option: string, data: object) {
+  // A menu that closes stays in the page while it fades, with the names it had: the next menu
+  // may offer the same ones.
+  await expect(page.locator('.DropDownPanel')).toHaveCount(0)
   const mark = visualizationRequestMark()
   await xPicker(page).click()
   await page.getByRole('button', { name: option, exact: true }).click()

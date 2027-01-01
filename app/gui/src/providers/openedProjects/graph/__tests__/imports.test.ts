@@ -62,7 +62,7 @@ test.each<CoverCase>([
     expected: true,
   },
   {
-    description: 'Module imported by alias',
+    description: 'Module imported by alias: the name means nothing',
     existing: {
       from: qn('Standard.Base'),
       imported: { kind: 'Module', alias: unwrap(tryIdentifier('MyBase')) },
@@ -71,10 +71,10 @@ test.each<CoverCase>([
       kind: 'Qualified',
       module: projectPath('Standard.Base'),
     },
-    expected: true,
+    expected: false,
   },
   {
-    description: 'Module imported from parent',
+    description: 'Type imported from parent: not the module of that name',
     existing: {
       from: qn('Standard.Numbers'),
       imported: { kind: 'List', names: [unwrap(tryIdentifier('Number'))] },
@@ -83,10 +83,10 @@ test.each<CoverCase>([
       kind: 'Qualified',
       module: projectPath('Standard.Numbers.Number'),
     },
-    expected: true,
+    expected: false,
   },
   {
-    description: 'Module imported from parent with all',
+    description: 'Everything imported from parent: not a module in it',
     existing: {
       from: qn('Standard.Numbers'),
       imported: { kind: 'All', except: [] },
@@ -95,8 +95,27 @@ test.each<CoverCase>([
       kind: 'Qualified',
       module: projectPath('Standard.Numbers.Number'),
     },
-    expected: true,
+    expected: false,
   },
+  ...(
+    [
+      ['by alias', { kind: 'Module', alias: 'N' as Identifier }, 'Standard.Numbers.Number', true],
+      ['parent with all', { kind: 'All', except: [] }, 'Standard.Numbers', true],
+      ['hidden', { kind: 'All', except: ['Number' as Identifier] }, 'Standard.Numbers', false],
+    ] as const
+  ).map(([description, imported, from, expected]): CoverCase => ({
+    description: `Module needed for its extension methods, ${description}`,
+    existing: {
+      from: qn(from),
+      imported: imported.kind === 'All' ? { ...imported, except: [...imported.except] } : imported,
+    },
+    required: {
+      kind: 'Qualified',
+      module: projectPath('Standard.Numbers.Number'),
+      forExtensions: true,
+    },
+    expected,
+  })),
   {
     description: 'Module hidden when importing all from parent',
     existing: {
@@ -314,6 +333,7 @@ test.each([
       {
         kind: 'Qualified',
         module: projectPath('Standard.Base'),
+        forExtensions: true,
       },
     ],
   },
