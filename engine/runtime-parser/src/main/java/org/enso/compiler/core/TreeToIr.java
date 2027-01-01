@@ -80,6 +80,9 @@ final class TreeToIr {
   private static final Syntax.Reason NO_OPERATOR =
       new Syntax.UnsupportedSyntax(
           "Each line of an operator block must begin with an operator followed by a space");
+  private static final Syntax.Reason NO_FUNCTION_FOR_DOTS =
+      new Syntax.UnsupportedSyntax(
+          "`...` must follow a function, as in `f ...`, to leave its default arguments unapplied");
   private static final String MISSING_CONDITION = "Missing condition";
   private static final String MISSING_THEN_BRANCH = "Missing then branch";
 
@@ -1335,6 +1338,8 @@ final class TreeToIr {
             .build();
       }
       case Tree.Invalid __ -> translateSyntaxError(tree, Syntax.UnexpectedExpression.INSTANCE);
+      // `f ...` is an application, which has taken its `...` before this
+      case Tree.SuspendedDefaultArguments __ -> translateSyntaxError(tree, NO_FUNCTION_FOR_DOTS);
       default -> translateSyntaxError(tree, new Syntax.UnsupportedSyntax("translateExpression"));
     };
   }

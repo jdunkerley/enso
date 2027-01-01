@@ -4,7 +4,7 @@
  * later is off the undo stack, as a function frame's is.
  */
 import { setupFrameStore } from '$/providers/openedProjects/graph/__tests__/frameStoreHarness'
-import { savedCallOpen } from '$/providers/openedProjects/graph/argumentRows'
+import { savedOpen } from '$/providers/openedProjects/graph/argumentRows'
 import type { NodeId } from '$/providers/openedProjects/graph/graphDatabase'
 import { assert } from '@/util/assert'
 import { Ast } from '@/util/ast'
@@ -77,7 +77,7 @@ async function setup() {
   /** Whether the rows are drawn: only a call that shows an argument has any. */
   const drawnInRows = (name: Name) =>
     store.isInRows(nodeId(name)) && store.nodeShowsArguments.get(nodeId(name))
-  const nestedOpen = () => savedCallOpen(mod.get(id('nested')))
+  const nestedOpen = () => savedOpen(mod.get(id('nested'))) === true
   const rowsSize = () => (nestedOpen() ? openSize.add(new Vec2(0, 56)) : openSize)
   const joined = nodeId('joined')
   const measure = (name: Name, size: Vec2) => {
