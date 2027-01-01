@@ -13,7 +13,10 @@ import {
   isTextSelectionMenu,
   isToggleButton,
 } from '@/components/visualizations/toolbar'
-import { toRef, toValue } from 'vue'
+import TooltipTrigger from '@/components/TooltipTrigger.vue'
+import { useResizeObserver } from '@/composables/events'
+import { qnLastSegment } from '@/util/qualifiedName'
+import { computed, toRef, toValue, useTemplateRef } from 'vue'
 import type { VisualizationIdentifier } from 'ydoc-shared/yjsModel'
 
 const currentVis = defineModel<VisualizationIdentifier>('currentVis', { required: true })
@@ -31,6 +34,20 @@ const props = defineProps<{
 const visualizationSelector = useVisualizationSelector({
   selectedType: currentVis,
   types: toRef(props, 'allVisualizations'),
+})
+
+// A clipped type name is hidden rather than cut short, and shown on hover instead. It stays in the
+// layout while hidden, so the sizes compared here do not depend on the outcome.
+const areaSize = useResizeObserver(useTemplateRef('typeArea'))
+const holderSize = useResizeObserver(useTemplateRef('typeHolder'))
+const typeClipped = computed(() => holderSize.value.x > areaSize.value.x + 0.5)
+
+const typeNames = computed(() => {
+  const info = props.typeinfo
+  if (info == null) return UNKNOWN_TYPE
+  return [...info.visibleTypes, ...info.hiddenTypes]
+    .flatMap((type) => (type.path ? qnLastSegment(type.path) : []))
+    .join(', ')
 })
 </script>
 
@@ -82,13 +99,27 @@ const visualizationSelector = useVisualizationSelector({
         </template>
       </div>
     </template>
-    <div class="after-toolbars node-type" data-testid="visualisationNodeType">
-      <ComponentTypeLabel
-        :unknownLabel="UNKNOWN_TYPE"
-        :typeInfo="props.typeinfo"
-        testId="visualizationNodeTypeLabel"
-      />
-    </div>
+    <TooltipTrigger :enabled="typeClipped">
+      <template #default="triggerProps">
+        <div
+          ref="typeArea"
+          v-bind="triggerProps"
+          class="after-toolbars node-type"
+          data-testid="visualisationNodeType"
+        >
+          <div ref="typeHolder" class="typeHolder" :class="{ clipped: typeClipped }">
+            <ComponentTypeLabel
+              :unknownLabel="UNKNOWN_TYPE"
+              :typeInfo="props.typeinfo"
+              testId="visualizationNodeTypeLabel"
+            />
+          </div>
+        </div>
+      </template>
+      <template #tooltip>
+        <span v-text="typeNames" />
+      </template>
+    </TooltipTrigger>
   </div>
 </template>
 
@@ -107,9 +138,19 @@ const visualizationSelector = useVisualizationSelector({
 .after-toolbars {
   margin-left: auto;
   margin-right: 8px;
+  min-width: 24px;
   overflow: hidden;
   display: flex;
   align-items: center;
+}
+
+.typeHolder {
+  flex-shrink: 0;
+  white-space: nowrap;
+
+  &.clipped {
+    visibility: hidden;
+  }
 }
 
 .node-type {
