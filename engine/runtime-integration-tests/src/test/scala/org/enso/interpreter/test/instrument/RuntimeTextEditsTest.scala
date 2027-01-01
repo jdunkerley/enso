@@ -14,16 +14,15 @@ import org.enso.polyglot.data.Tree
 import org.enso.polyglot.runtime.Runtime.{Api, ApiRequest}
 import org.enso.text.editing.model
 import org.enso.text.editing.model.TextEdit
-import org.enso.logger.ObservedMessage
 import org.graalvm.polyglot.Context
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
-import org.slf4j.LoggerFactory
 
 import java.io.{ByteArrayOutputStream, File}
 import java.nio.file.{Files, Paths}
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 import java.util.logging.Level
 
 import scala.collection.immutable.ListSet
@@ -308,11 +307,17 @@ class RuntimeTextEditsTest
     awaitCompletion()
     context.consumeOut shouldEqual List("Hello World!")
 
-    val line = "    # why\n"
+    val line   = "    # why\n"
+    val sentAt = System.nanoTime()
     edit(model.Position(3, 0), model.Position(3, 0), line, execute    = false)
     edit(model.Position(4, 16), model.Position(4, 28), "Meh", execute = true)
     awaitCompletion()
     context.consumeOut shouldEqual List("Meh")
+    // the delays this class asks for are there (Note [Delays That A Test Asks
+    // For] in HandlerFactoryMock)
+    TimeUnit.NANOSECONDS.toMillis(
+      System.nanoTime() - sentAt
+    ) should be >= 2000L
 
     // the text of the engine is still that of the client
     edit(model.Position(4, 16), model.Position(4, 19), "Bye", execute = true)
@@ -320,34 +325,9 @@ class RuntimeTextEditsTest
     context.consumeOut shouldEqual List("Bye")
   }
 
-  /** Runs `body` while each edit is handled two seconds late. */
-  private def withLateEdits(body: => Unit): Unit = {
-    val name =
-      "org.enso.interpreter.instrument.execution.CommandExecutionEngine"
-    val logger = LoggerFactory.getLogger(name) match {
-      case logger: ch.qos.logback.classic.Logger => logger
-      case other =>
-        fail(s"Expected a logback logger, got ${other.getClass}")
-    }
-    val previousLevel = logger.getLevel
-    val observing = ObservedMessage.observe(
-      logger,
-      { message: ObservedMessage =>
-        if (message.getFormattedMessage == "Handling EditFileCmd") {
-          Thread.sleep(2000)
-        }
-      }
-    )
-    logger.setLevel(ch.qos.logback.classic.Level.TRACE)
-    try body
-    finally {
-      logger.setLevel(previousLevel)
-      observing.close()
-    }
-  }
-
   // Note [A Run With Effects Follows The Edits Before It] in
-  // CommandExecutionEngine
+  // CommandExecutionEngine. The edit is the first one, so it is held up (Note
+  // [Delays That A Test Asks For] in HandlerFactoryMock)
   for (
     (what, request) <- Seq[(String, (UUID, UUID) => ApiRequest)](
       (
@@ -370,6 +350,14 @@ class RuntimeTextEditsTest
             Seq(
               Api.ExpressionConfig(node, Some(Api.ExecutionEnvironment.Live()))
             )
+          )
+      ),
+      (
+        "the project switched to Live",
+        (contextId, _) =>
+          Api.SetExecutionEnvironmentRequest(
+            contextId,
+            Api.ExecutionEnvironment.Live()
           )
       )
     )
@@ -408,7 +396,7 @@ class RuntimeTextEditsTest
       def settle(): Unit =
         while (context.receiveWithTimeout(5).isDefined) {}
 
-      try withLateEdits {
+      try {
         send(Api.CreateContextRequest(contextId))
         received.exists(
           _.payload == Api.CreateContextResponse(contextId)
