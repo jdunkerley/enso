@@ -64,11 +64,12 @@ export function useNodeMessage({ graphDb, expand, nodeId }: NodeMessageOptions) 
         return { type, text, alwaysShow } satisfies Message
       }
       case 'Value': {
-        const warning = info.payload.warnings?.value
-        if (!warning) return undefined
+        const warnings = info.payload.warnings
+        if (!warnings?.count) return undefined
         return {
           type: 'warning',
-          text: 'Warning: ' + warning,
+          // The engine sends no text when it could not get one from the warnings.
+          text: 'Warning: ' + (warnings.value || 'its text could not be read'),
           alwaysShow: false,
         } satisfies Message
       }

@@ -306,6 +306,16 @@ add_specs suite_builder =
             c4 = Column.from_vector "X" [Time_Of_Day.new 10 11 12, Time_Of_Day.new 11 30]
             c4.pretty . should_equal 'Column.from_vector \'X\' [Time_Of_Day.new 10 11 12, Time_Of_Day.new 11 30]'
 
+    suite_builder.group "Decimal division" group_builder->
+        group_builder.specify "gives a column what it gives a single value" <|
+            as_decimals v = v.map (Decimal.new _)
+            top = as_decimals ["1", "2", "1"]
+            bottom = as_decimals ["3", "3", "4"]
+
+            result = (Column.from_vector "x" top) / (Column.from_vector "y" bottom)
+            result.to_vector . should_equal (top.zip bottom (/))
+            result.to_vector . first . should_equal (Decimal.new "0.3333333333333333333333333333333333")
+
     suite_builder.group "Rounding" group_builder->
         group_builder.specify "should be able to round a column of decimals" <|
             Column.from_vector "foo" [1.2, 2.3, 2.5, 3.6] . round . should_equal (Column.from_vector "round([foo])" [1, 2, 3, 4])
