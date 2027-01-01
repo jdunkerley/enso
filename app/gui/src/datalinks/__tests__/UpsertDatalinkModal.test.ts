@@ -3,6 +3,7 @@
  * name is missing or the datalink invalid, creation with a valid one, and Cancel and Escape.
  */
 import { useText } from '$/providers/text'
+import { fill } from '$/utils/testing/fill'
 import { mountWithProviders } from '$/utils/testing/mountWithProviders'
 import userEvent from '@testing-library/user-event'
 import { flushPromises } from '@vue/test-utils'
@@ -51,7 +52,7 @@ describe('UpsertDatalinkModal', () => {
     await user.click(button(getText('create'))!)
     await flushPromises()
     expect(doCreate).not.toHaveBeenCalled()
-    await user.type(nameInput(), 'my link')
+    await fill(user, nameInput(), 'my link')
     await user.click(button(getText('create'))!)
     await flushPromises()
     // The S3 URI is still empty.
@@ -61,8 +62,9 @@ describe('UpsertDatalinkModal', () => {
   test('creates a valid datalink, then closes', async () => {
     const { doCreate, onClose } = await mountModal()
     const user = userEvent.setup()
-    await user.type(nameInput(), 'my link')
-    await user.type(
+    await fill(user, nameInput(), 'my link')
+    await fill(
+      user,
       dialog().querySelector<HTMLInputElement>(`input[placeholder="${getText('enterText')}"]`)!,
       's3://bucket/key',
     )
@@ -104,7 +106,7 @@ describe('UpsertDatalinkModal', () => {
     expect(uri.value).toBe('s3://bucket/old')
     const user = userEvent.setup()
     await user.clear(uri)
-    await user.type(uri, 's3://bucket/new')
+    await fill(user, uri, 's3://bucket/new')
     await user.click(button(getText('save'))!)
     await flushPromises()
     expect(doCreate).toHaveBeenCalledExactlyOnceWith('my link', {

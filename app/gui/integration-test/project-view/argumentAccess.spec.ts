@@ -112,6 +112,8 @@ test.describe('The ＋ of hidden parameters', () => {
 
     await expect(arrow).toHaveAttribute('aria-expanded', 'false')
     await expect(data).toBeSelected()
+    // Nor must this be the second of a double click.
+    await page.waitForTimeout(300)
     await arrow.click({ modifiers: ['Shift'] })
     await expect(data).not.toBeSelected()
     expect(await moduleCode(page)).toContain('data = Data.read\n')

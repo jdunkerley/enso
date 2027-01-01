@@ -3,12 +3,15 @@ package org.enso.compiler.core;
 import static org.junit.Assert.*;
 
 import java.io.IOException;
+import java.lang.reflect.RecordComponent;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 import org.enso.compiler.core.ir.AscriptionReason;
 import org.enso.compiler.core.ir.IdentifiedLocation;
 import org.enso.compiler.core.ir.Location;
@@ -16,6 +19,8 @@ import org.enso.compiler.core.ir.MetadataStorage;
 import org.enso.compiler.core.ir.Module;
 import org.enso.compiler.core.ir.Name;
 import org.enso.compiler.core.ir.Type;
+import org.enso.compiler.core.ir.Warning;
+import org.enso.compiler.core.ir.module.scope.Import;
 import org.enso.persist.Persistable;
 import org.enso.persist.Persistance;
 import org.junit.Before;
@@ -471,6 +476,60 @@ public class IrPersistanceTest {
     assertEquals("They are structurally equal", in, out);
     assertNotSame("But not ==", in, out);
     assertEquals("Reason is kept", in.reason(), out.reason());
+  }
+
+  /** See Note [Warnings In The IR Caches] in {@link Warning}. */
+  @Test
+  public void everyWarningIsPersisted() throws Exception {
+    var types = recordsOf(Warning.class).toList();
+    assertTrue("There are warnings: " + types, types.size() > 10);
+    for (var type : types) {
+      var components = type.getRecordComponents();
+      var constructor =
+          type.getDeclaredConstructor(
+              Arrays.stream(components).map(RecordComponent::getType).toArray(Class<?>[]::new));
+      var warning =
+          (Warning)
+              constructor.newInstance(
+                  Arrays.stream(components).map(c -> sampleOf(c.getType())).toArray());
+      var read = serde(Warning.class, warning, -1);
+      assertEquals(type, read.getClass());
+      assertEquals(warning.identifiedLocation(), read.identifiedLocation());
+      assertEquals(warning.message(Object::toString), read.message(Object::toString));
+    }
+  }
+
+  private static Stream<Class<?>> recordsOf(Class<?> type) {
+    return type.isRecord()
+        ? Stream.of(type)
+        : Arrays.stream(type.getPermittedSubclasses()).flatMap(IrPersistanceTest::recordsOf);
+  }
+
+  private static Object sampleOf(Class<?> type) {
+    var location = new IdentifiedLocation(new Location(5, 19), null);
+    var name = Name.Literal.builder().name("x").isMethod(false).location(location).build();
+    var qualified = Name.Qualified.builder().parts(join(name, nil())).location(location).build();
+    if (type == int.class) {
+      return 1;
+    }
+    return Stream.of(
+            "text",
+            location,
+            java.util.List.of("a", "b"),
+            name,
+            qualified,
+            Import.Module.builder()
+                .name(qualified)
+                .rename(Option.empty())
+                .isAll(false)
+                .onlyNames(Option.empty())
+                .hiddenNames(Option.empty())
+                .isSynthetic(false)
+                .location(location)
+                .build())
+        .filter(type::isInstance)
+        .findFirst()
+        .orElseThrow(() -> new AssertionError("No sample of " + type));
   }
 
   private static <T> T serde(Class<T> clazz, T l, int expectedSize) throws IOException {

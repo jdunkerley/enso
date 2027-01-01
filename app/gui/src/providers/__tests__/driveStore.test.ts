@@ -4,27 +4,33 @@ import { EMPTY_SET } from '$/utils/data/set'
 import {
   AssetType,
   BackendType,
-  type AssetId,
+  type DirectoryAsset,
   type DirectoryId,
+  type ProjectAsset,
+  type ProjectId,
 } from 'enso-common/src/services/Backend'
 import { describe, expect, test, vi } from 'vitest'
 import { computed, isProxy } from 'vue'
 
 const PARENT_ID = 'directory-parent' as DirectoryId
-const FOLDER = {
-  id: 'directory-a' as AssetId,
+type Selected<Asset extends DirectoryAsset | ProjectAsset> = Pick<
+  Asset,
+  'id' | 'type' | 'title' | 'parentId' | 'labels'
+>
+const FOLDER: Selected<DirectoryAsset> = {
+  id: 'directory-a' as DirectoryId,
   type: AssetType.directory,
   title: 'A',
   parentId: PARENT_ID,
   labels: [],
-} as const
-const PROJECT = {
-  id: 'project-b' as AssetId,
+}
+const PROJECT: Selected<ProjectAsset> = {
+  id: 'project-b' as ProjectId,
   type: AssetType.project,
   title: 'B',
   parentId: PARENT_ID,
   labels: [],
-} as const
+}
 
 describe('createDriveStore', () => {
   test('starts empty', () => {
@@ -95,7 +101,7 @@ describe('createDriveStore', () => {
         data: {
           backendType: BackendType.local,
           category: { type: 'local' },
-          assets: [{ id: FOLDER.id, title: FOLDER.title, parentsPath: '', virtualParentsPath: '' }],
+          assets: [{ ...FOLDER, parentsPath: '', virtualParentsPath: '' }],
         },
       } as const
       store.setPasteData(pasteData)
