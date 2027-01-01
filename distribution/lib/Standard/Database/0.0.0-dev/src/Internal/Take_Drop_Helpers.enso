@@ -82,7 +82,7 @@ take_first_rows (table : Table & DB_Table) (count : Integer) -> Table & DB_Table
     wanted = count.max 0
     existing = context.limit.if_nothing wanted
     limit = if existing < 0 then wanted else wanted.min existing
-    (table.updated_context (ordered.set_limit limit)).as_subquery
+    (table.updated_context (ordered.set_limit limit)).as_ordered_subquery
 
 ## ---
    private: true
