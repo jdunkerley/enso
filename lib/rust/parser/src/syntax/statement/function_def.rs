@@ -390,7 +390,7 @@ fn parse_return_spec<'s>(
     let arrow: token::ArrowOperator =
         items.pop().unwrap().try_into_token().unwrap().try_into().unwrap();
     let r#type = r#type.unwrap_or_else(|| {
-        empty_tree(arrow.code.position_after()).with_error(SyntaxError::ExpectedExpression)
+        empty_tree(arrow.code.position_after()).with_error(SyntaxError::ExpectedType)
     });
     ReturnSpecification { arrow, r#type }
 }
