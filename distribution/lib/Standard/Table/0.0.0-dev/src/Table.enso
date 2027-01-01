@@ -4099,9 +4099,16 @@ type Table
        ### Points of two cities
 
        ```
-       cities = Table.new [["lon", [-0.1276, 2.3522]], ["lat", [51.5072, 48.8566]]]
-       cities.st_point "lon" "lat" as="place"
+             cities = Table.new [["lon", [-0.1276, 2.3522]], ["lat", [51.5072, 48.8566]]]
+             cities.st_point "lon" "lat" as="place"
        ```
+
+       Returns a Table
+
+             | lon     | lat     | place                   |
+             |---------|---------|-------------------------|
+             | -0.1276 | 51.5072 | POINT (-0.1276 51.5072) |
+             | 2.3522  | 48.8566 | POINT (2.3522 48.8566)  |
     @longitude (Widget.Column_Name kinds=[Column_Kind.Numeric] expression=True)
     @latitude (Widget.Column_Name kinds=[Column_Kind.Numeric] expression=True)
     st_point self (longitude : Column | Expression | Text | Integer = Missing_Argument.throw "longitude") (latitude : Column | Expression | Text | Integer = Missing_Argument.throw "latitude") as:Text="" coordinate_system:Integer=4326 -> Table & Any =
