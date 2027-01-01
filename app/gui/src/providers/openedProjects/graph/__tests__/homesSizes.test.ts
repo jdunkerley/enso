@@ -518,3 +518,56 @@ other =
     expect(ctx.store.areSizesKnown).toBe(true)
   })
 })
+
+describe('a node that is given a height', () => {
+  /** What the handle does, and what `GraphNode` measures then. */
+  const setHeight = (ctx: HomesCtx, height: number) =>
+    ctx.step(() => {
+      ctx.store.setNodeHeight(ctx.nodeId('b'), height)
+      ctx.store.nodeBareSizes.set(ctx.nodeId('b'), new Vec2(ROW.x, height))
+    })
+
+  test('pushes what it would cover, until it is made low again, and that undoes', async () => {
+    const ctx = setupHomes(COLUMN)
+    onTestFinished(() => ctx.scope.stop())
+    await ctx.settle()
+    await setHeight(ctx, 150.4)
+    expect(ctx.metadata('b')?.get('position')).toMatchObject({ h: 150 })
+    expect(ctx.drawn('n').y).toBe(100 + 150 + 32)
+    // Where the user put it is not changed.
+    expect(ctx.metadata('n')?.get('position')).toMatchObject({ x: 0, y: 170 })
+    await setHeight(ctx, ROW.y)
+    expect(ctx.drawn('n').y).toBe(170)
+    await setHeight(ctx, 150)
+    expect(ctx.drawn('n').y).toBe(282)
+    await ctx.undoStep()
+    expect(ctx.drawn('n').y).toBe(170)
+    await ctx.redoStep()
+    expect(ctx.drawn('n').y).toBe(282)
+    expect(ctx.strayWrites).toEqual([])
+  })
+
+  test('makes the same room when the project is opened again', async () => {
+    const ctx = setupHomes(COLUMN)
+    onTestFinished(() => ctx.scope.stop())
+    await ctx.settle()
+    await setHeight(ctx, 150)
+    const again = setupHomes({}, { from: ctx.module.doc })
+    onTestFinished(() => again.scope.stop())
+    again.store.nodeBareSizes.set(again.nodeId('b'), new Vec2(ROW.x, 150))
+    await again.settle()
+    expect(again.drawn('n').y).toBe(282)
+  })
+
+  test('has the room of its rows, not of its height, while its arguments are in rows', async () => {
+    const ctx = setupHomes(COLUMN)
+    onTestFinished(() => ctx.scope.stop())
+    await ctx.settle()
+    await setHeight(ctx, 250)
+    await ctx.rows(true)
+    expect(ctx.drawn('n').y).toBe(100 + ctx.rowsSize.b.y + 32)
+    await ctx.rows(false)
+    // (Measured by the harness as a node of one line: the height that is saved counts.)
+    expect(ctx.drawn('n').y).toBe(100 + 250 + 32)
+  })
+})

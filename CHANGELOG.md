@@ -27,12 +27,17 @@
   `on` and `by` of `Vector.sort`, can have its function created too: a
   component's `+` menu of further arguments has "Create function for on", which
   writes the function and opens it as a frame.][1145]
+- [Typing a comment no longer runs the program again: neither the comment of a
+  component nor the documentation of a function. A program that is running goes
+  on.][1130]
 - [In an open function frame, adding a component no longer changes what the
   function returns: the result stays what it was until you change it. Each input
   of the function has its own `+` underneath it, for adding a component that
   uses it, and the inputs' connections are drawn as smooth curves. The
   component's visualization stays attached to the bottom of the open frame, as
   wide as the frame, rather than hanging separately below it.][1012]
+- [A type name that does not fit in a visualization's toolbar is no longer cut
+  short: it is hidden, and shown when the pointer is over its place.][1225]
 - [An empty argument that takes a function, such as the `function` of
   `prices.map`, shows a `+`. Pressing it writes a function that passes its first
   parameter through (`item-> item`) and opens it as a frame, ready for
@@ -614,6 +619,11 @@
 - [Dividing `Decimal` values no longer fails when the result has no exact
   decimal form, as `1 / 3` has none: it is rounded to 34 significant digits, as
   in `Decimal` columns.][1211]
+- [`Column.day_of_week` counts from Sunday, as Excel does: Sunday is 1 and
+  Saturday is 7. Before, Monday was 1 and Sunday was 7, so a workflow that uses
+  these numbers gives other results, without an error. For the old numbers use
+  `column.day_of_week Day_Of_Week.Monday`, or `day_of_week([Date], ..Monday)` in
+  a table expression.][1234]
 - [A week starts on Sunday by default everywhere, as in Excel: also for
   `Date_Period.Week` (`start_of`, `end_of`) and `Date_Column.first_of_week`,
   which started on Monday, and in the date pickers. Pass `Day_Of_Week.Monday`
@@ -725,11 +735,13 @@
 
 [1211]: https://github.com/jdunkerley/enso/pull/1211
 [1201]: https://github.com/jdunkerley/enso/pull/1201
+[1234]: https://github.com/jdunkerley/enso/pull/1234
 [1157]: https://github.com/jdunkerley/enso/pull/1157
 [1212]: https://github.com/jdunkerley/enso/pull/1212
 [1012]: https://github.com/jdunkerley/enso/pull/1012
 [1145]: https://github.com/jdunkerley/enso/pull/1145
 [1126]: https://github.com/jdunkerley/enso/pull/1126
+[1225]: https://github.com/jdunkerley/enso/pull/1225
 [1202]: https://github.com/jdunkerley/enso/pull/1202
 [1064]: https://github.com/jdunkerley/enso/pull/1064
 [1147]: https://github.com/jdunkerley/enso/pull/1147
@@ -740,6 +752,7 @@
 [1231]: https://github.com/jdunkerley/enso/pull/1231
 [976]: https://github.com/jdunkerley/enso/pull/976
 [967]: https://github.com/jdunkerley/enso/pull/967
+[1130]: https://github.com/jdunkerley/enso/pull/1130
 [960]: https://github.com/jdunkerley/enso/pull/960
 [953]: https://github.com/jdunkerley/enso/pull/953
 [949]: https://github.com/jdunkerley/enso/pull/949
