@@ -46,7 +46,7 @@ libraries:
 
 testProjects:
   AWS_Tests:
-    imports: [AWS, Base, Database, Database_Test_Suite, Excel, Table, Test]
+    imports: [AWS, Base, Database, Database_Test_Suite, Excel, SQLite, Table, Test]
     testImports: [Base_Tests, Cloud_Tests]
   Base_Internal_Tests: { imports: [Base, Test], testImports: [Cloud_Tests] }
   Base_Tests: { imports: [AWS, Base, Test], testImports: [Helpers] }
