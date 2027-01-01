@@ -9,6 +9,7 @@ import type { GraphDb } from '$/providers/openedProjects/graph/graphDatabase'
 import { Score, WidgetInput } from '$/providers/openedProjects/widgetRegistry'
 import type { WidgetConfiguration } from '$/providers/openedProjects/widgetRegistry/configuration'
 import { useText } from '$/providers/text'
+import { fill } from '$/utils/testing/fill'
 import { mountWithProviders } from '$/utils/testing/mountWithProviders'
 import {
   useBrowserTypeInfo,
@@ -132,8 +133,8 @@ async function createInDialog(name: string) {
   const dialogInput = (text: string) =>
     document.querySelector<HTMLInputElement>(`[role="dialog"] input[placeholder="${text}"]`)
   await vi.waitFor(() => expect(dialogInput(getText('secretNamePlaceholder'))).not.toBeNull())
-  await user.type(dialogInput(getText('secretNamePlaceholder'))!, name)
-  await user.type(dialogInput(getText('secretValuePlaceholder'))!, 'v')
+  await fill(user, dialogInput(getText('secretNamePlaceholder'))!, name)
+  await fill(user, dialogInput(getText('secretValuePlaceholder'))!, 'v')
   await user.click(
     [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find(
       (b) => b.textContent.trim() === getText('create'),

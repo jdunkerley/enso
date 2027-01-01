@@ -1,11 +1,18 @@
 package org.enso.table.operations;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.math.MathContext;
+import java.util.function.BinaryOperator;
 import org.enso.base.polyglot.NumericConverter;
 import org.enso.base.statistics.Statistic;
 import org.enso.table.data.column.builder.Builder;
 import org.enso.table.data.column.builder.BuilderForDouble;
 import org.enso.table.data.column.builder.BuilderForLong;
 import org.enso.table.data.column.storage.ColumnStorage;
+import org.enso.table.data.column.storage.ColumnStorageWithInferredStorage;
+import org.enso.table.data.column.storage.type.BigDecimalType;
+import org.enso.table.data.column.storage.type.BigIntegerType;
 import org.enso.table.data.column.storage.type.FloatType;
 import org.enso.table.data.column.storage.type.IntegerType;
 import org.enso.table.data.column.storage.type.StorageType;
@@ -70,6 +77,11 @@ public class AddRunning {
 
   private static RunningStatistic<?> createRunningStatistic(
       Statistic statistic, Column sourceColumn, ProblemAggregator problemAggregator) {
+    var exactStatistic = createExactStatistic(statistic, sourceColumn, problemAggregator);
+    if (exactStatistic != null) {
+      return exactStatistic;
+    }
+
     switch (statistic) {
       case Sum -> {
         return new RunningSumStatistic(sourceColumn, problemAggregator);
@@ -115,6 +127,127 @@ public class AddRunning {
       }
 
       default -> throw new IllegalArgumentException("Unsupported statistic: " + statistic);
+    }
+  }
+
+  /**
+   * Big integers and decimals keep their type, as a float would lose digits of them. This returns
+   * null for other types, and for the statistics that are floats of any type: the mean of big
+   * integers, and those above the first order.
+   */
+  private static RunningStatistic<?> createExactStatistic(
+      Statistic statistic, Column sourceColumn, ProblemAggregator problemAggregator) {
+    var storage = ColumnStorageWithInferredStorage.resolveStorage(sourceColumn);
+    return switch (StorageType.ofStorage(storage)) {
+      case BigIntegerType type -> {
+        BinaryOperator<BigInteger> combine =
+            switch (statistic) {
+              case Sum -> BigInteger::add;
+              case Product -> BigInteger::multiply;
+              case Minimum -> BigInteger::min;
+              case Maximum -> BigInteger::max;
+              default -> null;
+            };
+        yield combine == null
+            ? null
+            : new RunningExactStatistic<>(
+                sourceColumn,
+                type.asTypedStorage(storage),
+                type,
+                combine,
+                (total, _) -> total,
+                problemAggregator);
+      }
+      case BigDecimalType type -> {
+        BinaryOperator<BigDecimal> combine =
+            switch (statistic) {
+              case Sum, Mean -> BigDecimal::add;
+              case Product -> BigDecimal::multiply;
+              case Minimum -> BigDecimal::min;
+              case Maximum -> BigDecimal::max;
+              default -> null;
+            };
+        yield combine == null
+            ? null
+            : new RunningExactStatistic<>(
+                sourceColumn,
+                type.asTypedStorage(storage),
+                type,
+                combine,
+                statistic == Statistic.Mean
+                    ? (total, count) ->
+                        total.divide(BigDecimal.valueOf(count), MathContext.DECIMAL128)
+                    : (total, _) -> total,
+                problemAggregator);
+      }
+      default -> null;
+    };
+  }
+
+  /** Makes the value of a statistic from the combination of the values so far, and their count. */
+  @FunctionalInterface
+  private interface Summary<T> {
+    T of(T total, long count);
+  }
+
+  /** A running statistic of the same type as the values. */
+  private static final class RunningExactStatistic<T> implements RunningStatistic<T> {
+    private final String columnName;
+    private final ColumnStorage<T> source;
+    private final BinaryOperator<T> combine;
+    private final Summary<T> summary;
+    private final Builder builder;
+    private final ColumnAggregatedProblemAggregator problemAggregator;
+
+    private RunningExactStatistic(
+        Column sourceColumn,
+        ColumnStorage<T> source,
+        StorageType<T> type,
+        BinaryOperator<T> combine,
+        Summary<T> summary,
+        ProblemAggregator problemAggregator) {
+      this.columnName = sourceColumn.getName();
+      this.source = source;
+      this.combine = combine;
+      this.summary = summary;
+      this.problemAggregator = new ColumnAggregatedProblemAggregator(problemAggregator);
+      this.builder = type.makeBuilder(source.getSize(), this.problemAggregator);
+    }
+
+    @Override
+    public void calculateNextValue(int i, RunningIterator<T> it) {
+      T value = source.getItemBoxed(i);
+      if (value == null) {
+        problemAggregator.reportColumnAggregatedProblem(new IgnoredNothing(columnName, i));
+      }
+      builder.append(it.next(value));
+    }
+
+    @Override
+    public ColumnStorage<?> getResult() {
+      return builder.seal();
+    }
+
+    @Override
+    public RunningIterator<T> getNewIterator() {
+      return new RunningIterator<>() {
+        private T total = null;
+        private long count = 0;
+
+        @Override
+        public T next(T value) {
+          if (value != null) {
+            total = total == null ? value : combine.apply(total, value);
+            count++;
+          }
+          return currentValue();
+        }
+
+        @Override
+        public T currentValue() {
+          return total == null ? null : summary.of(total, count);
+        }
+      };
     }
   }
 
@@ -179,15 +312,9 @@ public class AddRunning {
       if (value == null) {
         columnAggregatedProblemAggregator.reportColumnAggregatedProblem(
             new IgnoredNothing(sourceColumn.getName(), i));
-      }
-
-      Long lValue = NumericConverter.tryConvertingToLong(value);
-      if (lValue == null) {
-        columnAggregatedProblemAggregator.reportColumnAggregatedProblem(
-            new IgnoredNaN(sourceColumn.getName(), i));
         builder.append(it.currentValue());
       } else {
-        builder.append(it.next(lValue));
+        builder.append(it.next(NumericConverter.coerceToLong(value)));
       }
     }
 

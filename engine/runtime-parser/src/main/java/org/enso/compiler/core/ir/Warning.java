@@ -2,16 +2,26 @@ package org.enso.compiler.core.ir;
 
 import java.util.List;
 import java.util.stream.Collectors;
-import org.enso.compiler.core.IR;
 import scala.Function1;
 
-/** A trait for all warnings in Enso's IR. */
+/* Note [Warnings In The IR Caches]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * A module with warnings is cached with them: they are in the `DiagnosticStorage` of the IR they
+ * are about, and all together in the module's `GatherDiagnostics` metadata. So:
+ *
+ * - Every warning has to be registered in `IrPersistance`, or a module that has it cannot be
+ *   cached, and compiling it with `--compile` fails (#1264). (A module with errors is never cached.)
+ * - A warning must not hold the IR it is attached to, only its location: an IR that writes its
+ *   diagnostics would be written within itself, without an end. (`TypeInModuleNameConflicts` holds
+ *   its export, which does not write them.)
+ */
+
+/** A trait for all warnings in Enso's IR. See Note [Warnings In The IR Caches]. */
 public sealed interface Warning extends Diagnostic
     permits Warning.ArgumentDisplay,
         Warning.ResolverSignature,
         Warning.DiscardedValue,
         Warning.DuplicatedImport,
-        Warning.FailedParallelism,
         Warning.NoSuchMethod,
         Warning.NonUnitTypeUsedOnValueLevel,
         Warning.NonPrivateBuiltinMethod,
@@ -230,19 +240,15 @@ public sealed interface Warning extends Diagnostic
    * A warning raised when a method is defined with a {@code self} parameter defined not in the
    * first position in the parameters' list.
    *
+   * @param identifiedLocation the location of the function
    * @param funName the function name
-   * @param ir the annotated application
    * @param paramPosition the position of the self parameter
    */
-  record WrongSelfParameterPos(Name funName, IR ir, int paramPosition) implements Warning {
-    @Override
-    public IdentifiedLocation identifiedLocation() {
-      return ir.identifiedLocation();
-    }
-
+  record WrongSelfParameterPos(
+      IdentifiedLocation identifiedLocation, String funName, int paramPosition) implements Warning {
     @Override
     public String message(Function1<IdentifiedLocation, String> source) {
-      return funName.name()
+      return funName
           + ": Self parameter should be declared as the first parameter. "
           + "Instead its position is: "
           + (paramPosition + 1)
@@ -251,31 +257,7 @@ public sealed interface Warning extends Diagnostic
 
     @Override
     public Object[] diagnosticKeys() {
-      return new Object[] {ir.showCode(), paramPosition};
-    }
-  }
-
-  /**
-   * A warning raised when a call is annotated with {@code @Auto_Parallel}, but the annotation
-   * cannot be obeyed.
-   *
-   * @param ir the annotated application
-   * @param reason the reason why the annotation cannot be obeyed
-   */
-  record FailedParallelism(IR ir, String reason) implements Warning {
-    @Override
-    public IdentifiedLocation identifiedLocation() {
-      return ir.identifiedLocation();
-    }
-
-    @Override
-    public String message(Function1<IdentifiedLocation, String> source) {
-      return "The expression " + ir.showCode() + " could not be parallelised: " + reason + ".";
-    }
-
-    @Override
-    public Object[] diagnosticKeys() {
-      return new Object[] {ir.showCode(), reason};
+      return new Object[] {funName, paramPosition};
     }
   }
 
@@ -310,15 +292,10 @@ public sealed interface Warning extends Diagnostic
   /**
    * A warning related to syntax.
    *
-   * @param ir the IR node
+   * @param identifiedLocation the location of the IR node
    * @param syntaxMessage the syntax warning message
    */
-  record Syntax(IR ir, String syntaxMessage) implements Warning {
-    @Override
-    public IdentifiedLocation identifiedLocation() {
-      return ir.identifiedLocation();
-    }
-
+  record Syntax(IdentifiedLocation identifiedLocation, String syntaxMessage) implements Warning {
     @Override
     public String message(Function1<IdentifiedLocation, String> source) {
       return syntaxMessage;
