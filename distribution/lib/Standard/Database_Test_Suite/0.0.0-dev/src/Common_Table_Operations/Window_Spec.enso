@@ -126,6 +126,37 @@ private add_window_specs suite_builder setup =
             same pair (t-> t.fill_nothing ["v", "f"] Previous_Value)
             same pair (t-> t.fill_empty ["t"] Previous_Value)
 
+        ## A value and a missing one at each place of the order, so the missing
+           one may get its neighbour's value or the one before.
+        tied values missing =
+            pairs = 1.up_to 101 . to_vector . flat_map i->
+                gap = [i, missing i]
+                if i % 2 == 0 then [[i, values i], gap] else [gap, [i, values i]]
+            rows = [[0, values 0]] + pairs
+            ix = 0.up_to rows.length . to_vector
+            setup.table_builder [["ix", ix], ["k", rows.map .first], ["v", rows.map .second]] . sort "k"
+
+        check_tied table filled values missing =
+            before = table.sort "ix" . read
+            after = filled.sort "ix" . read . at "v" . to_vector
+            keys = before.at "k" . to_vector
+            before.at "v" . to_vector . each_with_index i-> value->
+                k = keys.at i
+                if value != (missing k) then after.at i . should_equal value else
+                    [values k, values k-1] . should_contain (after.at i)
+
+        group_builder.specify "fills a nothing among rows that tie" <|
+            values i = i * 10
+            missing _ = Nothing
+            t = tied values missing
+            check_tied t (t.fill_nothing ["v"] Previous_Value) values missing
+
+        group_builder.specify "fills an empty text among rows that tie" <|
+            values i = "a" + i.to_text
+            missing _ = ""
+            t = tied values missing
+            check_tied t (t.fill_empty ["v"] Previous_Value) values missing
+
         group_builder.specify "keeps what comes before the first value" <|
             leading = both [["ix", [1, 2, 3, 4, 5]], ["t", ["", Nothing, "a", "", "b"]]]
             same leading (t-> t.fill_empty ["t"] Previous_Value)

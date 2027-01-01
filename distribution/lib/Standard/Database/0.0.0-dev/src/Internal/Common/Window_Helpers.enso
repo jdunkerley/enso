@@ -291,7 +291,11 @@ _fill_previous column (orders : Vector Order_Descriptor) (empty : Boolean) =
     ## The rows up to the next value to fill from are one group, numbered by how
        many values there were before. `IGNORE NULLS` is not in every database.
     group = window (_call "COUNT" [counted]) [] orders
-    first = window (_call "first_value" [value]) [group] orders
+    ## The one value of the group is taken, whatever order the database gives
+       the rows that tie, which may differ from the one it counted them in.
+    missing = _operation (if empty then "IS_EMPTY" else "IS_NULL") [value]
+    value_first = Order_Descriptor.Value (_if missing (_literal 1) (_literal 0)) Sort_Direction.Ascending
+    first = window (_call "first_value" [value]) [group] [value_first]
     ## Before the first value there is nothing to fill from.
     expression = _if (_operation "==" [group, _literal 0]) value first
     _column_like column column.name expression

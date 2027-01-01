@@ -2927,7 +2927,8 @@ type Table
        icon: select_row
        ---
        Returns the last row of the table.
-       In the database backend, it first materializes the table to in-memory.
+       In a database, only the last row is read if the rows have an order (a sort
+       or a primary key), and the whole table otherwise.
     last_row self -> Row ! Index_Out_Of_Bounds =
         self.implementation.last_row self.underlying
 
@@ -3603,6 +3604,7 @@ type Table
        private: true
        ---
        Returns a table with a continuous sub-range of rows taken.
+       In a database, the rows need an order: sort the table, or give it a primary key.
     slice : Integer -> Integer -> Table
     slice self start end =
         self.implementation.slice self.underlying start end
@@ -3613,6 +3615,7 @@ type Table
        ---
        Returns a table containing the rows of `self` table with their order
        reversed.
+       In a database, the rows need an order: sort the table, or give it a primary key.
 
        ## Examples
        ### Reverse the rows in a table.
@@ -3736,6 +3739,7 @@ type Table
           will be replaced with the previous value in the column. Note that the
           first rows may stay `Nothing` if they do not have a previous value to
           use.
+          A database needs an order of rows for this: a sort or a primary key.
         - `error_on_missing_columns`: If `True`, an error is raised if any of the
           specified columns are not found in the table. If `False`, missing
           columns are ignored.
@@ -3768,6 +3772,7 @@ type Table
           be used. If this argument is `Previous_Value`, the empty values will be
           replaced with the previous value in the column. Note that the first
           rows may stay empty if they do not have a previous value to use.
+          A database needs an order of rows for this: a sort or a primary key.
         - `error_on_missing_columns`: If `True`, an error is raised if any of the
           specified columns are not found in the table. If `False`, missing
           columns are ignored.
@@ -3952,7 +3957,8 @@ type Table
        Note that the ordering of rows from the original table is preserved in all
        cases. The grouping and ordering settings affect how the running statistic
        is calculated for each row, but the order of the rows itself is not
-       changed by this operation.
+       changed by this operation. In a database, the rows need an order: from
+       `order_by`, a sort or a primary key.
     @group_by (Widget.Column_Names)
     @order_by (Widget.Order_By)
     @of (Widget.Column_Name)
@@ -4016,7 +4022,8 @@ type Table
        Note that the ordering of rows from the original table is preserved in all
        cases. The grouping and ordering settings affect how the values move as
        they are offset, but the order of the rows itself is not changed by this
-       operation.
+       operation. In a database, the rows need an order: from `order_by`, a sort
+       or a primary key.
     @columns (Widget.Column_Names regex=True by_type=True)
     @n (Widget.Numeric_Input)
     @group_by (Widget.Column_Names regex=True)
