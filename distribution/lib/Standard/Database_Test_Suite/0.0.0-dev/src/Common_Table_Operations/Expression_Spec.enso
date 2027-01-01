@@ -9,7 +9,7 @@ from Standard.Table.Errors import all
 import Standard.Table.Expression.Expression_Error
 import Standard.Base.Data.Text.Regex.Regex_Syntax_Error
 
-from Standard.Database.Errors import SQL_Error, Unsupported_Database_Type
+from Standard.Database.Errors import SQL_Error, Unsupported_Database_Operation, Unsupported_Database_Type
 import Standard.Database.Dialects.Feature.Feature
 
 from Standard.Test import all
@@ -486,6 +486,18 @@ add_expression_specs suite_builder detailed setup =
             if setup.is_database.not then
                 expression_test "offset([A], 6 - 7)" [Nothing, 1, 2, 3, 4]
 
+        specify_test "should be able to substitute text" group_builder expression_test->
+            expression_test "substitute([C], 'o', '0')" ["Hell0", "W0rld", "Hell0 W0rld!", "", Nothing]
+            expression_test "substitute([C], 'World', 'There')" ["Hello", "There", "Hello There!", "", Nothing]
+            expression_test "substitute([C], 'O', '0')" ["Hello", "World", "Hello World!", "", Nothing]
+            ## The text and the replacement can be columns or values.
+            expression_test "substitute([D], '/', [C])" ["AHelloB", "CWorldWorldD", "E\F", "", Nothing]
+            expression_test "substitute('banana', 'a', 'o')" "bonono"
+
+        if setup.is_database.not then specify_test "should be able to substitute a regex, or a column of texts" group_builder expression_test->
+            expression_test "substitute([C], [C], 'x')" ["x", "x", "x", "", Nothing]
+            expression_test "substitute([C], r/l{2}/, '')" ["Heo", "World", "Heo World!", "", Nothing]
+
         specify_test "should be able to perform comparisons to get boolean results" group_builder expression_test->
             expression_test "text_replace([C], 'o', '', ..Sensitive, 3<5)" ["Hell", "Wrld", "Hell World!", "", Nothing]
 
@@ -526,6 +538,19 @@ add_expression_specs suite_builder detailed setup =
 
         group_builder.specify "should fail with Argument_Mismatch if too many arguments" <|
             expect_error Expression_Error.Argument_Mismatch <| test_table.get.evaluate_expression "is_empty([C], 'Hello')"
+
+        group_builder.specify "substitute takes three arguments, unlike Excel's four" <|
+            expect_error Expression_Error.Argument_Mismatch <| test_table.get.evaluate_expression "substitute([C], 'o', '0', 1)"
+            expect_error Expression_Error.Argument_Mismatch <| test_table.get.evaluate_expression "substitute([C], 'o')"
+
+        if setup.is_database then group_builder.specify "substitute replaces a column of texts, or says it cannot, in a database" <|
+            r = test_table.get.evaluate_expression "substitute([C], [C], 'x')"
+            if r.is_error then r.should_fail_with Unsupported_Database_Operation else
+                r.to_vector . should_equal ["x", "x", "x", "", Nothing]
+
+        group_builder.specify "substitute on a column that is not text errors" <|
+            r = test_table.get.evaluate_expression "substitute([A], '1', '2')"
+            r.catch.should_be_a Expression_Error.Type_Error
 
         group_builder.specify "calling numeric_column methods on non numeric column errors" <|
             r = test_table.get.evaluate_expression "abs([C])"

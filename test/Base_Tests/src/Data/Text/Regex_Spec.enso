@@ -339,6 +339,53 @@ add_specs suite_builder =
             pattern.replace "foo bar, baz" "[$<건반>]" . should_equal "[foo] [bar], [baz]"
 
 
+    # The expected texts are those of Java's `String.replaceAll`, except that a
+    # surrogate pair, which `replaceAll` splits at an empty match, stays whole.
+    suite_builder.group "Matches of no text" group_builder->
+        group_builder.specify "replace adds the replacement at each of them" <|
+            "abc".replace (regex "x*") "-" . should_equal "-a-b-c-"
+            "xaxxbx".replace (regex "x*") "-" . should_equal "--a--b--"
+            "abc".replace (regex "a*") "-" . should_equal "--b-c-"
+            "abc".replace (regex "(.*)") "-" . should_equal "--"
+            "abc".replace (regex "(.*)") "<$1>" . should_equal "<abc><>"
+            "ab cd".replace (regex "\b") "-" . should_equal "-ab- -cd-"
+            "abc".replace (regex "^") "-" . should_equal "-abc"
+            "abc".replace (regex "$") "-" . should_equal "abc-"
+            "abc".replace (regex "(?=b)") "-" . should_equal "a-bc"
+
+        group_builder.specify "replace handles an empty text" <|
+            "".replace (regex "x*") "-" . should_equal "-"
+            "".replace (regex "$") "-" . should_equal "-"
+            "".replace (regex "\b") "-" . should_equal ""
+
+        group_builder.specify "replace keeps a surrogate pair whole" <|
+            "😀a".replace (regex "x*") "-" . should_equal "-😀-a-"
+            "a😀".replace (regex "x*") "-" . should_equal "-a-😀-"
+
+        group_builder.specify "replace steps over combining characters one at a time" <|
+            'e\u{301}x'.replace (regex "x*") "-" . should_equal '-e-\u{301}--'
+
+        group_builder.specify "replace stops after the first of them with only_first" <|
+            "abc".replace (regex "x*") "-" only_first=True . should_equal "-abc"
+
+        group_builder.specify "match_all and find_all give each of them once" <|
+            (regex "x*").match_all "abc" . map .text . should_equal ["", "", "", ""]
+            (regex "a*").find_all "abc" . should_equal ["a", "", "", ""]
+            (regex "(?=b)").match_all "abc" . length . should_equal 1
+            "abc".find_all (regex "$") . map .text . should_equal [""]
+
+        group_builder.specify "split cuts at each of them" <|
+            "abc".split "x*" use_regex=True . should_equal ["", "a", "b", "c", ""]
+            "abc".split "(?=b)" use_regex=True . should_equal ["a", "bc"]
+            "a😀".split "x*" use_regex=True . should_equal ["", "a", "😀", ""]
+            (regex "x*").split "abc" only_first=True . should_equal ["", "abc"]
+
+        group_builder.specify "tokenize gives an empty token for each of them" <|
+            "abc".tokenize "x*" . should_equal ["", "", "", ""]
+
+        group_builder.specify "tokenize gives an empty token for a match in which no group takes part" <|
+            "ab".tokenize "(a)|b" . should_equal ["a", ""]
+
     suite_builder.group "should correctly evaluate documentation examples" group_builder->
        group_builder.specify "example 1" <|
            pattern = Regex.compile 'aa'

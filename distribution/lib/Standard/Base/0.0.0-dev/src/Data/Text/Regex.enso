@@ -277,6 +277,7 @@ type Regex
        ---
        Replace all occurrences of the pattern described by `self` in the `input`
        with the specified `replacement`.
+       A match of no text is replaced too, never inside a surrogate pair.
        If this method performs no replacements it will return the `input` text
        unchanged.
        The replacement string can contain references to groups matched by the
@@ -540,9 +541,10 @@ build_tokenization_output_from_match pattern match =
         top_level_ranges = sort_and_merge_ranges ranges
 
         # Reconstruct `Spans` from the synthesized `Ranges`, and concatenate.
-        text_all = case spans.at 0 of Utf_16_Span.Value _ text -> text
-        top_level_spans = top_level_ranges.map range-> Utf_16_Span.Value range text_all
-        top_level_spans.map (.extended_text) . join
+        if spans.is_empty then "" else
+            text_all = case spans.at 0 of Utf_16_Span.Value _ text -> text
+            top_level_spans = top_level_ranges.map range-> Utf_16_Span.Value range text_all
+            top_level_spans.map (.extended_text) . join
 
 ## An error that is emitted when there is no such group in the match for the
    provided `id`.

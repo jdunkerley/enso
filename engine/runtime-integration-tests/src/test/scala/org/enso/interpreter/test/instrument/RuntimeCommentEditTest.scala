@@ -472,6 +472,9 @@ class RuntimeCommentEditTest
       runOnce()
       val vis = attach(id("plus_one x"))
       awaitValue(vis) shouldEqual Seq("4")
+      // it can have needed a run, whose end comes after the value
+      drain()
+      context.out.reset()
       val line = lineOf("y = plus_one x")
       edit(line, 0, start)
       1 + typeAt(line + at, typed) shouldEqual 13

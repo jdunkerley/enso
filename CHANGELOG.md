@@ -635,15 +635,27 @@
   these numbers gives other results, without an error. For the old numbers use
   `column.day_of_week Day_Of_Week.Monday`, or `day_of_week([Date], ..Monday)` in
   a table expression.][1234]
+- [Table expressions have `substitute(text, old, new)`, to replace text as in
+  Excel, without Excel's choice of which occurrence.][1247]
 - [A week starts on Sunday by default everywhere, as in Excel: also for
   `Date_Period.Week` (`start_of`, `end_of`) and `Date_Column.first_of_week`,
   which started on Monday, and in the date pickers. Pass `Day_Of_Week.Monday`
   for the old results. Week numbers stay ISO 8601 weeks.][1201]
 - [SQL Server tables support `distinct`, row numbers, `take`, `drop` and
   `get_row`, and temporary tables there are temporary.][1288]
+- [In memory, `Table.aggregate` and `Table.cross_tab` give their groups, and
+  `cross_tab` its new columns, in the order in which they first appear in the
+  table. Before, they came in no useful order, so a workflow that takes a group
+  by its position gives another one. Databases still promise no order.][1290]
 - [SQL Server tables can be merged and cross joined, and values in them
   replaced. Deleting rows and filters with `and` or `or` work, and sums of whole
   numbers no longer overflow.][1272]
+- [Date columns have more functions: `quarter`, `week_of_year` and
+  `year_of_week` (ISO weeks), conversions to and from Unix time and Excel's date
+  numbers, `time_of_day` of a `Date_Time` column, and `work_days_until` and
+  `add_work_days` with holidays. All work in memory and in table expressions,
+  where `weekday([Date])` works too, and all but the work day functions work on
+  database columns.][1235]
 - [`YXDB_Format.spatial_column_to_geojson` offers only spatial columns in its
   column dropdown, not the numbers and text beside them.][951]
 - [`Table.expand_column` and `Table.expand_to_rows` convert a column whose
@@ -754,8 +766,10 @@
 [1246]: https://github.com/jdunkerley/enso/pull/1246
 [1211]: https://github.com/jdunkerley/enso/pull/1211
 [1201]: https://github.com/jdunkerley/enso/pull/1201
+[1290]: https://github.com/jdunkerley/enso/pull/1290
 [1234]: https://github.com/jdunkerley/enso/pull/1234
 [1157]: https://github.com/jdunkerley/enso/pull/1157
+[1247]: https://github.com/jdunkerley/enso/pull/1247
 [1212]: https://github.com/jdunkerley/enso/pull/1212
 [1012]: https://github.com/jdunkerley/enso/pull/1012
 [1256]: https://github.com/jdunkerley/enso/pull/1256
@@ -763,6 +777,7 @@
 [1126]: https://github.com/jdunkerley/enso/pull/1126
 [1225]: https://github.com/jdunkerley/enso/pull/1225
 [1202]: https://github.com/jdunkerley/enso/pull/1202
+[1235]: https://github.com/jdunkerley/enso/pull/1235
 [1258]: https://github.com/jdunkerley/enso/pull/1258
 [1064]: https://github.com/jdunkerley/enso/pull/1064
 [1147]: https://github.com/jdunkerley/enso/pull/1147
