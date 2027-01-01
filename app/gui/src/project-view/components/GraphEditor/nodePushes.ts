@@ -7,7 +7,8 @@
  *
  * Besides what is open, a node that is merely taller than a row pushes too, and less
  * ({@link PushNode.covers}): the design has no such rule, because it had to leave projects as they were
- * saved. It moves a node only if that node would be hidden under it.
+ * saved. It moves a node only if that node would be hidden under it. A node it moved also takes along
+ * one below it that it would pass, though that is not hidden: the order of the homes stays.
  */
 
 export interface Point {

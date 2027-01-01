@@ -166,7 +166,12 @@ class LayoutEdit {
     this.drawn = drawn
     let settled = false
     for (const node of carried) {
-      if (settled) drawn.set(node.id, this.placeNow(node))
+      if (settled) {
+        const now = this.placeNow(node)
+        drawn.set(node.id, now)
+        // Back where it was: the pushes it is judged by are of the picture before those settled.
+        if (isSamePlace(now, this.drawnBefore.get(node.id))) break
+      }
       if (!this.isOutOfPlace(node)) {
         if (settled) break
         continue
