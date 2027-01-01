@@ -1316,7 +1316,8 @@ sqlserver_dialect_name = "SQL Server"
 
 ## `TRY_CONVERT` is `NULL` for what it cannot convert, but it takes too many
    texts: an empty one is 0. There are no regular expressions, so this checks the
-   shapes that Note [What A Text May Look Like] describes with `LIKE`.
+   shapes that Note [What A Text May Look Like] describes with `LIKE`. In a set of
+   its pattern a `-` comes first: `[+-]` can be all from `+` to `]`.
 private _safe_cast arguments:Vector metadata:Safe_Cast_Metadata -> SQL_Builder =
     target = metadata.target
     try_convert value style="" = SQL_Builder.code "TRY_CONVERT(" ++ arguments.second ++ ", " ++ value ++ style ++ ")"
@@ -1340,11 +1341,11 @@ private _safe_cast arguments:Vector metadata:Safe_Cast_Metadata -> SQL_Builder =
             Value_Type.Date_Time _ ->
                 shortened = [9, 8].fold (part 1 50) shorter-> places->
                     SQL_Builder.code "CASE WHEN " ++ part 20 places+1 ++ (" LIKE '."+(digits places)+"' THEN STUFF(") ++ text ++ (", 28, "+(places-7).to_text+", '') ELSE ") ++ shorter ++ " END"
-                with_time = [text ++ (" LIKE '"+date+"[T ]"+minutes+"%'"), part 12 50 ++ " NOT LIKE '%[^0-9:.Z+-]%'"]
+                with_time = [text ++ (" LIKE '"+date+"[T ]"+minutes+"%'"), part 12 50 ++ " NOT LIKE '%[^-0-9:.Z+]%'"]
                 # The `T` stands between spaces, as it needs seconds after it.
                 moment = SQL_Builder.code "STUFF(" ++ shortened ++ " + ' ', 11, 1, ' ')"
                 converted = if target == (Value_Type.Date_Time False) then try_convert moment else
-                    has_zone = SQL_Builder.code "(" ++ text ++ " LIKE '%Z' OR " ++ text ++ (" LIKE '%[+-]"+minutes+"')")
+                    has_zone = SQL_Builder.code "(" ++ text ++ " LIKE '%Z' OR " ++ text ++ (" LIKE '%[-+]"+minutes+"')")
                     local_time = _at_local_time (SQL_Builder.code "TRY_CONVERT(DATETIME2, " ++ moment ++ ")")
                     SQL_Builder.code "CASE WHEN " ++ has_zone ++ " THEN " ++ try_convert moment ++ " ELSE " ++ local_time ++ " END"
                 only_where [SQL_Builder.code "(" ++ text ++ (" LIKE '"+date+"' OR (") ++ SQL_Builder.join " AND " with_time ++ "))"] converted

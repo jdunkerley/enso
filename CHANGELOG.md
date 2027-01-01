@@ -662,6 +662,11 @@
   becomes `True` or `False` as text, special characters in a searched text are
   taken literally, and the remainder of a negative number is negative. Grouping
   by a computed column works in every database.][1327]
+- [In PostgreSQL, DuckDB, SQL Server and SQLite, a value that `cast` or `parse`
+  cannot convert becomes empty, with a warning that counts such values. Before,
+  one bad value stopped the whole query, and SQLite turned it into 0. In SQL
+  Server, a time without a zone is one of your computer's time zone, and a
+  number keeps all its digits as text.][NNNN]
 - [A date that does not exist, such as `29/02/2023`, is no longer read as the
   day before: it fails to parse. `Table.to_csv` works.][1327]
 - [A function written in place for `by` of `sort`, or for `Vector.build` or a
@@ -834,6 +839,7 @@
 [1201]: https://github.com/jdunkerley/enso/pull/1201
 [1307]: https://github.com/jdunkerley/enso/pull/1307
 [1327]: https://github.com/jdunkerley/enso/pull/1327
+[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
 [1290]: https://github.com/jdunkerley/enso/pull/1290
 [1234]: https://github.com/jdunkerley/enso/pull/1234
 [1157]: https://github.com/jdunkerley/enso/pull/1157

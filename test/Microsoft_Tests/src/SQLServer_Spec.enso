@@ -290,16 +290,19 @@ add_specs suite_builder =
                     text = table [["o", 1.up_to 7 . to_vector], ["f", numbers]] . at "f" . cast Value_Type.Char
                     text.to_vector . should_equal ["123456.789", "1000000", "0.1", "-2.5", "1234567890123.25", Nothing]
                     text.parse Value_Type.Float . to_vector . should_equal numbers
-                    large = table [["f", [2.0^63]]] . at "f" . cast Value_Type.Char . to_vector . first
+                    large = table [["o", [1]], ["f", [2.0^63]]] . at "f" . cast Value_Type.Char . to_vector . first
                     Float.parse large . should_equal 2.0^63
 
                 group_builder.specify "should take a time without a zone for one of this computer" <|
                     summer = Date_Time.new 2024 7 1 10 30
                     winter = Date_Time.new 2024 1 1 10 30
                     texts = table [["o", [1, 2, 3]], ["t", ["2024-07-01 10:30:00", "2024-01-01 10:30", "2024-07-01 10:30:00+05:00"]]]
-                    texts.at "t" . parse Value_Type.Date_Time . to_vector . should_equal [summer, winter, Date_Time.new 2024 7 1 10 30 zone=(Time_Zone.new 5)]
+                    # The database keeps the offset of the zone, not its name.
+                    check column expected =
+                        column.to_vector . map (_.at_zone Time_Zone.utc) . should_equal (expected.map (_.at_zone Time_Zone.utc))
+                    check (texts.at "t" . parse Value_Type.Date_Time) [summer, winter, Date_Time.new 2024 7 1 10 30 zone=(Time_Zone.new 5)]
                     days = table [["o", [1, 2]], ["d", [summer.date, winter.date]]]
-                    days.at "d" . cast Value_Type.Date_Time . to_vector . should_equal [Date_Time.new 2024 7 1, Date_Time.new 2024 1 1]
+                    check (days.at "d" . cast Value_Type.Date_Time) [Date_Time.new 2024 7 1, Date_Time.new 2024 1 1]
 
                 group_builder.specify "should keep more than six places of a quotient of decimals" <|
                     t = own_table '"x" DECIMAL(10, 2), "y" DECIMAL(10, 4)' "VALUES (1, 3)"
