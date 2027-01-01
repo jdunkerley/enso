@@ -49,8 +49,9 @@
 - [Long lists are easier to read and edit: on one line a list shows its first
   three items and how many more there are, and its arrow opens all of them below
   it, one to a line, to drag, change, remove and add. In a node whose arguments
-  are in rows, a list opens the same way inside the node, and each item takes a
-  connection of its own.][1171]
+  are in rows, a list opens the same way inside the node: its first 200 items,
+  each of which takes a connection of its own, and below them the way to the
+  others.][1171]
 - [A function's output node can be deleted, after which the function returns
   `Nothing`. Inside a function (not `main`), a component's menu has **Use as
   output** to make its value the function's result.][1243]

@@ -145,6 +145,7 @@ function handleAddItem() {
     addKindImports(edit, defaultItemKind.value)
     insertItems(ast, [defaultItem.value])
   })
+  void popupComponent.value?.showLast()
 }
 
 const pasteToast = useToast.error()
@@ -160,7 +161,14 @@ async function handlePaste() {
     const items = Ast.parseExpression(`[${pasted.value.join(', ')}]`)
     if (!(items instanceof Ast.MutableVector) || items.length !== pasted.value.length)
       throw new Error('The pasted items are not a list.')
-    doEdit((ast) => insertItems(ast, [...items.values()] as Ast.Owned<Ast.MutableExpression>[]))
+    // A step of its own: edits that follow each other at once are joined otherwise.
+    const release = project.module.value.undoManager.holdStep()
+    try {
+      doEdit((ast) => insertItems(ast, [...items.values()] as Ast.Owned<Ast.MutableExpression>[]))
+    } finally {
+      release()
+    }
+    void popupComponent.value?.showLast()
   } catch (error) {
     console.error('Pasting into a list failed.', error)
     pasteToast.show('Pasting failed, and the list was not changed.')

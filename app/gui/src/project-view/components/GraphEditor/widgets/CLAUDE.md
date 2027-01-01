@@ -579,6 +579,9 @@ a pop-up below it (see `project-view/CLAUDE.md`, "Arguments in rows", "Lists").
   (`itemLikeOthers`), since `_` cannot be typed into.
 - It draws `MAX_ITEM_ROWS` items at most, from `start` on, with "Show 200
   before" and "more". `ListRows.vue` takes and emits indexes of the whole list.
+  It goes to what this user adds at the end (`showLast`, called after the edit),
+  never to what another client adds: an item that is being edited would go out
+  of it, and what was typed with it.
 - **An edge over a list** is for the item it is over (`data-port-area`, on all
   of the item's line) or for none (`data-refuses-edges`, on the list): dropped
   on a bracket, the count or a button it would replace the whole list. An empty

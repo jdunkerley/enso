@@ -89,15 +89,16 @@ function showBefore() {
   void showFrom(Math.max(0, start.value - MAX_ITEM_ROWS), start.value - 1, 'bottom')
 }
 
-// Items were added after the last: bring them into sight.
-watch(
-  () => [props.items.length, props.items.at(-1)?.id] as const,
-  ([now, last], [before, lastBefore]) => {
-    if (now <= before || last === lastBefore) return
-    const isDrawn = now <= start.value + MAX_ITEM_ROWS
-    void showFrom(isDrawn ? start.value : tailStart(), now - 1, 'bottom')
-  },
-)
+/**
+ * The user has just added items after the last: bring them into sight. (Not for those that another
+ * client adds: the item that is being edited would go out of sight, and what was typed with it.)
+ */
+async function showLast() {
+  await nextTick()
+  const { length } = props.items
+  const isDrawn = length <= start.value + MAX_ITEM_ROWS
+  await showFrom(isDrawn ? start.value : tailStart(), length - 1, 'bottom')
+}
 
 // === Editing ===
 
@@ -130,7 +131,7 @@ function dismiss() {
   interaction.value.end()
 }
 
-defineExpose({ end: () => interaction.value.end(), dismiss })
+defineExpose({ end: () => interaction.value.end(), dismiss, showLast })
 provideListPopup({ interaction })
 // Menus opened in the pop-up are drawn inside it, so that a press on one is not outside.
 providePopoverRoot(root)
@@ -171,14 +172,17 @@ watch(
   () => keepFocus(),
 )
 
-/** Tab goes round in the pop-up: before its first control and after its last there is a stop. */
-function goRound(event: FocusEvent, to: 'first' | 'last') {
+function focusControl(which: 'first' | 'last') {
   const controls = [
     ...(root.value?.querySelectorAll<HTMLElement>('button, input, [contenteditable="true"]') ?? []),
   ].filter((control) => control.checkVisibility({ visibilityProperty: true }))
+  controls.at(which === 'first' ? 0 : -1)?.focus()
+}
+
+/** Tab goes round in the pop-up: before its first control and after its last there is a stop. */
+function goRound(event: FocusEvent, to: 'first' | 'last') {
   // From the pop-up itself, the stop before the first is only passed.
-  const isPassed = event.relatedTarget === root.value
-  controls.at(to === 'first' || isPassed ? 0 : -1)?.focus()
+  focusControl(event.relatedTarget === root.value ? 'first' : to)
 }
 
 const undoAndRedo = graphBindings.handler({
@@ -194,6 +198,11 @@ function onKeydown(event: KeyboardEvent) {
   // The app keeps track of which modifiers are held.
   if (['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) return
   event.stopPropagation()
+  // Before the pop-up itself there is no stop: the focus would leave it.
+  if (event.key === 'Tab' && event.shiftKey && document.activeElement === root.value) {
+    event.preventDefault()
+    return focusControl('last')
+  }
   if (isListPaste(event)) return emit('paste')
   // An `input` has its own undo.
   if (isTextControl(event.target) && isTextControlShortcut(event)) return

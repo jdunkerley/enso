@@ -146,7 +146,9 @@ export async function scrollGraphTo(page: Page, target: Locator, y: number) {
   await expect
     .poll(async () => {
       const box = await target.boundingBox()
-      const left = (box?.y ?? y) - y
+      // Not drawn yet: nothing is known of where it is.
+      if (!box) return Infinity
+      const left = box.y - y
       if (Math.abs(left) > 10)
         await page.mouse.wheel(0, Math.sign(left) * Math.min(1000, Math.abs(left)))
       return Math.abs(left)
