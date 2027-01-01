@@ -18,6 +18,7 @@ import project.Errors.Unsupported_Database_Operation
 import project.Internal.Base_Generator
 import project.Internal.Base_Generator.Dialect_Operations
 import project.Internal.Common.Database_Distinct_Helper
+import project.Internal.Common.Regex_Translation
 import project.Internal.Common.Database_Join_Helper
 import project.Internal.Internals_Access
 import project.Internal.IR.Internal_Column.Internal_Column
@@ -200,11 +201,16 @@ type Postgres_Dialect
     make_cast self (column : Internal_Column) mapping (target_type : SQL_Type) (infer_result_type_from_database_callback : SQL_IR_Expression -> SQL_Type_Reference) =
         source_type = mapping.sql_type_to_value_type column.sql_type_reference.get
         target_value_type = mapping.sql_type_to_value_type target_type
-        # Boolean to Numeric casts need special handling:
-        transformed_expression = case source_type.is_boolean && target_value_type.is_numeric of
-            True -> SQL_IR_Expression.Operation "IIF" [column.expression, SQL_IR_Expression.Literal "1", SQL_IR_Expression.Literal "0"]
-            False -> if target_value_type.is_boolean.not || source_type.is_numeric.not then column.expression else
-                SQL_IR_Expression.Operation "!=" [column.expression, SQL_IR_Expression.Literal "0"]
+        iif when_true when_false = SQL_IR_Expression.Operation "IIF" [column.expression, when_true, when_false]
+        transformed_expression =
+            # Boolean to Numeric casts need special handling:
+            if source_type.is_boolean && target_value_type.is_numeric then iif (SQL_IR_Expression.Literal "1") (SQL_IR_Expression.Literal "0") else
+                if source_type.is_numeric && target_value_type.is_boolean then SQL_IR_Expression.Operation "!=" [column.expression, SQL_IR_Expression.Literal "0"] else
+                    # The cast alone would write `true`.
+                    if source_type.is_boolean && target_value_type.is_text then iif (SQL_IR_Expression.Text_Literal "True") (SQL_IR_Expression.Text_Literal "False") else
+                        # The cast alone would round.
+                        if (source_type.is_floating_point || source_type.is_decimal) && target_value_type.is_integer then SQL_IR_Expression.Operation "TRUNCATE" [column.expression] else
+                            column.expression
         target_type_sql_text = mapping.sql_type_to_text target_type
         new_expression = SQL_IR_Expression.Operation "CAST" [transformed_expression, SQL_IR_Expression.Literal target_type_sql_text]
         new_sql_type_reference = infer_result_type_from_database_callback new_expression
@@ -290,7 +296,13 @@ type Postgres_Dialect
        Add an extra cast to adjust the output type of aggregate operations.
        Some DBs do CAST(SUM(x) AS FLOAT) others do SUM(CAST(x AS FLOAT)).
     cast_aggregate_columns self op_kind:Text columns:(Vector Internal_Column) =
-        self.cast_op_type op_kind columns (SQL_IR_Expression.Operation op_kind (columns.map c->(c:Internal_Column).expression))
+        # There is no `MIN` or `MAX` of Booleans.
+        boolean_op = case op_kind of
+            "MIN" -> "BOOL_AND"
+            "MAX" -> "BOOL_OR"
+            _ -> Nothing
+        is_boolean = boolean_op.is_nothing.not && [Types.BIT, Types.BOOLEAN].contains columns.first.sql_type_reference.get.typeid
+        if is_boolean then SQL_IR_Expression.Operation boolean_op [columns.first.expression] else self.cast_op_type op_kind columns (SQL_IR_Expression.Operation op_kind (columns.map c->(c:Internal_Column).expression))
 
     ## ---
        private: true
@@ -473,8 +485,8 @@ make_dialect_operations =
     cases = [["LOWER", Base_Generator.make_function "LOWER"], ["UPPER", Base_Generator.make_function "UPPER"], ["PROPER", Base_Generator.make_function "INITCAP"]]
     text = [starts_with, contains, ends_with, agg_shortest, agg_longest, make_case_sensitive, ["REPLACE", replace], left, right, ["SUBSTR", _make_mid], regex_match, index_of, last_index_of, ["REVERSE", Base_Generator.make_function "reverse"], _make_pad "PAD_LEFT", _make_pad "PAD_RIGHT"]+concat_ops+cases+trim_ops
     counts = [agg_count_is_null, agg_count_empty, agg_count_not_empty, ["COUNT_DISTINCT", agg_count_distinct], ["COUNT_DISTINCT_INCLUDE_NULL", agg_count_distinct_include_null]]
-    arith_extensions = [power, sqrt, exp, ln, log10, is_nan, is_inf, is_finite, floating_point_div, mod_op, decimal_div, decimal_mod, ["ROW_MIN", Base_Generator.make_function "LEAST"], ["ROW_MAX", Base_Generator.make_function "GREATEST"]]
-    bool = [bool_or]
+    arith_extensions = [["ROUND", _round], power, sqrt, exp, ln, log10, is_nan, is_inf, is_finite, floating_point_div, mod_op, decimal_div, decimal_mod, ["ROW_MIN", Base_Generator.make_function "LEAST"], ["ROW_MAX", Base_Generator.make_function "GREATEST"]]
+    bool = [bool_or, ["BOOL_AND", Base_Generator.make_function "bool_and"]]
 
     stddev_pop = ["STDDEV_POP", Base_Generator.make_function "stddev_pop"]
     stddev_samp = ["STDDEV_SAMP", Base_Generator.make_function "stddev_samp"]
@@ -689,14 +701,22 @@ starts_with = Base_Generator.lift_binary_sql_function "STARTS_WITH" "starts_with
    private: true
    ---
 ends_with = Base_Generator.lift_binary_op "ENDS_WITH" str-> sub->
-    res = str ++ " LIKE CONCAT('%', " ++ sub ++ ")"
-    res.paren
+    # Not with `LIKE`, where `%` and `_` stand for other characters.
+    SQL_Builder.code "(right(" ++ str ++ ", char_length(" ++ sub ++ ")) = " ++ sub ++ ")"
 
 ## ---
    private: true
    ---
 regex_match = Base_Generator.lift_binary_op "REGEX_MATCH" str-> pattern->
-    str ++ " ~ " ++ pattern
+    # The whole text has to match, whichever of the alternatives `a|b` it is.
+    whole = Regex_Translation.map_text pattern (p-> "^(?:" + _own_word_boundaries p + ")$") p->
+        SQL_Builder.code "('^(?:' || " ++ p ++ " || ')$')"
+    str ++ " ~ " ++ whole
+
+## `\b` is a backspace in a pattern of PostgreSQL, whose word boundary is `\y`.
+private _own_word_boundaries pattern:Text -> Text =
+    # A `\\` is a backslash, and a `b` after it just a letter.
+    pattern.split "\\" . map (part-> part.replace "\b" "\y" . replace "\B" "\Y") . join "\\"
 
 ## ---
    private: true
@@ -719,7 +739,7 @@ contains = Base_Generator.lift_binary_op "CONTAINS" make_contains_expr
    private: true
    ---
 index_of = Base_Generator.lift_binary_op "INDEX_OF" str-> substr->
-    SQL_Builder.code "position(" ++ substr ++ " in " ++ str ++ ") - 1"
+    SQL_Builder.code "(position(" ++ substr ++ " in " ++ str ++ ") - 1)"
 
 ## ---
    private: true
@@ -805,6 +825,12 @@ make_order_descriptor internal_column:Internal_Column sort_direction text_orderi
                             folded_expression = SQL_IR_Expression.Operation "LOWER" [upper]
                             Order_Descriptor.Value folded_expression sort_direction nulls_order=nulls collation=Nothing
 
+## `ROUND` rounds a half of a `double precision` to the even number, but one of a
+   `numeric` away from zero, as it is done in memory.
+private _round arguments:Vector = if arguments.length != 1 then Base_Generator.make_function "ROUND" arguments else
+    x = arguments.first
+    SQL_Builder.code "(TRUNC(" ++ x ++ ") + SIGN(" ++ x ++ ") * (CASE WHEN ABS(" ++ x ++ " - TRUNC(" ++ x ++ ")) >= 0.5 THEN 1 ELSE 0 END))"
+
 ## ---
    private: true
    ---
@@ -869,7 +895,10 @@ floating_point_div = Base_Generator.lift_binary_op "/" x-> y->
    private: true
    ---
 mod_op = Base_Generator.lift_binary_op "MOD" x-> y->
-    (x ++ " - FLOOR(CAST(" ++ x ++ " AS double precision) / CAST(" ++ y ++ " AS double precision)) * " ++ y).paren
+    # The quotient is cut off, so the remainder has the sign of `x`, as in memory.
+    remainder = x ++ " - TRUNC(CAST(" ++ x ++ " AS double precision) / CAST(" ++ y ++ " AS double precision)) * " ++ y
+    infinities = "(double precision 'Infinity', double precision '-Infinity')"
+    SQL_Builder.code "(CASE WHEN " ++ y ++ " IN " ++ infinities ++ " AND " ++ x ++ " NOT IN " ++ infinities ++ " THEN " ++ x ++ " ELSE " ++ remainder ++ " END)"
 
 ## ---
    private: true
@@ -881,7 +910,7 @@ decimal_div = Base_Generator.lift_binary_op "DECIMAL_DIV" x-> y->
    private: true
    ---
 decimal_mod = Base_Generator.lift_binary_op "DECIMAL_MOD" x-> y->
-    (x ++ " - FLOOR(CAST(" ++ x ++ " AS decimal) / CAST(" ++ y ++ " AS decimal)) * " ++ y).paren
+    SQL_Builder.code "MOD(" ++ x ++ ", " ++ y ++ ")"
 
 ## ---
    private: true
@@ -898,8 +927,14 @@ supported_replace_params =
 ## ---
    private: true
    ---
-replace : Vector SQL_Builder -> Any -> SQL_Builder
-replace args metadata =
+   The functions give a pattern, a plain new text, and one that names groups of
+   the pattern (`$1`), the form that `REGEXP_REPLACE` takes them in.
+make_replace own_pattern own_text own_groups =
+    args-> metadata-> _replace args metadata own_pattern own_text own_groups
+
+private replace = make_replace _own_word_boundaries Regex_Translation.escape_backslashes (Regex_Translation.translate_groups "\&")
+
+private _replace args:(Vector SQL_Builder) metadata own_pattern own_text own_groups -> SQL_Builder =
     input = args.at 0
     pattern = args.at 1
     replacement = args.at 2
@@ -913,30 +948,32 @@ replace args metadata =
         Text ->
             ## To use REGEXP_REPLACE on a non-regex, we have to escape it.
             escaped_pattern = SQL_Builder.interpolation (Regex.escape raw_pattern)
+            new_text = own_text replacement
             case replace_params.only_first of
                 False -> case replace_params.case_sensitivity of
                     Case_Sensitivity.Insensitive _ ->
-                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", " ++ escaped_pattern ++ ", " ++ replacement ++ ", 'ig')"
+                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", " ++ escaped_pattern ++ ", " ++ new_text ++ ", 'ig')"
                     _ ->
                         SQL_Builder.code "REPLACE(" ++ input ++ ", " ++ pattern ++ ", " ++ replacement ++ ")"
                 True -> case replace_params.case_sensitivity of
                     Case_Sensitivity.Insensitive _ ->
-                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", " ++ escaped_pattern ++ ", " ++ replacement ++ ", 'i')"
+                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", " ++ escaped_pattern ++ ", " ++ new_text ++ ", 'i')"
                     _ ->
-                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", " ++ escaped_pattern ++ ", " ++ replacement ++ ")"
+                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", " ++ escaped_pattern ++ ", " ++ new_text ++ ")"
         Regex ->
-            pattern_text = SQL_Builder.interpolation raw_pattern.pattern
+            pattern_text = SQL_Builder.interpolation (own_pattern raw_pattern.pattern)
+            new_text = own_groups raw_pattern replacement
             case replace_params.only_first of
                 False -> case replace_params.case_sensitivity of
                     Case_Sensitivity.Insensitive _ ->
-                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", " ++ pattern_text ++ ", " ++ replacement ++ ", 'ig')"
+                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", " ++ pattern_text ++ ", " ++ new_text ++ ", 'ig')"
                     _ ->
-                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", " ++ pattern_text ++ ", " ++ replacement ++ ", 'g')"
+                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", " ++ pattern_text ++ ", " ++ new_text ++ ", 'g')"
                 True -> case replace_params.case_sensitivity of
                     Case_Sensitivity.Insensitive _ ->
-                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", " ++ pattern_text ++ ", " ++ replacement ++ ", 'i')"
+                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", " ++ pattern_text ++ ", " ++ new_text ++ ", 'i')"
                     _ ->
-                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", " ++ pattern_text ++ ", " ++ replacement ++ ")"
+                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", " ++ pattern_text ++ ", " ++ new_text ++ ")"
         Column ->
             case replace_params.only_first of
                 False -> case replace_params.case_sensitivity of
