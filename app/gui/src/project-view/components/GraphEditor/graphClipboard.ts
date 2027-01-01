@@ -88,9 +88,8 @@ export function useGraphEditorClipboard(
     const originPos = new Vec2(firstNodePos.x, firstNodePos.y)
     const { target, anchor } = pasteTarget()
     createNodes(
-<<<<<<< origin/develop
       clipboardData.map(
-        ({ expression, binding, documentation, metadata, visualizationSettings }) => {
+        ({ expression, binding, documentation, metadata, visualizationSettings, imports }) => {
           const pos = metadata?.position
           const relativePos = pos ? new Vec2(pos.x, pos.y).sub(originPos) : new Vec2(0, 0)
           return {
@@ -103,26 +102,10 @@ export function useGraphEditorClipboard(
             metadata,
             documentation,
             visualizationSettings,
+            imports,
           }
         },
       ),
-=======
-      clipboardData.map(({ expression, binding, documentation, metadata, imports }) => {
-        const pos = metadata?.position
-        const relativePos = pos ? new Vec2(pos.x, pos.y).sub(originPos) : new Vec2(0, 0)
-        return {
-          placement:
-            anchor != null ?
-              { type: 'fixed', position: anchor.add(relativePos) }
-            : { type: 'mouseRelative', posOffset: relativePos },
-          expression,
-          binding,
-          metadata,
-          documentation,
-          imports,
-        }
-      }),
->>>>>>> 26c63d4b002e7ff96c6743f208fb5c514d0fc157
       undefined,
       target,
     )
