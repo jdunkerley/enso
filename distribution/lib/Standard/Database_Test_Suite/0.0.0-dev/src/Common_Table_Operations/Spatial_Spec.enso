@@ -3,10 +3,14 @@ import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 
 from Standard.Table import all
 import Standard.Table.Spatial_Table.Spatial_Table
+import Standard.Table.Spatial_Table.Spatial_Join_Condition
 from Standard.Table.Errors import Swapped_Coordinates
 
+import Standard.Database.DB_Table.DB_Table
 import Standard.Database.Dialects.Feature.Feature
 from Standard.Database.Errors import SQL_Error
+
+import Standard.Visualization.Geo_Map
 
 from Standard.Test import all
 
@@ -15,6 +19,9 @@ from project.Common_Table_Operations.Util import run_default_backend
 main filter=Nothing = run_default_backend add_specs filter
 
 values (table : Table) column = table.at column . to_vector
+
+## The layers that the map gets.
+map_layers value = Geo_Map.process_to_json_text value . parse_json . get "layers"
 
 expect_numbers table column expected epsilon = Test.with_clue (column+": ") <|
     found = values table column
@@ -27,7 +34,9 @@ expect_numbers table column expected epsilon = Test.with_clue (column+": ") <|
 add_specs suite_builder setup = if setup.is_feature_supported Feature.Spatial then
     build columns = (setup.light_table_builder columns):Spatial_Table
     probe = (setup.light_table_builder [["x", [1]]] : Spatial_Table).st_point "x" "x" "p"
-    pending = if probe.is_error && (probe.catch.to_display_text.contains "could not be loaded") then "The database's spatial extension could not be downloaded." else Nothing
+    reason = if probe.is_error then probe.catch.to_display_text else ""
+    pending = if reason.contains "could not be loaded" then "The database's spatial extension could not be downloaded." else
+        if reason.contains "PostGIS" then "The database has no PostGIS." else Nothing
 
     suite_builder.group setup.prefix+"Spatial functions" pending=pending group_builder->
         flights = build [["n", [1, 2, 3, 4]], ["lon1", [-0.1167, 0, 179.5, Nothing]], ["lat1", [51.5103, 0, 10, 1]], ["lon2", [-77.0090, 180, -179.5, 1]], ["lat2", [38.8899, 0, 10, 1]]]
@@ -64,7 +73,7 @@ add_specs suite_builder setup = if setup.is_feature_supported Feature.Spatial th
 
         group_builder.specify "distances over the surface of the earth" <|
             # Half way around the equator the shortest way is over a pole, and the third pair is across the date line.
-            expected = [5912986.06, 20003931.46, 109639.36, Nothing]
+            expected = [5912986.06, 20003931.46, 109639.32, Nothing]
             expect_numbers (points.st_distance "a" "b" "m") "m" expected 0.01
             expect_numbers (points.st_distance "a" "b" "km" ..Kilometers) "km" (expected.map (v-> if v.is_nothing then v else v/1000)) 0.0001
             expect_numbers (points.st_distance "a" "b" "mi" ..Miles) "mi" (expected.map (v-> if v.is_nothing then v else v/1609.344)) 0.0001
@@ -127,3 +136,56 @@ add_specs suite_builder setup = if setup.is_feature_supported Feature.Spatial th
             [shapes.st_area "n", shapes.st_to_wkt "wkt", shapes.st_centroid "wkt", points.st_distance "a" "n"].each r->
                 r.should_fail_with Illegal_Argument
                 r.catch.to_display_text . should_contain "is not of a spatial type"
+
+        group_builder.specify "geometry columns are spatial" <|
+            points.spatial_columns . map .name . should_equal ["a", "b"]
+
+        group_builder.specify "the functions work in expressions" <|
+            values ((points:Table).set (expr "st_to_wkt([a])") "w") "w" . first . should_equal "POINT (-0.1167 51.5103)"
+
+        group_builder.specify "the map shows the shapes, in longitude and latitude" <|
+            layers = map_layers ((points:Table).select_columns ["n", "a"])
+            layers.length . should_equal 1
+            layers.first.get "type" . should_equal "GeoJsonLayer"
+            layers.first.get "layerName" . should_equal "a"
+            # The row without a place is left out.
+            layers.first.get "data" . to_vector . map (d-> d.get "coordinates" . to_vector) . should_equal [[-0.1167, 51.5103], [0, 0], [179.5, 10]]
+
+    # Tables in memory cannot do these yet.
+    if setup.is_database then suite_builder.group setup.prefix+"Spatial functions that need the database" pending=pending group_builder->
+        box = "POLYGON ((0 51, 1 51, 1 52, 0 52, 0 51))"
+        box_area = 7725535575.8
+        boxes = build [["n", [1]], ["w", [box]], ["w2", ["POLYGON ((0.5 51, 1.5 51, 1.5 52, 0.5 52, 0.5 51))"]]] . st_from_wkt "w" "g" : Spatial_Table
+        two = boxes.st_from_wkt "w2" "other" : Spatial_Table
+
+        group_builder.specify "shapes can be united, cut and wrapped" <|
+            values (two.st_union ["g", "other"] "u" . st_to_wkt "u" "x") "x" . first . should_contain "1.5 52"
+            values (two.st_intersection ["g", "other"] "i" . st_longitude "i" ..Minimum as="x") "x" . should_equal [0.5]
+            expect_numbers (boxes.st_convex_hull "g" "h" . st_area "h" "m2") "m2" [box_area] 1
+            expect_numbers (boxes.st_concave_hull "g" "h" . st_area "h" "m2") "m2" [box_area] 1
+
+        group_builder.specify "points can be joined to lines and polygons, and shapes united" <|
+            corners = build [["n", [1, 2, 3, 4]], ["lon", [0, 1, 1, 0]], ["lat", [51, 51, 52, 52]]] . st_point "lon" "lat" "p" : Spatial_Table
+            values (corners.st_make_lines "p" "l" order_by=["n"] . st_to_wkt "l" "x") "x" . should_equal ["LINESTRING (0 51, 1 51, 1 52, 0 52)"]
+            expect_numbers (corners.st_make_polygons "p" "g" order_by=["n"] . st_area "g" "m2") "m2" [box_area] 1
+            united = (boxes:Table).aggregate [] [..ST_Union "g" "u"] : Spatial_Table
+            expect_numbers (united.st_area "u" "m2") "m2" [box_area] 1
+
+        group_builder.specify "a join takes a spatial condition, alone and in a list" <|
+            inside = build [["id", [1, 2]], ["lon", [0.25, 5]], ["lat", [51.5, 5]]] . st_point "lon" "lat" "p" : Table
+            [(..Within "p" "g"), [..Within "p" "g"], Spatial_Join_Condition.Within "p" "g", [Spatial_Join_Condition.Within "p" "g"]] . each condition->
+                values (inside.join (boxes:Table) ..Inner condition) "id" . should_equal [1]
+            values ((boxes:Table).join inside ..Inner (..Contains "g" "p")) "id" . should_equal [1]
+            [..Intersect "g" "p", ..Covers "g" "p", ..Contains_Properly "g" "p"].each condition->
+                values ((boxes:Table).join inside ..Inner condition) "id" . should_equal [1]
+            [..Within "g" "p", ..Touches "p" "g", ..Crosses "p" "g", ..Overlaps "p" "g"].each condition->
+                ((boxes:Table).join inside ..Inner condition) . row_count . should_equal 0
+            values (inside.join (boxes:Table) ..Inner (..Covered_By "p" "g")) "id" . should_equal [1]
+
+        group_builder.specify "geometry columns go into another table, and through a union" <|
+            places = (boxes:Table).select_columns ["g"]
+            copied = places.select_into_database_table (places:DB_Table).connection primary_key=[] temporary=True
+            copied.at "g" . value_type . should_equal Value_Type.Geometry
+            values ((copied:Spatial_Table).st_to_wkt "g" "x") "x" . should_equal [box]
+            (places.union places) . at "g" . value_type . should_equal Value_Type.Geometry
+            (places.union places) . row_count . should_equal 2

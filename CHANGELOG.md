@@ -685,6 +685,9 @@
   `st_perimeter` and `st_length` measure over the surface of the earth, in the
   unit you choose. `st_length` now measures a line; use `st_distance` for two
   points.][MMMM]
+- [The `st_*` spatial functions and spatial joins work on PostgreSQL databases
+  that have the PostGIS extension, with the same results as on DuckDB. Without
+  PostGIS they say how to install it.][PPPP]
 - [DuckDB is version 2.0. It opens database files made before, but DuckDB 1.5
   and older cannot open files it creates. SQL you write yourself may need a
   change: a lambda is now `lambda x: x + 1`, `~` finds a part of a text, and `%`
@@ -851,6 +854,7 @@
 [1319]: https://github.com/jdunkerley/enso/pull/1319
 [1308]: https://github.com/jdunkerley/enso/pull/1308
 [NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
+[PPPP]: https://github.com/jdunkerley/enso/pull/PPPP
 [MMMM]: https://github.com/jdunkerley/enso/pull/MMMM
 [997]: https://github.com/jdunkerley/enso/pull/997
 [977]: https://github.com/jdunkerley/enso/pull/977

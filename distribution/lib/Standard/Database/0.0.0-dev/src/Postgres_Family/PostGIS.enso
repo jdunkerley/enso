@@ -1,0 +1,236 @@
+from Standard.Base import all
+import Standard.Base.Errors.Illegal_State.Illegal_State
+
+from Standard.Table import Value_Type
+
+import project.DB_Column.DB_Column
+import project.Internal.Base_Generator
+import project.Internal.IR.Internal_Column.Internal_Column
+import project.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
+import project.SQL.SQL_Builder
+import project.SQL.SQL_Type
+
+polyglot java import java.sql.Types
+
+## Geometries in PostgreSQL, which are those of the PostGIS extension. Redshift
+   shares the rest of the dialect and none of this: it does not claim
+   `Feature.Spatial`.
+
+## ---
+   private: true
+   ---
+   The SQL of one of the `st_*` functions. The functions are named as
+   `DB_Table_Implementation` names them, which is as DuckDB calls them.
+expression function:Text arguments:Vector coordinate_system:Integer -> SQL_IR_Expression =
+    operation name = SQL_IR_Expression.Operation name arguments
+    in_system name = SQL_IR_Expression.Operation name (arguments + [SQL_IR_Expression.Literal coordinate_system.to_text])
+    case function of
+        "ST_Point" -> in_system "POSTGIS_POINT"
+        "ST_GeomFromText" -> in_system "POSTGIS_FROM_WKT"
+        "ST_GeomFromGeoJSON" -> in_system "POSTGIS_FROM_GEOJSON"
+        "ST_GeometryType" -> operation "POSTGIS_GEOMETRY_TYPE"
+        "ST_AsText" -> operation "POSTGIS_WKT"
+        "ST_Area_Spheroid" -> operation "POSTGIS_AREA"
+        "ST_Perimeter_Spheroid" -> operation "POSTGIS_PERIMETER"
+        "ST_Length_Spheroid" -> operation "POSTGIS_LENGTH"
+        "ARRAY_EXTRACT" -> operation "POSTGIS_ARRAY_ITEM"
+        _ -> SQL_IR_Expression.Operation "CUSTOM_SQL" [SQL_IR_Expression.Literal function]+arguments
+
+## ---
+   private: true
+   ---
+   The type of what a function gives, where it is a geometry. PostgreSQL does not
+   say the coordinate system of an expression, so it is said here, from what the
+   function was given. `Nothing` leaves the type to the database.
+result_type function:Text coordinate_system:Integer -> SQL_Type | Nothing =
+    geometry_functions = ["ST_Point", "ST_GeomFromText", "ST_GeomFromGeoJSON", "ST_Centroid", "ST_Envelope", "ST_ConvexHull", "ST_ConcaveHull", "ST_Intersection", "ST_Union", "ST_MakeLine", "ST_MakePolygon", "ST_MakeValid"]
+    if geometry_functions.contains function then sql_type coordinate_system else Nothing
+
+## ---
+   private: true
+   ---
+   A column of geometries in the given coordinate system. Longitude and latitude
+   have no type modifier, so that a height is allowed too.
+sql_type coordinate_system:Integer -> SQL_Type =
+    name = if coordinate_system == 4326 then "geometry" else "geometry(Geometry," + coordinate_system.to_text + ")"
+    SQL_Type.Value Types.OTHER name
+
+## ---
+   private: true
+   ---
+   The type of a geometry column, or `Nothing` for any other type. A coordinate
+   system that nobody says is longitude and latitude.
+value_type type:SQL_Type -> Value_Type | Nothing =
+    if type.typeid != Types.OTHER then Nothing else
+        name = _plain_name type.name
+        prefix = "geometry(Geometry,"
+        if name == "geometry" then Value_Type.Geometry else
+            if name.starts_with prefix . not then Nothing else
+                Value_Type.Geometry (Integer.parse (name.drop (..First prefix.length) . drop (..Last 1)))
+
+## ---
+   private: true
+   ---
+   The type of an operation whose result is one of its geometries, where that
+   one is known already. PostgreSQL would answer `geometry`, without the
+   coordinate system.
+preserved_type operation:Text arguments:Vector =
+    preserving = ["FIRST", "FIRST_NOT_NULL", "LAST", "LAST_NOT_NULL", "ST_UNION_AGG", "ST_EXTENT_AGG", "FILL_NULL", "IIF"]
+    if preserving.contains operation . not then Nothing else
+        references = arguments.map _known_geometry . filter (!= Nothing)
+        if references.is_empty then Nothing else references.first
+
+## ---
+   private: true
+   ---
+   Whether a column holds geometries.
+is_geometry_column column -> Boolean =
+    value_type column.sql_type_reference.get . is_nothing . not
+
+## The type of an operand that is a column known to be a geometry. Nothing is
+   asked of the database.
+private _known_geometry operand =
+    reference = case operand of
+        column : Internal_Column -> column.sql_type_reference
+        column : DB_Column -> (column:DB_Column).sql_type_reference
+        _ -> Nothing
+    if reference == Nothing then Nothing else
+        known = reference.known
+        if known == Nothing || (value_type known == Nothing) then Nothing else reference
+
+## ---
+   private: true
+   ---
+   Fails unless the database can run the spatial functions.
+require connection =
+    found = connection.execute_query "SELECT n.nspname, to_regproc('postgis_version') IS NOT NULL FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'postgis'" write_operation=False
+    found.if_not_error <|
+        if found.row_count == 0 then Error.throw (Illegal_State.Error "The `st_*` functions need PostGIS, and this PostgreSQL database does not have it. Install PostGIS on the server (https://postgis.net/documentation/getting_started/), and then run `CREATE EXTENSION postgis;` in this database.") else
+            if found.at 1 . at 0 then Nothing else
+                schema = found.at 0 . at 0
+                Error.throw (Illegal_State.Error "PostGIS is installed in the schema `"+schema+"`, which is not searched. Add it to `search_path`, for example `ALTER DATABASE … SET search_path = public, "+schema+";`, and connect again.")
+
+## ---
+   private: true
+   ---
+   The SQL that turns a column into longitude and latitude, for an error message.
+longitude_latitude_hint column_name:Text -> Text =
+    'ST_Transform("' + (column_name.replace '"' '""') + '", 4326)'
+
+## ---
+   private: true
+   ---
+   The schema and table that each geometry column of a result comes from, and
+   `Nothing` for the other columns. It needs the metadata, so it is asked for
+   while the statement is open.
+geometry_sources metadata columns:Vector -> Vector =
+    columns.map_with_index ix-> column->
+        if _is_geometry_without_system column.second then [metadata.getSchemaName ix+1, metadata.getTableName ix+1] else Nothing
+
+## ---
+   private: true
+   ---
+   PostgreSQL says `geometry` for every geometry column, so the coordinate system
+   is asked for: from the first value, and for a column with none, from the type
+   of the column of the table.
+with_coordinate_systems connection statement columns:Vector sources:Vector -> Vector =
+    if sources.all (== Nothing) then columns else
+        names = columns.map .first
+        columns.zip sources column-> source->
+            if source == Nothing then column else
+                name = column.first
+                number = (_system_of_data connection statement name names) . if_nothing <|
+                    _system_of_table connection source name
+                [name, sql_type (if number == Nothing || number == 0 then 4326 else number)]
+
+## ---
+   private: true
+   ---
+   The operations of the spatial functions, for the dialect.
+operations -> Vector =
+    point = _function "POSTGIS_POINT" args->
+        SQL_Builder.code "ST_SetSRID(ST_MakePoint(" ++ args.at 0 ++ ", " ++ args.at 1 ++ "), " ++ args.at 2 ++ ")"
+    from_wkt = _function "POSTGIS_FROM_WKT" args->
+        SQL_Builder.code "ST_GeomFromText(" ++ args.at 0 ++ ", " ++ args.at 1 ++ ")"
+    from_geojson = _function "POSTGIS_FROM_GEOJSON" args->
+        SQL_Builder.code "ST_SetSRID(ST_GeomFromGeoJSON(" ++ args.at 0 ++ "), " ++ args.at 1 ++ ")"
+    geometry_type = Base_Generator.lift_unary_op "POSTGIS_GEOMETRY_TYPE" arg->
+        SQL_Builder.code "GeometryType(" ++ arg ++ ")"
+    ## Written as DuckDB writes it, with a space before a bracket and after a comma.
+    wkt = Base_Generator.lift_unary_op "POSTGIS_WKT" arg->
+        SQL_Builder.code "regexp_replace(replace(ST_AsText(" ++ arg ++ "), ',', ', '), '([A-Z])\(', '\1 (', 'g')"
+    geojson = Base_Generator.lift_unary_op "ST_ASGEOJSON" arg->
+        SQL_Builder.code "ST_AsGeoJSON(" ++ arg ++ ", 15, 0)"
+    area = _on_the_ellipsoid "POSTGIS_AREA" "ST_Area"
+    perimeter = _on_the_ellipsoid "POSTGIS_PERIMETER" "ST_Perimeter"
+    length = _on_the_ellipsoid "POSTGIS_LENGTH" "ST_Length"
+    ## PostGIS measures between any two shapes; `st_distance` is between points.
+    distance = Base_Generator.lift_binary_op "ST_DISTANCE_SPHEROID" from-> to->
+        from_kind = SQL_Builder.code "GeometryType(" ++ from ++ ")"
+        to_kind = SQL_Builder.code "GeometryType(" ++ to ++ ")"
+        condition = SQL_Builder.code "CASE WHEN " ++ from_kind ++ " <> 'POINT' OR " ++ to_kind ++ " <> 'POINT'"
+        failure = SQL_Builder.code " THEN CAST(concat('st_distance measures between two points, not a ', " ++ from_kind ++ ", ' and a ', " ++ to_kind ++ ", '. Use st_centroid first.') AS float8)"
+        condition ++ failure ++ " ELSE ST_Distance((" ++ from ++ ")::geography, (" ++ to ++ ")::geography) END"
+    array_item = Base_Generator.lift_binary_op "POSTGIS_ARRAY_ITEM" array-> index->
+        SQL_Builder.code "(" ++ array ++ ")[" ++ index ++ "]"
+    union = Base_Generator.lift_unary_op "ST_UNION_AGG" arg->
+        SQL_Builder.code "ST_Union(" ++ arg ++ ")"
+    extent = Base_Generator.lift_unary_op "ST_EXTENT_AGG" arg->
+        SQL_Builder.code "ST_Envelope(ST_Collect(" ++ arg ++ "))"
+    [point, from_wkt, from_geojson, geometry_type, wkt, geojson, area, perimeter, length, distance, array_item, union, extent, _array_agg "ARRAY_AGG", _array_agg "ARRAY_AGG_NOT_NULL"]
+
+private _function name:Text write = [name, write]
+
+private _on_the_ellipsoid name:Text function:Text =
+    Base_Generator.lift_unary_op name arg->
+        SQL_Builder.code function+"((" ++ arg ++ ")::geography)"
+
+## The first argument is what is gathered, the others are its order.
+private _array_agg name:Text =
+    write args =
+        order = if args.length == 1 then SQL_Builder.empty else SQL_Builder.code " ORDER BY " ++ SQL_Builder.join "," (args.drop 1)
+        all = SQL_Builder.code "array_agg(" ++ args.first ++ order ++ ")"
+        if name == "ARRAY_AGG" then all else all ++ " FILTER (WHERE " ++ args.first ++ " IS NOT NULL)"
+    [name, write]
+
+## The name without a schema: a type that is not on the search path is named as
+   `"public"."geometry"`.
+private _plain_name name:Text -> Text =
+    if name.starts_with "geometry(" then name else
+        name.split '.' . last . replace '"' ''
+
+private _is_geometry_without_system type:SQL_Type -> Boolean =
+    type.typeid == Types.OTHER && (_plain_name type.name == "geometry")
+
+## The system of the first value, or `Nothing` where there is none to ask. Only a
+   query that reads is run a second time.
+private _system_of_data connection statement name:Text names:Vector =
+    inner = case statement of
+        _ : Text -> SQL_Builder.code (_without_semicolon statement)
+        _ -> SQL_Builder.from_fragments statement.fragments
+    start = inner.build.prepare.first.trim . take (..First 6) . to_case ..Lower
+    reads = start == "select" || start.starts_with "with"
+    # A name that two columns share cannot be named from outside.
+    if reads.not || (names.filter (== name) . length) != 1 then Nothing else
+        column = Base_Generator.wrap_in_quotes name
+        query = SQL_Builder.code "SELECT ST_SRID(" ++ column ++ ") FROM (" ++ inner ++ SQL_Builder.code '\n) AS "enso_srid" WHERE ' ++ column ++ " IS NOT NULL LIMIT 1"
+        _first_value connection query.build
+
+private _system_of_table connection source:Vector name:Text =
+    schema = source.first
+    table = source.second
+    if table.is_empty then Nothing else
+        quoted text = '"' + (text.replace '"' '""') + '"'
+        reference = (if schema.is_empty then "" else quoted schema + ".") + quoted table
+        query = SQL_Builder.code "SELECT postgis_typmod_srid(atttypmod) FROM pg_attribute WHERE attrelid = to_regclass(" ++ SQL_Builder.interpolation reference ++ ") AND attname = " ++ SQL_Builder.interpolation name ++ " AND NOT attisdropped"
+        _first_value connection query.build
+
+private _first_value connection query =
+    result = connection.execute_query query write_operation=False
+    if result.is_error then Nothing else
+        values = result.at 0 . to_vector
+        if values.is_empty then Nothing else values.first
+
+private _without_semicolon sql:Text -> Text =
+    trimmed = sql.trim
+    if trimmed.ends_with ";" then trimmed.drop (..Last 1) else trimmed

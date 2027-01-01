@@ -6,6 +6,7 @@ from Standard.Table import Bits, Value_Type
 from Standard.Table.Errors import Inexact_Type_Coercion
 
 import project.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
+import project.Postgres_Family.PostGIS
 import project.Postgres_Family.Postgres_Error_Mapper.Postgres_Error_Mapper
 import project.Internal.SQL_Type_Mapping
 import project.Internal.SQL_Type_Reference.SQL_Type_Reference
@@ -14,6 +15,8 @@ import project.SQL.SQL_Type
 from project.Errors import Unsupported_Database_Type
 
 polyglot java import java.sql.Types
+polyglot java import org.enso.database.fetchers.PostGISColumnFetcherFactory
+polyglot java import org.enso.database.PostGISValueSetter
 
 ## ---
    private: true
@@ -70,8 +73,9 @@ type Postgres_Type_Mapping
                 SQL_Type.Value Types.BINARY "bytea" precision=max_precision
             Value_Type.Null ->
                 Error.throw (Unsupported_Database_Type.Error "Null" "Postgres")
-            Value_Type.Geometry _ ->
-                Error.throw (Unsupported_Database_Type.Error "Geometry" "Postgres")
+            ## A type of the PostGIS extension. Without it, the server says that
+               there is no such type.
+            Value_Type.Geometry coordinate_system -> PostGIS.sql_type coordinate_system
             Value_Type.Mixed ->
                 Error.throw (Unsupported_Database_Type.Error "Mixed" "Postgres")
             Value_Type.Unsupported_Data_Type type_name underlying_type ->
@@ -104,7 +108,7 @@ type Postgres_Type_Mapping
        Gets the ColumnFetcherFactory to be used for Postgres.
     column_fetcher_factory : Any
     column_fetcher_factory =
-        SQL_Type_Mapping.default_column_fetcher_factory
+        PostGISColumnFetcherFactory.INSTANCE
 
     ## ---
        private: true
@@ -128,8 +132,8 @@ type Postgres_Type_Mapping
        the database backend.
     infer_return_type : (SQL_IR_Expression -> SQL_Type_Reference) -> Text -> Vector -> SQL_IR_Expression -> SQL_Type_Reference
     infer_return_type infer_from_database_callback op_name arguments expression =
-        _ = [op_name, arguments]
-        infer_from_database_callback expression
+        preserved = PostGIS.preserved_type op_name arguments
+        preserved.if_nothing <| infer_from_database_callback expression
 
     ## ---
        private: true
@@ -179,7 +183,7 @@ type Postgres_Type_Mapping
        private: true
        ---
     value_setter =
-        SQL_Type_Mapping.default_value_setter
+        PostGISValueSetter.new
 
     ## ---
        private: true
@@ -229,7 +233,13 @@ complex_types_map = Dictionary.from_vector <|
 ## ---
    private: true
    ---
-private _on_unknown_type sql_type json_as_text:Boolean=False = if json_as_text.not then Value_Type.Unsupported_Data_Type sql_type.name sql_type else
+private _on_unknown_type sql_type json_as_text:Boolean=False =
+    PostGIS.value_type sql_type . if_nothing <| _on_unsupported_type sql_type json_as_text
+
+## ---
+   private: true
+   ---
+private _on_unsupported_type sql_type json_as_text:Boolean = if json_as_text.not then Value_Type.Unsupported_Data_Type sql_type.name sql_type else
     case sql_type.name of
         "json" ->
             result = Value_Type.Char size=Nothing variable_length=True

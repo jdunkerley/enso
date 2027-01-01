@@ -46,6 +46,18 @@ ENSO_POSTGRES_USER=postgres
 ENSO_POSTGRES_PASSWORD=pwd
 ```
 
+### Testing the spatial functions
+
+The spatial specs (the shared suite's `Spatial_Spec` and `PostGIS_Spec`) need
+the PostGIS extension, which the `postgis/postgis` image has:
+
+```sh
+docker run -it -e POSTGRES_PASSWORD=pwd -p 5432:5432 postgis/postgis:18-3.6
+```
+
+On a server without it they are pending, and `PostGIS_Spec` checks instead that
+the functions say to install it.
+
 ### Testing SSL connectivity
 
 The SSL connection by providing a root certificate file. The path to this is

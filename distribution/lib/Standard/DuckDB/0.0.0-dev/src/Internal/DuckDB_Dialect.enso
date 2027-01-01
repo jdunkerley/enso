@@ -399,6 +399,36 @@ type DuckDB_Dialect
         _ = self
         Hashset.from_vector ["GEOMETRY", "POINT_2D", "LINESTRING_2D", "BOX_2D", "POLYGON_2D"]
 
+    ## ---
+       private: true
+       ---
+       The extension is loaded when the first statement needs it.
+    check_spatial self connection =
+        _ = [self, connection]
+        Nothing
+
+    ## ---
+       private: true
+       ---
+    spatial_expression self function:Text arguments:Vector coordinate_system:Integer -> SQL_IR_Expression =
+        _ = [self, coordinate_system]
+        SQL_IR_Expression.Operation "CUSTOM_SQL" [SQL_IR_Expression.Literal function]+arguments
+
+    ## ---
+       private: true
+       ---
+       DuckDB says the type of its own results.
+    spatial_result_type self function:Text coordinate_system:Integer -> SQL_Type | Nothing =
+        _ = [self, function, coordinate_system]
+        Nothing
+
+    ## ---
+       private: true
+       ---
+    longitude_latitude_hint self column_name:Text -> Text =
+        _ = self
+        'ST_Transform("' + (column_name.replace '"' '""') + '", ' + "'EPSG:4326')"
+
 ## ---
    private: true
    ---

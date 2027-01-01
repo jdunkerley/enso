@@ -94,6 +94,26 @@ raw = conn.query (..Raw_SQL "SELECT id, name FROM users WHERE active = true")
   database promises an order only by the `ORDER BY` of the outermost query (SQL
   Server ignores one in a subquery).
 
+## Spatial functions
+
+The `st_*` methods of `DB_Table_Implementation` name each function as DuckDB
+does and ask the dialect for the SQL (`spatial_expression`,
+`spatial_result_type`, `check_spatial`, `longitude_latitude_hint`, which only a
+dialect that claims `Feature.Spatial` has). PostgreSQL's, for PostGIS, are in
+`src/Postgres_Family/PostGIS.enso`:
+
+- **PostgreSQL says `geometry` for every geometry column.** `fetch_columns` asks
+  for the coordinate system: of the first value (the query is run again, up to
+  one row), and for a column with none, of the type of the table's column. A
+  geometry that a function of ours makes has its system in a type that we give
+  it (`geometry(Geometry,27700)`), and a reader takes that of the first value. A
+  geometry made by other SQL, and not read from a table or a query of its own,
+  is taken for longitude and latitude.
+- **Same results as DuckDB**: distances and areas are on `geography`,
+  `st_distance` is between points only, and well-known text is written with
+  DuckDB's spaces.
+- Redshift shares the dialect's operations and claims no spatial feature.
+
 ## Things to avoid in generated code
 
 - Assuming all backends support the same SQL — operations that work on one

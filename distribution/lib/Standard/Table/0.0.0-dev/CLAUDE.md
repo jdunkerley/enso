@@ -75,8 +75,8 @@ pivot = (Table.new [['Id', ['A','A']], ['B', ['Name','Country']], ['C', ['Ada','
 - An in-memory table is a `Spatial_Table` too if it has a column of geometries
   (`Table_Refinements`), so only such a table offers all the `st_*` functions.
 - **One meaning for both engines**: `Spatial_Spec` in
-  `Standard.Database_Test_Suite` runs the same calls in memory and on DuckDB.
-  Add a function there first.
+  `Standard.Database_Test_Suite` runs the same calls in memory, on DuckDB and on
+  PostgreSQL with PostGIS. Add a function there first.
 
 ## Things to avoid in generated code
 

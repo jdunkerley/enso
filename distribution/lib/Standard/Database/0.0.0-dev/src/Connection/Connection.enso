@@ -27,6 +27,7 @@ import project.Internal.JDBC_Connection.JDBC_Connection
 import project.Internal.SQL_Type_Reference.SQL_Type_Reference
 import project.Internal.SQL_Warning_Helper
 import project.Internal.Table_Naming_Helper.Table_Naming_Helper
+import project.Postgres_Family.PostGIS
 import project.SQL.SQL_Builder
 import project.SQL.SQL_Statement
 import project.SQL.SQL_Type
@@ -358,7 +359,7 @@ type Connection
     fetch_columns : Text | SQL_Statement -> Any
     fetch_columns self statement =
         needs_execute_query = self.dialect.needs_execute_query_for_type_inference statement
-        self.jdbc_connection.with_prepared_statement statement self.type_mapping.statement_setter stmt->
+        result = self.jdbc_connection.with_prepared_statement statement self.type_mapping.statement_setter stmt->
             metadata = if needs_execute_query.not then stmt.getMetaData else
                 rs = stmt.executeQuery
                 SQL_Warning_Helper.process_warnings rs <|
@@ -369,7 +370,14 @@ type Connection
                 sql_type = SQL_Type.from_metadata metadata ix+1
                 [name, sql_type]
 
-            SQL_Warning_Helper.process_warnings stmt columns
+            sources = if self.dialect.name != "PostgreSQL" then [] else PostGIS.geometry_sources metadata columns
+            SQL_Warning_Helper.process_warnings stmt [columns, sources]
+        # The database is asked again, so only after the statement is closed.
+        result.if_not_error <|
+            columns = result.first
+            sources = result.second
+            if sources.is_empty then columns else
+                PostGIS.with_coordinate_systems self statement columns sources
 
     ## ---
        private: true

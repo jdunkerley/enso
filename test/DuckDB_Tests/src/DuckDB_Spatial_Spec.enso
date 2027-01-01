@@ -114,28 +114,6 @@ add_specs suite_builder =
             cities.st_area "lon" . should_fail_with Illegal_Argument
             cities.st_length "lon" . should_fail_with Illegal_Argument
 
-        group_builder.specify "shapes can be made and taken apart" <|
-            values (points.st_to_wkt "a" "w") "w" . should_equal ["POINT (-0.1167 51.5103)", Nothing]
-            values (points.st_geometry_type "a" "t") "t" . first . should_equal "POINT"
-            values (box.st_longitude "g" as="x") "x" . should_equal [0.5]
-            values (box.st_latitude "g" ..Maximum as="y") "y" . should_equal [52]
-            values (box.st_centroid "g" "c" . st_to_wkt "c" "w") "w" . should_equal ["POINT (0.5 51.5)"]
-            values (box.st_extent "g" "e" . st_to_geojson "e" "j") "j" . first . parse_json . get "type" . should_equal "Polygon"
-            expect_number (box.st_convex_hull "g" "h" . st_area "h" "m2") "m2" 7725535575.8 1
-            expect_number (box.st_concave_hull "g" "h" . st_area "h" "m2") "m2" 7725535575.8 1
-            other = box.set (..SQL "ST_MakeEnvelope" [0.5, 51, 1.5, 52]) "other"
-            values (other.st_union ["g", "other"] "u" . st_to_wkt "u" "w") "w" . first . should_contain "1.5 52"
-            values (other.st_intersection ["g", "other"] "i" . st_longitude "i" ..Minimum as="x") "x" . should_equal [0.5]
-            text = connection.bulk_load (Table.new [["w", ["POINT (1 2)"]], ["j", ['{"type":"Point","coordinates":[1,2]}']]]) "as_text" ..Drop_Table
-            values (text.st_from_wkt "w" "g" . st_longitude "g" as="x") "x" . should_equal [1]
-            values (text.st_from_geojson "j" "g" . st_latitude "g" as="y") "y" . should_equal [2]
-
-        group_builder.specify "points can be joined to lines and polygons, and shapes united" <|
-            corners = connection.bulk_load (Table.new [["n", [1, 2, 3, 4]], ["lon", [0, 1, 1, 0]], ["lat", [51, 51, 52, 52]]]) "corners" ..Drop_Table . st_point "lon" "lat" "p"
-            values (corners.st_make_lines "p" "l" order_by=["n"] . st_to_wkt "l" "w") "w" . should_equal ["LINESTRING (0 51, 1 51, 1 52, 0 52)"]
-            expect_number (corners.st_make_polygons "p" "g" order_by=["n"] . st_area "g" "m2") "m2" 7725535575.8 1
-            expect_number (box.aggregate [] [..ST_Union "g" "u"] . st_area "u" "m2") "m2" 7725535575.8 1
-
         group_builder.specify "geometry columns go into another table, and through a union" <|
             copied = (points.select_columns ["city", "a"]).select_into_database_table connection "copied" primary_key=[] . should_succeed
             values (copied.st_to_wkt "a" "w") "w" . should_equal ["POINT (-0.1167 51.5103)", Nothing]
@@ -143,19 +121,6 @@ add_specs suite_builder =
             expect_number (labelled.st_distance "a" "b" "m") "m" 5912986.06 0.01
             [cities, box, in_system "EPSG:4326"].each other->
                 points.union other on_problems=..Ignore . row_count . should_equal (2 + other.row_count)
-
-        group_builder.specify "the functions work in expressions" <|
-            values (points.set (expr "st_to_wkt([a])") "w") "w" . should_equal ["POINT (-0.1167 51.5103)", Nothing]
-            expect_number (points.set (expr "st_distance([a], [b])") "m") "m" 5912986.06 0.01
-
-        group_builder.specify "a join takes a spatial condition, alone and in a list" <|
-            inside = connection.bulk_load (Table.new [["id", [1, 2]], ["lon", [0.5, 5]], ["lat", [51.5, 5]]]) "inside" ..Drop_Table . st_point "lon" "lat" "p"
-            [(..Within "p" "g"), [..Within "p" "g"], Spatial_Join_Condition.Within "p" "g", [Spatial_Join_Condition.Within "p" "g"]] . each condition->
-                values (inside.join box ..Inner condition) "id" . should_equal [1]
-            values (box.join inside ..Inner (..Contains "g" "p")) "id" . should_equal [1]
-            values (inside.join inside ..Inner (..Equals "id" "id")) "id" . sort . should_equal [1, 2]
-            in_memory = Table.new [["p", [1]]]
-            in_memory.join in_memory on=(..Within "p" "p") . should_fail_with Illegal_Argument
 
         group_builder.specify "the map shows the shapes, in longitude and latitude" <|
             layers = map_layers (points.select_columns ["city", "a"])

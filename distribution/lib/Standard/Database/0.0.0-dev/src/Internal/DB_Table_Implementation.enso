@@ -921,13 +921,15 @@ type DB_Table_Implementation
         Feature.Spatial.if_supported_else_throw this_table.connection.dialect "st_point" <|
             Value_Type_Checks.is_numeric longitude
             Value_Type_Checks.is_numeric latitude
-            points = _resolve_sql_function this_table (SQL_Function.SQL "ST_Point" [longitude, latitude])
+            Error.return_if_error (this_table.connection.dialect.check_spatial this_table.connection)
+            points = _spatial_function this_table (SQL_Function.SQL "ST_Point" [longitude, latitude]) coordinate_system
             new_column = _in_coordinate_system this_table points coordinate_system
             new_name = if as!="" then as else this_table.column_naming_helper.function_name "st_point" [longitude, latitude]
             this_table.set new_column as=new_name
 
     spatial_shape function:Text (this_table : Table & DB_Table) (column : Column) (as : Text) (group_by : Vector Column) (order_by : Vector (Text | Sort_Column) | Text) =
-        Feature.Spatial.if_supported_else_throw this_table.connection.dialect function <|
+        Feature.Spatial.if_supported_else_throw this_table.connection.dialect function <| expect_spatial_type column this_table.connection.dialect <|
+            system = _coordinate_system column
             problem_builder = Problem_Builder.new error_on_missing_columns=True
             problem_builder.attach_problems_before Problem_Behavior.Report_Error <|
                 new_name = if as!="" then as else this_table.column_naming_helper.function_name function [column]
@@ -936,30 +938,32 @@ type DB_Table_Implementation
 
                 array_table = if function == "st_make_lines" then aggregate_table else
                     ## Need to append first element to the end
-                    first_column = _resolve_sql_function aggregate_table (SQL_Function.SQL "ARRAY_EXTRACT" [aggregate_table.get new_name, 1])
+                    first_column = _spatial_function aggregate_table (SQL_Function.SQL "ARRAY_EXTRACT" [aggregate_table.get new_name, 1])
                     first_name = DB_Table_Implementation.make_temp_column_name aggregate_table
                     first_table = aggregate_table.set first_column as=first_name
 
-                    append_column = _resolve_sql_function first_table (SQL_Function.SQL "ARRAY_APPEND" [first_table.get new_name, first_table.get first_name])
+                    append_column = _spatial_function first_table (SQL_Function.SQL "ARRAY_APPEND" [first_table.get new_name, first_table.get first_name])
                     first_table.set append_column as=new_name . remove_columns [first_name]
 
-                new_column = _resolve_sql_function aggregate_table (SQL_Function.SQL "ST_MakeLine" [array_table.get new_name])
+                new_column = _spatial_function aggregate_table (SQL_Function.SQL "ST_MakeLine" [array_table.get new_name]) system
                 line_table = aggregate_table.set new_column as=new_name
 
                 if function == "st_make_lines" then line_table else
-                    new_column = _resolve_sql_function line_table (SQL_Function.SQL "ST_MakePolygon" [line_table.get new_name])
-                    line_table.set new_column as=new_name . set (..SQL "ST_MakeValid" [..Name new_name]) as=new_name
+                    new_column = _spatial_function line_table (SQL_Function.SQL "ST_MakePolygon" [line_table.get new_name]) system
+                    polygon_table = line_table.set new_column as=new_name
+                    valid_column = _spatial_function polygon_table (SQL_Function.SQL "ST_MakeValid" [polygon_table.get new_name]) system
+                    polygon_table.set valid_column as=new_name
 
     spatial_geometry_type (this_table : Table & DB_Table) (column : Column) (as : Text) =
         Feature.Spatial.if_supported_else_throw this_table.connection.dialect "st_geometry_type" <| expect_spatial_type column this_table.connection.dialect <|
-            new_column = _resolve_sql_function this_table (SQL_Function.SQL "ST_GeometryType" [column])
+            new_column = _spatial_function this_table (SQL_Function.SQL "ST_GeometryType" [column])
             new_name = if as!="" then as else this_table.column_naming_helper.function_name "st_geometry_type" [column]
             this_table.set new_column as=new_name
 
     spatial_longitude (this_table : Table & DB_Table) (column : Column) (value : Lat_Long_Type) (as : Text) =
         Feature.Spatial.if_supported_else_throw this_table.connection.dialect "st_longitude" <| expect_spatial_type column this_table.connection.dialect <|
             used_column = case value of
-                Lat_Long_Type.Default -> _resolve_sql_function this_table (SQL_Function.SQL "ST_Centroid" [column])
+                Lat_Long_Type.Default -> _spatial_function this_table (SQL_Function.SQL "ST_Centroid" [column]) (_coordinate_system column)
                 _ -> column
             function_name = case value of
                 Lat_Long_Type.Default -> "ST_X"
@@ -972,7 +976,7 @@ type DB_Table_Implementation
     spatial_latitude (this_table : Table & DB_Table) (column : Column) (value : Lat_Long_Type) (as : Text) =
         Feature.Spatial.if_supported_else_throw this_table.connection.dialect "st_latitude" <| expect_spatial_type column this_table.connection.dialect <|
             used_column = case value of
-                Lat_Long_Type.Default -> _resolve_sql_function this_table (SQL_Function.SQL "ST_Centroid" [column])
+                Lat_Long_Type.Default -> _spatial_function this_table (SQL_Function.SQL "ST_Centroid" [column]) (_coordinate_system column)
                 _ -> column
             function_name = case value of
                 Lat_Long_Type.Default -> "ST_Y"
@@ -984,25 +988,25 @@ type DB_Table_Implementation
 
     spatial_extent (this_table : Table & DB_Table) (column : Column) (as : Text) =
         Feature.Spatial.if_supported_else_throw this_table.connection.dialect "st_extent" <| expect_spatial_type column this_table.connection.dialect <|
-            new_column = _resolve_sql_function this_table (SQL_Function.SQL "ST_Envelope" [column])
+            new_column = _spatial_function this_table (SQL_Function.SQL "ST_Envelope" [column]) (_coordinate_system column)
             new_name = if as!="" then as else this_table.column_naming_helper.function_name "st_extent" [column]
             this_table.set new_column as=new_name
 
     spatial_centroid (this_table : Table & DB_Table) (column : Column) (as : Text) =
         Feature.Spatial.if_supported_else_throw this_table.connection.dialect "st_centroid" <| expect_spatial_type column this_table.connection.dialect <|
-            new_column = _resolve_sql_function this_table (SQL_Function.SQL "ST_Centroid" [column])
+            new_column = _spatial_function this_table (SQL_Function.SQL "ST_Centroid" [column]) (_coordinate_system column)
             new_name = if as!="" then as else this_table.column_naming_helper.function_name "st_centroid" [column]
             this_table.set new_column as=new_name
 
     spatial_perimeter (this_table : Table & DB_Table) (column : Column) (as : Text) (unit : Distance_Units) =
         Feature.Spatial.if_supported_else_throw this_table.connection.dialect "st_perimeter" <| expect_longitude_latitude column this_table.connection.dialect <|
-            new_column = _in_unit (_resolve_sql_function this_table (SQL_Function.SQL "ST_Perimeter_Spheroid" [column])) unit.in_meters
+            new_column = _in_unit (_spatial_function this_table (SQL_Function.SQL "ST_Perimeter_Spheroid" [column])) unit.in_meters
             new_name = if as!="" then as else this_table.column_naming_helper.function_name "st_perimeter" [column]
             this_table.set new_column as=new_name
 
     spatial_area (this_table : Table & DB_Table) (column : Column) (as : Text) (unit : Area_Units) =
         Feature.Spatial.if_supported_else_throw this_table.connection.dialect "st_area" <| expect_longitude_latitude column this_table.connection.dialect <|
-            new_column = _in_unit (_resolve_sql_function this_table (SQL_Function.SQL "ST_Area_Spheroid" [column])) unit.in_square_meters
+            new_column = _in_unit (_spatial_function this_table (SQL_Function.SQL "ST_Area_Spheroid" [column])) unit.in_square_meters
             new_name = if as!="" then as else this_table.column_naming_helper.function_name "st_area" [column]
             this_table.set new_column as=new_name
 
@@ -1014,7 +1018,7 @@ type DB_Table_Implementation
 
     spatial_length (this_table : Table & DB_Table) (column : Column) (as : Text) (unit : Distance_Units) =
         Feature.Spatial.if_supported_else_throw this_table.connection.dialect "st_length" <| expect_longitude_latitude column this_table.connection.dialect <|
-            new_column = _in_unit (_resolve_sql_function this_table (SQL_Function.SQL "ST_Length_Spheroid" [column])) unit.in_meters
+            new_column = _in_unit (_spatial_function this_table (SQL_Function.SQL "ST_Length_Spheroid" [column])) unit.in_meters
             new_name = if as!="" then as else this_table.column_naming_helper.function_name "st_length" [column]
             this_table.set new_column as=new_name
 
@@ -1025,7 +1029,7 @@ type DB_Table_Implementation
                 new_column = if columns.length == 1 then columns.first else
                     columns.fold columns.first cur->col->
                         expect_spatial_type col this_table.connection.dialect <|
-                            _resolve_sql_function this_table (SQL_Function.SQL "ST_Intersection" [cur, col])
+                            _spatial_function this_table (SQL_Function.SQL "ST_Intersection" [cur, col]) (_coordinate_system columns.first)
                 new_name = if as!="" then as else this_table.column_naming_helper.function_name "st_intersection" columns
                 this_table.set new_column as=new_name
 
@@ -1036,7 +1040,7 @@ type DB_Table_Implementation
                 new_column = if columns.length == 1 then columns.first else
                     columns.fold columns.first cur->col->
                         expect_spatial_type col this_table.connection.dialect <|
-                            _resolve_sql_function this_table (SQL_Function.SQL "ST_Union" [cur, col])
+                            _spatial_function this_table (SQL_Function.SQL "ST_Union" [cur, col]) (_coordinate_system columns.first)
                 new_name = if as!="" then as else this_table.column_naming_helper.function_name "st_union" columns
                 this_table.set new_column as=new_name
 
@@ -1049,34 +1053,36 @@ type DB_Table_Implementation
     spatial_from_geojson (this_table : Table & DB_Table) (column : Column) (as : Text) (coordinate_system : Integer) =
         Feature.Spatial.if_supported_else_throw this_table.connection.dialect "st_from_geojson" <|
             Value_Type_Checks.is_text column
-            geometries = _resolve_sql_function this_table (SQL_Function.SQL "ST_GeomFromGeoJSON" [column])
+            Error.return_if_error (this_table.connection.dialect.check_spatial this_table.connection)
+            geometries = _spatial_function this_table (SQL_Function.SQL "ST_GeomFromGeoJSON" [column]) coordinate_system
             new_column = _in_coordinate_system this_table geometries coordinate_system
             new_name = if as!="" then as else this_table.column_naming_helper.function_name "st_from_geojson" [column]
             this_table.set new_column as=new_name
 
     spatial_to_wkt (this_table : Table & DB_Table) (column : Column) (as : Text) =
         Feature.Spatial.if_supported_else_throw this_table.connection.dialect "st_to_wkt" <| expect_spatial_type column this_table.connection.dialect <|
-            new_column = _resolve_sql_function this_table (SQL_Function.SQL "ST_AsText" [column])
+            new_column = _spatial_function this_table (SQL_Function.SQL "ST_AsText" [column])
             new_name = if as!="" then as else this_table.column_naming_helper.function_name "st_to_wkt" [column]
             this_table.set new_column as=new_name
 
     spatial_from_wkt (this_table : Table & DB_Table) (column : Column) (as : Text) (coordinate_system : Integer) =
         Feature.Spatial.if_supported_else_throw this_table.connection.dialect "st_from_wkt" <|
             Value_Type_Checks.is_text column
-            geometries = _resolve_sql_function this_table (SQL_Function.SQL "ST_GeomFromText" [column])
+            Error.return_if_error (this_table.connection.dialect.check_spatial this_table.connection)
+            geometries = _spatial_function this_table (SQL_Function.SQL "ST_GeomFromText" [column]) coordinate_system
             new_column = _in_coordinate_system this_table geometries coordinate_system
             new_name = if as!="" then as else this_table.column_naming_helper.function_name "st_from_wkt" [column]
             this_table.set new_column as=new_name
 
     spatial_convex_hull (this_table : Table & DB_Table) (column : Column) (as : Text) =
         Feature.Spatial.if_supported_else_throw this_table.connection.dialect "st_convex_hull" <| expect_spatial_type column this_table.connection.dialect <|
-            new_column = _resolve_sql_function this_table (SQL_Function.SQL "ST_ConvexHull" [column])
+            new_column = _spatial_function this_table (SQL_Function.SQL "ST_ConvexHull" [column]) (_coordinate_system column)
             new_name = if as!="" then as else this_table.column_naming_helper.function_name "st_convex_hull" [column]
             this_table.set new_column as=new_name
 
     spatial_concave_hull (this_table : Table & DB_Table) (column : Column) (as : Text) (ratio : Float) (allow_holes : Boolean) =
         Feature.Spatial.if_supported_else_throw this_table.connection.dialect "st_concave_hull" <| expect_spatial_type column this_table.connection.dialect <|
-            new_column = _resolve_sql_function this_table (SQL_Function.SQL "ST_ConcaveHull" [column, ratio, allow_holes])
+            new_column = _spatial_function this_table (SQL_Function.SQL "ST_ConcaveHull" [column, ratio, allow_holes]) (_coordinate_system column)
             new_name = if as!="" then as else this_table.column_naming_helper.function_name "st_concave_hull" [column]
             this_table.set new_column as=new_name
 
@@ -1218,7 +1224,7 @@ private expect_longitude_latitude column:Column dialect ~action = expect_spatial
         Value_Type.Geometry number -> if Viz_Helpers.is_longitude_latitude number then "" else "EPSG:" + number.to_text
         other -> other.type_name.drop (..Before "(") . trim what="()'"
     if system.is_empty then action else
-        fix = 'ST_Transform("' + (column.name.replace '"' '""') + '", ' + "'EPSG:4326')"
+        fix = dialect.longitude_latitude_hint column.name
         Error.throw (Illegal_Argument.Error "Column "+column.name+" is in the coordinate system "+system+", and this needs longitude and latitude. Convert the column in a SQL query first: "+fix)
 
 private _in_unit column:Column size:Float -> Column =
@@ -1227,16 +1233,34 @@ private _in_unit column:Column size:Float -> Column =
 ## Says the coordinate system of new geometries. Their numbers stay the same, which
    a cast by the user may not do.
 private _in_coordinate_system (this_table : Table & DB_Table) column:Column coordinate_system:Integer -> Column =
-    if coordinate_system == 4326 then column else
+    if coordinate_system == 4326 || column.value_type == (Value_Type.Geometry coordinate_system) then column else
         mapping = this_table.connection.type_mapping
         sql_type = mapping.value_type_to_sql (Value_Type.Geometry coordinate_system) Problem_Behavior.Report_Error
         infer_type expression = SQL_Type_Reference.new this_table.connection this_table.context expression
         this_table.make_column (this_table.connection.dialect.make_cast (Internal_Column.from column) mapping sql_type infer_type)
 
+## The system of a column of geometries, for the results made from it.
+private _coordinate_system column:Column -> Integer = case column.value_type of
+    Value_Type.Geometry number -> number
+    _ -> 4326
+
+## One of the spatial functions, as the dialect writes it. `coordinate_system` is
+   that of the geometries it gives, if it gives geometries.
+private _spatial_function this_table:(Table & DB_Table) function:SQL_Function coordinate_system:Integer=4326 =
+    dialect = this_table.connection.dialect
+    arguments = _resolve_arguments this_table function
+    expression = dialect.spatial_expression function.function_name arguments coordinate_system
+    known_type = dialect.spatial_result_type function.function_name coordinate_system
+    _function_column this_table function.function_name expression known_type
+
 private _resolve_sql_function this_table:(Table & DB_Table) function:SQL_Function =
-    ## Resolve Arguments
+    arguments = _resolve_arguments this_table function
+    expression = SQL_IR_Expression.Operation "CUSTOM_SQL" [SQL_IR_Expression.Literal function.function_name]+arguments
+    _function_column this_table function.function_name expression Nothing
+
+private _resolve_arguments this_table:(Table & DB_Table) function:SQL_Function -> Vector =
     in_table_column = this_table.columns.first
-    expressions = function.arguments.map arg->
+    function.arguments.map arg->
         case Table_Ref.from this_table . resolve arg of
             column : Column ->
                 if Helpers.check_integrity in_table_column column then (column:DB_Column).expression else
@@ -1244,14 +1268,12 @@ private _resolve_sql_function this_table:(Table & DB_Table) function:SQL_Functio
             _ : Function -> Error.throw (Illegal_Argument.Error "Cannot use a function as argument to SQL function "+function.name)
             constant -> SQL_IR_Expression.Constant constant
 
-    ## Create Expression
-    new_expr = SQL_IR_Expression.Operation "CUSTOM_SQL" [SQL_IR_Expression.Literal function.function_name]+expressions
-
-    ## Compute the return type
+## A column of the result of a function. The database is asked for its type,
+   unless it is given.
+private _function_column this_table:(Table & DB_Table) name:Text expression known_type =
     mapping = this_table.connection.type_mapping
-    infer_from_database_callback expression =
-        SQL_Type_Reference.new this_table.connection this_table.context expression
-    new_type_ref = mapping.infer_return_type infer_from_database_callback "CUSTOM_SQL" Nothing new_expr
-
-    ## Create Column
-    DB_Column.new function.function_name this_table.connection new_type_ref new_expr this_table.context
+    infer_from_database_callback new_expression =
+        SQL_Type_Reference.new this_table.connection this_table.context new_expression
+    type_reference = if known_type == Nothing then mapping.infer_return_type infer_from_database_callback "CUSTOM_SQL" Nothing expression else
+        SQL_Type_Reference.from_constant known_type
+    DB_Column.new name this_table.connection type_reference expression this_table.context

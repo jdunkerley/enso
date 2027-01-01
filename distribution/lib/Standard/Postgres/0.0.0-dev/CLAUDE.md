@@ -26,6 +26,13 @@ t = conn.query "my_table"
 result = t.read
 ```
 
+## Spatial data
+
+With the PostGIS extension in the database (`CREATE EXTENSION postgis;`), a
+`geometry` column is a `Value_Type.Geometry`, and tables have the `st_*` methods
+and spatial join conditions. See "Spatial functions" in
+`distribution/lib/Standard/Database/CLAUDE.md`.
+
 ## Layout
 
 - `src/Postgres.enso` — `Postgres.Server`.

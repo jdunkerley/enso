@@ -1,0 +1,121 @@
+from Standard.Base import all
+import Standard.Base.Errors.Illegal_State.Illegal_State
+
+from Standard.Table import all
+import Standard.Table.Spatial_Table.Spatial_Table
+from Standard.Table.Errors import Coordinate_System_Mismatch
+
+from Standard.Database import all
+from Standard.Database.Errors import SQL_Error
+
+from Standard.Postgres import all
+
+from Standard.Test import all
+
+## What the shared suite's `Spatial_Spec` does not say: how PostgreSQL keeps
+   coordinate systems, and what a database without PostGIS answers.
+add_specs suite_builder = case connection_details of
+    Nothing ->
+        suite_builder.group "[PostgreSQL] PostGIS" pending="PostgreSQL test database is not configured. See README.md for instructions." (_-> Nothing)
+    details ->
+        available = Database.connect details . read (..Raw_SQL "SELECT 1 FROM pg_extension WHERE extname = 'postgis'") . row_count > 0
+        add_postgis_specs suite_builder details (if available then Nothing else "The database has no PostGIS.")
+        add_missing_specs suite_builder details (if available then "The database has PostGIS." else Nothing)
+
+connection_details =
+    database = Environment.get "ENSO_POSTGRES_DATABASE"
+    if database.is_nothing then Nothing else
+        host_port = (Environment.get "ENSO_POSTGRES_HOST").if_nothing "localhost" . split ':'
+        port = if host_port.length == 1 then 5432 else Integer.parse (host_port.at 1)
+        credentials = Credentials.Username_And_Password (Environment.get "ENSO_POSTGRES_USER") (Environment.get "ENSO_POSTGRES_PASSWORD")
+        Postgres.Server (host_port.at 0) port database credentials=credentials
+
+## A temporary table made by the given columns and rows.
+temporary connection name columns rows =
+    connection.execute_update 'CREATE TEMPORARY TABLE "'+name+'" ('+columns+')'
+    if rows != "" then connection.execute_update 'INSERT INTO "'+name+'" VALUES '+rows
+    connection.query name
+
+add_postgis_specs suite_builder details pending =
+    suite_builder.group "[PostgreSQL] PostGIS" pending=pending group_builder->
+        connection = Database.connect details
+        london = Geometry.point -0.1167 51.5103
+        paris = Geometry.point 2.3522 48.8566
+        grid = Geometry.point 530000 180000 27700
+        system_of name = connection.read (..Raw_SQL 'SELECT ST_SRID(g) AS s FROM "'+name+'"') . at "s" . to_vector
+
+        group_builder.specify "a column of a table has the coordinate system of its values, or of its type" <|
+            types = "typed geometry(Point, 27700), untyped geometry, unsaid geometry"
+            filled = temporary connection "spatial_filled" types "(NULL, NULL, NULL), ('SRID=27700;POINT(530000 180000)', 'SRID=27700;POINT(530000 180000)', 'POINT(1 2)')"
+            filled.columns.map (c-> c.value_type) . should_equal [Value_Type.Geometry 27700, Value_Type.Geometry 27700, Value_Type.Geometry]
+            filled.read . at "untyped" . to_vector . should_equal [Nothing, grid]
+            empty = temporary connection "spatial_empty" types ""
+            empty.columns.map (c-> c.value_type) . should_equal [Value_Type.Geometry 27700, Value_Type.Geometry, Value_Type.Geometry]
+            connection.query (..Raw_SQL "SELECT ST_SetSRID(ST_MakePoint(1, 2), 27700) AS g;") . at "g" . value_type . should_equal (Value_Type.Geometry 27700)
+
+        group_builder.specify "goes into the database and comes back the same" <|
+            shapes = ["POINT Z (1 2 3)", "POINT EMPTY", "MULTIPOINT ((1 2), (3 4))", "GEOMETRYCOLLECTION (POINT (1 2), LINESTRING EMPTY)"]
+            query = shapes.map (w-> "SELECT ST_GeomFromText('"+w+"', 4326) AS g") . join " UNION ALL "
+            read = connection.read (..Raw_SQL query+" UNION ALL SELECT NULL")
+            read.at "g" . value_type . should_equal Value_Type.Geometry
+            read.at "g" . to_vector . map (g-> if g.is_nothing then Nothing else g.to_wkt) . should_equal shapes+[Nothing]
+            copy = read.select_into_database_table connection "spatial_copy" primary_key=[] temporary=True
+            copy.read . at "g" . to_vector . should_equal (read.at "g" . to_vector)
+
+            metres = (Table.new [["g", [Nothing, grid]]]).select_into_database_table connection "spatial_metres" primary_key=[] temporary=True
+            metres.at "g" . value_type . should_equal (Value_Type.Geometry 27700)
+            metres.read . at "g" . to_vector . should_equal [Nothing, grid]
+            system_of "spatial_metres" . should_equal [Nothing, 27700]
+            (connection.query "spatial_metres") . at "g" . value_type . should_equal (Value_Type.Geometry 27700)
+
+        group_builder.specify "can be compared with values, grouped, joined and gathered" <|
+            table = (Table.new [["id", [1, 2, 3, 4]], ["g", [london, Nothing, paris, london]]]).select_into_database_table connection "spatial_places" primary_key=[] temporary=True
+            table.filter "g" (..Equal london) . at "id" . to_vector . sort . should_equal [1, 4]
+            table.filter "g" (..Is_In [paris]) . at "id" . to_vector . should_equal [3]
+            table.aggregate ["g"] [..Count] . row_count . should_equal 3
+            table.distinct ["g"] . row_count . should_equal 3
+            table.join table on="g" . row_count . should_equal 5
+            table.fill_nothing "g" paris . at "g" . value_type . should_equal Value_Type.Geometry
+            (table.at "g" == grid) . should_fail_with Coordinate_System_Mismatch
+
+        group_builder.specify "keeps the coordinate system through first, union and the spatial aggregates" <|
+            metres = (Table.new [["n", [1, 2]], ["g", [grid, Geometry.point 531000 181000 27700]]]).select_into_database_table connection "spatial_grid" primary_key=[] temporary=True
+            first = metres.aggregate [] [..First "g" "f" order_by="n", ..ST_Union "g" "u", ..ST_Extent "g" "e"]
+            first.columns.map (c-> c.value_type) . should_equal [Value_Type.Geometry 27700, Value_Type.Geometry 27700, Value_Type.Geometry 27700]
+            row = first.read . rows . first . to_vector
+            row.at 0 . should_equal grid
+            row.at 1 . point_count . should_equal 2
+            row.at 2 . point_count . should_equal 5
+            metres.union metres . at "g" . value_type . should_equal (Value_Type.Geometry 27700)
+            centre = (metres:Spatial_Table).st_centroid "g" "c"
+            (centre:Table).at "c" . value_type . should_equal (Value_Type.Geometry 27700)
+
+        group_builder.specify "has no aggregate for intersections, and says so" <|
+            table = (Table.new [["g", [london]]]).select_into_database_table connection "spatial_one" primary_key=[] temporary=True
+            r = table.aggregate [] [..ST_Intersection "g" "i"]
+            r.should_fail_with Any
+            r.catch.to_display_text . should_contain "st_intersection"
+
+        group_builder.specify "says how to have PostGIS searched for" <|
+            other = Database.connect details
+            other.execute_update "SET search_path = pg_catalog"
+            r = (other.query (..Raw_SQL "SELECT 1 AS x") : Spatial_Table).st_point "x" "x"
+            r.should_fail_with Illegal_State
+            r.catch.to_display_text . should_contain "search_path"
+            other.close
+
+add_missing_specs suite_builder details pending =
+    suite_builder.group "[PostgreSQL] Without PostGIS" pending=pending group_builder->
+        connection = Database.connect details
+
+        group_builder.specify "the spatial functions say to install it" <|
+            table = connection.query (..Raw_SQL "SELECT 1 AS x, 'POINT (1 2)'::text AS w") : Spatial_Table
+            [table.st_point "x" "x", table.st_from_wkt "w", table.st_from_geojson "w"].each r->
+                r.should_fail_with Illegal_State
+                r.catch.to_display_text . should_contain "Install PostGIS"
+                r.catch.to_display_text . should_contain "CREATE EXTENSION postgis"
+
+main filter=Nothing =
+    suite = Test.build suite_builder->
+        add_specs suite_builder
+    suite.run_with_filter filter
