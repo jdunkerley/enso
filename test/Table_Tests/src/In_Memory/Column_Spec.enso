@@ -11,7 +11,7 @@ import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 import Standard.Test.Extensions
 
 from Standard.Table import Column, Value_Type, Auto, Bits
-from Standard.Table.Errors import Invalid_Value_Type, Invalid_Column_Names
+from Standard.Table.Errors import Invalid_Value_Type, Invalid_Column_Names, Loss_Of_Decimal_Precision
 
 from Standard.Test import all
 
@@ -315,6 +315,41 @@ add_specs suite_builder =
             result = (Column.from_vector "x" top) / (Column.from_vector "y" bottom)
             result.to_vector . should_equal (top.zip bottom (/))
             result.to_vector . first . should_equal (Decimal.new "0.3333333333333333333333333333333333")
+
+    suite_builder.group "Decimals with infinite numbers" group_builder->
+        infinity = Number.positive_infinity
+        decimals = Column.from_vector "x" [Decimal.new "1.5", Nothing, Decimal.new "-0.25"]
+        # The same as floats: all of them are exact.
+        floats = Column.from_vector "x" [1.5, Nothing, -0.25]
+        operations = [["+", (+)], ["-", (-)], ["*", (*)], ["/", (/)], ["%", (%)]]
+        is_same a b = a.to_text == b.to_text
+
+        operations.each p-> group_builder.specify "gives floats for "+p.first+" with a value that is infinite or NaN" <|
+            [infinity, -infinity, Number.nan].each v->
+                r = p.second decimals v
+                r.value_type . should_equal Value_Type.Float
+                is_same r.to_vector (p.second floats v . to_vector) . should_be_true
+                Problems.assume_no_problems r
+
+        operations.each p-> group_builder.specify "gives floats for "+p.first+" with a column that has an infinite value or NaN" <|
+            [[infinity, 1.0, 2.0], [2.0, Nothing, Number.nan]].each v->
+                others = Column.from_vector "y" v
+                [[decimals, floats, others, others], [others, others, decimals, floats]].each q->
+                    r = p.second (q.at 0) (q.at 2)
+                    r.value_type . should_equal Value_Type.Float
+                    is_same r.to_vector (p.second (q.at 1) (q.at 3) . to_vector) . should_be_true
+            # Also where the decimal is the single value.
+            r = p.second (Column.from_vector "y" [infinity, 2.0]) (Decimal.new "0.5")
+            r.value_type . should_equal Value_Type.Float
+            is_same r.to_vector (p.second (Column.from_vector "y" [infinity, 2.0]) 0.5 . to_vector) . should_be_true
+
+        group_builder.specify "warns of digits that are lost, and stays with decimals otherwise" <|
+            long = Column.from_vector "x" [Decimal.new "0.12345678901234567890123"]
+            Problems.expect_warning Loss_Of_Decimal_Precision (long + infinity)
+            Problems.expect_warning Loss_Of_Decimal_Precision ((Column.from_vector "y" [infinity]) + (Decimal.new "0.12345678901234567890123"))
+            r = long + Column.from_vector "y" [1.5]
+            r.to_vector . should_equal [Decimal.new "1.62345678901234567890123"]
+            Problems.assume_no_problems r
 
     suite_builder.group "Rounding" group_builder->
         group_builder.specify "should be able to round a column of decimals" <|
