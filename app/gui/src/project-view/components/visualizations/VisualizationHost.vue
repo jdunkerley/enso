@@ -19,6 +19,8 @@ export interface VisualizationHostParams {
   overflow?: boolean
   toolbarOverflow?: boolean
   canExecuteExpression?: boolean
+  getSetting?: (name: string) => unknown
+  setSetting?: (name: string, value: unknown) => void
   executeExpression: (
     expressionFunction: (nodeIdentifier: string) => Ast.Owned<Ast.Expression>,
     timeoutMs?: number | null,
@@ -60,6 +62,8 @@ provideVisualizationConfig({
   get canExecuteExpression() {
     return props.params.canExecuteExpression ?? true
   },
+  getSetting: (name: string) => props.params.getSetting?.(name),
+  setSetting: (name: string, value: unknown) => props.params.setSetting?.(name, value),
   setPreprocessor: (
     visualizationModule: string,
     expression: string,

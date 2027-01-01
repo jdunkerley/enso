@@ -6,6 +6,8 @@ import project.Internal.Setups
 
 export project.Backend.Backend
 export project.Common_Table_Operations.Main.Test_Setup
+export project.Comparison.Known_Difference.Known_Difference
+export project.Comparison.Known_Differences.Known_Differences
 export project.Known_Issue.Known_Issue
 export project.Pending.Pending
 export project.Suite_Part.Suite_Part

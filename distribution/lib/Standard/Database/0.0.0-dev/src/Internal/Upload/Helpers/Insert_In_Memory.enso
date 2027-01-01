@@ -1,0 +1,40 @@
+from Standard.Base import all
+
+import Standard.Table.In_Memory_Table.In_Memory_Table
+import Standard.Table.Internal.In_Memory_Helpers
+from Standard.Table import Table, Value_Type
+
+from project.Errors import Time_Precision_Lost
+from project.Internal.Upload.Helpers.Constants import default_batch_size
+from project.Internal.Upload.Helpers.SQL_Helpers import make_batched_insert_template
+
+## ---
+   private: true
+   ---
+   Writes the first `num_rows` rows of `source_table` into the columns of
+   `table_name` of the same names, whose types are `column_types`, in the order
+   of the source's columns. It must run within a transaction.
+
+   Returns what `attach_cut_time_warning` reads.
+insert_in_memory_rows connection table_name (source_table : Table) (column_types : Vector) num_rows =
+    column_names = source_table.column_names
+    insert_template = make_batched_insert_template connection table_name column_names
+    jdbc_value_setter = connection.type_mapping.value_setter
+    expected_date_time_with_timezone = column_types.map value_type-> case value_type of
+        Value_Type.Date_Time with_timezone -> with_timezone
+        _ -> False
+    expected_sql_type_ids = column_types.map value_type->
+        (connection.type_mapping.value_type_to_sql value_type Problem_Behavior.Ignore).typeid
+    use_sql_type_hints_for_null_values = connection.dialect.flagged ..Use_SQL_Type_Hints_For_Null_Values
+    supports_separate_nan = connection.dialect.flagged ..Supports_Separate_NaN
+    supports_infinity = connection.dialect.flagged ..Supports_Infinity
+    java_column_storages = In_Memory_Helpers.get_java_column_storages (source_table:In_Memory_Table)
+    connection.jdbc_connection.batch_insert insert_template table_name column_names jdbc_value_setter java_column_storages batch_size=default_batch_size date_time_with_timezone=expected_date_time_with_timezone expected_type_hints=expected_sql_type_ids use_sql_type_hints_for_null_values=use_sql_type_hints_for_null_values supports_separate_nan=supports_separate_nan supports_infinity=supports_infinity num_rows=num_rows
+
+## ---
+   private: true
+   ---
+   Adds to `result` the warning for the columns whose times an upload cut.
+attach_cut_time_warning upload_status result = case upload_status of
+    Nothing -> result
+    cut_columns -> Warning.attach (Time_Precision_Lost.Warning cut_columns.to_vector) result

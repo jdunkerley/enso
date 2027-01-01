@@ -64,6 +64,26 @@ file_conn = Database.connect (DuckDB.From_File "/tmp/mydb.duckdb")
 - Assuming an `In_Memory` database persists — close the connection and the data
   is gone. Use `From_File` for persistence.
 
+## DuckDB 2.0
+
+- **`test/DuckDB_Tests/src/DuckDB_Version_Spec.enso` lists what 2.0 does
+  differently from 1.5**, with a test for each. In the SQL we generate, `%` has
+  a `NULLIF` (a zero is an error now), a pattern goes to `regexp_full_match`
+  (`~` matches a part). A lambda, which we generate none of yet, has to be
+  written `lambda x: …`.
+- **An untyped `NULL` has the type `"NULL"`**, with the quotes
+  (`Value_Type.Null` here). A table made with such a column takes no other value
+  into it: cast it.
+- **Any error in a transaction ends it**, also one in the text of a statement.
+  So look before whether a table is there, not by an error within the
+  transaction.
+- **A new database file has the format of 2.0**, which 1.5 cannot open. A file
+  made by an older version keeps its format
+  (`test/DuckDB_Tests/data/made-by-1.5.duckdb`).
+- To upgrade the driver: see the comment at `duckdbVersion` in
+  `project/Dependencies.scala`, and `tools/legal-review/CLAUDE.md`. The
+  extension is another download for each version.
+
 ## Where to read more
 
 - `src/DuckDB.enso` — connection constructors with doc-block examples.

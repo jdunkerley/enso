@@ -18,6 +18,17 @@ export interface VisualizationConfig {
    * hidden and shown, and when its node fails and recovers.
    */
   readonly preprocessorArguments: readonly string[]
+  /**
+   * A choice the user made in this visualization of this node, as `setSetting` saved it: reactive,
+   * and `undefined` when there is none. The value comes from the project file, which anything may
+   * have written: check its type.
+   */
+  readonly getSetting: (name: string) => unknown
+  /**
+   * Save a choice with the project (a JSON value; `undefined` removes it): one undo step. Save only
+   * what the user chose, never a default, and keep it when the data cannot follow it for now.
+   */
+  readonly setSetting: (name: string, value: unknown) => void
   /** Create graph nodes. */
   createNodes: (...options: NodeCreationOptions[]) => void
   /** Set the preprocessor that prepares the visualization data on the backend. */

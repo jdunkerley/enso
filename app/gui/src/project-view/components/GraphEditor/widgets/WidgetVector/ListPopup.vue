@@ -6,7 +6,7 @@
  * is drawn in it takes no edges.
  */
 import { useCurrentProject } from '$/components/WithCurrentProject.vue'
-import { MAX_ITEM_ROWS } from '$/providers/openedProjects/graph/argumentRows'
+import { itemsDrawn, POPUP_PAGE } from '$/providers/openedProjects/graph/argumentRows'
 import { WidgetEditHandler } from '$/providers/openedProjects/widgetRegistry/editHandler'
 import { isEditableElement, isTextControl, isTextControlShortcut } from '$/utils/event'
 import { APART_FROM_NODE_ATTRIBUTE, graphBindings } from '@/bindings'
@@ -62,13 +62,18 @@ const maxHeight = computed(() =>
   : {},
 )
 
-// === The items drawn: a window of `MAX_ITEM_ROWS`, which "Show 200 more" and "before" move ===
+// === The items drawn: a window of `POPUP_PAGE`, which "Show 200 more" and "before" move ===
 
 const scroller = () => root.value?.querySelector<HTMLElement>('.DraggableList')
 const tailStart = () => Math.max(0, props.items.length - TAIL)
-const first = ref(Math.min(props.startAt, tailStart()))
+// (A few items more than asked for are drawn rather than left behind a button.)
+const first = ref(props.startAt <= TAIL ? 0 : Math.min(props.startAt, tailStart()))
 /** The index of the first item drawn. Items may be removed from under the window. */
-const start = computed(() => (first.value < props.items.length ? first.value : tailStart()))
+const start = computed(() => {
+  const from = first.value < props.items.length ? first.value : tailStart()
+  // Never only one before it.
+  return from === 1 ? 0 : from
+})
 
 /** Draw the items from `index` on, then bring the item `inSight` to the top or the bottom. */
 async function showFrom(index: number, inSight: number, edge: 'top' | 'bottom') {
@@ -82,11 +87,11 @@ async function showFrom(index: number, inSight: number, edge: 'top' | 'bottom') 
   list.scrollTop = edge === 'top' ? top : top + row.offsetHeight - list.clientHeight + 8
 }
 function showMore() {
-  const next = start.value + MAX_ITEM_ROWS
+  const next = start.value + POPUP_PAGE
   void showFrom(next, next, 'top')
 }
 function showBefore() {
-  void showFrom(Math.max(0, start.value - MAX_ITEM_ROWS), start.value - 1, 'bottom')
+  void showFrom(Math.max(0, start.value - POPUP_PAGE), start.value - 1, 'bottom')
 }
 
 /**
@@ -96,7 +101,7 @@ function showBefore() {
 async function showLast() {
   await nextTick()
   const { length } = props.items
-  const isDrawn = length <= start.value + MAX_ITEM_ROWS
+  const isDrawn = itemsDrawn(length - start.value, POPUP_PAGE) === length - start.value
   await showFrom(isDrawn ? start.value : tailStart(), length - 1, 'bottom')
 }
 
@@ -259,7 +264,7 @@ useEvent(
         <ListRows
           :items="items"
           :start="start"
-          :limit="MAX_ITEM_ROWS"
+          :limit="POPUP_PAGE"
           showHandles
           inPopup
           @addItem="emit('addItem')"
@@ -279,7 +284,7 @@ useEvent(
               class="showMore clickable"
               @click="showBefore"
             >
-              Show {{ Math.min(start, MAX_ITEM_ROWS) }} before
+              Show {{ Math.min(start, POPUP_PAGE) }} before
             </button>
           </template>
           <template #more="{ hidden }">
@@ -290,7 +295,7 @@ useEvent(
               class="showMore clickable"
               @click="showMore"
             >
-              Show {{ Math.min(hidden, MAX_ITEM_ROWS) }} more
+              Show {{ Math.min(hidden, POPUP_PAGE) }} more
             </button>
           </template>
         </ListRows>

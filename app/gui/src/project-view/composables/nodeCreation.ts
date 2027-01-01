@@ -12,6 +12,7 @@ import {
 } from '$/providers/openedProjects/graph/frameInsertion'
 import { functionFrameOf } from '$/providers/openedProjects/graph/functionFrame'
 import { asNodeId, sameBlock, type NodeBlock } from '$/providers/openedProjects/graph/graphDatabase'
+import { givenSize } from '$/providers/openedProjects/graph/lastPlaces'
 import type { ModuleStore } from '$/providers/openedProjects/module'
 import type { RequiredImport } from '$/providers/openedProjects/module/imports'
 import type { Typename } from '$/providers/openedProjects/suggestionDatabase/entry'
@@ -33,7 +34,7 @@ import { qnLastSegment, tryQualifiedName } from '@/util/qualifiedName'
 import * as iter from 'enso-common/src/utilities/data/iter'
 import { Err, Ok } from 'enso-common/src/utilities/data/result'
 import { nextTick, toValue } from 'vue'
-import type { NodePositionMetadata } from 'ydoc-shared/ast'
+import { normalizePosition, type NodePositionMetadata } from 'ydoc-shared/ast'
 import { assert, assertNever } from 'ydoc-shared/util/assert'
 import { mustExtend } from 'ydoc-shared/util/types'
 
@@ -75,6 +76,8 @@ export interface NodeCreationOptions<Placement extends PlacementStrategy = Place
   placeholder?: Identifier | undefined
   /** Whether the node is selected once created; it is by default. */
   select?: boolean | undefined
+  /** What was chosen in the visualizations of the node this one is a copy of. */
+  visualizationSettings?: Ast.VisualizationSettings | undefined
   requiredImports?: RequiredImport[] | undefined
 }
 
@@ -261,7 +264,14 @@ export function useNodeCreation(
     )
     return [...independentIndices, ...dependentIndices].map((index) => ({
       ...options[index]!,
-      metadata: { ...options[index]!.metadata, position: positions[index]!.xy() },
+      metadata: {
+        ...options[index]!.metadata,
+        // A copied node keeps the size that the user gave it.
+        position: normalizePosition({
+          ...positions[index]!.xy(),
+          ...givenSize(options[index]!.metadata?.position),
+        }),
+      },
     }))
   }
 
@@ -434,14 +444,24 @@ export function useNodeCreation(
         const order = inDependencyOrder(copiedNodesRead(parsed))
         const createdAt: [Ast.MutableExpression, NodePositionMetadata][] = []
         const lines = parsed.map(({ options: placed, rhs }, index) => {
-          const place = places?.[index]
-          const options =
-            place ? { ...placed, metadata: { ...placed.metadata, position: place } } : placed
           assert(placed.metadata?.position != null, 'Node should already be placed')
+          const place = places?.[index]
+          const size = givenSize(placed.metadata.position)
+          const options =
+            place ?
+              {
+                ...placed,
+                metadata: {
+                  ...placed.metadata,
+                  position: normalizePosition({ ...place, ...size }),
+                },
+              }
+            : placed
           const id = asNodeId(rhs.externalId)
           const ident = names[index]!
           const { position, ...metadata } = options.metadata!
           rhs.setNodeMetadata(metadata)
+          Ast.setVisualizationSettings(rhs, options.visualizationSettings ?? {})
           createdAt.push([rhs, position!])
           const { documentation } = options
           const statement = Ast.Assignment.new(ident, rhs, { edit, documentation })

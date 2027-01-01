@@ -41,6 +41,8 @@
   value, or the connection, you gave it.][1222]
 - [A type name that does not fit in a visualization's toolbar is no longer cut
   short: it is hidden, and shown when the pointer is over its place.][1225]
+- [The column chosen for the X axis of a scatter plot, and the Y axis label, are
+  saved with the project and are there when it is opened again.][1305]
 - ["Write All" and a component's "Write" now write what the graph shows, also
   when pressed right after a change. Before, they could write the result from
   before the change. If the last changes cannot reach the engine, nothing is
@@ -51,10 +53,11 @@
   components to be added. One undo removes both.][1006]
 - [Long lists are easier to read and edit: on one line a list shows its first
   three items and how many more there are, and its arrow opens all of them below
-  it, one to a line, to drag, change, remove and add. In a node whose arguments
-  are in rows, a list opens the same way inside the node: its first 200 items,
-  each of which takes a connection of its own, and below them the way to the
-  others.][1171]
+  it, one to a line, to drag, change, remove and add. Drag the right edge of the
+  node to make it wider, and the line shows as many items as fit. In a node
+  whose arguments are in rows, a list opens the same way inside the node, with
+  up to 16 items, and each item takes a connection of its own. The count of the
+  items that are not shown, such as `… +9`, opens them.][1171]
 - [A function's output node can be deleted, after which the function returns
   `Nothing`. Inside a function (not `main`), a component's menu has **Use as
   output** to make its value the function's result.][1243]
@@ -114,7 +117,8 @@
   arguments get their own input.][917]
 - [Paste many values into a list at once: "Paste" below its items, or `Ctrl+V`
   while the list has the focus, adds each line, cell or comma-separated value of
-  the clipboard as an item.][1172]
+  the clipboard as an item. Items that are added and have no room in the node
+  are shown right away in the pop-up of the list.][1172]
 - [Date, time and number pickers and other widgets now come from the argument's
   type in the standard library, so they also appear inside nested calls and for
   optional arguments such as `Integer | Nothing`.][912]
@@ -649,6 +653,11 @@
 
 #### Enso Standard Library
 
+- [Uploading to PostgreSQL is much faster: `select_into_database_table`,
+  `update_rows` and the new `bulk_load` use `COPY`. Times are now cut to the
+  microsecond, with a warning, rather than rounded.][1317]
+- [`REGEXP` works in your own SQL on a SQLite database][1314]:
+  `name REGEXP '^A'` finds a regular expression anywhere in the text.
 - [A function written in place for `by` of `sort`, or for `Vector.build` or a
   test group, gets parameters named for what they hold, such as `left` and
   `right`.][1246]
@@ -675,6 +684,10 @@
   no network: the spatial extension is downloaded when it is first needed.
   `..GeoJSON` writes one collection, and with `feature_collection=False` one
   feature on each line.][1308]
+- [DuckDB is version 2.0. It opens database files made before, but DuckDB 1.5
+  and older cannot open files it creates. SQL you write yourself may need a
+  change: a lambda is now `lambda x: x + 1`, `~` finds a part of a text, and `%`
+  or `//` by zero is an error.][1319]
 - [SQL Server tables can be merged and cross joined, and values in them
   replaced. Deleting rows and filters with `and` or `or` work, and sums of whole
   numbers no longer overflow.][1272]
@@ -808,7 +821,9 @@
   respectively). Strava's `stats` function keeps its own `statistics` tag, which
   now has a real bar-chart icon rather than falling back to the logo too.
 
+[1317]: https://github.com/jdunkerley/enso/pull/1317
 [1246]: https://github.com/jdunkerley/enso/pull/1246
+[1314]: https://github.com/jdunkerley/enso/pull/1314
 [1211]: https://github.com/jdunkerley/enso/pull/1211
 [1201]: https://github.com/jdunkerley/enso/pull/1201
 [1307]: https://github.com/jdunkerley/enso/pull/1307
@@ -833,9 +848,11 @@
 [1006]: https://github.com/jdunkerley/enso/pull/1006
 [1005]: https://github.com/jdunkerley/enso/pull/1005
 [1272]: https://github.com/jdunkerley/enso/pull/1272
+[1319]: https://github.com/jdunkerley/enso/pull/1319
 [1308]: https://github.com/jdunkerley/enso/pull/1308
 [997]: https://github.com/jdunkerley/enso/pull/997
 [977]: https://github.com/jdunkerley/enso/pull/977
+[1305]: https://github.com/jdunkerley/enso/pull/1305
 [1171]: https://github.com/jdunkerley/enso/pull/1171
 [1231]: https://github.com/jdunkerley/enso/pull/1231
 [976]: https://github.com/jdunkerley/enso/pull/976
