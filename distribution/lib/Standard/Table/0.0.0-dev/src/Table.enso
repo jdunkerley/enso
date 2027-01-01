@@ -3518,12 +3518,20 @@ type Table
              from Standard.Database import all
              from Standard.DuckDB import all
 
-             example_transpose =
-                 connection = Database.connect DuckDB.In_Memory
-                 targets = Table.new [['Region', ['North', 'South']], ['Q1', [10, 20]], ['Q2', [15, 25]]]
-                 in_database = targets.select_into_database_table connection 'targets'
-                 in_database.sort 'Region' . transpose 'Region' 'Quarter' 'Target'
+             connection = Database.connect DuckDB.In_Memory
+             targets = Table.new [["Region", ["North", "South"]], ["Q1", [10, 20]], ["Q2", [15, 25]]]
+             in_database = targets.select_into_database_table connection "targets"
+             in_database.sort "Region" . transpose "Region" "Quarter" "Target"
        ```
+
+       Returns a Table
+
+             | Region | Quarter | Target |
+             |--------|---------|--------|
+             | North  | Q1      | 10     |
+             | North  | Q2      | 15     |
+             | South  | Q1      | 20     |
+             | South  | Q2      | 25     |
 
        ## Remarks
 
@@ -3608,12 +3616,18 @@ type Table
              from Standard.Database import all
              from Standard.DuckDB import all
 
-             example_cross_tab =
-                 connection = Database.connect DuckDB.In_Memory
-                 sales = Table.new [['Region', ['North', 'South', 'North']], ['Year', [2023, 2024, 2024]], ['Amount', [10, 20, 30]]]
-                 in_database = sales.select_into_database_table connection 'sales'
-                 in_database.cross_tab 'Region' 'Year' (..Sum 'Amount')
+             connection = Database.connect DuckDB.In_Memory
+             sales = Table.new [["Region", ["North", "South", "North"]], ["Year", [2023, 2024, 2024]], ["Amount", [10, 20, 30]]]
+             in_database = sales.select_into_database_table connection "sales"
+             in_database.sort "Region" . cross_tab "Region" "Year" (..Sum "Amount")
        ```
+
+       Returns a Table
+
+             | Region | 2023    | 2024 |
+             |--------|---------|------|
+             | North  | 10      | 30   |
+             | South  | Nothing | 20   |
 
        ## Remarks
 
