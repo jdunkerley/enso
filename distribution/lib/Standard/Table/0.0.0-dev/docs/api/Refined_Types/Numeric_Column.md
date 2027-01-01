@@ -9,6 +9,9 @@
     - cosh self -> (Standard.Table.Column.Column&Standard.Table.Refined_Types.Numeric_Column.Numeric_Column)
     - degrees self -> (Standard.Table.Column.Column&Standard.Table.Refined_Types.Numeric_Column.Numeric_Column)
     - exp self -> (Standard.Table.Column.Column&Standard.Table.Refined_Types.Numeric_Column.Numeric_Column)
+    - from_excel_date self -> Standard.Table.Column.Column
+    - from_unix_epoch_milliseconds self -> Standard.Table.Column.Column
+    - from_unix_epoch_seconds self -> Standard.Table.Column.Column
     - ln self -> (Standard.Table.Column.Column&Standard.Table.Refined_Types.Numeric_Column.Numeric_Column)
     - log self base:Standard.Base.Any.Any= -> (Standard.Table.Column.Column&Standard.Table.Refined_Types.Numeric_Column.Numeric_Column)
     - log10 self -> (Standard.Table.Column.Column&Standard.Table.Refined_Types.Numeric_Column.Numeric_Column)
