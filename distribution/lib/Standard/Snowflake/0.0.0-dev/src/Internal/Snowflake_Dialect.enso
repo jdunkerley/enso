@@ -228,8 +228,10 @@ type Snowflake_Dialect
        used only to override the type in cases where the default one that the
        database uses is not what we want.
     cast_op_type self (op_kind:Text) (args:(Vector Internal_Column)) (expression:SQL_IR_Expression) =
-        _ = [op_kind, args]
-        expression
+        _ = args
+        # Keeps the average of whole numbers a floating point number.
+        if op_kind != "WEIGHTED_AVERAGE" then expression else
+            SQL_IR_Expression.Operation "CAST" [expression, SQL_IR_Expression.Literal "FLOAT"]
 
     ## ---
        private: true
@@ -260,6 +262,7 @@ type Snowflake_Dialect
         Aggregate_Column.ST_Intersection _ _ -> Error.throw (Unsupported_Database_Operation.Error "ST_Intersection")
         Aggregate_Column.ST_Extent _ _ -> Error.throw (Unsupported_Database_Operation.Error "ST_Extent")
         Aggregate_Column.Array_Agg _ _ _ _ -> Error.throw (Unsupported_Database_Operation.Error "Array_Agg")
+        Aggregate_Column.Product _ _ -> Error.throw (Unsupported_Database_Operation.Error "Product")
         _ -> True
 
     ## ---

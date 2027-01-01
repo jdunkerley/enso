@@ -1,4 +1,5 @@
 from Standard.Base import all
+import Standard.Base.Errors.Common.Arithmetic_Error
 import Standard.Base.Errors.Common.Floating_Point_Equality
 
 from Standard.Table import Aggregate_Column, Sort_Column, Value_Type, expr
@@ -20,7 +21,7 @@ polyglot java import java.lang.Double
 ## The aggregates the backend under test supports, and how they behave, asked
    of the backend: see Note [Aggregate Capabilities].
 type Aggregate_Support
-    private Value advanced_stats:Boolean text_concat:Boolean concatenate:Boolean text_shortest_longest:Boolean first_last:Boolean first_last_row_order:Boolean first_last_multi_order:Boolean first_last_ignore_nothing:Boolean std_dev:Boolean multi_distinct:Boolean aggregation_problems:Boolean date_support:Boolean
+    private Value advanced_stats:Boolean text_concat:Boolean concatenate:Boolean text_shortest_longest:Boolean first_last:Boolean first_last_row_order:Boolean first_last_multi_order:Boolean first_last_ignore_nothing:Boolean std_dev:Boolean multi_distinct:Boolean aggregation_problems:Boolean date_support:Boolean product:Boolean
 
     ## Asks the backend of `setup` what it supports.
     from_setup setup -> Aggregate_Support =
@@ -33,7 +34,8 @@ type Aggregate_Support
         first_last_ignore_nothing = supports (Aggregate_Column.First "A" ignore_nothing=True order_by=["B"])
         std_dev = supports (Aggregate_Column.Standard_Deviation "A")
         multi_distinct = supports (Aggregate_Column.Count_Distinct ["A", "B"])
-        Aggregate_Support.Value advanced_stats=advanced_stats text_concat=(concatenate && (setup.flagged ..Concatenate_Follows_Row_Order)) concatenate=concatenate text_shortest_longest=text_shortest_longest first_last=first_last first_last_row_order=(setup.flagged ..First_Last_Respects_Row_Order) first_last_multi_order=first_last_multi_order first_last_ignore_nothing=first_last_ignore_nothing std_dev=std_dev multi_distinct=multi_distinct aggregation_problems=(setup.flagged ..Reports_Aggregation_Problems) date_support=(setup.flagged ..Date_Time)
+        product = supports (Aggregate_Column.Product "A")
+        Aggregate_Support.Value product=product advanced_stats=advanced_stats text_concat=(concatenate && (setup.flagged ..Concatenate_Follows_Row_Order)) concatenate=concatenate text_shortest_longest=text_shortest_longest first_last=first_last first_last_row_order=(setup.flagged ..First_Last_Respects_Row_Order) first_last_multi_order=first_last_multi_order first_last_ignore_nothing=first_last_ignore_nothing std_dev=std_dev multi_distinct=multi_distinct aggregation_problems=(setup.flagged ..Reports_Aggregation_Problems) date_support=(setup.flagged ..Date_Time)
 
 ## Note [Aggregate Capabilities]
    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1834,6 +1836,12 @@ add_aggregate_specs suite_builder setup =
                     expect_sum_and_unsupported_errors 3 <|
                         table.aggregate columns=[..Sum "X", ..Median "X", ..Mode "X", ..Percentile 0.3 "X"]
 
+            if test_selection.product.not then
+                group_builder.specify "with Product" <|
+                    table = table_builder [["X", [1,2,3]]]
+                    expect_sum_and_unsupported_errors 1 <|
+                        table.aggregate columns=[..Sum "X", ..Product "X"]
+
             if test_selection.std_dev.not then
                 group_builder.specify "with Standard_Deviation" <|
                     table = table_builder [["X", [1,2,3]]]
@@ -1857,3 +1865,73 @@ add_aggregate_specs suite_builder setup =
                     table = table_builder [["X", [1,2,3]], ["Y", ["a", "bb", "ccc"]]]
                     expect_sum_and_unsupported_errors 1 <|
                         table.aggregate columns=[..Sum "X", ..Count_Distinct ["X", "Y"]]
+
+    suite_builder.group prefix+"Table.aggregate Weighted_Average" group_builder->
+        group_builder.specify "should average a column by the weights in another, per group" <|
+            t = table_builder [["G", ["a", "a", "a", "b", "b", "c"]], ["V", [10, 20, 30, 5, Nothing, 1]], ["W", [1, 2, 3, 4, 10, Nothing]]]
+            grouped = t.aggregate ["G"] [..Weighted_Average "V" "W"]
+            Problems.assume_no_problems grouped
+            result = materialize grouped . sort "G"
+            result.column_names . should_equal ["G", "Weighted Average V"]
+            values = result.at 1 . to_vector
+            values.at 0 . should_equal 23.333333333 epsilon=0.000001
+            # The row without a value takes no part, nor does its weight.
+            values.at 1 . should_equal 5.0 epsilon=0.000001
+            values.at 2 . should_equal Nothing
+
+        group_builder.specify "should average the whole table by floating point weights" <|
+            t = table_builder [["V", [1.0, 2.0, 4.0]], ["W", [0.5, 0.25, 0.25]]]
+            result = materialize (t.aggregate columns=[..Weighted_Average "V" "W" as="mean"])
+            result.at "mean" . at 0 . should_equal 2.0 epsilon=0.000001
+
+        group_builder.specify "should give Nothing where the weights add up to 0" <|
+            t = table_builder [["G", ["a", "a", "b"]], ["V", [1, 2, 3]], ["W", [1, -1, 2]]]
+            grouped = t.aggregate ["G"] [..Weighted_Average "V" "W"]
+            materialize grouped . sort "G" . at 1 . to_vector . should_equal [Nothing, 3]
+            if is_database then Problems.assume_no_problems grouped else
+                Problems.expect_only_warning Arithmetic_Error grouped
+                Problems.get_attached_warnings grouped . first . to_display_text . should_contain "weights add up to 0"
+
+        group_builder.specify "should ask for the weight column" <|
+            t = table_builder [["V", [1]], ["W", [1]]]
+            t.aggregate columns=[..Weighted_Average "V"] . should_fail_with Missing_Argument
+
+    suite_builder.group prefix+"Table.aggregate Product" group_builder->
+        group_builder.specify "should multiply the values of each group" (pending = resolve_pending test_selection.product) <|
+            t = table_builder [["G", ["a", "a", "a", "b", "c", "c"]], ["X", [2, 3, Nothing, Nothing, -2, 5]]]
+            grouped = t.aggregate ["G"] [..Product "X"]
+            Problems.assume_no_problems grouped
+            result = materialize grouped . sort "G"
+            result.column_names . should_equal ["G", "Product X"]
+            result.at 1 . to_vector . should_equal [6, Nothing, -10]
+
+        group_builder.specify "should multiply floating point values over the whole table" (pending = resolve_pending test_selection.product) <|
+            t = table_builder [["X", [1.5, 2.0, 0.5]]]
+            result = materialize (t.aggregate columns=[..Product "X"])
+            result.at 0 . at 0 . should_equal 1.5 epsilon=0.000001
+
+        group_builder.specify "should give Nothing for the product of no rows" (pending = resolve_pending test_selection.product) <|
+            t = (table_builder [["X", [1, 2]]]).filter "X" (..Greater 10)
+            result = materialize (t.aggregate columns=[..Product "X"])
+            result.at 0 . to_vector . should_equal [Nothing]
+
+    if is_database.not then suite_builder.group prefix+"Table.aggregate Product and Weighted_Average in memory" group_builder->
+        group_builder.specify "should keep a product of whole numbers exact however large" <|
+            t = table_builder [["X", [10000000000, 10000000000, 3]]]
+            result = t.aggregate columns=[..Product "X"]
+            result.at 0 . at 0 . should_equal 300000000000000000000
+
+        group_builder.specify "should keep Decimal values exact" <|
+            t = table_builder [["V", [Decimal.new "0.1", Decimal.new "0.2"]], ["W", [1, 3]]]
+            result = t.aggregate columns=[..Product "V", ..Weighted_Average "V" "W"]
+            result.at 0 . at 0 . should_equal (Decimal.new "0.02")
+            result.at 1 . at 0 . should_equal (Decimal.new "0.175")
+
+        group_builder.specify "should work as the values of a cross_tab" <|
+            t = table_builder [["K", ["x", "x", "y"]], ["V", [2, 5, 7]], ["W", [1, 3, 2]]]
+            products = t.cross_tab [] "K" values=[..Product "V"]
+            products.at "x" . to_vector . should_equal [10]
+            products.at "y" . to_vector . should_equal [7]
+            averages = t.cross_tab [] "K" values=[..Weighted_Average "V" "W"]
+            averages.at "x" . at 0 . should_equal 4.25 epsilon=0.000001
+            averages.at "y" . at 0 . should_equal 7.0 epsilon=0.000001

@@ -312,6 +312,8 @@ type Redshift_Dialect
                 if is_int8 (args.at 0) then "numeric(37,0)" else Nothing
             "AVG" ->
                 if is_int (args.at 0) then "float8" else Nothing
+            "WEIGHTED_AVERAGE" ->
+                if is_int (args.at 0) && is_int (args.at 1) then "float8" else Nothing
             "STDDEV_POP" ->
                 if is_int (args.at 0) then "float8" else Nothing
             "STDDEV_SAMP" ->
@@ -363,6 +365,7 @@ type Redshift_Dialect
                 Error.throw (Unsupported_Database_Operation.Error "Count_Distinct on multiple columns")
         Aggregate_Column.Mode _ _ -> Error.throw (Unsupported_Database_Operation.Error "Mode")
         Aggregate_Column.Median _ _ -> Error.throw (Unsupported_Database_Operation.Error "Median")
+        Aggregate_Column.Product _ _ -> Error.throw (Unsupported_Database_Operation.Error "Product")
         Aggregate_Column.Percentile _ _ _ -> Error.throw (Unsupported_Database_Operation.Error "Percentile")
         Aggregate_Column.ST_Union _ _ -> Error.throw (Unsupported_Database_Operation.Error "ST_Union")
         Aggregate_Column.ST_Intersection _ _ -> Error.throw (Unsupported_Database_Operation.Error "ST_Intersection")
