@@ -599,7 +599,7 @@ add_specs suite_builder =
         group_builder.specify "should not error" <|
             match = data.pattern.match data.input
             match . should_be_a Match
-            match.to_display_text . should_equal "Match {aa ab abc a bc bcd}"
+            match.to_display_text . should_equal 'Match "aa ab abc a bc bcd" [0, 18)'
 
     suite_builder.group "caching" group_builder->
         group_builder.specify "Replacer cache drops old values" <|

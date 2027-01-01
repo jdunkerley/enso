@@ -15,6 +15,19 @@ add_specs suite_builder = suite_builder.group "Text.Span" group_builder->
         span.parent . should_equal text
         span.text . should_equal "Hel"
 
+    group_builder.specify "should show its text and range" <|
+        span = Span.Value (1.up_to 4) 'Hello!'
+        span.to_text . should_equal 'Span "ell" [1, 4)'
+        span.to_display_text . should_equal 'Span "ell" [1, 4)'
+        units = Utf_16_Span.Value (1.up_to 4) 'Hello!'
+        units.to_text . should_equal 'Utf_16_Span "ell" [1, 4)'
+        units.to_display_text . should_equal 'Utf_16_Span "ell" [1, 4)'
+
+    group_builder.specify "a match should show the matched text and its range" <|
+        match = Regex.compile 'b+' . match 'aabbbc'
+        match.to_text . should_equal 'Match "bbb" [2, 5)'
+        match.to_display_text . should_equal 'Match "bbb" [2, 5)'
+
     group_builder.specify "should be able to be converted to code units" <|
         text = 'ae\u{301}fz'
         span = Span.Value (1.up_to 3) text
