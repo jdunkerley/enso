@@ -71,6 +71,7 @@ import project.Internal.DB_Data_Link_Helpers
 import project.Internal.DB_Viz_Source.DB_Viz_Source
 import project.Internal.Helpers
 import project.Internal.IR.Internal_Column.Internal_Column
+import project.Internal.IR.Order_Descriptor.Order_Descriptor
 import project.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
 import project.Internal.IR.SQL_IR_From_Part.SQL_IR_From_Part
 import project.Internal.IR.SQL_IR_Source.SQL_IR_Source
@@ -296,7 +297,11 @@ type DB_Table_Implementation
                     this_table.updated_columns (columns.map (Internal_Column.from _))
                 renamed_table = Add_Row_Number.rename_columns_if_needed this_table name on_problems rebuild_table
                 updated_table = renamed_table.updated_columns (renamed_table.internal_columns + [new_column])
-                updated_table.as_subquery
+                numbered = updated_table.as_ordered_subquery
+                # Rows that tie in the ordering of the table come in the order they were numbered.
+                if numbered.context.orders.is_empty then numbered else
+                    by_number = Order_Descriptor.Value numbered.internal_columns.last.expression Sort_Direction.Ascending
+                    numbered.updated_context (numbered.context.set_orders numbered.context.orders+[by_number])
 
     add_group_number (this_table : Table & DB_Table) grouping_method:Grouping_Method name:Text from:Integer step:Integer on_problems:Problem_Behavior =
         Feature.Add_Group_Number.if_supported_else_throw this_table.connection.dialect "add_group_number" <|
@@ -322,7 +327,7 @@ type DB_Table_Implementation
                             this_table.updated_columns (columns.map (Internal_Column.from _))
                         renamed_table = Add_Row_Number.rename_columns_if_needed this_table name on_problems rebuild_table
                         updated_table = renamed_table.updated_columns (renamed_table.internal_columns + [new_column])
-                        updated_table.as_subquery
+                        updated_table.as_ordered_subquery by_key=False
                 Grouping_Method.Equal_Count group_count order_by ->
                     if group_count < 1 then
                         Error.throw (Illegal_Argument.Error "group_count must be at least 1")
@@ -343,7 +348,7 @@ type DB_Table_Implementation
                             this_table.updated_columns (columns.map (Internal_Column.from _))
                         renamed_table = Add_Row_Number.rename_columns_if_needed this_table name on_problems rebuild_table
                         updated_table = renamed_table.updated_columns (renamed_table.internal_columns + [new_column])
-                        updated_table.as_subquery
+                        updated_table.as_ordered_subquery
                 Grouping_Method.Equal_Sum on group_count order_by ->
                     if group_count < 1 then
                         Error.throw (Illegal_Argument.Error "group_count must be at least 1")
@@ -372,7 +377,7 @@ type DB_Table_Implementation
                             this_table.updated_columns (columns.map (Internal_Column.from _))
                         renamed_table = Add_Row_Number.rename_columns_if_needed this_table name on_problems rebuild_table
                         updated_table = renamed_table.updated_columns (renamed_table.internal_columns + [new_column])
-                        updated_table.as_subquery
+                        updated_table.as_ordered_subquery
                 Grouping_Method.Standard_Deviation on population ->
                     problem_builder.attach_problems_before on_problems <|
                         stddev_columns = this_table.columns_helper.select_columns_helper [on] Case_Sensitivity.Default True problem_builder
@@ -396,7 +401,7 @@ type DB_Table_Implementation
                             this_table.updated_columns (columns.map (Internal_Column.from _))
                         renamed_table = Add_Row_Number.rename_columns_if_needed this_table name on_problems rebuild_table
                         updated_table = renamed_table.updated_columns (renamed_table.internal_columns + [new_column])
-                        updated_table.as_subquery
+                        updated_table.as_ordered_subquery by_key=False
 
     find_group_number (this_table : Table & DB_Table) predicate over group_row name:Text from:Integer step:Integer on_problems:Problem_Behavior =
         _ = [this_table, predicate, over, group_row, name, from, step, on_problems]
@@ -762,7 +767,10 @@ type DB_Table_Implementation
            the query is performing regular selection or aggregation. To avoid
            computing too much we do not pass all the columns but only the first
            one.
-        setup = this_table.context.as_subquery this_table.name [[this_table.internal_columns.first]]
+        # An order changes no count; only a limit needs it, to pick its rows.
+        context = this_table.context
+        counted = if context.limit.is_nothing then context.set_orders [] else context
+        setup = counted.as_subquery this_table.name [[this_table.internal_columns.first]]
         new_ctx = SQL_IR_Source.for_subquery setup.subquery
         query = SQL_IR_Statement.Select [[column_name, expr]] new_ctx
         sql = this_table.connection.dialect.generate_sql query
@@ -885,7 +893,7 @@ type DB_Table_Implementation
 
                 updated_table = new_columns.fold this_table t-> col->
                     t.set (this_table.make_column col)
-                (updated_table:DB_Table).as_subquery
+                (updated_table:DB_Table).as_ordered_subquery
 
     generate_rows (this_table : Table & DB_Table) over:Generate_Rows_Range as:Text on_problems:Problem_Behavior =
         _ = [this_table, over, as, on_problems]

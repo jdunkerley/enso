@@ -21,7 +21,7 @@ type SQLServer_Error_Mapper
        ---
     is_null_primary_key_violation : SQL_Error -> Boolean
     is_null_primary_key_violation error =
-        error.java_exception.getMessage.contains "violates not-null constraint"
+        error.java_exception.getMessage.contains "Cannot insert the value NULL into column"
 
     ## ---
        private: true

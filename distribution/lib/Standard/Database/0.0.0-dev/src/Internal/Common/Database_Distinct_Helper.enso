@@ -1,8 +1,14 @@
 from Standard.Base import all
 import Standard.Base.Errors.Common.Floating_Point_Equality
 
+import project.Internal.Common.Ordering_Helpers
+import project.Internal.Common.Row_Number_Helpers
 import project.Internal.Helpers
+import project.Internal.IR.Internal_Column.Internal_Column
+import project.Internal.IR.Order_Descriptor.Order_Descriptor
 import project.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
+import project.Internal.IR.SQL_IR_Source.SQL_IR_Source
+import project.Internal.SQL_Type_Reference.SQL_Type_Reference
 
 ## ---
    private: true
@@ -18,3 +24,40 @@ make_distinct_expression text_case_sensitivity problem_builder key_column value_
             SQL_IR_Expression.Operation "FOLD_CASE" [expr]
         Case_Sensitivity.Sensitive -> SQL_IR_Expression.Operation "MAKE_CASE_SENSITIVE" [expr]
         Case_Sensitivity.Default -> expr
+
+## ---
+   private: true
+   ---
+   One row of each group of rows with equal `key_columns`: the first by the
+   ordering of the table, or any one if it has none. It is for a database
+   without `DISTINCT ON`: the rows of each group are numbered with
+   `ROW_NUMBER`, and those numbered 1 are kept. The result has no ordering.
+first_row_of_each_group table key_columns case_sensitivity problem_builder =
+    connection = table.connection
+    alias_strategy = connection.base_connection.table_naming_helper.create_unique_name_strategy
+    alias_strategy.mark_used table.name
+    alias = alias_strategy.make_unique table.name+"_inner"
+    columns = table.internal_columns
+    wrapped = Ordering_Helpers.subquery_keeping_orderings connection table.context alias columns table.context.orders
+    setup = wrapped.first
+    new_columns = setup.new_columns.first
+
+    column_mapping = Dictionary.from_vector <| new_columns.map c-> [c.name, c]
+    distinct_expressions = key_columns.map key_column->
+        column = column_mapping.at key_column.name
+        value_type = connection.type_mapping.sql_type_to_value_type column.sql_type_reference.get
+        make_distinct_expression case_sensitivity problem_builder column value_type
+
+    # `ROW_NUMBER` must have an `ORDER BY` in some databases; this one orders by nothing.
+    orderings = if wrapped.second.not_empty then wrapped.second else
+        [Order_Descriptor.Value (SQL_IR_Expression.Literal "(SELECT NULL)") Sort_Direction.Ascending]
+    renamer = connection.base_connection.column_naming_helper.create_unique_name_strategy
+    renamer.mark_used (columns.map .name)
+    row_number = Row_Number_Helpers.make_row_number 1 1 orderings distinct_expressions
+    number_column = Internal_Column.Value (renamer.make_unique "__enso_distinct_row_number") SQL_Type_Reference.null row_number
+
+    numbered = table.updated_context_and_columns (SQL_IR_Source.for_subquery setup.subquery) (new_columns + [number_column]) subquery=True
+    numbered_columns = numbered.internal_columns
+    keep_first_row = SQL_IR_Expression.Operation "==" [numbered_columns.last.expression, SQL_IR_Expression.Literal "1"]
+    filtered_context = numbered.context.add_where_filters [keep_first_row]
+    numbered.updated_context_and_columns filtered_context (numbered_columns.drop (..Last 1)) subquery=True

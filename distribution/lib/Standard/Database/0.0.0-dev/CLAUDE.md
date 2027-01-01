@@ -84,6 +84,11 @@ raw = conn.query (..Raw_SQL "SELECT id, name FROM users WHERE active = true")
   `Id.Library "Standard.Database" "SQL Query"` to open it. A node saved with the
   old built-in id `SQL Query` still opens it (`movedVisualizations.ts`).
 
+- An operation that keeps a table's rows (row and group numbers, `offset`,
+  `take`) wraps it with `DB_Table.as_ordered_subquery`, not `as_subquery`: a
+  database promises an order only by the `ORDER BY` of the outermost query (SQL
+  Server ignores one in a subquery).
+
 ## Things to avoid in generated code
 
 - Assuming all backends support the same SQL — operations that work on one
