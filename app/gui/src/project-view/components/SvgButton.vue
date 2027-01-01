@@ -11,6 +11,8 @@ defineProps<{
   title?: string | undefined
   extraClickZone?: number | undefined
   variant?: 'submit' | undefined
+  /** Whether a click is not for the button, but for what it is on. */
+  ignoresClick?: ((event: MouseEvent) => boolean) | undefined
 }>()
 const emit = defineEmits<{ activate: [] }>()
 </script>
@@ -23,6 +25,7 @@ const emit = defineEmits<{ activate: [] }>()
     :class="[variant && `variant-${variant}`]"
     :title="title"
     :extraClickZone="extraClickZone"
+    :ignoresClick="ignoresClick"
     @activate="emit('activate')"
   >
     <SvgIcon v-if="name" :name="name" />

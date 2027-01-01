@@ -117,7 +117,7 @@ export function getComponentDocs(deps: CatalogueDeps, args: { name: string }): M
 }
 
 function signatureLabel(deps: CatalogueDeps, entry: CallableSuggestionEntry): string {
-  return entrySignature(entry, entry.returnType(deps.projectNames)).label
+  return entrySignature(deps.db, entry, entry.returnType(deps.projectNames)).label
 }
 
 /**

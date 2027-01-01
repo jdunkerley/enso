@@ -280,6 +280,53 @@ public interface Redefined extends Error {
     }
   }
 
+  /** An error representing the redefinition of a constructor in a type. */
+  @GenerateIR(
+      interfaces = {
+        Redefined.class,
+        IRKind.Primitive.class,
+        Definition.class,
+        Diagnostic.Kind.Interactive.class
+      })
+  final class Constructor extends RedefinedConstructorErrorGen {
+    @GenerateFields
+    public Constructor(
+        @IRChild Name typeName,
+        @IRChild Name constructorName,
+        IdentifiedLocation identifiedLocation,
+        MetadataStorage passData) {
+      super(typeName, constructorName, identifiedLocation, passData);
+    }
+
+    public static Builder builder() {
+      return new Builder();
+    }
+
+    @Override
+    public String message(Function1<IdentifiedLocation, String> source) {
+      return "Redefining constructors is not supported: "
+          + typeName().name()
+          + "."
+          + constructorName().name()
+          + " is defined multiple times.";
+    }
+
+    @Override
+    public Object[] diagnosticKeys() {
+      return new Object[] {typeName().name(), constructorName().name()};
+    }
+
+    @Override
+    public String showCode(int indent) {
+      return "(Redefined (Constructor " + typeName().name() + "." + constructorName().name() + "))";
+    }
+
+    @Override
+    public Constructor mapExpressions(Function<Expression, Expression> fn) {
+      return this;
+    }
+  }
+
   @GenerateIR(
       interfaces = {
         Redefined.class,

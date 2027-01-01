@@ -136,13 +136,13 @@ private _create_database_table_upload_op (source_table : Table & DB_Table) conne
 
         effective_source_table = case row_limit of
             Nothing -> source_table
-            _ : Integer -> source_table.limit row_limit
+            _ : Integer -> source_table.updated_context (source_table.context.cap_limit row_limit)
         ## We need to ensure that the columns in this statement are
            matching positionally the columns in the newly created
            table. But we create both from the same source table, so
            that is guaranteed.
         copy_into_statement = connection.dialect.generate_sql <|
-            SQL_IR_Statement.Insert_From_Select table_name (effective_source_table:Table).column_names effective_source_table.to_select_query
+            SQL_IR_Statement.Insert_From_Select table_name "" (effective_source_table:Table).column_names effective_source_table.to_select_query
 
         callback _ =
             In_Transaction.ensure_in_transaction

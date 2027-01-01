@@ -17,6 +17,7 @@ import Standard.Test.Suite.Suite_Builder
 
 import project.Database.Common.Default_Ordering_Spec
 import project.Database.Common.Names_Length_Limits_Spec
+import project.Database.Common.Other_Schema_Spec
 import project.Database.Common.Single_Column_Table_Spec
 import Standard.Database.Dialects.Feature.Feature
 
@@ -157,6 +158,7 @@ add_commmon_specs (suite_builder : Suite_Builder) (prefix : Text) (create_connec
 
     Default_Ordering_Spec.add_specs suite_builder prefix create_connection_fn setup
     Names_Length_Limits_Spec.add_specs suite_builder prefix create_connection_fn setup
+    Other_Schema_Spec.add_specs suite_builder prefix create_connection_fn default_connection
     Single_Column_Table_Spec.add_specs suite_builder prefix setup
 
     suite_builder.group (prefix + "Basic Table Access") group_builder->
@@ -300,6 +302,39 @@ add_commmon_specs (suite_builder : Suite_Builder) (prefix : Text) (create_connec
             t2 = data.connection.query t0.name
             t2.column_names . should_equal ["a", "b", "c"]
 
+
+    suite_builder.group (prefix + "Table.limit") group_builder->
+        data = Basic_Data.setup default_connection.get
+
+        group_builder.teardown <|
+            data.teardown
+
+        limited rows = data.big_table.sort "a" . limit rows
+
+        group_builder.specify "should be kept when the table is read" <|
+            table = limited 2 . read
+            table.at "a" . to_vector . should_equal [0, 1]
+            Problems.assume_no_problems table
+            limited 2 . read (..First 5) . row_count . should_equal 2
+            limited 2 . read ..All_Rows . row_count . should_equal 2
+            limited 0 . read . row_count . should_equal 0
+            limited 2 . row_count . should_equal 2
+
+        group_builder.specify "should be kept when a column of the table is read" <|
+            column = limited 2 . at "a"
+            column.to_vector . should_equal [0, 1]
+            column.read . to_vector . should_equal [0, 1]
+            column.at 1 . should_equal 1
+
+        group_builder.specify "should be lowered by a smaller limit of the read, with a warning only if there are more rows" <|
+            limited 5 . read (..First 3) . at "a" . to_vector . should_equal [0, 1, 2]
+            warned = limited 5 . read (..First_With_Warning 4)
+            warned.at "a" . to_vector . should_equal [0, 1, 2, 3]
+            Problems.expect_only_warning Not_All_Rows_Downloaded warned
+            exact = limited 5 . read (..First_With_Warning 5)
+            exact.at "a" . to_vector . should_equal [0, 1, 2, 3, 4]
+            Problems.assume_no_problems exact
+            Problems.expect_only_warning Not_All_Rows_Downloaded (data.big_table.read (..First_With_Warning 5))
 
     suite_builder.group (prefix + "Masking Tables") group_builder->
         data = Basic_Data.setup default_connection.get

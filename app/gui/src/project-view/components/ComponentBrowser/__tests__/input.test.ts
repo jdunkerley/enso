@@ -4,7 +4,13 @@ import {
   TypeInfo,
 } from '$/providers/openedProjects/project/computedValueRegistry'
 import { SuggestionDb } from '$/providers/openedProjects/suggestionDatabase'
-import { makeMethod, makeType } from '$/providers/openedProjects/suggestionDatabase/mockSuggestion'
+import {
+  makeMethod,
+  makeModule,
+  makeModuleMethod,
+  makeStaticMethod,
+  makeType,
+} from '$/providers/openedProjects/suggestionDatabase/mockSuggestion'
 import {
   useComponentBrowserInput,
   type ComponentBrowserMode,
@@ -80,6 +86,29 @@ test.each`
     expect(input.code).toBe(expectedCode)
   },
 )
+
+test.each([
+  ['Standard.Base.Data.Pair.pair', 'pair ', 'pair'],
+  ['Standard.Base.Data.Pair.Pair.new', 'Pair.new ', 'Pair'],
+  ['Standard.Base.Data.read', 'Data.read ', 'Data'],
+])('Picking %s writes and imports the name that means it', (path, code, imported) => {
+  const inBase = { reexport: 'Standard.Base.Main' }
+  const entries = [
+    makeModule('Standard.Base.Main'),
+    makeModule('Standard.Base.Data', inBase),
+    makeModuleMethod('Standard.Base.Data.read'),
+    makeModule('Standard.Base.Data.Pair'),
+    makeType('Standard.Base.Data.Pair.Pair', inBase),
+    makeStaticMethod('Standard.Base.Data.Pair.Pair.new'),
+    makeModuleMethod('Standard.Base.Data.Pair.pair', inBase),
+  ]
+  const id = entries.findIndex((entry) => entry.definitionPath.key().endsWith(path.slice(14)))
+  const input = useComponentBrowserInput(mockGraphDb(), SuggestionDb.createMock(entries), ref())
+  input.reset({ type: 'newNode' })
+  input.applySuggestion(id, undefined)
+  expect(input.code).toBe(code)
+  expect(input.importsToAdd()).toMatchObject([{ kind: 'Unqualified', import: imported }])
+})
 
 function mockSuggestionDb() {
   const suggestionDb = new SuggestionDb()
