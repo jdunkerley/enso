@@ -603,6 +603,9 @@
 
 #### Enso Standard Library
 
+- [Date columns have `work_days_until` and `add_work_days`, with holidays, as a
+  single `Date` has. They work in memory and in table expressions; on a database
+  column they are an error for now.][NNNN]
 - [Dividing `Decimal` values no longer fails when the result has no exact
   decimal form, as `1 / 3` has none: it is rounded to 34 significant digits, as
   in `Decimal` columns.][1211]
@@ -717,6 +720,7 @@
 
 [1211]: https://github.com/jdunkerley/enso/pull/1211
 [1201]: https://github.com/jdunkerley/enso/pull/1201
+[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
 [1157]: https://github.com/jdunkerley/enso/pull/1157
 [1212]: https://github.com/jdunkerley/enso/pull/1212
 [1012]: https://github.com/jdunkerley/enso/pull/1012

@@ -210,6 +210,14 @@ type DB_Date_Column_Implementation
         days_since_first = (column.day_of_week + (7 - offset)) % 7
         column.date_add (column.const 0 - days_since_first) Date_Period.Day
 
+    work_days_until column end holidays include_end_date =
+        _ = [column, end, holidays, include_end_date]
+        Error.throw (Unsupported_Database_Operation.Error "work_days_until is not supported by database backends. Use `.read` to count in memory.")
+
+    add_work_days column days holidays =
+        _ = [column, days, holidays]
+        Error.throw (Unsupported_Database_Operation.Error "add_work_days is not supported by database backends. Use `.read` to shift in memory.")
+
 type DB_Date_Time_Column_Implementation
     at_time_zone column time_zone =
         _ = [column, time_zone]
