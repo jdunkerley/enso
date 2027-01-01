@@ -288,8 +288,6 @@ type Ordering
        ### Converting equal ordering to a signed number.
 
        ```
-             import Standard.Base.Data.Ordering
-
              example_to_sign = Ordering.Equal.to_sign
        ```
     to_sign : Integer

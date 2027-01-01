@@ -172,7 +172,7 @@ type Error
              import Standard.Examples
 
              example_map_error =
-                 map = Examples.map
+                 map = Examples.dictionary
                  map.at 10 . map_error (_ -> "The element 10 was not found.")
        ```
     map_error : (Error -> Error) -> Any
@@ -323,7 +323,7 @@ Any.catch self (error_type = Any) (handler = x->x) =
          example_map_error =
             my_dictionary = Dictionary.empty
             error = my_dictionary.at "x"
-            error.map_error (_ -> Example_Error_Type "x is missing")
+            error.map_error (_ -> Example_Error_Type.Error "x is missing")
    ```
 Any.map_error : (Error -> Error) -> Any
 Any.map_error self ~f =
