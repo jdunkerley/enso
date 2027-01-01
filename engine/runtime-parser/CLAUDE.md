@@ -19,8 +19,10 @@ constructor.
   is persisted: a class only needs it if it can survive the compiler passes, and
   writing a cache that holds one that is missing fails with
   `No persistance for …` (#495: `Type.Ascription`, which `TypeSignatures` keeps
-  when it is the last line of a block). Removing one does not shift the others;
-  do not reuse a freed id. IR caches are keyed by the engine version
+  when it is the last line of a block). Every `Warning` needs it
+  (`IrPersistanceTest.everyWarningIsPersisted`; Note [Warnings In The IR Caches]
+  in `Warning.java`). Removing one does not shift the others; do not reuse a
+  freed id. IR caches are keyed by the engine version
   (`BuildVersion.ensoVersion()`), so there is no separate cache version to bump.
 - **`T in Ctx` in a type is a syntax error** (`Syntax.TypeContextUnsupported`);
   the `Type.Context` IR node was removed. `in` itself is not reserved.

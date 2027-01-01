@@ -1436,7 +1436,7 @@ final class TreeToIr {
   private void attachTranslatedWarnings(IR ir, Tree tree) {
     for (var warning : tree.getWarnings()) {
       var message = Parser.getWarningMessage(warning);
-      var irWarning = new Warning.Syntax(ir, message);
+      var irWarning = new Warning.Syntax(ir.identifiedLocation(), message);
       ir.getDiagnostics().add(irWarning);
     }
   }
