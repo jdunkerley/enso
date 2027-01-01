@@ -23,7 +23,8 @@ all_groups -> Vector Case_Group =
     columns = [arithmetic, division_by_zero, mathematics, decimal_numbers, conditions, missing_values, without_numbers, text_functions, text_comparisons, conversions, date_functions, time_functions, clock_functions]
     tables = [filters, text_filters, sorting, text_sorting, distinct_rows, row_numbers, group_numbers, offsets, samples, generated_rows, column_selections, cleansing, constant_tables]
     combining = [joins, range_joins, cross_joins, unions, merges, replacements]
-    columns + tables + aggregates + combining
+    reshaping = [pivots, pivots_by_text, pivots_by_date, unpivots, unpivots_of_texts, unpivots_of_dates]
+    columns + tables + aggregates + combining + reshaping
 
 arithmetic = Case_Group.build "arithmetic" numbers Feature.Column_Operations cases->
     cases.formula "[i] + [j]"
@@ -389,3 +390,62 @@ merges = Case_Group.build "merges" groups Feature.Merge cases->
 
 replacements = Case_Group.build "replacements" groups Feature.Replace cases->
     cases.table "replace by a dictionary" (t-> t.select_columns ["id", "g"] . replace (Dictionary.from_vector [["a", "A"], ["b", "B"]]) "g")
+
+## The names of the new columns are in the order of the rows, so the tables are
+   sorted: without an order a database has its own.
+pivots = Case_Group.build "cross_tab" groups Feature.Reshape cases->
+    cases.table "cross_tab, count" (t-> t.sort "id" . cross_tab "g" "h") ordered=True
+    cases.table "cross_tab, in another order" (t-> t.sort [..Name "id" ..Descending] . cross_tab "g" "h") ordered=True
+    cases.table "cross_tab, in the order of two columns" (t-> t.sort ["h", "id"] . cross_tab "g" "h") ordered=True
+    cases.table "cross_tab, counts of values" (t-> t.sort "id" . cross_tab "g" "h" [..Count_Distinct "i", ..Count_Nothing "i", ..Count_Not_Nothing "i"])
+    cases.table "cross_tab, counts of texts" (t-> t.sort "id" . cross_tab "g" "h" [..Count_Empty "t", ..Count_Not_Empty "t"])
+    cases.table "cross_tab, sum" (t-> t.sort "id" . cross_tab "g" "h" (..Sum "i"))
+    cases.table "cross_tab, average" (t-> t.sort "id" . cross_tab "g" "h" (..Average "f"))
+    cases.table "cross_tab, minimum and maximum" (t-> t.sort "id" . cross_tab "g" "h" [..Minimum "i", ..Maximum "f"])
+    cases.table "cross_tab, maximum of texts" (t-> t.sort "id" . cross_tab "g" "h" (..Maximum "t"))
+    cases.table "cross_tab, standard deviation" (t-> t.sort "id" . cross_tab "g" "h" (..Standard_Deviation "f"))
+    cases.table "cross_tab, weighted average" (t-> t.sort "id" . cross_tab "g" "h" (..Weighted_Average "f" "id"))
+    cases.table "cross_tab, median" (t-> t.sort "id" . cross_tab "g" "h" (..Median "f"))
+    cases.table "cross_tab, longest" (t-> t.sort "id" . cross_tab "h" "h" (..Longest "t"))
+    cases.table "cross_tab, first by a column" (t-> t.sort "id" . cross_tab "g" "h" (..First "t" order_by=[..Name "id" ..Descending]))
+    cases.table "cross_tab, first and last of the rows" (t-> t.sort "id" . cross_tab "g" "h" [..First "i", ..Last "i" ignore_nothing=False])
+    cases.table "cross_tab, first Boolean" (t-> t.sort "id" . set (expr "[h] > 1") "b" . cross_tab "g" "h" (..First "b"))
+    cases.table "cross_tab, of an expression" (t-> t.sort "id" . cross_tab "g" "h" (..Maximum (expr "[i] * 2")))
+    cases.table "cross_tab, a name for the values" (t-> t.sort "id" . cross_tab "g" "h" [..Count as="rows", ..Maximum "i" as="largest"])
+    cases.table "cross_tab, without groups" (t-> t.sort "id" . cross_tab [] "h" (..Maximum "i"))
+    cases.table "cross_tab, in groups of two columns" (t-> t.sort "id" . cross_tab ["g", "i"] "h") ordered=True
+    cases.table "cross_tab, the names among the groups" (t-> t.sort "id" . cross_tab ["h", "g"] "h")
+    cases.table "cross_tab, without values" (t-> t.sort "id" . cross_tab "g" "h" [])
+    cases.table "cross_tab, of no rows" (t-> t.filter "id" (..Greater 100) . cross_tab "g" "h")
+    cases.table "cross_tab, by a number with a fraction" (t-> t.filter "f" ..Not_Nothing . sort "id" . cross_tab "h" "f")
+    cases.table "cross_tab, with an empty name" (t-> t.cross_tab [] "g" . is_error)
+    cases.table "cross_tab, of an aggregate" (t-> t.aggregate ["g", "h"] on_problems=..Report_Error [..Maximum "i" as="m"] . sort ["g", "h"] . cross_tab "g" "h" (..Maximum "m"))
+    cases.table "cross_tab, and then a filter and a formula" (t-> t.sort "id" . cross_tab "g" "h" (..Maximum "i") . filter "1" (..Greater 3) . set (expr "[1] + 1") "more")
+
+pivots_by_text = Case_Group.build "cross_tab with texts as names" texts Feature.Reshape cases->
+    cases.table "cross_tab, by texts with signs" (t-> t.filter "id" (..Between 8 15) . sort "id" . cross_tab [] "t" (..Maximum "n"))
+    cases.table "cross_tab, by texts with accents and spaces" (t-> t.filter "id" (..Is_In [1, 5, 6, 17]) . sort "id" . cross_tab [] "t" (..Maximum "n"))
+    cases.table "cross_tab, by texts in two cases" (t-> t.filter "id" (..Less 3) . sort "id" . cross_tab [] "t" (..Maximum "n"))
+
+pivots_by_date = Case_Group.build "cross_tab with dates as names" dates Feature.Reshape cases->
+    cases.table "cross_tab, by dates" (t-> t.filter "d" ..Not_Nothing . sort "id" . cross_tab [] "d" (..Maximum "n"))
+    cases.table "cross_tab, of dates" (t-> t.filter "n" ..Not_Nothing . sort "id" . cross_tab [] "n" (..Maximum "d"))
+
+unpivots = Case_Group.build "transpose" numbers Feature.Reshape cases->
+    cases.table "transpose, whole numbers" (t-> t.select_columns ["id", "i", "j"] . sort "id" . transpose "id") ordered=True
+    cases.table "transpose, the last rows first" (t-> t.select_columns ["id", "i", "j"] . sort [..Name "id" ..Descending] . transpose "id" "column" "number") ordered=True
+    cases.table "transpose, whole numbers and fractions" (t-> t.select_columns ["id", "i", "f"] . transpose "id")
+    cases.table "transpose, Booleans" (t-> t.select_columns ["id", "b", "c"] . transpose "id")
+    cases.table "transpose, one column" (t-> t.select_columns ["id", "i"] . transpose "id")
+    cases.table "transpose, without key columns" (t-> t.select_columns ["i", "j"] . transpose)
+    cases.table "transpose, with two key columns" (t-> t.select_columns ["id", "b", "i", "j"] . transpose ["id", "b"])
+    cases.table "transpose, every column a key" (t-> t.select_columns ["id", "b"] . transpose ["id", "b"])
+    cases.table "transpose, names that are there already" (t-> t.select_columns ["id", "b", "i", "j"] . transpose ["id", "b"] "b" "id")
+    cases.table "transpose, and then a filter" (t-> t.select_columns ["id", "i", "j"] . transpose "id" . filter "Name" (..Equal "j"))
+    cases.table "transpose, columns of different types" (t-> t.select_columns ["id", "i", "b"] . filter "id" (..Less 3) . transpose "id")
+
+unpivots_of_texts = Case_Group.build "transpose of texts" texts Feature.Reshape cases->
+    cases.table "transpose, texts" (t-> t.select_columns ["id", "t", "u"] . transpose "id")
+
+unpivots_of_dates = Case_Group.build "transpose of dates" dates Feature.Reshape cases->
+    cases.table "transpose, dates" (t-> t.select_columns ["id", "d", "e"] . transpose "id")

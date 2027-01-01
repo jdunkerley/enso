@@ -1,0 +1,85 @@
+## What only a database does in `cross_tab` and `transpose`: its limits, and the
+   order of a table that has none. That the results are those of memory is for
+   `Comparison_Cases` ("cross_tab", "transpose") to show.
+
+from Standard.Base import all
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
+
+from Standard.Table import all
+from Standard.Table.Errors import all
+
+from Standard.Database import all
+
+from Standard.Test import all
+
+import project.Database.Helpers.Name_Generator
+from project.Common_Table_Operations.Util import run_default_backend
+
+main filter=Nothing = run_default_backend add_specs filter
+
+add_specs suite_builder setup =
+    if setup.is_database && (setup.is_feature_supported ..Reshape) then
+        add_cross_tab_specs suite_builder setup
+        add_transpose_specs suite_builder setup
+
+private add_cross_tab_specs suite_builder setup =
+    suite_builder.group setup.prefix+"Table.cross_tab in a database" group_builder->
+        group_builder.specify "follows the primary key, where the table has no other order" <|
+            region = ["Region", ["North", "South", Nothing, "North", "East"]]
+            kind = ["Kind", ["fruit", "nuts", "tea", "nuts", "fruit"]]
+            year = ["Year", [2024, 2023, 2024, 2022, 2021]]
+            source = Table.new [["Id", [1, 2, 3, 4, 5]], region, kind, year]
+            connection = setup.default_connection.get
+            name = Name_Generator.random_name "pivot-key"
+            # (SQL Server does not tell the key of a temporary table.)
+            table = source.sort [..Name "Year"] . select_into_database_table connection name primary_key=["Id"]
+            Panic.with_finalizer (connection.drop_table name if_exists=True) <|
+                pivot = table.cross_tab "Region" "Kind"
+                expected = source.cross_tab "Region" "Kind"
+                pivot.column_names . should_equal expected.column_names
+                pivot.at "Region" . to_vector . should_equal (expected.at "Region" . to_vector)
+
+        group_builder.specify "sorts the names as Enso does, where the table has no order" <|
+            table = setup.table_builder [["N", ["b", "a", "ą", "c"]], ["V", [1, 2, 3, 4]]]
+            table.cross_tab [] "N" . column_names . should_equal (["b", "a", "ą", "c"].sort)
+            numbers = setup.table_builder [["N", [10, 9, -1]], ["V", [1, 2, 3]]]
+            numbers.cross_tab [] "N" . column_names . should_equal ["-1", "9", "10"]
+
+        group_builder.specify "writes Booleans as Enso does, as names and as values" <|
+            table = setup.table_builder [["Sold", [True, False, False]]]
+            named = table.cross_tab [] "Sold"
+            named.column_names . should_equal ["False", "True"]
+            named.read.rows.first.to_vector . should_equal [2, 1]
+
+        group_builder.specify "of no rows has no new columns" <|
+            nothing = setup.table_builder [["Id", [1]], ["Region", ["North"]], ["Kind", ["tea"]]] . filter "Id" (..Greater 100)
+            nothing.cross_tab "Region" "Kind" . column_names . should_equal ["Region"]
+            nothing.cross_tab "Region" "Kind" . row_count . should_equal 0
+            nothing.cross_tab [] "Kind" . should_fail_with No_Output_Columns
+
+        group_builder.specify "makes at most 250 columns" <|
+            names count = setup.table_builder [["N", 0.up_to count . to_vector]]
+            names 250 . cross_tab [] "N" . read . column_count . should_equal 250
+            too_many = names 251 . cross_tab [] "N"
+            too_many.should_fail_with Illegal_Argument
+            too_many.catch.to_display_text . should_contain "This would make more than 250 columns. Filter the names first, or use `.read`."
+            # Two for each name.
+            names 125 . cross_tab [] "N" [..Count, ..Maximum "N"] . column_count . should_equal 250
+            names 126 . cross_tab [] "N" [..Count, ..Maximum "N"] . should_fail_with Illegal_Argument
+
+private add_transpose_specs suite_builder setup =
+    suite_builder.group setup.prefix+"Table.transpose in a database" group_builder->
+        group_builder.specify "makes text of columns of different types, with a warning" <|
+            table = setup.table_builder [["Id", [1, 2]], ["A", ["x", Nothing]], ["B", [True, False]], ["C", [7, 8]]] . sort "Id"
+            result = table.transpose "Id"
+            warning = Problems.expect_only_warning No_Common_Type result
+            warning.to_display_text . should_contain "converted to text"
+            result.at "Value" . value_type . is_text . should_be_true
+            result.at "Value" . to_vector . should_equal ["x", "True", "7", Nothing, "False", "8"]
+
+        group_builder.specify "turns at most 250 columns into rows" <|
+            wide count = setup.table_builder (0.up_to count . map i-> ["c"+i.to_text, [i]])
+            wide 250 . transpose . row_count . should_equal 250
+            too_many = wide 251 . transpose
+            too_many.should_fail_with Illegal_Argument
+            too_many.catch.to_display_text . should_contain "Select fewer columns first, or use `.read`."

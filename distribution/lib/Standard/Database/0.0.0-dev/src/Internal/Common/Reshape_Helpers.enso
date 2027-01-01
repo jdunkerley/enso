@@ -235,41 +235,47 @@ private _pivot source keys name_column names_found aggregates problem_builder =
         value_parts = value_aliases.zip (aggregates.map (_in_row_order source)) Pair.new
         parts = key_parts + [name_part] + value_parts + inner_row_order
         built = Aggregate_Helper.build_aggregates source.table (keys + [name_column]) parts problem_builder
-        # A value that the database cannot aggregate leaves nothing to show.
-        built.second.each column-> case column of
-            DB_Wrapped_Error.Value error -> Panic.throw error
-            _ -> Nothing
+        # One value that the database cannot aggregate fails the whole, as in memory.
+        failed = built.second.find (_.is_a DB_Wrapped_Error) if_missing=Nothing
+        if failed.is_nothing.not then Error.throw failed.value else
+            _spread source keys names_found aggregates inner_naming built problem_builder
 
-        inner = built.first.as_subquery source.table.name [built.second]
-        inner_columns = inner.new_columns.first
-        inner_keys = inner_columns.take keys.length
-        inner_name = inner_columns.at keys.length
-        inner_values = inner_columns.drop keys.length+1 . take aggregates.length
-        outer_order = inner_columns.drop keys.length+1+aggregates.length . map column->
-            Internal_Column.Value column.name column.sql_type_reference (SQL_IR_Expression.Operation "MIN" [column.expression])
+## ---
+   private: true
+   ---
+   The outer level of `_pivot`: a row for each group, and the values of each name
+   in columns. `built` is the inner one.
+private _spread source keys names_found aggregates inner_naming built problem_builder =
+    inner = built.first.as_subquery source.table.name [built.second]
+    inner_columns = inner.new_columns.first
+    inner_keys = inner_columns.take keys.length
+    inner_name = inner_columns.at keys.length
+    inner_values = inner_columns.drop keys.length+1 . take aggregates.length
+    outer_order = inner_columns.drop keys.length+1+aggregates.length . map column->
+        Internal_Column.Value column.name column.sql_type_reference (SQL_IR_Expression.Operation "MIN" [column.expression])
 
-        unique = (source.table : Table).column_naming_helper.create_unique_name_strategy
-        unique.mark_used (keys.map .name)
-        suffixes = _name_suffixes aggregates
-        cells = names_found.flat_map pair->
-            is_name = SQL_IR_Expression.Operation "==" [inner_name.expression, SQL_IR_Expression.Constant pair.first]
-            0.up_to aggregates.length . map i->
-                suffix = suffixes.at i
-                name = if suffix == "" then pair.second else pair.second + " " + suffix
-                Column_Naming_Helper.in_memory.ensure_name_is_valid name <|
-                    value = inner_values.at i
-                    picked = _pick_one source is_name value
-                    filled = if _is_count (aggregates.at i) then SQL_IR_Expression.Operation "COALESCE" [picked, SQL_IR_Expression.Literal "0"] Column_From_Data_Metadata.Value else picked
-                    Internal_Column.Value (unique.make_unique name) value.sql_type_reference filled
-        cells.if_not_error <|
-            problem_builder.report_unique_name_strategy unique
-            # (Without groups it is one row, also if the data has changed and nothing has the names any more.)
-            outer_context = SQL_IR_Source.for_subquery inner.subquery . set_groups (inner_keys.map .expression)
-            # SQLite cannot read a column named "True" or "False" from a subquery: the names come last.
-            hidden = cells.map cell-> cell.rename (inner_naming.make_unique "cell")
-            result = source.result outer_context inner_keys+hidden outer_order
-            result.updated_columns <|
-                result.internal_columns.zip inner_keys+cells column-> named-> column.rename named.name
+    unique = (source.table : Table).column_naming_helper.create_unique_name_strategy
+    unique.mark_used (keys.map .name)
+    suffixes = _name_suffixes aggregates
+    cells = names_found.flat_map pair->
+        is_name = SQL_IR_Expression.Operation "==" [inner_name.expression, SQL_IR_Expression.Constant pair.first]
+        0.up_to aggregates.length . map i->
+            suffix = suffixes.at i
+            name = if suffix == "" then pair.second else pair.second + " " + suffix
+            Column_Naming_Helper.in_memory.ensure_name_is_valid name <|
+                value = inner_values.at i
+                picked = _pick_one source is_name value
+                filled = if _is_count (aggregates.at i) then SQL_IR_Expression.Operation "COALESCE" [picked, SQL_IR_Expression.Literal "0"] Column_From_Data_Metadata.Value else picked
+                Internal_Column.Value (unique.make_unique name) value.sql_type_reference filled
+    cells.if_not_error <|
+        problem_builder.report_unique_name_strategy unique
+        # (Without groups it is one row, also if the data has changed and nothing has the names any more.)
+        outer_context = SQL_IR_Source.for_subquery inner.subquery . set_groups (inner_keys.map .expression)
+        # SQLite cannot read a column named "True" or "False" from a subquery: the names come last.
+        hidden = cells.map cell-> cell.rename (inner_naming.make_unique "cell")
+        result = source.result outer_context inner_keys+hidden outer_order
+        result.updated_columns <|
+            result.internal_columns.zip inner_keys+cells column-> named-> column.rename named.name
 
 ## ---
    private: true
@@ -289,7 +295,11 @@ private _in_row_order source aggregate =
    What follows the value in the name of each column, as in memory.
 private _name_suffixes aggregates =
     is_only_one = aggregates.length == 1
-    include_column = Aggregate_Column_Helper.all_same_column aggregates . not
+    # (An aggregate of the user's own SQL has any number of columns.)
+    has_sql = aggregates.any aggregate-> case aggregate of
+        Aggregate_Column.SQL _ _ _ -> True
+        _ -> False
+    include_column = has_sql || Aggregate_Column_Helper.all_same_column aggregates . not
     aggregates.map aggregate->
         if aggregate.as != "" then aggregate.as else
             if is_only_one then "" else Aggregate_Column_Helper.default_aggregate_column_name aggregate include_column
