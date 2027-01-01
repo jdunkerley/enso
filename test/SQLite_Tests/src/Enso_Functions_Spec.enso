@@ -1,0 +1,165 @@
+## Enso's own functions in SQLite (`SQLiteFunctions` in Java), called from raw SQL
+   and compared with what they do in memory.
+
+from Standard.Base import all
+
+from Standard.Table import all
+
+from Standard.Database import all
+from Standard.Database.Errors import SQL_Error
+from Standard.SQLite import all
+
+from Standard.Test import all
+
+type Data_For_Functions
+    Value ~connection
+
+    setup = Data_For_Functions.Value (Database.connect SQLite.In_Memory)
+
+    teardown self = self.connection.close
+
+    ## The value of an SQL expression for each of the values, which it calls `x`.
+    for_each self values expression =
+        name = "values"
+        uploaded = (Table.new [["id", 0.up_to values.length . to_vector], ["x", values]]).select_into_database_table self.connection name temporary=True primary_key=[]
+        uploaded.should_succeed
+        result = self.connection.query (..Raw_SQL 'SELECT '+expression+' AS r FROM "'+name+'" ORDER BY "id"') . read . at "r" . to_vector
+        self.connection.drop_table name
+        result
+
+    ## The value of a single SQL expression.
+    value self expression =
+        self.connection.query (..Raw_SQL 'SELECT '+expression+' AS r') . read . at "r" . at 0
+
+TEXTS = ["", "abc", "Hello WORLD", "élan vital", "ÀÉÎ", "straße", "ǆ", "İstanbul", "ıI", "ΑΣ", 'été', "👨‍👩‍👧 x", "日本", "a.b*c", '1\n2', Nothing]
+
+add_specs suite_builder =
+    suite_builder.group "SQLite: Enso's own functions" group_builder->
+        data = Data_For_Functions.setup
+
+        group_builder.teardown <|
+            data.teardown
+
+        in_memory values function = values.map v-> if v.is_nothing then Nothing else function v
+
+        group_builder.specify "upper, lower and proper case, with accents and by language" <|
+            [["upper", Case.Upper], ["lower", Case.Lower], ["proper", Case.Proper]].each pair->
+                data.for_each TEXTS 'enso_'+pair.first+'("x")' . should_equal <|
+                    in_memory TEXTS (_.to_case pair.second)
+                ["en-GB", "tr-TR", "lt", "el"].each language->
+                    data.for_each TEXTS 'enso_'+pair.first+'("x", \''+language+'\')' . should_equal <|
+                        in_memory TEXTS (_.to_case pair.second (Locale.new (language.split "-" . first) (language.split "-" . get 1)))
+
+        group_builder.specify "the key for comparing without regard to case" <|
+            data.for_each TEXTS 'enso_fold("x")' . should_equal (in_memory TEXTS .to_case_insensitive_key)
+            data.value "enso_fold('I', 'tr') = enso_fold('ı', 'tr')" . should_equal 1
+            data.value "enso_fold('I', 'en') = enso_fold('ı', 'en')" . should_equal 0
+
+        group_builder.specify "length and reverse count what a reader sees as one character" <|
+            data.for_each TEXTS 'enso_length("x")' . should_equal (in_memory TEXTS .length)
+            data.for_each TEXTS 'enso_reverse("x")' . should_equal (in_memory TEXTS .reverse)
+
+        group_builder.specify "a regular expression for the whole text, as `regex_match`" <|
+            column = Column.from_vector "x" TEXTS
+            ["a.*", "[a-z]*", ".*é.*", "\p{Lu}.*", "1.2", "a\.b\*c", "b", "(?i)ABC"].each pattern->
+                from_sql = data.for_each TEXTS 'enso_regex_match("x", \''+pattern+'\')'
+                from_sql.map (v-> if v.is_nothing then Nothing else v == 1) . should_equal (column.regex_match pattern . to_vector)
+
+        group_builder.specify "REGEXP works in the user's own SQL, and finds a part of the text" <|
+            data.value "'abc' REGEXP 'b'" . should_equal 1
+            data.value "'abc' REGEXP '^b'" . should_equal 0
+            data.value "'abc' NOT REGEXP '^b'" . should_equal 1
+            data.value "NULL REGEXP 'b'" . should_equal Nothing
+
+        group_builder.specify "text to numbers and Booleans, missing where it is none" <|
+            formatter = Data_Formatter.Value decimal_point="." thousand_separator=","
+            texts = ["5", " +5 ", "-7", "007", "1,234", "1,234.5", "1.5", "1e3", "12,34", "1_000", "abc", "", "NaN", "9223372036854775807", "9223372036854775808", "True", " true ", "tRue", "FALSE", "yes", Nothing]
+            parsed type = in_memory texts (v-> formatter.parse v type on_problems=..Ignore)
+
+            data.for_each texts 'enso_to_integer("x")' . should_equal (parsed Value_Type.Integer)
+            # SQLite cannot hold NaN.
+            data.for_each texts 'enso_to_float("x")' . should_equal (parsed Value_Type.Float . map v-> if v.is_a Float && v.is_nan then Nothing else v)
+            data.for_each texts 'enso_to_boolean("x")' . should_equal (parsed Value_Type.Boolean . map v-> if v.is_nothing then Nothing else if v then 1 else 0)
+
+        group_builder.specify "a number that is no whole number in 64 bits is missing" <|
+            data.value "enso_to_integer(3.7)" . should_equal 3
+            data.value "enso_to_integer(-3.7)" . should_equal -3
+            data.value "enso_to_integer(round(3.7))" . should_equal 4
+            data.value "enso_to_integer(1e300)" . should_equal Nothing
+            # An overflow goes on as a float in SQLite.
+            data.value "enso_to_integer(9223372036854775807 + 1)" . should_equal Nothing
+            data.value "enso_to_integer(-9223372036854775807 - 1)" . should_equal -9223372036854775808
+            data.value "enso_to_float(5)" . should_equal 5.0
+            data.value "typeof(enso_to_float(5))" . should_equal "real"
+
+        group_builder.specify "numbers as text" <|
+            numbers = [0.0, 1234.5, -1234567.891, 2.5, 3.5, 0.005, Nothing]
+            ["0", "0.00", "#,##0.00", "0.0%"].each format->
+                data.for_each numbers 'enso_format_number("x", \''+format+'\', \'en\')' . should_equal (in_memory numbers (_.format format Locale.uk))
+                data.for_each numbers 'enso_format_number("x", \''+format+'\', \'de\')' . should_equal (in_memory numbers (_.format format Locale.germany))
+            data.value "enso_format_number(7, '000')" . should_equal "007"
+
+        group_builder.specify "the most common value of a group, the first of equally common ones" <|
+            table = Table.from_rows ["g", "v"] [["a", "x"], ["a", "y"], ["a", "y"], ["a", "x"], ["b", Nothing], ["b", "z"], ["c", Nothing], ["d", "1"], ["d", "2"]]
+            table.select_into_database_table data.connection "modes" temporary=True primary_key=[]
+            from_sql = data.connection.query (..Raw_SQL 'SELECT "g", enso_mode("v") AS "Mode v" FROM "modes" GROUP BY "g" ORDER BY "g"') . read
+            expected = table.aggregate ["g"] [..Mode "v"] . sort "g"
+            from_sql.at "Mode v" . to_vector . should_equal (expected.at "Mode v" . to_vector)
+
+        group_builder.specify "the most common value of a window" <|
+            sql = '''
+                WITH t(k, v) AS (VALUES (1, 'x'), (2, 'y'), (3, 'y'), (4, 'x'), (5, NULL), (6, 'x'))
+                SELECT enso_mode(v) OVER (ORDER BY k ROWS BETWEEN 2 PRECEDING AND CURRENT ROW) AS m FROM t ORDER BY k
+            data.connection.query (..Raw_SQL sql) . read . at "m" . to_vector . should_equal ["x", "x", "y", "y", "y", "x"]
+
+        group_builder.specify "the driver has `median` and `percentile_cont`, with the in-memory results" <|
+            numbers = [1, 4, 9, 16, Nothing, 25, 2]
+            table = Table.new [["v", numbers]]
+            expected = table.aggregate [] [..Median "v", ..Percentile 0.9 "v"] . rows . first . to_vector
+            table.select_into_database_table data.connection "numbers" temporary=True primary_key=[]
+            from_sql = data.connection.query (..Raw_SQL 'SELECT median("v") AS a, percentile_cont("v", 0.9) AS b FROM "numbers"') . read . rows . first . to_vector
+            from_sql.zip expected a-> b-> a.should_equal b epsilon=0.000000001
+
+        group_builder.specify "wrong arguments give an error that says what is wrong" <|
+            # `query` tries the first row, which is missing here, so the error is that of `read`.
+            error expression =
+                query = data.connection.query (..Raw_SQL "SELECT "+expression+" AS r FROM (SELECT NULL AS a UNION ALL SELECT 'b')")
+                query.should_succeed
+                result = query.read
+                result.should_fail_with SQL_Error
+                result.catch.to_display_text
+            error "enso_regex_match(a, '[')" . should_contain "SQL error: enso_regex_match: `[` is not a valid regular expression: Unclosed character class."
+            error "a REGEXP '('" . should_contain "SQL error: regexp: `(` is not a valid regular expression: Unclosed group."
+            error "enso_upper(a, '?!')" . should_contain "SQL error: enso_upper: `?!` is not a language, such as `en-GB`."
+            error "enso_upper(CAST(a AS BLOB))" . should_contain "SQL error: enso_upper: It cannot be used with binary data."
+            error "enso_format_number(a, '0')" . should_contain "SQL error: enso_format_number: `b` is not a number."
+
+        group_builder.specify "they cannot be written into the database, where other programs would meet them" <|
+            connection = data.connection
+            connection.execute_update "CREATE TABLE persons(name TEXT)"
+            connection.execute_update "CREATE INDEX i ON persons(enso_upper(name))" . should_fail_with SQL_Error
+            connection.execute_update "CREATE TABLE computed(a TEXT, b TEXT AS (enso_upper(a)))" . should_fail_with SQL_Error
+            connection.execute_update "CREATE TABLE checked(a TEXT CHECK (enso_length(a) > 1))" . should_fail_with SQL_Error
+            # SQLite looks at the query of a view only when it is used.
+            connection.execute_update "CREATE VIEW loud AS SELECT enso_upper(name) AS name FROM persons"
+            r = connection.query (..Raw_SQL "SELECT name FROM loud") . read
+            r.should_fail_with SQL_Error
+            r.catch.to_display_text . should_contain "unsafe use of enso_upper()"
+            connection.execute_update "DROP VIEW loud"
+
+        group_builder.specify "a file opened with `Data.read` has them too" <|
+            file = File.create_temporary_file "enso-functions" ".db"
+            file.delete_if_exists
+            first = Database.connect (SQLite.From_File file)
+            first.execute_update "CREATE TABLE t(a TEXT)"
+            first.execute_update "INSERT INTO t VALUES ('é')"
+            first.close
+            second = Data.read file
+            second.query (..Raw_SQL "SELECT enso_upper(a) AS r FROM t WHERE a REGEXP 'é'") . read . at "r" . to_vector . should_equal ["É"]
+            second.close
+            file.delete_if_exists
+
+main filter=Nothing =
+    suite = Test.build suite_builder->
+        add_specs suite_builder
+    suite.run_with_filter filter
