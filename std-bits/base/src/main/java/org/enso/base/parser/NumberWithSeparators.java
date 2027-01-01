@@ -1,9 +1,11 @@
 package org.enso.base.parser;
 
+import java.math.BigInteger;
 import java.util.List;
 import java.util.Optional;
 import org.enso.base.parser.FormatDetectingNumberParser.NumberParseDouble;
 import org.enso.base.parser.FormatDetectingNumberParser.NumberParseFailure;
+import org.enso.base.parser.FormatDetectingNumberParser.NumberParseLargeWhole;
 import org.enso.base.parser.FormatDetectingNumberParser.NumberParseLong;
 import org.enso.base.parser.FormatDetectingNumberParser.NumberParseResult;
 
@@ -241,8 +243,28 @@ public enum NumberWithSeparators {
       return switch (result) {
         case NumberParseLong lngValue -> lngValue.number() >= 1000;
         case NumberParseDouble dblValue -> dblValue.number() >= 1000;
+        case NumberParseLargeWhole _ -> true;
         default -> false;
       };
+    }
+  }
+
+  /**
+   * The number written by the digits of {@code value} from {@code idx} to {@code endIdx}, which has
+   * no sign yet: one that 64 bits cannot hold is kept exact, for the sign to be applied first.
+   */
+  private static NumberParseResult parseDigits(CharSequence value, int idx, int endIdx) {
+    try {
+      return new NumberParseLong(Long.parseLong(value, idx, endIdx, 10), "", false);
+    } catch (NumberFormatException e) {
+      for (int i = idx; i < endIdx; i++) {
+        if (!isDigit(value.charAt(i))) {
+          return new NumberParseFailure("Invalid number.");
+        }
+      }
+      return idx < endIdx
+          ? new NumberParseLargeWhole(new BigInteger(value.subSequence(idx, endIdx).toString()), "")
+          : new NumberParseFailure("Invalid number.");
     }
   }
 
@@ -262,12 +284,10 @@ public enum NumberWithSeparators {
       endIdx = value.length();
     }
 
-    try {
-      long number = Long.parseLong(value, idx, endIdx, 10);
-      return new NumberParseResultWithIndex(origEndIdx, new NumberParseLong(number, "", false));
-    } catch (NumberFormatException e) {
-      return new NumberParseFailure("Invalid number.");
-    }
+    var number = parseDigits(value, idx, endIdx);
+    return number instanceof NumberParseFailure
+        ? number
+        : new NumberParseResultWithIndex(origEndIdx, number);
   }
 
   /** Parse an unknown format with no separators. */
@@ -275,28 +295,27 @@ public enum NumberWithSeparators {
     assert thousands == Constants.UNKNOWN;
 
     // We haven't encountered any separators. So parse the number as a long.
-    try {
-      long number = Long.parseLong(value, idx, endIdx, 10);
-      var result = new NumberParseResultWithIndex(endIdx, new NumberParseLong(number, "", false));
-
-      // If greater than or equal 1000, then we know no thousand separators.
-      if (number >= 1000) {
-        var format =
-            switch (decimal) {
-              case '.' -> NO_DOT;
-              case ',' -> NO_COMMA;
-              default -> NO_UNKNOWN;
-            };
-
-        if (this != format) {
-          return new NumberParseResultWithFormat(format, result);
-        }
-      }
-
-      return result;
-    } catch (NumberFormatException e) {
-      return new NumberParseFailure("Invalid number.");
+    var number = parseDigits(value, idx, endIdx);
+    if (number instanceof NumberParseFailure) {
+      return number;
     }
+    var result = new NumberParseResultWithIndex(endIdx, number);
+
+    // If greater than or equal 1000, then we know no thousand separators.
+    if (result.exceedsThousand()) {
+      var format =
+          switch (decimal) {
+            case '.' -> NO_DOT;
+            case ',' -> NO_COMMA;
+            default -> NO_UNKNOWN;
+          };
+
+      if (this != format) {
+        return new NumberParseResultWithFormat(format, result);
+      }
+    }
+
+    return result;
   }
 
   /** Parse an unknown Integer format. */

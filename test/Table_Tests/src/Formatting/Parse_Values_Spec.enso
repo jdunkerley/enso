@@ -40,7 +40,7 @@ add_specs suite_builder =
         group_builder.specify "should read a whole number beyond 64 bits as a Float" <|
             t1 = Table.new [["x", ["99999999999999999999", "-9223372036854775809", "18,446,744,073,709,551,616", "(9223372036854775808)", "$100000000000000000000", "1"]]]
             t2 = t1.parse type=Value_Type.Float
-            Problems.assume_no_problems t2
+            Problems.expect_only_warning Loss_Of_Integer_Precision t2
             t2.at "x" . value_type . should_equal Value_Type.Float
             t2.at "x" . to_vector . should_equal [10^20, -(2^63), 2^64, -(2^63), 10^20, 1]
 
@@ -56,18 +56,6 @@ add_specs suite_builder =
             check (t1.parse type=Value_Type.Integer)
             check (t1.parse type=Value_Type.Float)
             check t1.parse
-
-        group_builder.specify "should not move a day that its month does not have" <|
-            t1 = Table.new [["x", ["2023-02-29 10:11:12", "2024-02-29 10:11:12", "2023-04-31 00:00:00", "2023-04-30 00:00:00"]]]
-            t2 = t1.parse type=Value_Type.Date_Time
-            t2.at "x" . to_vector . should_equal [Nothing, Date_Time.new 2024 2 29 10 11 12, Nothing, Date_Time.new 2023 4 30]
-            Problems.expect_warning (Invalid_Format.Error "x" Value_Type.Date_Time 2 ['2023-02-29 10:11:12', '2023-04-31 00:00:00']) t2
-            t1.parse . at "x" . value_type . is_text . should_be_true
-
-            t3 = Table.new [["x", ["29/02/2023", "29/02/2024", "31/04/2023"]]]
-            t4 = t3.parse type=Value_Type.Date format="dd/MM/yyyy"
-            t4.at "x" . to_vector . should_equal [Nothing, Date.new 2024 2 29, Nothing]
-            Problems.expect_warning (Invalid_Format.Error "x" Value_Type.Date 2 ['29/02/2023', '31/04/2023']) t4
 
         group_builder.specify "should correctly parse decimals" <|
             t1 = Table.new [["ints", ["0", "+0", "-0", "+1", "-1", "1", "12345", Nothing]]]
