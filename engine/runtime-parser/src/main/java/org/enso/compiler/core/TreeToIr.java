@@ -77,7 +77,6 @@ final class TreeToIr {
   static final TreeToIr MODULE = new TreeToIr();
   static final String SKIP_MACRO_IDENTIFIER = "SKIP";
   static final String FREEZE_MACRO_IDENTIFIER = "FREEZE";
-  private static final Syntax.Reason NOT_A_TYPE = new Syntax.UnsupportedSyntax("Expected type");
   private static final String MISSING_CONDITION = "Missing condition";
   private static final String MISSING_THEN_BRANCH = "Missing then branch";
 
@@ -1577,6 +1576,8 @@ final class TreeToIr {
       default -> false;
     };
   }
+
+  private static final Syntax.Reason NOT_A_TYPE = new Syntax.UnsupportedSyntax("Expected type");
 
   Expression translateType(Tree tree) {
     return switch (tree) {
