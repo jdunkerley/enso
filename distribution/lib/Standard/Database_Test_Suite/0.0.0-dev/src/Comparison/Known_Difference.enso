@@ -1,0 +1,33 @@
+from Standard.Base import all
+
+## A comparison case whose result in a database is known to differ from the one
+   in memory. A backend lists its own in `Backend.Value`'s `known_differences`.
+   The case fails when the two results do not differ any more, or differ in
+   another way, so a list cannot go stale.
+type Known_Difference
+    ## A case with two results.
+
+       ## Arguments
+       - `case_name`: The name of the comparison case.
+       - `databases`: The databases it is for, as `Known_Differences.of` takes
+         their names.
+       - `reason`: Why they differ. It starts with `bug` if they should not.
+       - `memory`: What only the in-memory result has, as a failure of the case
+         prints it.
+       - `database`: What the database has instead.
+    Value case_name:Text databases:(Vector Text) reason:Text memory:Text database:Text
+
+    ## A feature that the dialects claim, and that no case works with.
+    claimed feature:Text databases:(Vector Text) -> Known_Difference =
+        Known_Difference.Value ("claims "+feature) databases "bug: the dialect says that it has the feature." "a case that works" "none"
+
+    ## Whether the database refuses the case.
+    is_refusal self -> Boolean = self.database == "error: Unsupported_Database_Operation"
+
+    ## Cases that the databases refuse with a clear error, and that give a
+       result in memory.
+    refused case_names:(Vector Text) databases:(Vector Text) reason:Text -> Vector Known_Difference =
+        case_names.map name-> Known_Difference.Value name databases reason "a result" "error: Unsupported_Database_Operation"
+
+    ## Whether the two should give the same.
+    is_bug self -> Boolean = self.reason.starts_with "bug"

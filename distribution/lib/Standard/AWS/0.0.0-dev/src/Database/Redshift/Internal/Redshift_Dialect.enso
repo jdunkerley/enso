@@ -434,10 +434,25 @@ type Redshift_Dialect
        Checks if a feature is supported by the dialect.
     is_feature_supported self feature:Feature -> Boolean =
         case feature of
-            Feature.Offset -> False
-            Feature.Generate_Rows -> False
-            Feature.Spatial -> False
-            _ -> True
+            Feature.Select_Columns -> True
+            Feature.Filter -> True
+            Feature.Aggregate -> True
+            Feature.Sort -> True
+            Feature.Join -> True
+            Feature.Union -> True
+            Feature.Distinct -> True
+            Feature.Text_Cleanse -> True
+            Feature.Integration_Tests -> True
+            Feature.Add_Group_Number -> True
+            Feature.Add_Row_Number -> True
+            Feature.Make_Table_From -> True
+            Feature.Column_Operations -> True
+            Feature.Sample -> True
+            Feature.Replace -> True
+            Feature.Merge -> True
+            Feature.Cross_Join -> True
+            # A feature that nobody tried here: there is no server in CI.
+            _ -> False
 
     ## ---
        private: true

@@ -18,7 +18,7 @@ from Standard.Test import all
 import Standard.Test.Test_Environment
 
 import Standard.Database_Test_Suite
-from Standard.Database_Test_Suite import Backend
+from Standard.Database_Test_Suite import Backend, Known_Differences
 import Standard.Database_Test_Suite.Database.Helpers.Name_Generator
 import Standard.Database_Test_Suite.Database.JSON_Table_Data.JSON_Table_Data
 from Standard.Database_Test_Suite.Common_Table_Operations.Util import all
@@ -761,7 +761,7 @@ postgres_specific_spec suite_builder create_connection_fn db_name setup =
             do_round data 231 -1 . should_be_a Decimal
 
 add_postgres_specs suite_builder create_connection_fn db_name =
-    backend = Backend.Value "PostgreSQL" create_connection_fn
+    backend = Backend.Value "PostgreSQL" create_connection_fn known_differences=(Known_Differences.of "PostgreSQL")
     setup = Database_Test_Suite.add_specs suite_builder backend
     postgres_specific_spec suite_builder create_connection_fn db_name setup
 
