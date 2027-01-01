@@ -295,10 +295,11 @@ export function projectTools(bridge: Pick<WindowBridge, 'call'>): ToolDefinition
         'Remove the nodes in `node_ids` (from `get_graph`) from the graph. The nodes that used ' +
         'a removed node lose that input, as when the user deletes a node. Removing a node ' +
         'rewrites the nodes that used it, and if the user switched Write on for one of those, it ' +
-        're-runs with output: ask the user first. The argument and ' +
-        'output nodes of the method are refused, and then nothing is removed. Returns ' +
-        '`removed`, the ids removed, and `settled`; call `get_graph` for the nodes that used ' +
-        'them.' +
+        're-runs with output: ask the user first. Removing the output node of a method, or the ' +
+        'node it names, makes the method return `Nothing`. The argument nodes of the method, and ' +
+        'an output that is already `Nothing`, are refused, and then nothing is removed. ' +
+        'Returns `removed`, the ids removed, and `settled`; call `get_graph` for the nodes ' +
+        'that used them.' +
         EDIT_RULES,
       inputSchema: { node_ids: z.array(nodeId()).min(1).max(200) },
       run: forward('remove_nodes', EDIT_TOOL_TIMEOUT_MS),
