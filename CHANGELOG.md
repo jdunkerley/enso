@@ -616,8 +616,6 @@
 
 #### Enso Standard Library
 
-- [Table expressions have `substitute(text, old, new)`, to replace text as in
-  Excel, without Excel's choice of which occurrence.][1247]
 - [A function written in place for `by` of `sort`, or for `Vector.build` or a
   test group, gets parameters named for what they hold, such as `left` and
   `right`.][1246]
@@ -629,6 +627,8 @@
   these numbers gives other results, without an error. For the old numbers use
   `column.day_of_week Day_Of_Week.Monday`, or `day_of_week([Date], ..Monday)` in
   a table expression.][1234]
+- [Table expressions have `substitute(text, old, new)`, to replace text as in
+  Excel, without Excel's choice of which occurrence.][1247]
 - [A week starts on Sunday by default everywhere, as in Excel: also for
   `Date_Period.Week` (`start_of`, `end_of`) and `Date_Column.first_of_week`,
   which started on Monday, and in the date pickers. Pass `Day_Of_Week.Monday`
@@ -741,12 +741,12 @@
   respectively). Strava's `stats` function keeps its own `statistics` tag, which
   now has a real bar-chart icon rather than falling back to the logo too.
 
-[1247]: https://github.com/jdunkerley/enso/pull/1247
 [1246]: https://github.com/jdunkerley/enso/pull/1246
 [1211]: https://github.com/jdunkerley/enso/pull/1211
 [1201]: https://github.com/jdunkerley/enso/pull/1201
 [1234]: https://github.com/jdunkerley/enso/pull/1234
 [1157]: https://github.com/jdunkerley/enso/pull/1157
+[1247]: https://github.com/jdunkerley/enso/pull/1247
 [1212]: https://github.com/jdunkerley/enso/pull/1212
 [1012]: https://github.com/jdunkerley/enso/pull/1012
 [1256]: https://github.com/jdunkerley/enso/pull/1256
