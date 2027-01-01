@@ -49,6 +49,7 @@ import org.enso.interpreter.runtime.state.GetStateNode;
 import org.enso.interpreter.runtime.state.PutStateNode;
 import org.enso.interpreter.runtime.tag.AvoidIdInstrumentationTag;
 import org.enso.interpreter.runtime.tag.IdentifiedTag;
+import org.enso.interpreter.runtime.tag.UnidentifiedTag;
 import org.enso.polyglot.debugger.IdExecutionService;
 import org.enso.polyglot.debugger.IdExecutionService.Counters;
 import org.enso.polyglot.debugger.IdExecutionService.SampledLambda;
@@ -556,8 +557,8 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
     var builder =
         SourceSectionFilter.newBuilder()
             .tagIs(StandardTags.ExpressionTag.class, StandardTags.CallTag.class)
-            .tagIs(IdentifiedTag.class)
-            .tagIsNot(AvoidIdInstrumentationTag.class)
+            // Not `tagIs(IdentifiedTag.class)`: see `UnidentifiedTag`.
+            .tagIsNot(UnidentifiedTag.class, AvoidIdInstrumentationTag.class)
             .sourceIs(module::isModuleSource);
 
     if (entryCallTarget instanceof RootCallTarget r
@@ -823,7 +824,9 @@ public class IdExecutionInstrument extends TruffleInstrument implements IdExecut
                 StandardTags.ExpressionTag.class,
                 StandardTags.CallTag.class,
                 StandardTags.RootTag.class)
-            .tagIs(IdentifiedTag.class, StandardTags.RootTag.class)
+            // The factory leaves out an expression without an ID. No filter can: a root block has
+            // none either, and asking for the `IdentifiedTag` breaks Python (see
+            // `UnidentifiedTag`).
             .sourceIs(module::isModuleSource)
             .indexIn(ranges.toArray(SourceSectionFilter.IndexRange[]::new))
             .build();
