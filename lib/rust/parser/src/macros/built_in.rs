@@ -95,12 +95,12 @@ fn import_body<'s>(
                 &mut polyglot
             }
             "from" => {
-                body = Some(
-                    expression_parser
-                        .parse(&mut tokens)
-                        .map(expect_qualified_name)
-                        .unwrap_or_else(|| expected_nonempty(header.code.position_after())),
-                );
+                body = Some(from_module(
+                    expression_parser,
+                    &header,
+                    &mut tokens,
+                    SyntaxError::ImportsNoAsAfterFromInImport,
+                ));
                 &mut from
             }
             "import" => {
@@ -151,6 +151,26 @@ fn import_body<'s>(
     import
 }
 
+/// The module after `from`. It has no other name there: an `as` and what follows it are an error.
+fn from_module<'s>(
+    expression_parser: &mut ExpressionParser<'s>,
+    header: &Token<'s>,
+    tokens: &mut Vec<Item<'s>>,
+    as_error: SyntaxError,
+) -> syntax::Tree<'s> {
+    let is_as = |item: &Item| matches!(item, Item::Token(token) if token.code.as_ref() == "as");
+    let as_start = tokens.iter().position(is_as).unwrap_or(tokens.len());
+    let mut as_tokens = tokens.split_off(as_start);
+    let module = expression_parser.parse(tokens).map(expect_qualified_name);
+    let as_ = expression_parser.parse(&mut as_tokens).map(|as_| as_.with_error(as_error));
+    match (module, as_) {
+        (Some(module), Some(as_)) => syntax::Tree::app(module, as_),
+        (module, as_) => {
+            module.or(as_).unwrap_or_else(|| expected_nonempty(header.code.position_after()))
+        }
+    }
+}
+
 fn register_export_macros(macros: &mut resolver::SegmentMap<'_>) {
     use crate::macro_definition;
     let defs = [
@@ -164,8 +184,6 @@ fn register_export_macros(macros: &mut resolver::SegmentMap<'_>) {
         macro_definition! {
         ("from", everything(), "export", nothing(), "all", nothing(), "hiding", everything())
         export_body},
-        macro_definition! {
-        ("from", everything(), "as", everything(), "export", everything()) export_body},
     ];
     for def in defs {
         macros.register(def);
@@ -188,12 +206,12 @@ fn export_body<'s>(
         let body;
         let field = match header.code.as_ref() {
             "from" => {
-                body = Some(
-                    expression_parser
-                        .parse(&mut tokens)
-                        .map(expect_qualified_name)
-                        .unwrap_or_else(|| expected_nonempty(header.code.position_after())),
-                );
+                body = Some(from_module(
+                    expression_parser,
+                    &header,
+                    &mut tokens,
+                    SyntaxError::ImportsNoAsAfterFromInExport,
+                ));
                 &mut from
             }
             "export" => {

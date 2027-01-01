@@ -241,10 +241,6 @@ async function createEdge(source: AstId, target: PortId) {
       const targetType = castNeeded && findCompatibleType(connectionType?.hiddenTypes, expectedType)
       let portValueToSet = undefined
       if (targetType) {
-        module.value.addMissingImports(
-          edit,
-          requiredImports(suggestionDb.value.entries, targetType),
-        )
         if (!Ast.isIdentifier(targetType.name)) {
           console.error(
             'SuggestionDB has a type which is not an identifier:',
@@ -255,6 +251,11 @@ async function createEdge(source: AstId, target: PortId) {
             edit,
             identAst,
             Ast.Ident.new(edit, targetType.name),
+          )
+          module.value.addMissingImports(
+            edit,
+            requiredImports(suggestionDb.value.entries, targetType),
+            portValueToSet,
           )
         }
       }

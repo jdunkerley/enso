@@ -738,7 +738,7 @@ export function createGraphStore(
       editExpr.syncToCode(content)
       if (withImports) {
         // TODO: substituting conflicting names does not work (enso-org/enso#9356).
-        module.addMissingImports(edit, withImports)
+        module.addMissingImports(edit, withImports, editExpr)
       }
       module.addDetectedImports(edit, editExpr)
       return Ok()
