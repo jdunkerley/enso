@@ -2,6 +2,7 @@
 ## module Standard.Database_Test_Suite.Suite_Part
 - type Suite_Part
     - Common
+    - Comparison
     - IR
     - Table_Operations
     - Transactions
