@@ -603,6 +603,10 @@
 
 #### Enso Standard Library
 
+- [Columns convert dates to and from numbers, in memory, in databases and in
+  table expressions: Unix time (`to_unix_epoch_seconds`,
+  `from_unix_epoch_seconds` and the same with `milliseconds`) and Excel's date
+  numbers (`to_excel_date`, `from_excel_date`).][NNNN]
 - [Dividing `Decimal` values no longer fails when the result has no exact
   decimal form, as `1 / 3` has none: it is rounded to 34 significant digits, as
   in `Decimal` columns.][1211]
@@ -717,6 +721,7 @@
 
 [1211]: https://github.com/jdunkerley/enso/pull/1211
 [1201]: https://github.com/jdunkerley/enso/pull/1201
+[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
 [1157]: https://github.com/jdunkerley/enso/pull/1157
 [1212]: https://github.com/jdunkerley/enso/pull/1212
 [1012]: https://github.com/jdunkerley/enso/pull/1012

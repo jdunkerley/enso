@@ -24,6 +24,7 @@ import project.Internal.Viz_Helpers
 import project.Data_Formatter.Data_Formatter
 import project.Fill_With.Fill_With
 import project.In_Memory_Column.In_Memory_Column
+import project.Internal.Date_Conversions
 import project.Internal.Date_Time_Helpers
 import project.Internal.Read_Many_Helpers
 import project.Internal.Widget_Helpers
@@ -1645,6 +1646,18 @@ type Column
     @period Date_Time_Helpers.make_period_selector_for_column
     date_part self (period : Date_Period | Time_Period = ..Day) -> Column & Any ! Invalid_Value_Type | Illegal_Argument =
         self.implementation.date_part self period
+
+    ## ---
+       group: Standard.Base.Conversions
+       icon: convert
+       ---
+       Gets Excel's number for each date, in the 1900 system: 1 is 1 January 1900,
+       and 45000 is 15 March 2023.
+       A `Date` column gives integers. A `Date_Time` column gives decimals, the
+       fraction being the time of day, to the millisecond.
+       There is no number for a date before 1900.
+    to_excel_date self -> Column & Any ! Invalid_Value_Type =
+        Date_Conversions.to_excel_date self
 
     ## ---
        group: Standard.Base.DateTime

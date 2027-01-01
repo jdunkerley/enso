@@ -3,6 +3,7 @@ from Standard.Base import all
 
 import project.Column.Column
 import project.Internal.Column_Naming_Helper.Column_Naming_Helper
+import project.Internal.Date_Conversions
 
 ## A column that contains Date values.
 type Date_Time_Column
@@ -35,3 +36,21 @@ type Date_Time_Column
     to_utc self -> Column & Date_Time_Column =
         new_name = Column_Naming_Helper.in_memory.function_name "to_utc" [self]
         self.at_time_zone Time_Zone.utc . rename new_name
+
+    ## ---
+       group: Standard.Base.Conversions
+       icon: convert
+       ---
+       The number of whole seconds from the start of the Unix epoch, 1 January 1970
+       UTC, to each date-time. It is negative before the epoch.
+    to_unix_epoch_seconds self -> Column =
+        Date_Conversions.to_unix_epoch_seconds self.column
+
+    ## ---
+       group: Standard.Base.Conversions
+       icon: convert
+       ---
+       The number of whole milliseconds from the start of the Unix epoch, 1 January
+       1970 UTC, to each date-time. It is negative before the epoch.
+    to_unix_epoch_milliseconds self -> Column =
+        Date_Conversions.to_unix_epoch_milliseconds self.column
