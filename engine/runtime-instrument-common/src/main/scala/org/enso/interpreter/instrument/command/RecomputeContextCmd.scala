@@ -157,7 +157,7 @@ object RecomputeContextCmd {
         ctx.locking.withWriteCompilationLock(
           classOf[RecomputeContextCmd],
           () =>
-            if (isDone) None
+            if (isDone || isStopped) None
             else {
               isDone = true
               Some(invalidate())
@@ -165,6 +165,12 @@ object RecomputeContextCmd {
         )
       invalidationCommands.foreach(sendPendingUpdates(stack, contextId, _))
     }
+
+    /** A request that was stopped does not throw values away either: nothing
+      * would compute them again.
+      */
+    private def isStopped: Boolean =
+      ctx.contextManager.isInterruptedSince(contextId, interruptsBefore)
 
     private def invalidate(): Seq[CacheInvalidation] = {
       val expressionsInvalidationCommands = expressions.toSeq
@@ -182,9 +188,7 @@ object RecomputeContextCmd {
       // ExpressionExecutionState
       ctx.state.expressionExecutionState.setExpressionConfigs(
         ExecutionConfig.create(None, expressionConfigs).expressionConfigs,
-        () =>
-          ctx.contextManager
-            .isInterruptedSince(contextId, interruptsBefore)
+        () => isStopped
       )
 
       allInvalidationCommands

@@ -76,7 +76,6 @@ public final class EnsoContext {
   private static final TruffleLanguage.ContextReference<EnsoContext> REFERENCE =
       TruffleLanguage.ContextReference.create(EnsoLanguage.class);
 
-  private final WriteLog writeLog = new WriteLog();
   private final EnsoLanguage language;
   private final Env environment;
   private final boolean assertionsEnabled;
@@ -766,9 +765,9 @@ public final class EnsoContext {
     return getOption(RuntimeOptions.INTERPRETER_SEQUENTIAL_COMMAND_EXECUTION_KEY);
   }
 
-  /** What the node that the program evaluates has written. */
+  /** What the node that the program on the current thread evaluates has written. */
   public WriteLog getWriteLog() {
-    return writeLog;
+    return threadManager.writeLogOfCurrentTask();
   }
 
   /**

@@ -44,12 +44,14 @@ caches and visualizations.
   begun and the Live ones that wait. The client is told of every node left
   without a value (`Stopped`, Note [What A Stopped Run Leaves] in
   `StoppedExpressions`; whoever sends a pending or a value update must tell
-  `ExpressionReports`) and, with `ExecutionEnded`, that the run has really ended
-  (Note [A Stop Ends When The Run Has Ended]). Until a request comes that is for
-  the program itself, runs evaluate no stopped node (Note [A Stopped Node Waits
-  To Be Asked For]): a new command that is such a request must call
-  `ExecutionContextManager.resume`. To end one evaluation of a one-shot
-  expression, detach it: the run goes on.
+  `ExpressionReports`) and, with `ExecutionEnded`, that nothing of the context
+  runs any more (Note [A Stop Ends When The Run Has Ended]). That is not the end
+  of a job: a program goes on when its job is given up, so what it evaluates and
+  has written belongs to the program (`ObservedProgram`, Note [What Runs Belongs
+  To A Program]). Until a request comes that is for the program itself, runs
+  evaluate no stopped node (Note [A Stopped Node Waits To Be Asked For]): a new
+  command that is such a request must call `ExecutionContextManager.resume`. To
+  end one evaluation of a one-shot expression, detach it: the run goes on.
 - A visualization is **deferred** (`UpsertVisualizationJob`) when it cannot take
   the write compilation lock, e.g. while a background `SerializeModuleJob` holds
   the read lock. `ProgramExecutionSupport` evaluates it from the value just

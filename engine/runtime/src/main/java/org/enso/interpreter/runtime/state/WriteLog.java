@@ -4,9 +4,9 @@ package org.enso.interpreter.runtime.state;
  * Whether the node that the program evaluates has written something, for the case that it is
  * stopped.
  *
- * <p>Written by the guest thread; read by the job that waits for it, when it has ended.
+ * <p>Each guest task has its own. Written and read by its thread.
  */
-public final class WriteLog {
+public class WriteLog {
 
   /* Note [What A Stopped Node Has Written]
    * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -51,6 +51,9 @@ public final class WriteLog {
     private boolean isUndone;
     private boolean isFinal;
 
+    /** Whether the regions inside it that were interrupted are undone, null if none was. */
+    private Boolean isInsideUndone;
+
     private Region(boolean isDryRun, boolean isUnseen) {
       this.isDryRun = isDryRun || isUnseen || (parent != null && parent.isDryRun);
       this.isUnseen = isUnseen || (parent != null && parent.isUnseen);
@@ -61,6 +64,37 @@ public final class WriteLog {
   private volatile boolean hasWritten;
   private volatile boolean isUnknown;
   private Region region;
+
+  /**
+   * The log of the threads that run no guest task. Whose code they run is not known.
+   *
+   * @param onWriteAllowed told when such a thread may write
+   */
+  public static WriteLog ofOtherThreads(Runnable onWriteAllowed) {
+    return new WriteLog() {
+      @Override
+      public void asked(boolean isAllowed) {
+        if (isAllowed) {
+          onWriteAllowed.run();
+        }
+      }
+
+      @Override
+      public void enterRegion(boolean isAllowed) {}
+
+      @Override
+      public void enterUnseenRegion() {}
+
+      @Override
+      public void exitRegion(boolean isComplete) {}
+    };
+  }
+
+  /** Some code that may be the node's writes on a thread of its own. */
+  public void writesOnAnotherThread() {
+    hasAsked = true;
+    isUnknown = true;
+  }
 
   /** The evaluation of a node begins. */
   public void nodeStarts() {
@@ -139,12 +173,17 @@ public final class WriteLog {
       hasWritten = true;
       return;
     }
-    var isUndone = ended.isUndone && !ended.isFinal;
+    var isInsideUndone = ended.isInsideUndone;
+    var isUndone =
+        !ended.isFinal
+            && (ended.isUndone || isInsideUndone != null)
+            && !Boolean.FALSE.equals(isInsideUndone);
     if (region == null) {
       isUnknown |= !isUndone;
     } else {
       region.isAllowed = true;
-      region.isUndone = isUndone;
+      // one that is not undone is enough
+      region.isInsideUndone = isUndone && !Boolean.FALSE.equals(region.isInsideUndone);
     }
   }
 

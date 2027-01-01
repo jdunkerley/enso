@@ -9,8 +9,6 @@ import org.enso.pkg.QualifiedName
 import org.enso.polyglot.runtime.Runtime.Api
 import org.enso.polyglot.runtime.Runtime.Api.ExpressionId
 
-import java.util.UUID
-import java.util.function.Predicate
 import scala.jdk.OptionConverters.RichOptional
 
 /** Tells the client which nodes a stopped run leaves unfinished. */
@@ -58,29 +56,15 @@ private[job] object StoppedExpressions {
    * (`ProgramExecutionSupport.answerWhatHasAValue`). Only a one-shot expression
    * after it is not: it needs the frame at its node, so it is told of the Stop.
    *
+   * To get to an entered function, a run executes the callers below it, down to
+   * the call. A held run does not evaluate anything of them: it ends at the first
+   * node that has no value there. And it ends the program of a caller when it has
+   * the call, as the call itself would evaluate the function's stopped nodes
+   * (`ObservedProgram`).
+   *
    * Whether the context is held is asked once, when the run starts. A request
    * that comes later asks for a run of its own.
    */
-
-  /** What a run has to do before an expression of the shown function is
-    * evaluated. Runs on the guest thread.
-    */
-  def onEvaluation(contextId: Api.ContextId, isHeld: Boolean)(implicit
-    ctx: RuntimeContext
-  ): Predicate[UUID] = {
-    val reports = ctx.contextManager.getExpressionReports(contextId)
-    val context = ctx.executionService.getContext
-    (id: UUID) =>
-      reports.forall { reports =>
-        if (isHeld && reports.isStopped(id)) {
-          context.getThreadManager.interruptCurrentTask()
-          false
-        } else {
-          if (reports.setRunning(id)) context.getWriteLog.nodeStarts()
-          true
-        }
-      }
-  }
 
   /** Tells the client what a run is going to evaluate of what was stopped. */
   def onRunStart(
@@ -121,11 +105,9 @@ private[job] object StoppedExpressions {
             cache => ids.filter(id => cache.get(id) == null)
           )
         } else Nil
-      val log     = ctx.executionService.getContext.getWriteLog
-      val written = Option(log.hasWritten).map(_.booleanValue)
       send(
         contextId,
-        reports.stop(nodes, written, log.hasAsked).map { case (id, stopped) =>
+        reports.stop(nodes).map { case (id, stopped) =>
           id -> Api.ExpressionUpdate.Payload
             .Stopped(stopped.wasRunning, stopped.written, stopped.canWrite)
         }

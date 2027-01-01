@@ -183,8 +183,9 @@ object Runtime {
           * @param wasRunning whether it was being computed, and not only waiting
           * @param written for one that was being computed, whether something was
           * written: `false` if nothing was or all of it was undone, `None` if
-          * that is not known. `false` for one that was waiting, and for any in a
-          * run that may not write.
+          * that is not known. `false` for one that was waiting. In a run that
+          * may not write it is not `false` for one that gives itself the
+          * permission.
           * @param canWrite whether the expression asked for the permission to
           * write, granted or not, or gave it to itself, in the stopped run or
           * when it was last computed. Always `true` if `written` is not
@@ -1163,9 +1164,11 @@ object Runtime {
     final case class InterruptContextResponse(contextId: ContextId)
         extends ApiResponse
 
-    /** Signals that a run of a context has begun. Each is followed by one
-      * [[ExecutionEnded]], and a context has one run at a time. A run that began
-      * without writes and then takes over a request with writes sends it again.
+    /** Signals that a run of a context has begun. [[ExecutionEnded]] follows
+      * when nothing of the context runs any more: if the code of a run that was
+      * given up still runs when the next one begins, one is for both. A context
+      * has one run at a time. A run that began without writes and then takes over
+      * a request with writes sends it again.
       *
       * @param contextId the context's id.
       * @param writes whether the run may write: its environment is `live`, or

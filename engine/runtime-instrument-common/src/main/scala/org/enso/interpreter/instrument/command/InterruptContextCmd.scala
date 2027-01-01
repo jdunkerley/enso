@@ -47,9 +47,12 @@ class InterruptContextCmd(
    * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
    * The response says that the interrupt was made known. The program ends at its
    * next safepoint, and a call of Java or of a database has none before its end.
-   * Every run sends `ExecutionStarted` when it begins and `ExecutionEnded` when
-   * it has ended, with all its updates sent; that one tells of all Stops that
-   * came in between. If nothing runs, the Stop sends it itself. Nothing that
+   * Every run sends `ExecutionStarted` when it begins. `ExecutionEnded` comes when
+   * nothing of the context runs any more, with all updates sent, and tells of all
+   * Stops that came in between. That can be later than the end of the run: a job
+   * that is given up ends at once, and its guest code goes on (#996). If another
+   * run begins by then, one `ExecutionEnded` is for both, and if that code was
+   * stopped, the run waits for its end. If nothing runs, the Stop sends it itself. Nothing that
    * was asked for before the Stop evaluates a stopped node after that (Note [A
    * Stopped Node Waits To Be Asked For] in StoppedExpressions).
    *

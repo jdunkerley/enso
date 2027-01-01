@@ -152,7 +152,8 @@ export interface Stopped {
   /**
    * Whether the stopped computation has written something: `false` if nothing was written or all of
    * it was undone, `true` if something stays, `null` if the engine cannot tell. Always `false` if it
-   * only waited, and if the execution may not write (`writes` of `executionStarted`).
+   * only waited. In an execution that may not write (`writes` of `executionStarted`) it is not
+   * `false` for an expression that gives itself the permission.
    */
   written: boolean | null
   /**
@@ -446,8 +447,9 @@ export type Notifications = {
   'executionContext/executionFailed': (param: { contextId: ContextId; message: string }) => void
   'executionContext/executionComplete': (param: { contextId: ContextId }) => void
   /**
-   * An execution has begun, whoever asked for it. One `executionEnded` follows each. A context has
-   * one execution at a time. `writes` if it may write: its environment is `live`, or that of an
+   * An execution has begun, whoever asked for it. `executionEnded` follows when nothing of the
+   * context runs any more. If the code of an execution that was given up still runs by the time the
+   * next one begins, one `executionEnded` is for both. A context has one execution at a time. `writes` if it may write: its environment is `live`, or that of an
    * expression that it was asked to compute once. It is sent again, with `writes`, if an execution
    * that began without takes over a request for one with.
    */

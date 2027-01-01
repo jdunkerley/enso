@@ -13,6 +13,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 import org.enso.interpreter.runtime.control.ThreadInterruptedException;
+import org.enso.interpreter.runtime.state.WriteLog;
 
 /** Manages threads running guest code, exposing a safepoint-like functionality. */
 public final class ThreadManager extends GuestCodeExecutor {
@@ -54,6 +55,9 @@ public final class ThreadManager extends GuestCodeExecutor {
 
     /** Whom the task runs for, or {@code null} if that is not known. */
     volatile Object owner;
+
+    /** What the task has written: the program of another context has a log of its own. */
+    final WriteLog writeLog = new WriteLog();
 
     boolean isInterrupted() {
       var current = part;
@@ -116,6 +120,18 @@ public final class ThreadManager extends GuestCodeExecutor {
             }
           });
     }
+  }
+
+  /** For the code that runs on a thread of its own: it can be that of any task. */
+  private final WriteLog writeLogOfOtherThreads =
+      WriteLog.ofOtherThreads(
+          () -> tasks.values().forEach(task -> task.writeLog.writesOnAnotherThread()));
+
+  /** What the guest task of the current thread has written. */
+  @CompilerDirectives.TruffleBoundary
+  public WriteLog writeLogOfCurrentTask() {
+    var task = tasks.get(Thread.currentThread());
+    return task == null ? writeLogOfOtherThreads : task.writeLog;
   }
 
   /** Makes a part of a guest task, to be run later. */

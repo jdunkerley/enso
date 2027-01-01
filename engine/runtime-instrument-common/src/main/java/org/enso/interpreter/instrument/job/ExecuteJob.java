@@ -22,6 +22,7 @@ import org.enso.scala.wrapper.ScalaConversions;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import scala.Option;
+import scala.runtime.BoxedUnit;
 
 /**
  * A job responsible for executing a call stack for the provided context.
@@ -330,13 +331,26 @@ public class ExecuteJob extends Job<Void> implements UniqueJob<Void>, SkipSchedu
   }
 
   private void executeAlone(RuntimeContext ctx) {
-    interruptsBefore = ctx.contextManager().beginRun(contextId);
+    try {
+      interruptsBefore = ctx.contextManager().beginRun(contextId);
+    } catch (InterruptedException ex) {
+      // it is aborted, and had not begun
+      Thread.currentThread().interrupt();
+      return;
+    }
     // Note [A Stop Ends When The Run Has Ended] in InterruptContextCmd
+    var writes = writes(ctx) || ctx.contextManager().isProgramWriting(contextId);
     ctx.endpoint()
         .sendToClient(
             Runtime$Api$Response$.MODULE$.apply(
-                new Runtime$Api$ExecutionStarted(contextId, writes(ctx))));
+                new Runtime$Api$ExecutionStarted(contextId, writes)));
     try {
+      // a Stop that came while it waited for its turn: its hooks would throw values away
+      if (isStopped(ctx)) {
+        programStarted = true;
+        endStopped(ScalaConversions.nil(), ctx);
+        return;
+      }
       ctx.state().executionHooks().run(liveRequest);
       // a test holds this thread here
       logger.trace("Hooks are run for ExecuteJob[{}]", jobId);
@@ -346,11 +360,16 @@ public class ExecuteJob extends Job<Void> implements UniqueJob<Void>, SkipSchedu
         executeWithLocks(ctx);
       }
     } finally {
-      var wasStopped = ctx.contextManager().endRun(contextId);
-      ctx.endpoint()
-          .sendToClient(
-              Runtime$Api$Response$.MODULE$.apply(
-                  new Runtime$Api$ExecutionEnded(contextId, wasStopped)));
+      ctx.contextManager()
+          .endRun(
+              contextId,
+              wasStopped -> {
+                ctx.endpoint()
+                    .sendToClient(
+                        Runtime$Api$Response$.MODULE$.apply(
+                            new Runtime$Api$ExecutionEnded(contextId, (Boolean) wasStopped)));
+                return BoxedUnit.UNIT;
+              });
     }
   }
 

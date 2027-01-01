@@ -49,13 +49,7 @@ import org.enso.polyglot.runtime.Runtime.Api
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.{CompletionException, ExecutionException}
-import java.util.function.{
-  BooleanSupplier,
-  Consumer,
-  Predicate,
-  Supplier,
-  UnaryOperator
-}
+import java.util.function.{BooleanSupplier, Consumer, Supplier}
 import scala.jdk.OptionConverters.RichOptional
 import scala.util.Try
 import scala.util.control.NonFatal
@@ -80,25 +74,21 @@ object ProgramExecutionSupport {
     env: Option[ExecutionEnvironment],
     isStopped: BooleanSupplier,
     isHeld: Boolean,
+    writes: Boolean,
     expressionExecutionState: ExpressionExecutionState#Run,
     callSamples: CallSamplesOfRun
   )(implicit ctx: RuntimeContext): Unit = {
 
     val methodCallsCache = new MethodCallsCache
 
-    // the first thing the program's guest task calls (Note [A Stop Reaches What
-    // Has Not Started] in ExecuteJob)
-    val guardCache: UnaryOperator[RuntimeCache.Mutable] = { cache =>
-      ctx.executionService.getContext.getThreadManager
-        .setOwnerOfCurrentTask(contextId)
-      if (isStopped.getAsBoolean) throw new ThreadInterruptedException()
-      callSamples.guardCache.apply(cache)
-    }
-
-    // of the shown function only, as the reports are
-    val onEvaluation: Predicate[UUID] =
-      if (callStack.nonEmpty) null
-      else StoppedExpressions.onEvaluation(contextId, isHeld)
+    val program = new ObservedProgram(
+      contextId,
+      callStack.headOption.map(_.expressionId).orNull,
+      isStopped,
+      isHeld,
+      writes,
+      callSamples.guardCache
+    )
 
     // the selected lambdas are those of the shown function: the last frame
     val callSampleRun =
@@ -110,7 +100,12 @@ object ProgramExecutionSupport {
 
     val onCachedMethodCallCallback: Consumer[ExpressionValue] = { value =>
       logger.trace("ON_CACHED_CALL {}", value.getExpressionId)
-      sendExpressionUpdate(contextId, executionFrame.syncState, value)
+      sendExpressionUpdate(
+        contextId,
+        executionFrame.syncState,
+        value,
+        program
+      )
     }
 
     val onCachedValueCallback: Consumer[ExpressionValue] = { value =>
@@ -119,7 +114,12 @@ object ProgramExecutionSupport {
         if (callSampleRun != null) {
           callSamples.onRegularEvent(callSampleRun, value.getExpressionId)
         }
-        sendExpressionUpdate(contextId, executionFrame.syncState, value)
+        sendExpressionUpdate(
+          contextId,
+          executionFrame.syncState,
+          value,
+          program
+        )
         if (!isSampledBody(value.getExpressionId)) {
           uncounted(callSampleRun) {
             sendVisualizationUpdates(
@@ -145,7 +145,12 @@ object ProgramExecutionSupport {
     def onComputedValue(value: ExpressionValue): Unit = {
       if (callStack.isEmpty && value.isProgressUpdate) {
         // Note [A Progress Report Is Not A Computed Value]
-        sendExpressionUpdate(contextId, executionFrame.syncState, value)
+        sendExpressionUpdate(
+          contextId,
+          executionFrame.syncState,
+          value,
+          program
+        )
       } else if (callStack.isEmpty) {
         logger.trace("ON_COMPUTED {}", value.getExpressionId)
 
@@ -158,7 +163,12 @@ object ProgramExecutionSupport {
             }
           case _ =>
         }
-        sendExpressionUpdate(contextId, executionFrame.syncState, value)
+        sendExpressionUpdate(
+          contextId,
+          executionFrame.syncState,
+          value,
+          program
+        )
         if (!isSampledBody(value.getExpressionId)) {
           sendVisualizationUpdates(
             contextId,
@@ -206,6 +216,7 @@ object ProgramExecutionSupport {
             }
           )
           .await()
+        program.callIsKnown()
       }
 
     // Note [A Run Writes Nothing That Changed Since It Started] in
@@ -240,8 +251,7 @@ object ProgramExecutionSupport {
           onCachedValueCallback,
           onExecutedVisualizationCallback,
           callSampleRun,
-          guardCache,
-          onEvaluation
+          program
         )
       case ExecutionFrame(
             ExecutionItem.CallData(expressionId, callData),
@@ -272,8 +282,7 @@ object ProgramExecutionSupport {
           onCachedValueCallback,
           onExecutedVisualizationCallback,
           callSampleRun,
-          guardCache,
-          onEvaluation
+          program
         )
     }
 
@@ -282,6 +291,8 @@ object ProgramExecutionSupport {
       // Note [An Aborted Job Compiles Nothing] in ExecutionService
       pendingResult.await()
     } catch {
+      case error: Throwable
+          if program.endedAtCall && interruptOf(error).isDefined =>
       case error: Throwable
           if callSampleRun != null && !isInterruption(error) =>
         // a panic left the entered function: the calls up to it are reported
@@ -359,6 +370,7 @@ object ProgramExecutionSupport {
             env,
             isStopped,
             isHeld,
+            writes,
             expressionExecutionState,
             callSamples
           )
@@ -500,7 +512,8 @@ object ProgramExecutionSupport {
     StoppedExpressions.onRunStart(contextId, stack, isHeld)
     val (explicitCallOpt, localCalls) = unwind(stack, Nil, Nil)
     val expressionExecutionState      = ctx.state.expressionExecutionState.startRun()
-    tellIfSomeExpressionWrites(contextId, env, expressionExecutionState)
+    val writes =
+      tellIfSomeExpressionWrites(contextId, env, expressionExecutionState)
     // Note [A Run Owns One Snapshot] in CallSamplesOfRun
     val callSamples = new CallSamplesOfRun(
       contextId,
@@ -533,6 +546,7 @@ object ProgramExecutionSupport {
             env,
             isStopped,
             isHeld,
+            writes,
             expressionExecutionState,
             callSamples
           )
@@ -589,7 +603,8 @@ object ProgramExecutionSupport {
     executionResult.fold(identity, _ => None)
   }
 
-  /** What follows from a Stop for a run that had not started its program.
+  /** What follows from a Stop for a run that had not started its program, or
+    * whose job is gone.
     *
     * @param contextId an identifier of an execution context
     * @param stack the frames of the run, empty if it does not hold the
@@ -615,23 +630,25 @@ object ProgramExecutionSupport {
 
   /** A run that may not write can have taken over a request to evaluate an
     * expression in Live: that is known once its hooks have run.
+    *
+    * @return whether the run may write
     */
   private def tellIfSomeExpressionWrites(
     contextId: Api.ContextId,
     env: Option[ExecutionEnvironment],
     wishes: ExpressionExecutionState#Run
-  )(implicit ctx: RuntimeContext): Unit = {
+  )(implicit ctx: RuntimeContext): Boolean = {
     val context = ctx.executionService.getContext
     val isTold =
       env.getOrElse(context.getGlobalExecutionEnvironment).isOutputEnabled
-    if (
-      !isTold && wishes
-        .mayWrite(id => context.findModuleByExpressionId(id).isPresent)
-    ) {
+    val someExpressionWrites = !isTold && wishes
+      .mayWrite(id => context.findModuleByExpressionId(id).isPresent)
+    if (someExpressionWrites) {
       ctx.endpoint.sendToClient(
         Api.Response(Api.ExecutionStarted(contextId, writes = true))
       )
     }
+    isTold || someExpressionWrites
   }
 
   /* Note [A Stop Answers Every Visualization]
@@ -808,19 +825,14 @@ object ProgramExecutionSupport {
   private def sendExpressionUpdate(
     contextId: Api.ContextId,
     syncState: UpdatesSynchronizationState,
-    value: ExpressionValue
+    value: ExpressionValue,
+    program: ObservedProgram
   )(implicit ctx: RuntimeContext): Unit = {
     val expressionId = value.getExpressionId
-    val reports      = ctx.contextManager.getExpressionReports(contextId)
-    def setValued(): Unit =
-      reports.foreach(
-        _.setValued(
-          expressionId,
-          ctx.executionService.getContext.getWriteLog.hasAsked
-        )
-      )
     if (value.isProgressUpdate()) {
-      reports.foreach(_.setPending(Seq(expressionId)))
+      ctx.contextManager
+        .getExpressionReports(contextId)
+        .foreach(_.setPending(Seq(expressionId)))
       val progressPayload = Api.ExpressionUpdate.Payload.Pending(
         Option(value.getProgressMessage()),
         Some(value.getProgress())
@@ -859,14 +871,14 @@ object ProgramExecutionSupport {
         ctx.endpoint.sendToClient(
           Api.Response(Api.ExpressionUpdates(contextId, Set(update)))
         )
-        setValued()
+        program.setValued(expressionId)
       }
 
       syncState.setExpressionSync(expressionId)
       if (methodCall.isDefined) {
         syncState.setMethodPointerSync(expressionId)
       }
-    } else setValued()
+    } else program.setValued(expressionId)
   }
 
   /** The update describing a computed value, as `ExpressionUpdates` carry
