@@ -66,6 +66,7 @@ import org.enso.interpreter.runtime.state.State;
 import org.enso.interpreter.runtime.tag.AvoidIdInstrumentationTag;
 import org.enso.interpreter.runtime.tag.IdentifiedTag;
 import org.enso.interpreter.runtime.tag.Patchable;
+import org.enso.interpreter.runtime.tag.UnidentifiedTag;
 import org.enso.interpreter.util.FileDetector;
 import org.enso.lockmanager.client.ConnectedLockManager;
 import org.enso.logger.masking.MaskingFactory;
@@ -114,6 +115,7 @@ import scala.collection.immutable.Seq;
   StandardTags.ReadVariableTag.class,
   StandardTags.WriteVariableTag.class,
   IdentifiedTag.class,
+  UnidentifiedTag.class,
   AvoidIdInstrumentationTag.class,
   Patchable.Tag.class
 })

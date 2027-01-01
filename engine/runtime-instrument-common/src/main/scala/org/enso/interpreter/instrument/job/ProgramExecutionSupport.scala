@@ -495,7 +495,8 @@ object ProgramExecutionSupport {
         None
       case _ =>
         val message = error.getClass.getSimpleName
-        logger.trace(
+        // unexpected, and the client is told no more than the class
+        logger.warn(
           "Execution of function {} failed ({}).",
           itemName,
           reason,

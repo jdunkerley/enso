@@ -84,11 +84,6 @@ export class GraphDb {
   private highestZIndex = 0
   readonly lastPlaces = new LastPlaces()
   readonly framePlaces = new FramePlaces()
-  /**
-   * Whether the graph store works out where the nodes of the method are drawn from their saved
-   * positions, their homes (`nodePlaces.ts`), and tells it with {@link setPlaces}.
-   */
-  savesHomes = false
   /** The places of the nodes that are drawn at a draft: see {@link setDrafts}. */
   private readonly placesUnderDrafts = shallowReactive(new Map<NodeId, Vec2>())
   private readonly idToExternalMap = reactive(new Map<Ast.AstId, ExternalId>())
@@ -951,7 +946,7 @@ export class GraphDb {
         if (oldNode.argumentRows !== argumentRows) node.argumentRows = argumentRows
         // Likewise its home, which the same edit may have written into the copy.
         const saved = rootExpr.nodeMetadata.get('position')
-        if (this.savesHomes && newFrameHost == null && saved && !saved.inFrame) {
+        if (newFrameHost == null && saved && !saved.inFrame) {
           node.home = saved
           this.lastPlaces.found(nodeId, saved)
         }
@@ -1081,7 +1076,7 @@ export class GraphDb {
     return this.placesUnderDrafts.get(id) ?? this.nodeIdToNode.get(id)?.position
   }
 
-  /** Draw nodes of the method at these places ({@link savesHomes}). */
+  /** Draw nodes of the method at these places: worked out from their homes (`nodePlaces.ts`). */
   setPlaces(places: ReadonlyMap<NodeId, Vec2>) {
     for (const [id, place] of places) {
       const node = this.nodeIdToNode.get(id)
@@ -1126,8 +1121,7 @@ export class GraphDb {
         if (place) node.home = newPosVec ? newPos : backTo
         // Its first placing is undone: it pushes nothing any more. It stays where it is drawn, though: placed
         // again by itself, that would be saved, and the redo could not bring its own place back.
-        else if (this.savesHomes && !newPos && !this.lastPlaces.lost(nodeId)) node.home = undefined
-        if (place && !this.savesHomes) this.setPlace(nodeId, node, place)
+        else if (!newPos && !this.lastPlaces.lost(nodeId)) node.home = undefined
       }
       // The height is saved in the position: with no position (an undo of the first resize of a line
       // in a frame, which saved both), there is no saved height either. A node of the method that
