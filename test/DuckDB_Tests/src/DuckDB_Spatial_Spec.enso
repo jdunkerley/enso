@@ -1,0 +1,234 @@
+from Standard.Base import all
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
+
+from Standard.Table import all
+import Standard.Table.Spatial_Table.Spatial_Table
+import Standard.Table.Spatial_Table.Spatial_Join_Condition
+
+from Standard.Database import all
+from Standard.Database.Errors import SQL_Error
+
+from Standard.DuckDB import all
+
+import Standard.Visualization.Geo_Map
+
+from Standard.Test import all
+
+## Whether the connection has loaded the spatial extension. The query's own text does not load it.
+is_loaded connection =
+    connection.execute_query "SELECT loaded FROM duckdb_extensions() WHERE extension_name = 'spatial'" write_operation=False . at 0 . at 0
+
+## Makes the connection one of a computer without a network that never had the extension.
+go_offline connection =
+    connection.execute_update "SET extension_directory = '/there/is/no/such/directory'"
+    connection.execute_update "SET custom_extension_repository = 'http://127.0.0.1:9'"
+    connection
+
+values table column = table.read . at column . to_vector
+
+## Checks the first value of the column, which is a number.
+expect_number table column expected epsilon = Test.with_clue (column+": ") <|
+    values table column . first . should_equal expected epsilon=epsilon
+
+## The layers that the map gets.
+map_layers value = Geo_Map.process_to_json_text value . parse_json . get "layers"
+
+temporary name = File.create_temporary_file "duckdb-spatial" name
+
+add_specs suite_builder =
+    suite_builder.group "DuckDB without the spatial extension" group_builder->
+        group_builder.specify "a connection, a table and a Parquet file do not load it" <|
+            connection = Database.connect DuckDB.In_Memory
+            table = connection.bulk_load (Table.new [["x", [1, 2]], ["st_x", ["a", "b"]]]) "ordinary"
+            table.filter "x" (..Greater 1) . row_count . should_equal 1
+            file = temporary ".parquet"
+            connection.write_file "ordinary" file on_existing_file=..Overwrite . should_succeed
+            file.read . row_count . should_equal 2
+            file.delete
+            is_loaded connection . should_be_false
+
+        group_builder.specify "its words in a text, a name or a comment do not load it" <|
+            connection = Database.connect DuckDB.In_Memory
+            connection.execute_query ("SELECT 'ST_Point(1, 2)' AS " + '"' + "spatial" + '"' + " -- ST_Point(1, 2)") . at 0 . at 0 . should_equal "ST_Point(1, 2)"
+            is_loaded connection . should_be_false
+
+        group_builder.specify "without a network, only what needs it fails, and says what is missing" <|
+            connection = go_offline (Database.connect DuckDB.In_Memory)
+            table = connection.bulk_load (Table.new [["lon", [1]], ["lat", [2]]]) "points"
+            r = (table:Spatial_Table).st_point "lon" "lat"
+            r.should_fail_with SQL_Error
+            r.catch.to_display_text . should_contain "DuckDB's spatial extension, which could not be loaded. DuckDB downloads it once"
+            table.row_count . should_equal 1
+
+    ## DuckDB downloads the extension on first use. Where it cannot (no network, or its server is down), these are not run.
+    probe = Database.connect DuckDB.In_Memory . execute_query "SELECT ST_Point(0, 0)"
+    pending = if probe.is_error && (probe.catch.to_display_text.contains "could not be loaded") then "DuckDB's spatial extension could not be downloaded." else Nothing
+
+    suite_builder.group "DuckDB spatial functions" pending=pending group_builder->
+        connection = Database.connect DuckDB.In_Memory
+        cities = connection.bulk_load (Table.new [["city", ["London", "Nowhere"]], ["lon", [-0.1167, Nothing]], ["lat", [51.5103, Nothing]], ["lon2", [-77.0090, 1]], ["lat2", [38.8899, 2]]]) "cities"
+        points = cities.st_point "lon" "lat" "a" . st_point "lon2" "lat2" "b"
+        sql text = connection.query (..Raw_SQL text)
+        box = sql "SELECT 'box' AS name, ST_MakeEnvelope(0, 51, 1, 52) AS g"
+        ## London, with a coordinate system in the type of the column
+        in_system system = sql ("SELECT 1 AS id, ST_Point(-0.1167, 51.5103)::GEOMETRY('" + system + "') AS a, ST_Point(-77.0090, 38.8899)::GEOMETRY('" + system + "') AS b, ST_MakeEnvelope(0, 51, 1, 52)::GEOMETRY('" + system + "') AS g")
+
+        group_builder.specify "the first one loads the extension" <|
+            fresh = Database.connect DuckDB.In_Memory
+            is_loaded fresh . should_be_false
+            fresh.execute_query "SELECT st_x(st_point(1, 2))" . at 0 . at 0 . should_equal 1
+            is_loaded fresh . should_be_true
+
+        group_builder.specify "geometry columns are spatial, with a coordinate system and without" <|
+            points.spatial_columns . map .name . should_equal ["a", "b"]
+            (in_system "EPSG:4326").spatial_columns . map .name . should_equal ["a", "b", "g"]
+
+        group_builder.specify "distances and areas are in meters" <|
+            # By GeographicLib: London to Washington, and a box of one degree at 51 degrees north.
+            expect_number (points.st_distance "a" "b" "m") "m" 5912986.06 0.01
+            expect_number (points.st_length "a" "b" "m") "m" 5912986.06 0.01
+            values (points.st_distance "a" "b" "m") "m" . last . should_equal Nothing
+            expect_number (box.st_area "g" "m2") "m2" 7725535575.8 1
+            expect_number (box.st_perimeter "g" "m") "m" 361390.27 0.01
+
+        group_builder.specify "also for columns that say they are in longitude and latitude" <|
+            ["EPSG:4326", "OGC:CRS84"].each system->
+                t = in_system system
+                expect_number (t.st_distance "a" "b" "m") "m" 5912986.06 0.01
+                expect_number (t.st_length "a" "b" "m") "m" 5912986.06 0.01
+                expect_number (t.st_area "g" "m2") "m2" 7725535575.8 1
+                expect_number (t.st_perimeter "g" "m") "m" 361390.27 0.01
+
+        group_builder.specify "another coordinate system is an error, not a wrong number" <|
+            grid = sql "SELECT ST_Point(531979, 179606)::GEOMETRY('EPSG:27700') AS p, ST_MakeEnvelope(531979, 179606, 532979, 180606)::GEOMETRY('EPSG:27700') AS g"
+            [grid.st_distance "p" "p", grid.st_length "p" "p", grid.st_area "g", grid.st_perimeter "g"] . should_fail_with Illegal_Argument
+            failed = grid.st_area "g"
+            failed.catch.to_display_text . should_contain "EPSG:27700"
+            fix = 'ST_Transform("g", ' + "'EPSG:4326')"
+            failed.catch.to_display_text . should_contain fix
+            # A square kilometer, and what the error says to do.
+            converted = sql ("SELECT "+fix+" AS g FROM (SELECT ST_MakeEnvelope(531979, 179606, 532979, 180606)::GEOMETRY('EPSG:27700') AS g)")
+            expect_number (converted.st_area "g" "m2") "m2" 1000000 1500
+
+        group_builder.specify "a column that is not spatial is an error" <|
+            cities.st_area "lon" . should_fail_with Illegal_Argument
+            cities.st_length "lon" "lat" . should_fail_with Illegal_Argument
+
+        group_builder.specify "shapes can be made and taken apart" <|
+            values (points.st_to_wkt "a" "w") "w" . should_equal ["POINT (-0.1167 51.5103)", Nothing]
+            values (points.st_geometry_type "a" "t") "t" . first . should_equal "POINT"
+            values (box.st_longitude "g" as="x") "x" . should_equal [0.5]
+            values (box.st_latitude "g" ..Maximum as="y") "y" . should_equal [52]
+            values (box.st_centroid "g" "c" . st_to_wkt "c" "w") "w" . should_equal ["POINT (0.5 51.5)"]
+            values (box.st_extent "g" "e" . st_to_geojson "e" "j") "j" . first . parse_json . get "type" . should_equal "Polygon"
+            expect_number (box.st_convex_hull "g" "h" . st_area "h" "m2") "m2" 7725535575.8 1
+            expect_number (box.st_concave_hull "g" "h" . st_area "h" "m2") "m2" 7725535575.8 1
+            other = box.set (..SQL "ST_MakeEnvelope" [0.5, 51, 1.5, 52]) "other"
+            values (other.st_union ["g", "other"] "u" . st_to_wkt "u" "w") "w" . first . should_contain "1.5 52"
+            values (other.st_intersection ["g", "other"] "i" . st_longitude "i" ..Minimum as="x") "x" . should_equal [0.5]
+            text = connection.bulk_load (Table.new [["w", ["POINT (1 2)"]], ["j", ['{"type":"Point","coordinates":[1,2]}']]]) "as_text" ..Drop_Table
+            values (text.st_from_wkt "w" "g" . st_longitude "g" as="x") "x" . should_equal [1]
+            values (text.st_from_geojson "j" "g" . st_latitude "g" as="y") "y" . should_equal [2]
+
+        group_builder.specify "points can be joined to lines and polygons, and shapes united" <|
+            corners = connection.bulk_load (Table.new [["n", [1, 2, 3, 4]], ["lon", [0, 1, 1, 0]], ["lat", [51, 51, 52, 52]]]) "corners" ..Drop_Table . st_point "lon" "lat" "p"
+            values (corners.st_make_lines "p" "l" order_by=["n"] . st_to_wkt "l" "w") "w" . should_equal ["LINESTRING (0 51, 1 51, 1 52, 0 52)"]
+            expect_number (corners.st_make_polygons "p" "g" order_by=["n"] . st_area "g" "m2") "m2" 7725535575.8 1
+            expect_number (box.aggregate [] [..ST_Union "g" "u"] . st_area "u" "m2") "m2" 7725535575.8 1
+
+        group_builder.specify "geometry columns go into another table, and through a union" <|
+            copied = (points.select_columns ["city", "a"]).select_into_database_table connection "copied" primary_key=[] . should_succeed
+            values (copied.st_to_wkt "a" "w") "w" . should_equal ["POINT (-0.1167 51.5103)", Nothing]
+            labelled = (in_system "EPSG:4326").select_into_database_table connection "copied_labelled" primary_key=[]
+            expect_number (labelled.st_distance "a" "b" "m") "m" 5912986.06 0.01
+            [cities, box, in_system "EPSG:4326"].each other->
+                points.union other on_problems=..Ignore . row_count . should_equal (2 + other.row_count)
+
+        group_builder.specify "the functions work in expressions" <|
+            values (points.set (expr "st_to_wkt([a])") "w") "w" . should_equal ["POINT (-0.1167 51.5103)", Nothing]
+            expect_number (points.set (expr "st_distance([a], [b])") "m") "m" 5912986.06 0.01
+
+        group_builder.specify "a join takes a spatial condition, alone and in a list" <|
+            inside = connection.bulk_load (Table.new [["id", [1, 2]], ["lon", [0.5, 5]], ["lat", [51.5, 5]]]) "inside" ..Drop_Table . st_point "lon" "lat" "p"
+            [(..Within "p" "g"), [..Within "p" "g"], Spatial_Join_Condition.Within "p" "g", [Spatial_Join_Condition.Within "p" "g"]] . each condition->
+                values (inside.join box ..Inner condition) "id" . should_equal [1]
+            values (box.join inside ..Inner (..Contains "g" "p")) "id" . should_equal [1]
+            values (inside.join inside ..Inner (..Equals "id" "id")) "id" . sort . should_equal [1, 2]
+            in_memory = Table.new [["p", [1]]]
+            in_memory.join in_memory on=(..Within "p" "p") . should_fail_with Illegal_Argument
+
+        group_builder.specify "the map shows the shapes, in longitude and latitude" <|
+            layers = map_layers (points.select_columns ["city", "a"])
+            layers.length . should_equal 1
+            layers.first.get "type" . should_equal "GeoJsonLayer"
+            layers.first.get "layerName" . should_equal "a"
+            # The row without a place is left out.
+            layers.first.get "data" . to_vector . map (d-> d.get "coordinates" . to_vector) . should_equal [[-0.1167, 51.5103]]
+            map_layers points . map (l-> l.get "layerName") . should_contain "b"
+            map_layers (in_system "EPSG:4326" . select_columns ["g"]) . first . get "data" . first . get "type" . should_equal "Polygon"
+
+        group_builder.specify "the map shows an ordinary table with longitude and latitude columns" <|
+            layers = map_layers (cities.select_columns ["city", "lon", "lat"] . filter "city" (..Equal "London"))
+            layers.length . should_equal 1
+            point = layers.first.get "data" . first
+            point.get "longitude" . should_equal -0.1167
+            point.get "latitude" . should_equal 51.5103
+
+        group_builder.specify "GeoJSON is written as one collection or as one feature on each line, and read with an index" <|
+            places = sql "SELECT 1 AS id, ST_Point(-0.1167, 51.5103) AS geom UNION ALL SELECT 2, ST_Point(-77.0090, 38.8899)"
+            written format =
+                file = temporary ".geojson"
+                connection.write_spatial_file places file format on_existing_file=..Overwrite . should_succeed
+                file
+            [(..GeoJSON), (..GeoJSON feature_collection=True), (..Custom_Driver "GeoJSON" "WRITE_BBOX=YES")].each format->
+                file = written format
+                content = file.read_text.parse_json
+                content.get "type" . should_equal "FeatureCollection"
+                content.get "features" . length . should_equal 2
+                file.delete
+            sequence = written (..GeoJSON feature_collection=False)
+            lines = sequence.read_text.lines.filter (l-> l.trim != "")
+            lines.map (l-> l.parse_json.get "type") . should_equal ["Feature", "Feature"]
+            sequence.delete
+
+            file = written ..GeoJSON
+            read = connection.read_spatial_file file "places" replace_if_present=True
+            read.spatial_columns . map .name . should_equal ["geom"]
+            connection.execute_query "SELECT sql FROM duckdb_indexes() WHERE table_name = 'places'" write_operation=False . at 0 . at 0 . should_contain "RTREE"
+            values (read.st_distance "geom" "geom" "m") "m" . should_equal [0, 0]
+            values (read.st_to_wkt "geom" "w") "w" . first . should_equal "POINT (-0.1167 51.5103)"
+            file.delete
+
+        group_builder.specify "the extension loads inside a transaction" <|
+            fresh = Database.connect DuckDB.In_Memory
+            fresh.jdbc_connection.run_within_transaction <|
+                fresh.execute_update "CREATE TABLE t AS SELECT 1 AS id"
+                fresh.execute_update "INSERT INTO t SELECT st_x(st_point(2, 3))"
+            values (fresh.query "t") "id" . should_equal [1, 2]
+
+        group_builder.specify "a database file with a spatial index or view is opened with the extension" <|
+            file = temporary ".duckdb"
+            file.delete
+            made = Database.connect (DuckDB.From_File file)
+            made.execute_update "CREATE TABLE plain AS SELECT 1 AS id"
+            made.close
+            plain = Database.connect (DuckDB.From_File file)
+            is_loaded plain . should_be_false
+            plain.execute_update "CREATE TABLE t AS SELECT i AS id, ST_Point(i, i) AS g FROM range(5) r(i)"
+            plain.execute_update "CREATE VIEW v AS SELECT ST_X(g) AS x FROM t"
+            plain.close
+            with_view = Database.connect (DuckDB.From_File file)
+            values (with_view.query "v") "x" . should_equal [0, 1, 2, 3, 4]
+            with_view.create_spatial_index "t" "g"
+            with_view.close
+            with_index = Database.connect (DuckDB.From_File file)
+            is_loaded with_index . should_be_true
+            # Without the extension, a change of the table fails, and the next one never ends.
+            with_index.execute_update "DELETE FROM t WHERE id = 3" . should_equal 1
+            with_index.close
+            file.delete
+
+main filter=Nothing =
+    suite = Test.build suite_builder->
+        add_specs suite_builder
+    suite.run_with_filter filter
