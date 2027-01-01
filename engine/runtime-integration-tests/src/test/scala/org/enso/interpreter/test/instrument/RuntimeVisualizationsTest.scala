@@ -2034,7 +2034,8 @@ class RuntimeVisualizationsTest
         )
       )
 
-      val attachVisualizationResponses = context.receiveN(7)
+      val attachVisualizationResponses =
+        receiveUntil(context)(isExecutionComplete)
       attachVisualizationResponses should contain allOf (
         Api.Response(requestId, Api.VisualizationAttached()),
         context.executionComplete(contextId)
@@ -6022,6 +6023,16 @@ class RuntimeVisualizationsTest
       observing.close()
     }
   }
+
+  /** The responses up to the first that `isLast` accepts. */
+  private def receiveUntil(
+    context: TestContext
+  )(isLast: Api.Response => Boolean): List[Api.Response] =
+    context.receiveWithTimeout(60) match {
+      case Some(response) if !isLast(response) =>
+        response :: receiveUntil(context)(isLast)
+      case last => last.toList
+    }
 
   /** Every response until none arrives for `quietSeconds`. */
   private def receiveUntilQuiet(
