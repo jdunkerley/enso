@@ -15,7 +15,7 @@ import java.io.Reader;
  */
 public record LongDelimiter(String delimiter) {
   /** Stands for the delimiter while parsing; a noncharacter, which text does not contain. */
-  public static final char PLACEHOLDER = '﷐';
+  public static final char PLACEHOLDER = (char) 0xFDD0;
 
   /**
    * Checks that the delimiter can be told from the rest of a file.
