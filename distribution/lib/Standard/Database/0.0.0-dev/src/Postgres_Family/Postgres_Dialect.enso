@@ -17,12 +17,14 @@ import project.Dialects.Feature.Feature
 import project.Errors.Unsupported_Database_Operation
 import project.Internal.Base_Generator
 import project.Internal.Base_Generator.Dialect_Operations
+import project.Internal.Common.Conversion_Helpers
 import project.Internal.Common.Database_Distinct_Helper
 import project.Internal.Common.Database_Join_Helper
 import project.Internal.Internals_Access
 import project.Internal.IR.Internal_Column.Internal_Column
 import project.Internal.IR.Nulls_Order.Nulls_Order
 import project.Internal.IR.Operation_Metadata.Date_Period_Metadata
+import project.Internal.IR.Operation_Metadata.Safe_Cast_Metadata
 import project.Internal.IR.Order_Descriptor.Order_Descriptor
 import project.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
 import project.Internal.IR.SQL_IR_Source.SQL_IR_Source
@@ -384,6 +386,7 @@ type Postgres_Dialect
             Dialect_Flag.Text_Reverse_Keeps_Grapheme_Clusters -> False
             Dialect_Flag.Reads_Rows_In_Insertion_Order -> True
             Dialect_Flag.Enforces_Primary_Key_Uniqueness -> True
+            Dialect_Flag.Supports_Safe_Conversions -> True
 
     ## ---
        private: true
@@ -481,7 +484,7 @@ make_dialect_operations =
     stats = [agg_median, agg_mode, agg_percentile, stddev_pop, stddev_samp]
     date_ops = [make_extract_as_int "year", make_extract_as_int "quarter", make_extract_as_int "month", make_extract_as_int "week", make_extract_as_int "day", make_extract_as_int "day_of_week" "isodow", make_extract_as_int "day_of_year" "doy", make_extract_as_int "hour", make_extract_as_int "minute", make_extract_fractional_as_int "second", make_extract_fractional_as_int "millisecond" modulus=1000, make_extract_fractional_as_int "microsecond" modulus=1000, ["date_add", make_date_add], ["date_diff", make_date_diff], ["date_trunc_to_day", make_date_trunc_to_day], ["first_of_month", make_first_of_month], ["end_of_month", make_end_of_month]]
     special_overrides = [is_null, is_empty]
-    other = [["RUNTIME_ERROR", make_runtime_error_op]]
+    other = [["RUNTIME_ERROR", make_runtime_error_op], ["SAFE_CAST", safe_cast]]
     my_mappings = text + counts + stats + first_last_aggregators + arith_extensions + bool + date_ops + special_overrides + other
     Base_Generator.base_dialect_operations . extend_with my_mappings
 
@@ -1158,3 +1161,43 @@ make_runtime_error_op arguments =
    private: true
    ---
 postgres_dialect_name = "PostgreSQL"
+
+## PostgreSQL has no cast that gives `NULL` for what it cannot convert, so only
+   the values that it can are cast: see Note [What A Text May Look Like].
+private safe_cast arguments:Vector metadata:Safe_Cast_Metadata -> SQL_Builder =
+    value = arguments.first
+    type_name = arguments.second
+    target = metadata.target
+    cast number = SQL_Builder.code "CAST(" ++ number ++ " AS " ++ type_name ++ ")"
+    only_where condition result = SQL_Builder.code "CASE WHEN " ++ condition ++ " THEN " ++ result ++ " END"
+
+    cast_number number source = case target of
+        Value_Type.Integer bits ->
+            # A double cannot hold the largest number, but the one after it.
+            limit = 2^(bits.to_integer - 1)
+            whole = if source.is_integer then number else SQL_Builder.code "TRUNC(" ++ number ++ ")"
+            only_where (whole ++ (" >= -"+limit.to_text+" AND ") ++ whole ++ (" < "+limit.to_text)) (cast whole)
+        Value_Type.Decimal precision scale -> if precision.is_nothing then cast number else
+            places = scale.if_nothing 0
+            too_large = "1" + ("0".repeat precision-places)
+            only_where (SQL_Builder.code "ABS(ROUND(CAST(" ++ number ++ (" AS NUMERIC), "+places.to_text+")) < "+too_large)) (cast number)
+        _ -> if source.is_decimal.not then cast number else
+            only_where (SQL_Builder.code "ABS(" ++ number ++ ") < 1.7976931348623157e308 OR " ++ number ++ " = 'NaN'") (cast number)
+
+    if metadata.source.is_text.not then cast_number value metadata.source else
+        matches = value ++ (" ~ '"+(Conversion_Helpers.text_pattern target)+"'")
+        # `(5)` is -5.
+        digits = SQL_Builder.code "TRANSLATE(" ++ value ++ ", '(,)', '-')"
+        # A number of more digits may be too large or too small even for a double.
+        is_short = SQL_Builder.code "CHAR_LENGTH(" ++ value ++ ") <= 300"
+        case target of
+            Value_Type.Boolean -> only_where matches (cast value)
+            # There is no year 0.
+            Value_Type.Date -> only_where (matches ++ " AND " ++ value ++ " !~ '^[[:space:]]*0000'") (cast value)
+            Value_Type.Date_Time _ -> only_where (matches ++ " AND " ++ value ++ " !~ '^[[:space:]]*0000'") (cast value)
+            # The digits that it has no place for could round the time up to 24:00.
+            Value_Type.Time -> only_where matches (cast (SQL_Builder.code "LEFT(BTRIM(" ++ value ++ ", E' \t\n\r\f\x0B'), 15)"))
+            Value_Type.Float _ -> only_where (matches ++ " AND " ++ is_short) (cast digits)
+            _ ->
+                number = SQL_Builder.code "CAST(" ++ digits ++ " AS NUMERIC)"
+                only_where (matches ++ " AND " ++ is_short) (cast_number number (Value_Type.Decimal Nothing Nothing))

@@ -18,9 +18,11 @@ import Standard.Database.Dialects.Dialect_Flag.Dialect_Flag
 import Standard.Database.Dialects.Feature.Feature
 import Standard.Database.Errors.Unsupported_Database_Operation
 import Standard.Database.Internal.Base_Generator
+import Standard.Database.Internal.Common.Conversion_Helpers
 import Standard.Database.Internal.IR.Internal_Column.Internal_Column
 import Standard.Database.Internal.IR.Nulls_Order.Nulls_Order
 import Standard.Database.Internal.IR.Operation_Metadata.Date_Period_Metadata
+import Standard.Database.Internal.IR.Operation_Metadata.Safe_Cast_Metadata
 import Standard.Database.Internal.IR.Order_Descriptor.Order_Descriptor
 import Standard.Database.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
 import Standard.Database.Internal.IR.SQL_IR_Source.SQL_IR_Source
@@ -310,6 +312,7 @@ type DuckDB_Dialect
             Dialect_Flag.Text_Reverse_Keeps_Grapheme_Clusters -> True
             Dialect_Flag.Reads_Rows_In_Insertion_Order -> True
             Dialect_Flag.Enforces_Primary_Key_Uniqueness -> True
+            Dialect_Flag.Supports_Safe_Conversions -> True
 
     ## ---
        private: true
@@ -438,7 +441,7 @@ private duckdb_overrides =
     scalars = [["ROUND_BANKERS", Base_Generator.make_function "ROUND_EVEN"], ["GROUP_NUMBER_EQUAL_COUNT", make_group_number_equal_count]]
     date_ops = [["quarter", make_quarter],["date_diff", make_date_diff], ["date_add", make_date_add]]
     aggs = [make_first_aggr, make_first_aggr not_null=True, make_last_aggr, make_last_aggr not_null=True, agg_shortest, agg_longest, agg_median, agg_stddev, agg_stddev_pop, agg_unary_function "MODE", agg_unary_function "ST_UNION_AGG", agg_unary_function "ST_INTERSECTION_AGG", agg_unary_function "ST_EXTENT_AGG", agg_array_agg "ARRAY_AGG", agg_array_agg "ARRAY_AGG_NOT_NULL"]
-    other = [["RUNTIME_ERROR", make_runtime_error_op], make_st_to_geojson, make_st_distance_spheroid, ["PRODUCT", Base_Generator.make_function "product"]]
+    other = [["RUNTIME_ERROR", make_runtime_error_op], ["SAFE_CAST", safe_cast], make_st_to_geojson, make_st_distance_spheroid, ["PRODUCT", Base_Generator.make_function "product"]]
     text_ops + scalars + date_ops + aggs + other
 
 ## ---
@@ -774,3 +777,17 @@ make_runtime_error_op arguments =
     variable_to_defer = arguments.at 1
 
     SQL_Builder.code "ERROR('[ENSO INVARIANT VIOLATED: '||" ++ error_message ++ "||'] '||COALESCE(" ++ variable_to_defer ++ "::TEXT,'NULL'))"
+
+## `TRY_CAST` is `NULL` for what it cannot convert, but it takes too many texts:
+   see Note [What A Text May Look Like].
+private safe_cast arguments:Vector metadata:Safe_Cast_Metadata -> SQL_Builder =
+    value = arguments.first
+    try_cast converted = SQL_Builder.code "TRY_CAST(" ++ converted ++ " AS " ++ arguments.second ++ ")"
+    if metadata.source.is_text then
+        # A text with another shape gives an empty one, which is no value of any type.
+        matching = SQL_Builder.code "regexp_extract(" ++ value ++ (", '"+(Conversion_Helpers.text_pattern metadata.target)+"', 1)")
+        # `(5)` is -5.
+        try_cast (if metadata.target.is_numeric then SQL_Builder.code "translate(" ++ matching ++ ", '(,)', '-')" else matching)
+    else
+        is_cut_off = metadata.target.is_integer && metadata.source.is_integer.not
+        try_cast (if is_cut_off then SQL_Builder.code "trunc(" ++ value ++ ")" else value)

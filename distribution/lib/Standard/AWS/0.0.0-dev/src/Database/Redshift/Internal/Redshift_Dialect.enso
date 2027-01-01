@@ -504,6 +504,7 @@ type Redshift_Dialect
             Dialect_Flag.Text_Reverse_Keeps_Grapheme_Clusters -> True
             Dialect_Flag.Reads_Rows_In_Insertion_Order -> True
             Dialect_Flag.Enforces_Primary_Key_Uniqueness -> True
+            Dialect_Flag.Supports_Safe_Conversions -> False
 
     ## ---
        private: true
