@@ -196,9 +196,10 @@ add_specs suite_builder setup make_new_connection persistent_connector=True =
             db_table.column_names . should_equal ["X", "Y"]
             db_table.at "X" . to_vector . should_equal []
 
-            data.connection.tables.at "Name" . to_vector . should_contain name
-            data.connection.query name . column_names . should_equal ["X", "Y"]
-            data.connection.query name . at "X" . to_vector . should_equal []
+            # A database may give a temporary table another name than the one asked for.
+            data.connection.tables.at "Name" . to_vector . should_contain db_table.name
+            data.connection.query db_table.name . column_names . should_equal ["X", "Y"]
+            data.connection.query db_table.name . at "X" . to_vector . should_equal []
 
         if persistent_connector then
             group_builder.specify "should drop the temporary table after the connection is closed" <|

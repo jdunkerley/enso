@@ -257,3 +257,9 @@ type Dialect_Flag
        Specifies if the database rejects rows that break the uniqueness of a
        `PRIMARY KEY`. Some backends accept them.
     Enforces_Primary_Key_Uniqueness
+    ## ---
+       private: true
+       ---
+       Specifies if the backend fails a write of a whole number that its column
+       cannot hold, so that a wider type of number may be written to it.
+    Server_Checks_Integer_Range
