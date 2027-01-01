@@ -64,6 +64,7 @@ export function makeType(
       module: definedIn,
       name,
       params: [],
+      ...(opts.documentation ? { documentation: opts.documentation } : {}),
       ...(opts.reexport ? { reexport: opts.reexport } : {}),
     },
     opts.projectNames,
