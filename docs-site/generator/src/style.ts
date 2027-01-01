@@ -4,14 +4,9 @@
  * 1; the checks are its section 4). It runs over the built catalogues, on the same Lezer tree the
  * help panel reads, and reports each breach as a `{ page, rule }` pair for `main.ts` to print.
  */
-import {
-  argumentDescriptions,
-  ensoMarkdownParser,
-  exampleToNodes,
-  RESULT_LINE,
-  splitSections,
-} from './gui'
+import { argumentDescriptions, ensoMarkdownParser, exampleToNodes, splitSections } from './gui'
 import { isFunctionPage, type SiteModel } from './model'
+import { resultViolation, statedResult } from './results'
 
 /** Modules whose functions must follow the house style. */
 export const STYLE_CHECKED_MODULES: readonly string[] = [
@@ -68,9 +63,6 @@ function exampleRules(code: string, n: number): string[] {
   const rules: string[] = []
   const imports = lines.some((line) => /^\s*(import|from)\s/.test(line))
   if (imports) rules.push(`${label} imports`)
-  const lastResult = lines.findLastIndex((line) => RESULT_LINE.test(line))
-  if (lastResult >= 0 && lines.slice(lastResult + 1).some((line) => !RESULT_LINE.test(line)))
-    rules.push(`${label}: the result line is not last`)
   // An import is a statement the panel cannot paste, so it would be reported twice.
   if (!imports) {
     const nodes = exampleToNodes(code)
@@ -123,4 +115,21 @@ export function styleViolations(
     })
   }
   return violations
+}
+
+/**
+ * How the examples of every function of every library state their results (`results.ts`), which the
+ * example check also does, but this needs no engine. `excused` names the examples that need not
+ * state one: those of the check's exceptions list.
+ */
+export function resultViolations(model: SiteModel, excused: ReadonlySet<string>): StyleViolation[] {
+  return model.pages.filter(isFunctionPage).flatMap((page) => {
+    const { sections } = splitSections(page.doc.documentation)
+    const section = sections.find((s) => s.heading === 'Examples')?.text ?? ''
+    return fencedCode(section).flatMap((code, i) => {
+      const id = `${page.module}.${page.title} ${i + 1}`
+      const rule = resultViolation(code, statedResult(section, i + 1), excused.has(id))
+      return rule ? [{ page: page.title, rule: `example ${i + 1} ${rule}` }] : []
+    })
+  })
 }

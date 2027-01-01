@@ -6,6 +6,8 @@
   OpenFreeMap, and your data is never sent anywhere. Without a network your data
   still shows, over the outlines of the countries. The Mapbox token setting is
   gone.][1313]
+- [The examples in a component's help say what they return, shown apart from the
+  code, and are copied without it.][1312]
 - [A component that something open moves aside keeps the place you gave it, and
   goes back there when that is closed, in whatever order things were opened,
   moved and closed. Undo and redo around function frames, visualizations and
@@ -845,6 +847,7 @@
 [1235]: https://github.com/jdunkerley/enso/pull/1235
 [1258]: https://github.com/jdunkerley/enso/pull/1258
 [1064]: https://github.com/jdunkerley/enso/pull/1064
+[1312]: https://github.com/jdunkerley/enso/pull/1312
 [1147]: https://github.com/jdunkerley/enso/pull/1147
 [1239]: https://github.com/jdunkerley/enso/pull/1239
 [1006]: https://github.com/jdunkerley/enso/pull/1006

@@ -29,3 +29,19 @@
 .navbar kbd[class*="searchHint"] {
   color: var(--ifm-color-emphasis-800);
 }
+
+/* What an example returns: a box of output, apart from the dark box of its code. */
+.enso-result pre.prism-code {
+  border-left: 3px solid var(--ifm-color-primary);
+  background-color: var(--ifm-color-emphasis-100) !important;
+  color: var(--ifm-font-color-base) !important;
+}
+/* Prism colours each line and token inline. */
+.enso-result pre.prism-code .token-line,
+.enso-result pre.prism-code span {
+  color: inherit !important;
+}
+/* Nothing to copy: the code above it has its own button. */
+.enso-result button {
+  display: none;
+}
