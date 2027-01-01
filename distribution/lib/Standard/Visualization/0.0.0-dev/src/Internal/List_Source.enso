@@ -54,10 +54,7 @@ private _list_page (list : Vector) ~version (own_layout : List_Layout | Nothing)
     layout = if own_layout.is_nothing.not then own_layout else _known_layout list page_version
     order = if columns.is_nothing then 0.up_to list.length else _known_order list page_version layout columns directions
     shown = if filter_columns.is_nothing then order else
-        (0.up_to filter_columns.length).fold order places-> i->
-            passes = (filter_conditions.at i : Filter_Condition).to_predicate
-            text_of = layout.filter_key list (filter_columns.at i)
-            places.filter (place-> passes (text_of place)) . to_vector
+        _known_filtered list page_version layout order [columns, directions] filter_columns filter_conditions
     length = shown.length
     positions = start.up_to (length.min start+View_Json.server_page_rows)
     # In the order of the list the places are a range, each its own.
@@ -71,7 +68,10 @@ private _list_page (list : Vector) ~version (own_layout : List_Layout | Nothing)
 #  order is kept from one page to the next, and the layout too, as finding it
 #  can mean a look at every item. A list has no name to look them up by; its
 #  version (`ListVersion`) is made from its length and the identity of its
-#  object, which a node's value keeps until the node is computed again.
+#  object, which a node's value keeps until the node is computed again. A list
+#  or dictionary of Java or Python can be changed in place, by another node: its
+#  version is made from its items. An Enso vector that wraps such a list looks
+#  like any other, and keeps its version.
 #
 #  Only the last few orders and layouts are kept, never the list: it can be
 #  large, and is of no use once its node has another value. Two views of one
@@ -100,6 +100,23 @@ private _known_order (list : Vector) (version : Text) (layout : List_Layout) (co
             _sorted places key_of (if directions.at i == -1 then Sort_Direction.Descending else Sort_Direction.Ascending)
         RecentValues.LIST_ORDERS.put key order
         order
+
+## Those of the places `order` whose items pass the conditions on the
+   `filter_columns`. Kept as the order is: reading a million keys as text takes
+   seconds.
+   - `sorting`: what `order` is sorted by.
+private _known_filtered (list : Vector) (version : Text) (layout : List_Layout) order (sorting : Vector) (filter_columns : Vector Integer) filter_conditions -> Vector Integer =
+    conditions = filter_conditions.map c-> (c : Filter_Condition)
+    # As JSON, in which a text `1, 2` differs from two numbers.
+    key = version + " " + sorting.to_json + filter_columns.to_json + conditions.to_json
+    found = RecentValues.LIST_FILTERED.get key
+    if found.is_nothing.not then found else
+        filtered = (0.up_to filter_columns.length).fold order places-> i->
+            passes = conditions.at i . to_predicate
+            text_of = layout.filter_key list (filter_columns.at i)
+            places.filter (place-> passes (text_of place)) . to_vector
+        RecentValues.LIST_FILTERED.put key filtered
+        filtered
 
 ## The IDE's number for the column of the items' places.
 place_column = -1

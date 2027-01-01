@@ -24,7 +24,9 @@ class ReentrantLocking extends Locking {
   /** Lower than contextLocks. Higher than anything else. */
   private val compilationLock = new ReentrantReadWriteLock(true)
 
-  /** The highest lock. Always obtain first. Guarded by contextMapLock. */
+  /** The highest lock, but for the run lock that is part of it. Always obtain
+    * first. Guarded by contextMapLock.
+    */
   private var contextLocks = Map.empty[UUID, ContextLock]
 
   /** Guards contextLocks */
@@ -40,7 +42,11 @@ class ReentrantLocking extends Locking {
         contextLocks(contextId)
       } else {
         val lock =
-          new ContextLockImpl(new ReentrantReadWriteLock(true), contextId)
+          new ContextLockImpl(
+            new ReentrantReadWriteLock(true),
+            new ReentrantLock(true),
+            contextId
+          )
         contextLocks += (contextId -> lock)
         lock
       }
@@ -315,6 +321,37 @@ class ReentrantLocking extends Locking {
   }
 
   /** @inheritdoc */
+  override def withRunLock[T](
+    lock: ContextLock,
+    where: Class[_],
+    callable: Callable[T]
+  ): T = {
+    assertNoContextLock(s"Cannot acquire run lock [${where.getSimpleName}]")
+    val runLock             = lock.asInstanceOf[ContextLockImpl].run
+    var lockTimestamp: Long = 0
+    try {
+      lockTimestamp = logLockAcquisition(runLock, "run lock", where)
+      callable.call()
+    } catch {
+      case _: InterruptedException =>
+        logger.debug(
+          "Failed [{}] to acquire lock: interrupted",
+          where.getSimpleName
+        )
+        null.asInstanceOf[T]
+    } finally {
+      if (lockTimestamp != 0) {
+        runLock.unlock()
+        logger.trace(
+          "Kept run lock [{}] for {}ms",
+          where.getSimpleName,
+          System.currentTimeMillis - lockTimestamp
+        )
+      }
+    }
+  }
+
+  /** @inheritdoc */
   override def removeContextLock(lock: ContextLock): Unit = {
     val contextLock = lock.asInstanceOf[ContextLockImpl]
     contextMapLock.lock()
@@ -454,8 +491,16 @@ class ReentrantLocking extends Locking {
     getContextLock(contextId)
   }
 
-  private case class ContextLockImpl(lock: ReentrantReadWriteLock, uuid: UUID)
-      extends ContextLock
+  /** @param lock the lock of the context
+    * @param run held by the execution of the context that runs; obtained before
+    *            any other lock
+    * @param uuid the context
+    */
+  private case class ContextLockImpl(
+    lock: ReentrantReadWriteLock,
+    run: ReentrantLock,
+    uuid: UUID
+  ) extends ContextLock
 
   override def tryWithReadCompilationLock(
     where: Class[_],
