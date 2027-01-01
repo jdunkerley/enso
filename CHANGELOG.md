@@ -733,6 +733,8 @@
   libraries outside the repository is tracked in #502.][492]
 - [Connection, file format, return type and e-mail dropdowns list the installed
   libraries' choices, even those not imported yet][465]
+- [SQL Server tables support `distinct`, row numbers, `take`, `drop` and
+  `get_row`, and temporary tables there are temporary.][1288]
 - [Redshift connections no longer read the PostgreSQL `.pgpass` file][464]: pass
   credentials explicitly or use AWS credentials.
 - [PostgreSQL][481] and [SQLite][468] are now their own libraries,
@@ -761,6 +763,8 @@
 - [Database connections and tables can be saved as local datalinks][276]:
   `save_as_data_link` now accepts a local `File` as well as an `Enso_File`. The
   password is stored as a local secret reference, not in the `.datalink` file.
+- [`take` and `drop` of the first rows work on a database table that is not
+  sorted; the database picks the rows.][1248]
 - [Secrets work without Enso Cloud][262]: `Enso_Secret.create` and `get` keep
   secrets in an encrypted local file (`secret://name`), which can be used in
   HTTP headers, database credentials and datalinks. Without a `parent`,
@@ -840,6 +844,7 @@
 [878]: https://github.com/jdunkerley/enso/pull/878
 [895]: https://github.com/jdunkerley/enso/pull/895
 [891]: https://github.com/jdunkerley/enso/pull/891
+[1288]: https://github.com/jdunkerley/enso/pull/1288
 [846]: https://github.com/jdunkerley/enso/pull/846
 [822]: https://github.com/jdunkerley/enso/pull/822
 [1244]: https://github.com/jdunkerley/enso/pull/1244
@@ -904,6 +909,7 @@
 [465]: https://github.com/jdunkerley/enso/pull/465
 [116]: https://github.com/jdunkerley/enso/pull/116
 [276]: https://github.com/jdunkerley/enso/pull/276
+[1248]: https://github.com/jdunkerley/enso/pull/1248
 [262]: https://github.com/jdunkerley/enso/pull/262
 [255]: https://github.com/jdunkerley/enso/pull/255
 [256]: https://github.com/jdunkerley/enso/pull/256
