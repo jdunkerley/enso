@@ -35,8 +35,10 @@ const DOC = [
   '```',
   'date = Date.new 2020 12 23',
   'later = date.add_days 7',
-  '# → 2020-12-30',
   '```',
+  'Returns a Date',
+  '',
+  '    2020-12-30',
   '',
   '### A comparison',
   '```',
@@ -85,16 +87,22 @@ function modelOf(documentation: string, library = 'Standard.Base') {
 
 const examples = () => libraryExamples(modelOf(DOC))
 
-test('every example of a function, numbered and with its table', () => {
-  expect(examples().map((e) => [e.id, e.n, e.table])).toEqual([
-    [`${DATE}.Date.add_days 1`, 1, undefined],
+test('every example of a function, numbered and with its result', () => {
+  expect(examples().map((e) => [e.id, e.n, e.result])).toEqual([
+    [
+      `${DATE}.Date.add_days 1`,
+      1,
+      { kind: 'value', type: 'Date', varies: false, value: ['2020-12-30'] },
+    ],
     [
       `${DATE}.Date.add_days 2`,
       2,
-      [
-        ['a', 'b'],
-        ['1', '_Nothing_'],
-      ],
+      {
+        kind: 'value',
+        type: 'Table',
+        varies: false,
+        value: ['| a | b |', '|---|---|', '| 1 | _Nothing_ |'],
+      },
     ],
   ])
 })
@@ -110,11 +118,9 @@ test('an example is taken apart statement by statement', () => {
       '     Number.from (that:Complex) = that.re',
       '     double x = x * 2',
       '     a = double 1',
-      '     # → 2',
       '     double a == 4',
       '     [1].map x->',
       '         x % 2 == 0',
-      '     # => [False]',
     ].join('\n'),
   )
   expect(parts.imports).toEqual(['import Standard.Examples'])
@@ -128,11 +134,6 @@ test('an example is taken apart statement by statement', () => {
     '        x % 2 == 0',
   ])
   expect(parts.value).toBe('docs_value_2')
-  expect(parts.claims).toEqual([
-    { name: 'a', kind: 'result', text: '2' },
-    { name: 'docs_value_1', kind: 'comparison', text: 'double a == 4' },
-    { name: 'docs_value_2', kind: 'result', text: '[False]' },
-  ])
 })
 
 test('a name given to an indented block is a value, and a function is not', () => {
@@ -140,13 +141,13 @@ test('a name given to an indented block is a value, and a function is not', () =
   expect(splitExample('double x =\n    x * 2').value).toBeUndefined()
 })
 
-test('a module imports what pasting the example would, and reports its value and claims', () => {
+test('a module imports what pasting the example would, and reports its value', () => {
   const model = modelOf(DOC)
   const [example] = libraryExamples(model)
   const module = exampleModule(example!, publicTypeNames(model, 'Standard.Base'))
   expect(module).toContain(`import ${DATE}.Date\n`)
   expect(module).toContain(
-    'run_example docs_report =\n    date = Date.new 2020 12 23\n    later = date.add_days 7\n    docs_report later\n    docs_report later\n',
+    'run_example docs_report =\n    date = Date.new 2020 12 23\n    later = date.add_days 7\n    docs_report later\n',
   )
 })
 
@@ -258,56 +259,73 @@ const example = (parts: Partial<Example>): Example => ({
   library: 'Standard.Base',
   n: 1,
   code: '',
-  table: undefined,
+  result: { kind: 'action', line: 'Prints it.' },
   imports: [],
   definitions: [],
   body: ['x = 1'],
   value: 'x',
-  claims: [],
   ...parts,
 })
 
 const printed = (...values: string[][]): Printed => ({ values, ended: true })
 
-const stating = (text: string) => example({ claims: [{ name: 'x', kind: 'result', text }] })
+const stating = (type: string, ...value: string[]) =>
+  example({ result: { kind: 'value', type, varies: false, value } })
 
-test('a stated result matches any form of the value, and any way of writing a number', () => {
-  expect(compare(stating('11M 8D'), printed(['x'], ['(P)', '11M 8D']))).toEqual({ kind: 'match' })
-  expect(compare(stating('123456789.5'), printed(['x'], ['1.234567895E8']))).toEqual({
+const differing = (message: string) => ({ kind: 'differs', message })
+
+test('a result names the type and any form of the value, or any way of writing a number', () => {
+  const period = printed(['Period', '(P)', '11M 8D'])
+  expect(compare(stating('Period', '11M 8D'), period)).toEqual({ kind: 'match' })
+  expect(compare(stating('Float', '123456789.5'), printed(['Float', '1.234567895E8']))).toEqual({
     kind: 'match',
   })
-  expect(compare(stating('Decimal.new "30.60"'), printed(['x'], ['30.6']))).toEqual({
+  expect(compare(stating('Text', '\'a "b"\''), printed(['Text', '"a "b""', 'a "b"']))).toEqual({
     kind: 'match',
   })
-  expect(compare(stating('\'a "b"\''), printed(['x'], ['"a "b""', 'a "b"']))).toEqual({
-    kind: 'match',
-  })
-  expect(compare(stating('13'), printed(['x'], ['-13']))).toEqual({
-    kind: 'differs',
-    message: 'states "13", gives "-13"',
-  })
+  expect(compare(stating('Period'), period)).toEqual({ kind: 'match' })
+  expect(compare(stating('Integer', '13'), printed(['Integer', '-13']))).toEqual(
+    differing('states "13", gives "-13"'),
+  )
+  expect(compare(stating('Float', '13'), printed(['Integer', '13']))).toEqual(
+    differing('states a Float, gives a Integer: "13"'),
+  )
 })
 
-test('a comparison has to be true, and a table as stated', () => {
-  const claim = example({ claims: [{ name: 'x', kind: 'comparison', text: 'a == b' }] })
-  expect(compare(claim, printed(['True'], ['True']))).toEqual({ kind: 'match' })
-  expect(compare(claim, printed(['False'], ['False']))).toEqual({
-    kind: 'differs',
-    message: '`a == b` is False',
+test('a value that differs from run to run is compared by its type', () => {
+  const today = example({
+    result: { kind: 'value', type: 'Date', varies: true, value: ['2020-12-23'] },
   })
-  const table = example({
-    table: [
-      ['a', 'b'],
-      ['1', '_Nothing_'],
-      ['true', '""'],
-    ],
+  expect(compare(today, printed(['Date', '2027-01-01']))).toEqual({ kind: 'match' })
+  expect(compare(today, printed(['Text', '2027-01-01'])).kind).toBe('differs')
+})
+
+test('a table is compared row by row', () => {
+  const table = stating('Table', '| a | b |', '|---|---|', '| 1 | _Nothing_ |', '| true | "" |')
+  expect(compare(table, printed(['Table', 'TABLE a\tb\n1\tNothing\nTrue\t']))).toEqual({
+    kind: 'match',
   })
-  expect(compare(table, printed(['TABLE a\tb\n1\tNothing\nTrue\t']))).toEqual({ kind: 'match' })
-  expect(compare(table, printed(['TABLE a\n1'])).kind).toBe('differs')
+  expect(compare(table, printed(['Table', 'TABLE a\n1'])).kind).toBe('differs')
+  const pipes = stating('Column', '| a \\|\\| b |', '|--------|', '| 1 |')
+  expect(compare(pipes, printed(['Column', 'TABLE a || b\n1']))).toEqual({ kind: 'match' })
+})
+
+test('an error is stated by its message or its type, whether it is returned or thrown', () => {
+  const error = (...value: string[]) => example({ result: { kind: 'error', value } })
+  const returned = printed(['error', 'Error: bad', 'Bad'])
+  expect(compare(error('bad'), returned)).toEqual({ kind: 'match' })
+  expect(compare(error('Bad'), returned)).toEqual({ kind: 'match' })
+  expect(compare(error('other'), returned).kind).toBe('differs')
+  expect(compare(error('boom'), { values: [], panic: 'boom', ended: true })).toEqual({
+    kind: 'match',
+  })
+  expect(compare(error('bad'), printed(['Integer', '1']))).toEqual(
+    differing('states an error, gives a Integer: "1"'),
+  )
 })
 
 test('a panic, an unstated error and an example that never ended fail', () => {
-  expect(compare(example({ body: ['# → 1'] }), printed(['Nothing']))).toEqual({
+  expect(compare(example({ body: ['# a comment'] }), printed(['Nothing']))).toEqual({
     kind: 'failed',
     message: 'it has no code',
   })
@@ -315,14 +333,10 @@ test('a panic, an unstated error and an example that never ended fail', () => {
     kind: 'failed',
     message: 'boom',
   })
-  expect(compare(example({}), printed(['Error: bad', 'Bad']))).toEqual({
+  expect(compare(stating('Integer', '1'), printed(['error', 'Error: bad', 'Bad']))).toEqual({
     kind: 'failed',
     message: 'Error: bad',
   })
-  expect(compare(stating('Bad'), printed(['Error: bad', 'Bad'], ['Error: bad', 'Bad']))).toEqual({
-    kind: 'match',
-  })
-  expect(compare(stating('e.g. 1'), printed(['Error: bad'], ['Error: bad'])).kind).toBe('failed')
   expect(compare(example({}), { values: [], ended: false }).kind).toBe('failed')
   expect(compare(example({}), undefined).kind).toBe('failed')
 })
@@ -353,6 +367,17 @@ test('a failure needs an entry, and an entry has to be needed', () => {
   expect(messages(ran(match), [entry({})])).toContain(
     'its entry needs exactly one of notRun, fails and differs',
   )
+})
+
+test('a result is stated after the code, unless the example is private or has an entry', () => {
+  const messages = (parts: Partial<Example>, exceptions: ExampleException[] = []) =>
+    findings([{ example: example(parts), outcome: match }], exceptions).map((f) => f.message)
+  expect(messages({ result: undefined })[0]).toContain('states no result')
+  expect(messages({ result: undefined, id: 'M.f (private) 1' })).toEqual([])
+  expect(messages({ result: undefined }, [entry({ differs: true })])).toEqual([
+    'now gives what it states: remove its entry',
+  ])
+  expect(messages({ code: 'x = 1\n# → 1' })[0]).toContain('in a comment of the code')
 })
 
 test('an example that reaches outside is not run, and needs an entry that says so', () => {

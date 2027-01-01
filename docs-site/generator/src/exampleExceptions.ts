@@ -84,24 +84,9 @@ export const EXAMPLE_EXCEPTIONS: readonly ExampleException[] = [
     notRun: 'files',
   },
   {
-    example: 'Standard.Base.Error.Error.catch 3',
-    reason: 'needs an error type the reader defines',
-    fails: 'The name `Some_Error` could not be found.',
-  },
-  {
-    example: 'Standard.Base.Error.Error.map_error 1',
-    reason: 'shows an error on purpose',
-    fails: 'The element 10 was not found.',
-  },
-  {
     example: 'Standard.Base.Error.Error.if_not_error 1',
     reason: 'works on a `file` the reader has',
     fails: 'The name `file` could not be found.',
-  },
-  {
-    example: 'Standard.Base.Error.Any.map_error 1',
-    reason: 'shows an error on purpose',
-    fails: 'Example_Error_Type.Error',
   },
   {
     example: 'Standard.Base.Error.Any.if_not_error 1',
@@ -117,16 +102,6 @@ export const EXAMPLE_EXCEPTIONS: readonly ExampleException[] = [
     example: 'Standard.Base.Network.HTTP.HTTP.clear_response_cache 1',
     reason: 'bug: it calls `EnsoSecretHelper.getCache`, which does not exist',
     fails: 'getCache',
-  },
-  {
-    example: 'Standard.Base.Panic.Panic.recover 1',
-    reason: 'shows an error on purpose',
-    fails: 'Illegal Argument: Oh!',
-  },
-  {
-    example: 'Standard.Base.Panic.Panic.recover 2',
-    reason: 'shows an error on purpose',
-    fails: 'Illegal Argument: Oh!',
   },
   {
     example: 'Standard.Base.Network.HTTP.Response.Response.headers 1',
@@ -162,16 +137,6 @@ export const EXAMPLE_EXCEPTIONS: readonly ExampleException[] = [
     example: 'Standard.Base.Data.Vector.Vector.sort 3',
     reason: 'needs a type the reader defines',
     fails: 'The name `My_Type` could not be found.',
-  },
-  {
-    example: 'Standard.Base.Nothing.Nothing.if_not_nothing 1',
-    reason: 'works on a `my_result` the reader has',
-    fails: 'The name `my_result` could not be found.',
-  },
-  {
-    example: 'Standard.Base.Nothing.Any.if_not_nothing 1',
-    reason: 'works on a `my_result` the reader has',
-    fails: 'The name `my_result` could not be found.',
   },
   {
     example: 'Standard.Base.Data.read 1',
@@ -262,26 +227,6 @@ export const EXAMPLE_EXCEPTIONS: readonly ExampleException[] = [
     example: 'Standard.Table.Table.Table.drop 2',
     reason: 'works on a `table` the reader has',
     fails: 'The name `table` could not be found.',
-  },
-  {
-    example: 'Standard.Table.Table.Table.transpose 1',
-    reason: 'is a drawing of the input and result tables, not code',
-    fails: 'The name `Id` could not be found.',
-  },
-  {
-    example: 'Standard.Table.Table.Table.transpose 2',
-    reason: 'is a drawing of the input and result tables, not code',
-    fails: 'The name `Id` could not be found.',
-  },
-  {
-    example: 'Standard.Table.Table.Table.cross_tab 1',
-    reason: 'is a drawing of the input and result tables, not code',
-    fails: 'The name `Id` could not be found.',
-  },
-  {
-    example: 'Standard.Table.Table.Table.cross_tab 2',
-    reason: 'is a drawing of the input and result tables, not code',
-    fails: 'The name `Id` could not be found.',
   },
   {
     example: 'Standard.Table.Table.Table.write 1',
@@ -457,21 +402,6 @@ export const EXAMPLE_EXCEPTIONS: readonly ExampleException[] = [
     example: 'Standard.Test.Extensions.Error.should_succeed 1',
     reason: 'writes a file',
     notRun: 'files',
-  },
-  {
-    example: 'Standard.Test.Test.Test.fail 1',
-    reason: 'shows a failure on purpose',
-    fails: 'Something went wrong.',
-  },
-  {
-    example: 'Standard.XML.Table_Extensions.Table.to_xml 1',
-    reason: 'is a drawing of the input table and the XML, not code',
-    fails: 'The name `Title` could not be found.',
-  },
-  {
-    example: 'Standard.XML.Table_Extensions.Table.to_xml 2',
-    reason: 'is a drawing of the input table and the XML, not code',
-    fails: 'The name `Books` could not be found.',
   },
   {
     example: 'Standard.XML.XML.XML_Document.from_file 1',

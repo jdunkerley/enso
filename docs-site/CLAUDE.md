@@ -206,17 +206,44 @@ How it works:
 - **One engine launch** compiles every module and runs the ones to run. An
   example that does not compile, or that ends the run, is reported and left out,
   and the rest run again (today two launches).
-- **What an example states:** a `# → value` or `# => value` line after the
-  statement it is about; a top-level `a == b`, which must be `True` (for two
-  columns, every row); and the Markdown table that follows the code, if the
-  example's value is a table or column. Without any of these it only has to run,
-  and must not end in a dataflow error or a panic.
+- **What an example states** (`results.ts`): the line after its code fence, with
+  the value indented four or more columns under it. One example, one result, and
+  nothing about it in the code.
+
+  ````
+  ```
+        date = Date.new 2020 12 23
+  ```
+
+  Returns a Date
+
+        2020-12-23
+  ````
+
+  - `Returns a Date`, `Returns an Integer`, …: the public type name and its
+    article. A `Text` value is written as code writes it (`'Hello'`), a table as
+    a Markdown table (at most about ten rows; shorten the input, not the result;
+    a `|` in a cell is `\|`). `Returns Nothing` stands alone.
+  - `Returns a Date, such as`: a value that differs from run to run (today,
+    random, a path). It is run and only its type is compared.
+  - `Returns an error`: then its message or its type's name. A thrown panic
+    matches too.
+  - `Prints …` or `Writes …`: nothing to return; one line saying what it does.
+  - The value may be left out where it tells a reader nothing (an image) or
+    cannot be known (an example that reaches the network).
+
+  Every example of a public function needs one of these unless it is in the
+  exceptions list; one in the list should still state its result when it can be
+  known. A result in a comment of the code (`# →`, `# =>`) is refused, private
+  functions included. The style gate (`resultViolations` in `style.ts`) checks
+  the same two rules from the catalogues, with no engine. Examples on a type's
+  or module's doc comment follow the same format, but nothing checks them.
+
 - An example with no code at all (only a comment) fails.
-- **Comparison:** the stated text must equal the value's `to_text`,
-  `to_display_text` or `pretty` (a `Text` in double or single quotes; an error
-  as `Error: …` or its type's name). Numbers are compared as numbers, and table
-  cells without their quotes. A result starting with `e.g.` is illustrative and
-  not compared.
+- **Comparison:** the type must be the value's, and the stated value must equal
+  the value's `to_text`, `to_display_text` or `pretty` (a `Text` in quotes).
+  Numbers are compared as numbers, tables row by row, cells without their
+  quotes. An error value or a panic nothing states is a failure.
 - The JVM runs in UTC with US English, so a result does not depend on the
   machine. No `-ea`: the examples are not tests of the engine.
 
@@ -262,10 +289,11 @@ From the catalogues of develop run 41928058656 (2026.1.1-dev):
 - **Dotted paths, local half:** `serve` redirects `…/Table.filter` to
   `…/Table.filter/` and serves the page. The GitHub Pages half is checked after
   the first deploy (plan PR 3).
-- **Result tables:** the indented `| … |` rows under "Returns a Table" in
-  examples are code blocks to the Markdown parser (so the IDE's help panel shows
-  them as code); `mdx.ts` turns a code block made only of table rows into a
-  table, so the site shows tables.
+- **Results:** the indented value under "Returns …" is a code block to the
+  Markdown parser. A block made only of `| … |` rows becomes a table, on the
+  site (`mdx.ts`) and in the IDE's help panel (`resultTables.ts`); any other is
+  drawn as a result box, apart from the code (`.enso-result` in `custom.css`;
+  `cm-exampleResult` in the IDE).
 - **Case collisions:** 30 pairs, handled by `CaseSafeDirs` (see Gotchas).
 - **Accessibility:** the axe, keyboard and touch tests pass on the fixture build
   and on the real `Table.filter` and `Table` pages, in both modes.

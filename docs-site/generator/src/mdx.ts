@@ -142,13 +142,20 @@ function emit(node: SyntaxNode, source: string, options: MdxOptions): string {
 /** Convert doc-comment Markdown (prerendered or standard) to MDX. */
 export function markdownToMdx(markdown: string, options: MdxOptions = {}): string {
   const blocks: string[] = []
+  // whether the block before said what an example returns
+  let returns = false
   for (
     let block = ensoMarkdownParser.parse(markdown).topNode.firstChild;
     block;
     block = block.nextSibling
   ) {
     if (block.name === 'YAMLFrontMatter') continue
-    blocks.push(guardEsm(emit(block, markdown, options)))
+    let text = emit(block, markdown, options)
+    // The value an example returns is output, not more code: it is set apart (`custom.css`).
+    if (returns && block.name === 'CodeBlock' && text.startsWith('```enso'))
+      text = `<div className="enso-result">\n\n${text.replace('```enso', '```text')}\n\n</div>`
+    returns = block.name === 'Paragraph' && markdown.startsWith('Returns ', block.from)
+    blocks.push(guardEsm(text))
   }
   return blocks.join('\n\n')
 }

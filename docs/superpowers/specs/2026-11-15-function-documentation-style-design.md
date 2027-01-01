@@ -32,9 +32,9 @@ converting any type other than `Date`.
 1. **Date is the pilot.** The style is defined and Date is fixed to it; other
    types follow later as separate tickets.
 2. **An example is a small graph.** One node per line, `name = expression`, no
-   imports, no `example_*` names; an optional trailing `# → value` line gives
-   the result and is not pasted. A **Copy** button puts the example on the
-   clipboard as connected, named nodes.
+   imports, no `example_*` names; what it returns is stated after the code
+   ("Returns …", changed 2027-01-01 from a `# → value` line in the code). A
+   **Copy** button puts the example on the clipboard as connected, named nodes.
 3. **Arguments are merged from code and doc.** Type and default come from the
    signature, the widget kind from annotations and type, the description from
    the doc's `## Arguments` bullets, so the documentation cannot contradict the
@@ -115,9 +115,11 @@ converting any type other than `Date`.
 start = Date.new 2020 1 1 end = Date.new 2020 2 1 days = start.work_days_until
 end
 
-# → 23
-
 ```
+
+Returns an Integer
+
+      23
 
 ## Remarks
 ### Including the end date
@@ -138,8 +140,9 @@ Rules:
   - No imports: `Standard.Base` is imported in every project, and the paste path
     adds other detected imports. No `example_*` names.
   - A method's example starts by constructing its `self` value as a node.
-  - An optional last line `# → value` states the result. It is shown, never
-    pasted.
+  - No result in the code. A `Returns …` line after the block states it, with
+    the value indented under it; every example of every function has one (the
+    forms are in `docs-site/CLAUDE.md`, "What an example states").
   - The first example is the common case.
 - **`## Remarks`:** optional, with `###` subsections. The panel collapses it.
 - **Signature:** every argument has a type ascription and the return type is
@@ -189,8 +192,8 @@ All in `app/gui/src/project-view/components/ComponentHelp/`.
   in place, so nothing is silently lost.
 - Each fenced block under `## Examples` gets a **Copy** button, a CodeMirror
   widget decoration in the read-only editor (next to `decoration/blocks.ts`,
-  which already marks fenced code lines). A trailing `# → value` line is drawn
-  in a muted result style.
+  which already marks fenced code lines). The value under "Returns …" is drawn
+  in a result box.
 - `## Remarks` is collapsed under a disclosure.
 
 **The docs site** keeps its React `ComponentNode`, but builds its tooltips from
@@ -204,11 +207,11 @@ say the same things.
 1. Parse the example as a block with the GUI's Enso parser.
 2. Each top-level statement becomes a `CopiedNode`: an assignment `name = expr`
    gives `{binding: name, expression: expr}`, a bare expression gives
-   `{expression}`. Comments (including `# → value`) are dropped.
+   `{expression}`. Comments are dropped.
 3. Positions: stacked vertically from the first node, one default node height
    plus the usual gap apart, in `metadata.position`.
 4. The Copy button writes `clipboardNodeData(nodes)`: the Enso clipboard type,
-   plus the example's text without the result line as `text/plain`.
+   plus the example's code as `text/plain`.
 
 Pasting is the normal Ctrl+V path, so unique names, rewritten references and
 detected imports come for free. The plain-text paste path does not change. An
@@ -226,7 +229,7 @@ are converted):
   `## Arguments` bullet names a missing argument;
 - at least one example;
 - every example parses with one node per line, has no imports and no `example_*`
-  binding, and its result line, if any, is the last line.
+  binding, and states its result after the code, not in it.
 
 The site's CI job (`docs-site` on pull requests touching `distribution/lib/**`)
 runs them, so a Date doc change that breaks the style fails its PR.
@@ -277,8 +280,8 @@ out by hand and checked by running the example in the IDE once.
 
 Follow-up tickets:
 
-- Check every `# → value` by running the examples (a generated Enso test from
-  the catalogue is the likely route).
+- Check every stated result by running the examples (done: `check-examples`,
+  #801).
 - A live preview node with working widgets in the panel.
 - One ticket per type for the rollout, starting with the rest of `Data/Time`
   (`Date_Time`, `Time_Of_Day`, `Period`, `Duration`, `Date_Range`).

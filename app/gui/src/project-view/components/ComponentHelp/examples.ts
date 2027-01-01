@@ -1,9 +1,6 @@
 import type { CopiedNode } from '@/components/GraphEditor/copiedNode'
 import * as Ast from 'ydoc-shared/ast'
 
-/** A `# → value` line: an example's stated result, shown but never pasted. */
-export const RESULT_LINE = /^\s*#\s*→/
-
 /**
  * Vertical distance between the pasted nodes of an example: `DEFAULT_NODE_SIZE.y` (32, in
  * `ComponentBrowser/placement.ts`) plus a gap. Not imported, to keep this module loadable by the
@@ -11,13 +8,9 @@ export const RESULT_LINE = /^\s*#\s*→/
  */
 const NODE_STEP = 56
 
-/** The example's code without its result line(s). */
+/** The example's code, as it is copied. */
 export function exampleCodeText(code: string): string {
-  return code
-    .split('\n')
-    .filter((line) => !RESULT_LINE.test(line))
-    .join('\n')
-    .trim()
+  return code.trim()
 }
 
 function hasInvalid(ast: Ast.Ast): boolean {

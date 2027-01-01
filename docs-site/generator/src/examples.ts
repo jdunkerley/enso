@@ -8,32 +8,14 @@ import { parse } from 'yaml'
 import type { ExampleException, SideEffect } from './exampleExceptions'
 import { Ast, splitSections } from './gui'
 import { isFunctionPage, type Page, type SiteModel } from './model'
+import { resultViolation, statedResult, type Stated } from './results'
 import { fencedCode } from './style'
 
 /** The libraries whose types an example of any library can name: those of a new project. */
 const CORE_LIBRARIES: readonly string[] = ['Standard.Base', 'Standard.Table', 'Standard.Database']
 
-/**
- * A result line starting with this is illustrative: the example's value differs from run to run
- * (today's date, a file path), so it is run but not compared.
- */
-export const ILLUSTRATIVE = 'e.g.'
-
 /** An `import` line. The parser reads one as an import only at the top of a module. */
 const IMPORT = /^(from|import|polyglot)\s/
-
-/** `# → value`, which the help panel knows, and the older `# => value`. */
-const STATED = /^\s*#\s*(?:→|=>)\s*(.*)$/
-
-/** Something an example states about a value it computes. */
-export interface Claim {
-  /** The name that holds the value in the example's method. */
-  name: string
-  /** `comparison`: an `a == b` line, which must be `True`; `result`: a `# →` or `# =>` line. */
-  kind: 'comparison' | 'result'
-  /** The line as written (`comparison`), or the stated value (`result`). */
-  text: string
-}
 
 export interface ExampleParts {
   /** The `import` lines, which belong at the top of a module. */
@@ -44,7 +26,6 @@ export interface ExampleParts {
   body: string[]
   /** The name that holds the example's value, if it has one. */
   value: string | undefined
-  claims: Claim[]
 }
 
 export interface Example extends ExampleParts {
@@ -54,8 +35,8 @@ export interface Example extends ExampleParts {
   /** 1-based, as the style check counts them. */
   n: number
   code: string
-  /** The rows of the result table that follows the code, its header first. */
-  table: string[][] | undefined
+  /** What follows the code says it gives. */
+  result: Stated | undefined
 }
 
 /** The code without the indentation all its lines share. */
@@ -80,7 +61,7 @@ function statementChunks(lines: string[]): string[][] {
 
 /**
  * Takes an example apart, statement by statement, with the IDE's parser: what goes to the top of a
- * module, what is the body of a method, which name holds its value and what it states about it.
+ * module, what is the body of a method and which name holds its value.
  */
 export function splitExample(code: string): ExampleParts {
   const parts: ExampleParts = {
@@ -88,12 +69,10 @@ export function splitExample(code: string): ExampleParts {
     definitions: [],
     body: [],
     value: undefined,
-    claims: [],
   }
   let bare = 0
   for (const chunk of statementChunks(dedent(code))) {
-    const stated = chunk.flatMap((line) => STATED.exec(line)?.[1]?.trim() ?? [])
-    const lines = chunk.filter((line) => !STATED.test(line))
+    const lines = [...chunk]
     while (lines.at(-1)?.trim() === '') lines.pop()
     const text = lines.join('\n')
     const [statement] = text ? [...Ast.parseBlock(text).statements()] : []
@@ -118,40 +97,9 @@ export function splitExample(code: string): ExampleParts {
       if (oneLine) parts.body.push(`${name} = ${lines[0]}`, ...lines.slice(1))
       else parts.body.push(`${name} =`, ...lines.map((line) => '    ' + line))
       parts.value = name
-      const expression =
-        statement instanceof Ast.ExpressionStatement ? statement.expression : undefined
-      if (expression instanceof Ast.OprApp && expression.operator.ok) {
-        if (expression.operator.value.code() === '==')
-          parts.claims.push({ name, kind: 'comparison', text: expression.code() })
-      }
     }
-    if (stated.length && parts.value)
-      parts.claims.push({ name: parts.value, kind: 'result', text: stated.join('\n') })
   }
   return parts
-}
-
-/** The Markdown table that follows the `n`th fenced block of a section, if one does. */
-function tableAfter(section: string, n: number): string[][] | undefined {
-  const lines = section.split('\n')
-  let fences = 0
-  let i = 0
-  for (; i < lines.length && fences < 2 * n; i++) if (lines[i]!.trim().startsWith('```')) fences++
-  const rows: string[][] = []
-  for (; i < lines.length; i++) {
-    const line = lines[i]!.trim()
-    if (line.startsWith('###') || line.startsWith('```')) break
-    if (line.startsWith('|'))
-      rows.push(
-        line
-          .replace(/^\||\|$/g, '')
-          .split('|')
-          .map((cell) => cell.trim()),
-      )
-    else if (rows.length) break
-  }
-  const filled = rows.filter((row) => !row.every((cell) => /^:?-+:?$/.test(cell)))
-  return filled.length ? filled : undefined
 }
 
 /** The examples of a function's page. */
@@ -163,7 +111,7 @@ function pageExamples(page: Page): Example[] {
     library: page.library,
     n: i + 1,
     code,
-    table: tableAfter(section, i + 1),
+    result: statedResult(section, i + 1),
     ...splitExample(code),
   }))
 }
@@ -188,12 +136,22 @@ export function privateExamples(library: string, module: string, source: string)
     if (!privateModule && !block.some((line) => line.trim() === 'private: true')) continue
     const declaration = lines.slice(i).find((line) => line.trim() && !/^\s*@/.test(line))
     const name = /^\s*(?:type\s+|private\s+)?(\S+)/.exec(declaration ?? '')?.[1] ?? 'module'
-    let heading = ''
-    let code: string[] | undefined
+    // the `## Examples` section of the comment
+    let inExamples = false
+    let inCode = false
+    const section: string[] = []
     for (const line of block) {
-      const text = line.trim()
-      if (text.startsWith('```')) {
-        if (code && heading === 'Examples') {
+      if (line.trim().startsWith('```')) inCode = !inCode
+      // a `##` line inside the code is a comment of that code, not a heading
+      if (!inCode && /^## [A-Z]/.test(line.trim())) inExamples = line.trim() === '## Examples'
+      else if (inExamples) section.push(line)
+    }
+    const text = section.join('\n')
+    let code: string[] | undefined
+    let i_ = 0
+    for (const line of section) {
+      if (line.trim().startsWith('```')) {
+        if (code) {
           const n = (counts.get(name) ?? 0) + 1
           counts.set(name, n)
           const written = code.join('\n')
@@ -202,13 +160,12 @@ export function privateExamples(library: string, module: string, source: string)
             library,
             n,
             code: written,
-            table: undefined,
+            result: statedResult(text, ++i_),
             ...splitExample(written),
           })
         }
         code = code ? undefined : []
       } else if (code) code.push(line)
-      else if (/^## [A-Z]/.test(text)) heading = text.slice(3).trim()
     }
   }
   return examples
@@ -251,7 +208,7 @@ export const END_MARKER = '@@docs-example-end'
  * The helpers of the generated `Main.enso`. A value is printed in the forms a stated result may take,
  * one per line: its `to_text`, its `to_display_text` and its `pretty`; a `Text` in double quotes,
  * as an example would write it; a dataflow error as `Error: ` and its payload's `to_display_text`, and its
- * payload's type; a table or a column as its names and rows.
+ * payload's type; a table or a column as its names and rows. The type's name comes first.
  */
 const PRELUDE = `
 docs_check_row cells = cells.map (x-> x.to_display_text) . to_vector . join '\\t'
@@ -261,14 +218,15 @@ docs_check_table names rows =
     ["TABLE " + (lines.join '\\n')]
 
 docs_check_forms value =
-    if value.is_error then ["Error: " + value.catch.to_display_text, (Meta.type_of value.catch).to_text] else
+    # the type's name first
+    if value.is_error then ["error", "Error: " + value.catch.to_display_text, (Meta.type_of value.catch).to_text] else
         case value of
             # first: a table or column with one value is a Text value too
-            _ : Table -> docs_check_table value.column_names (value.rows.take 100 . map .to_vector)
-            _ : Column -> docs_check_table [value.name] (value.to_vector.take 100 . map x-> [x])
-            _ : Text -> ['"' + value + '"', value]
+            _ : Table -> ["Table"] + (docs_check_table value.column_names (value.rows.take 100 . map .to_vector))
+            _ : Column -> ["Column"] + (docs_check_table [value.name] (value.to_vector.take 100 . map x-> [x]))
+            _ : Text -> ["Text", '"' + value + '"', value, value.pretty]
             # pretty is how the value is written: ['a'], where to_text gives [a]
-            _ -> [value.to_text, value.to_display_text, value.pretty]
+            _ -> [(Meta.type_of value).to_text, value.to_text, value.to_display_text, value.pretty]
 
 docs_check_value value =
     IO.println "${VALUE_MARKER}"
@@ -373,9 +331,6 @@ export function exampleModule(
   const usesDatabase =
     example.library === 'Standard.Database' ||
     /\bDB_(Table|Column)\b|\bDatabase\./.test(example.code)
-  // Its value and then each claimed one, handed over one at a time: a list that holds an error is
-  // that error.
-  const values = [example.value ?? 'Nothing', ...example.claims.map((claim) => claim.name)]
   return [
     'from Standard.Base import all',
     ...(usesTable ? ['from Standard.Table import all'] : []),
@@ -384,7 +339,7 @@ export function exampleModule(
     '',
     ...example.definitions,
     'run_example docs_report =',
-    ...[...example.body, ...values.map((value) => `docs_report ${value}`)].map(indent),
+    ...[...example.body, `docs_report ${example.value ?? 'Nothing'}`].map(indent),
     '',
   ].join('\n')
 }
@@ -489,18 +444,46 @@ function cell(text: string): string {
   return /^(true|false)$/i.test(plain) ? plain.toLowerCase() : (asNumber(plain) ?? plain)
 }
 
-const tableText = (rows: string[][]) => rows.map((row) => `| ${row.join(' | ')} |`).join(' ')
-
 export type Outcome =
   { kind: 'match' } | { kind: 'differs'; message: string } | { kind: 'failed'; message: string }
 
-/** Whether a comparison held: `True`, or for two columns a column of nothing else. */
-function holds(form: string | undefined): boolean {
-  if (!form?.startsWith('TABLE ')) return form === 'True'
-  return form
-    .split('\n')
-    .slice(1)
-    .every((row) => row === 'True')
+/** Whether a printed value is the stated one: a table's rows, or any way of writing the value. */
+function givesValue(forms: readonly string[], value: readonly string[]): boolean {
+  if (!value[0]?.startsWith('|')) return gives(forms, value.join('\n'))
+  const printed = forms[0]?.startsWith('TABLE ') ? forms[0].slice(6) : undefined
+  if (printed == null) return gives(forms, value.join('\n'))
+  const rows = value
+    .map((line) =>
+      line
+        .replace(/^\||\|$/g, '')
+        // a `|` in a cell is written `\|`
+        .split(/(?<!\\)\|/)
+        .map((text) => text.replaceAll('\\|', '|').trim()),
+    )
+    .filter((row) => !row.every((text) => /^:?-+:?$/.test(text)))
+  const same = (table: string[][]) => JSON.stringify(table.map((row) => row.map(cell)))
+  return same(printed.split('\n').map((row) => row.split('\t'))) === same(rows)
+}
+
+/** Whether an error with this message, and maybe this type, is the stated one. */
+function statesError(value: readonly string[], message: string, type?: string): boolean {
+  const stated = value.join('\n')
+  return !stated || stated === message || stated === type
+}
+
+/** What is wrong between the "Returns" line and the value, if anything. */
+function unlikeStated(stated: Stated, type: string, forms: readonly string[]): string | undefined {
+  if (stated.kind === 'action') return
+  const shown = JSON.stringify(forms[0])
+  if (stated.kind === 'error') {
+    if (type !== 'error') return `states an error, gives a ${type}: ${shown}`
+    return statesError(stated.value, forms[0]!.replace(/^Error: /, ''), forms[1]) ? undefined : (
+        `states the error ${JSON.stringify(stated.value.join('\n'))}, gives ${shown}`
+      )
+  }
+  if (type !== stated.type) return `states a ${stated.type}, gives a ${type}: ${shown}`
+  if (stated.varies || !stated.value.length || givesValue(forms, stated.value)) return
+  return `states ${JSON.stringify(stated.value.join('\n'))}, gives ${shown}`
 }
 
 /** What came of an example that ran. */
@@ -509,34 +492,17 @@ export function compare(example: Example, printed: Printed | undefined): Outcome
   if (!code.some((line) => line.trim() && !line.trim().startsWith('#')))
     return { kind: 'failed', message: 'it has no code' }
   if (!printed) return { kind: 'failed', message: 'it did not run' }
-  if (printed.panic != null) return { kind: 'failed', message: printed.panic }
+  const stated = example.result
+  if (printed.panic != null)
+    return stated?.kind === 'error' && statesError(stated.value, printed.panic) ?
+        { kind: 'match' }
+      : { kind: 'failed', message: printed.panic }
   if (!printed.ended) return { kind: 'failed', message: 'it ended the whole run' }
-  const [value, ...claimed] = printed.values
-  const illustrative = example.claims.some((claim) => claim.text.startsWith(ILLUSTRATIVE))
-  const differences: string[] = []
-  example.claims.forEach((claim, i) => {
-    const forms = claimed[i] ?? value ?? []
-    if (claim.kind === 'comparison') {
-      if (!holds(forms[0])) differences.push(`\`${claim.text}\` is ${forms[0]}`)
-    } else if (!claim.text.startsWith(ILLUSTRATIVE) && !gives(forms, claim.text))
-      differences.push(`states ${JSON.stringify(claim.text)}, gives ${JSON.stringify(forms[0])}`)
-  })
+  const [type = '', ...forms] = printed.values[0] ?? []
   // An error value nothing states is a failure, as a panic is.
-  const error = value?.[0]?.startsWith('Error: ') ? value[0] : undefined
-  const stated = example.claims.some(
-    (claim) => claim.kind === 'result' && !claim.text.startsWith(ILLUSTRATIVE),
-  )
-  if (error && (illustrative || !stated)) return { kind: 'failed', message: error }
-  const printedTable = value?.[0]?.startsWith('TABLE ') ? value[0].slice(6) : undefined
-  if (example.table && printedTable != null) {
-    const got = printedTable.split('\n').map((row) => row.split('\t'))
-    const same = (rows: string[][]) => JSON.stringify(rows.map((row) => row.map(cell)))
-    if (same(got) !== same(example.table))
-      differences.push(`states the table ${tableText(example.table)}, gives ${tableText(got)}`)
-  }
-  return differences.length ?
-      { kind: 'differs', message: differences.join('; ') }
-    : { kind: 'match' }
+  if (type === 'error' && stated?.kind !== 'error') return { kind: 'failed', message: forms[0]! }
+  const unlike = stated && unlikeStated(stated, type, forms)
+  return unlike ? { kind: 'differs', message: unlike } : { kind: 'match' }
 }
 
 export interface Finding {
@@ -575,6 +541,9 @@ export function findings(
     entries.delete(example.id)
     const report = (message: string) => found.push({ id: example.id, message })
     const effects = sideEffects(example)
+    const excused = entry != null || example.id.includes(' (private) ')
+    const format = resultViolation(example.code, example.result, excused)
+    if (format) report(format)
     if (!outcome) {
       // not run
       if (!entry?.notRun)

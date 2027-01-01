@@ -16,7 +16,9 @@ help (read-only), shown as rendered text except on the line being edited.
   the panel that hosts the editor. Dark mode is the page-wide invert filter
   (#105), so code block lines are inverted back to stay dark as on the site.
 - `decoration/examples.ts` — Copy buttons, only under `## Examples` and only for
-  examples that parse; `# →` result lines get `cm-exampleResult`.
+  examples that parse. The `Returns …` line after an example gets
+  `cm-exampleReturns`, and the indented value under it `cm-exampleResult`, with
+  the indentation hidden; Copy copies the fenced code only.
 - `TableEditor.vue` — GFM tables (`decoration/table.ts` replaces a table with
   it): nested read-only editors in the cells, styled like the site's tables
   (`--docs-table-*`). A wide table scrolls inside the editor's width
