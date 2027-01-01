@@ -3,7 +3,7 @@
 #### Enso IDE
 
 - [The scatter plot of a table has an "X Axis" picker in its toolbar, to choose
-  which column of numbers, dates or times it plots along the bottom.][NNNN]
+  which column of numbers, dates or times it plots along the bottom.][1224]
 - [A component that something open moves aside keeps the place you gave it, and
   goes back there when that is closed, in whatever order things were opened,
   moved and closed. Undo and redo around function frames, visualizations and
@@ -720,7 +720,7 @@
 [1012]: https://github.com/jdunkerley/enso/pull/1012
 [1145]: https://github.com/jdunkerley/enso/pull/1145
 [1126]: https://github.com/jdunkerley/enso/pull/1126
-[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
+[1224]: https://github.com/jdunkerley/enso/pull/1224
 [1202]: https://github.com/jdunkerley/enso/pull/1202
 [1064]: https://github.com/jdunkerley/enso/pull/1064
 [1147]: https://github.com/jdunkerley/enso/pull/1147
