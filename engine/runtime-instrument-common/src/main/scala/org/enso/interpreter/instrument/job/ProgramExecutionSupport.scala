@@ -202,7 +202,7 @@ object ProgramExecutionSupport {
             syncState
           ) =>
         val onExecutedVisualizationCallback =
-          executedVisualizationCallback(contextId, syncState, callSampleRun)
+          executedVisualizationCallback(contextId, callSampleRun)
 
         ctx.executionService.execute(
           module.toString,
@@ -229,7 +229,7 @@ object ProgramExecutionSupport {
             syncState
           ) =>
         val onExecutedVisualizationCallback =
-          executedVisualizationCallback(contextId, syncState, callSampleRun)
+          executedVisualizationCallback(contextId, callSampleRun)
         val module =
           ctx.executionService.getContext
             .findModuleByExpressionId(expressionId)
@@ -345,23 +345,61 @@ object ProgramExecutionSupport {
   /** The callback of a run's one-shot visualizations. */
   private def executedVisualizationCallback(
     contextId: Api.ContextId,
-    syncState: UpdatesSynchronizationState,
     callSampleRun: CallSampleRun
   )(implicit ctx: RuntimeContext): Consumer[ExecutedVisualization] = {
     executedVisualization =>
       uncounted(callSampleRun) {
-        sendVisualizationUpdate(
-          Either.cond(
-            executedVisualization.error() eq null,
-            executedVisualization.result(),
-            executedVisualization.error()
-          ),
-          contextId,
-          syncState,
-          executedVisualization.visualizationId(),
-          executedVisualization.expressionId(),
-          executedVisualization.expressionValue()
-        )
+        // Note [Every One-Shot Expression Is Answered] in VisualizationHolder:
+        // it has been taken from there
+        var answered                   = false
+        var failure: Option[Throwable] = None
+        try {
+          prepareVisualizationUpdate(
+            Either.cond(
+              executedVisualization.error() eq null,
+              executedVisualization.result(),
+              executedVisualization.error()
+            ),
+            contextId,
+            executedVisualization.visualizationId(),
+            executedVisualization.expressionId(),
+            executedVisualization.expressionValue()
+          ).map(ctx.endpoint.prepare)
+            .foreach { response =>
+              // not recorded as synchronised, as an attached visualization
+              // is: nothing of a one-shot is kept
+              ctx.endpoint.sendToClient(response)
+              answered = true
+            }
+        } catch {
+          case error: Throwable =>
+            failure = Some(error)
+            throw error
+        } finally {
+          // nothing else will answer it
+          if (!answered) {
+            val message = failure.filterNot(isInterruption) match {
+              case Some(error) =>
+                val reason = Option(error.getMessage)
+                  .getOrElse(error.getClass.getSimpleName)
+                s"The expression could not be evaluated: $reason"
+              case None => "The execution was interrupted."
+            }
+            ctx.endpoint.sendToClient(
+              Api.Response(
+                Api.VisualizationEvaluationFailed(
+                  Api.VisualizationContext(
+                    executedVisualization.visualizationId(),
+                    contextId,
+                    executedVisualization.expressionId()
+                  ),
+                  message,
+                  None
+                )
+              )
+            )
+          }
+        }
       }
   }
 
@@ -437,8 +475,18 @@ object ProgramExecutionSupport {
       ctx.contextManager.snapshotCallSamples(contextId, stack),
       env
     )
+    // Note [Every One-Shot Expression Is Answered] in VisualizationHolder
+    val oneshots = ctx.contextManager.getVisualizationHolder(contextId)
+    val waiting =
+      ctx.contextManager.waitingOneshotExpressions(contextId, stack)
+    def answerWaiting(message: String): Unit =
+      waiting
+        .filter(oneshots.claimOneshotExpression)
+        .foreach(oneshot => ctx.endpoint.sendToClient(oneshot.failed(message)))
     // whether the run failed by an interrupt or an abort
     var interrupted = false
+    // whether it was an interrupt, which unlike an abort asks for no run
+    var stopped = false
     def runOnce(): Either[Option[Api.ExecutionResult], Unit] = for {
       stackItem <-
         explicitCallOpt.toRight(
@@ -457,6 +505,7 @@ object ProgramExecutionSupport {
         ).toEither.left
           .map { error =>
             interrupted = isInterruption(error)
+            stopped     = interruptOf(error).isDefined
             onExecutionError(stackItem.item, error)
           }
     } yield ()
@@ -475,12 +524,23 @@ object ProgramExecutionSupport {
           }
         }
         runOnce()
-      } finally callSamples.release()
+      } catch {
+        case error: Throwable if interruptOf(error).isDefined =>
+          stopped = true
+          throw error
+      } finally {
+        callSamples.release()
+        if (stopped && !ctx.jobProcessor.isExecutionQueued(contextId))
+          answerWaiting("The execution was interrupted.")
+      }
     if (!interrupted) {
       // the shown function was not reached: an entered call that did not
       // run, or a failure in a lower frame (Note [A Run Answers The
       // Selections It Started With] in CallSamplesOfRun)
       callSamples.finishUnreached()
+      answerWaiting(
+        "The expression was not evaluated: the run did not reach its node."
+      )
     }
     logger.trace("Execution finished: {}", executionResult)
     executionResult.fold(identity, _ => None)

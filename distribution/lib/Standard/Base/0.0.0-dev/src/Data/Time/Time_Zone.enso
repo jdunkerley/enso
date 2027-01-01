@@ -95,7 +95,7 @@ type Time_Zone
        ### Get time zone 1 hour 1 minute and 50 seconds from UTC.
 
        ```
-             from Standard.Base.Time.Time_Zone import Time_Zone
+             from Standard.Base.Data.Time.Time_Zone import Time_Zone
 
              example_new = Time_Zone.new 1 1 50
        ```

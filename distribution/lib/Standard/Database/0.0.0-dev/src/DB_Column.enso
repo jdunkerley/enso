@@ -83,7 +83,9 @@ type DB_Column
     let self (name : Text) (callback : (Column -> Column)) =
         use_ctes = self.connection.dialect.flagged ..Supports_Nested_With_Clause
 
-        if use_ctes.not then callback self else
+        # `new` gives a column with the methods of `Column`, which `self` has not.
+        column = DB_Column.new self.internal_name self.connection self.sql_type_reference self.expression self.context
+        if use_ctes.not then callback column else
             binder = self.connection.base_connection.table_naming_helper.generate_random_local_name
 
             ref_expression = SQL_IR_Expression.Let_Ref name binder self.expression

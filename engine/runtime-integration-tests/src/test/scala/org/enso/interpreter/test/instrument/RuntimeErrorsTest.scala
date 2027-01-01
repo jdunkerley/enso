@@ -3068,4 +3068,110 @@ class RuntimeErrorsTest
     caughtPanicOf(function, "g 1") shouldEqual List("caught")
   }
 
+  it should "report on its node that only a module holds a name (#1179)" in {
+    val contextId  = UUID.randomUUID()
+    val requestId  = UUID.randomUUID()
+    val moduleName = "Enso_Test.Test.Main"
+    val metadata   = new Metadata
+    val code =
+      """from Enso_Test.Test.Mod import Mod
+        |
+        |main =
+        |    x = Mod.Other
+        |    y = x.to_text
+        |    y
+        |""".stripMargin.linesIterator.mkString("\n")
+    val xId      = metadata.addItem(code.indexOf("Mod.Other"), 9)
+    val yId      = metadata.addItem(code.indexOf("x.to_text"), 9)
+    val contents = metadata.appendToCode(code)
+    val modContents =
+      """type Mod
+        |    fixed = "mod"
+        |
+        |type Other
+        |    sv = "other"
+        |""".stripMargin.linesIterator.mkString("\n")
+    val modFile  = context.writeInSrcDir("Mod", modContents)
+    val mainFile = context.writeMain(contents)
+
+    /** The last update of each expression in the messages of a run. */
+    def updatesOfRun(): Map[UUID, Api.ExpressionUpdate.Payload] = {
+      val responses = Iterator
+        .continually(context.receiveWithTimeout(60))
+        .takeWhile(response =>
+          !response.contains(context.executionComplete(contextId))
+        )
+        .map(_.getOrElse(fail("The run did not complete")))
+        .toList
+      responses
+        .collect { case Api.Response(_, Api.ExpressionUpdates(_, updates)) =>
+          updates
+        }
+        .flatten
+        .filterNot(_.payload.isInstanceOf[Api.ExpressionUpdate.Payload.Pending])
+        .map(update => update.expressionId -> update.payload)
+        .toMap
+    }
+
+    context.send(Api.Request(requestId, Api.CreateContextRequest(contextId)))
+    context.receive shouldEqual Some(
+      Api.Response(requestId, Api.CreateContextResponse(contextId))
+    )
+    Seq(modFile -> modContents, mainFile -> contents).foreach {
+      case (file, text) =>
+        context.send(Api.Request(requestId, Api.OpenFileRequest(file, text)))
+        context.receive shouldEqual Some(
+          Api.Response(Some(requestId), Api.OpenFileResponse)
+        )
+    }
+    context.send(
+      Api.Request(
+        requestId,
+        Api.PushContextRequest(
+          contextId,
+          Api.StackItem.ExplicitCall(
+            Api.MethodPointer(moduleName, moduleName, "main"),
+            None,
+            Vector()
+          )
+        )
+      )
+    )
+
+    val broken = updatesOfRun()
+    Seq(xId, yId).foreach { id =>
+      broken.get(id) match {
+        case Some(panic: Api.ExpressionUpdate.Payload.Panic) =>
+          panic.message should include("`Other` is not part of it")
+        case other => fail(s"No compile error on the node: $other")
+      }
+    }
+
+    // Correct the name: `x = Mod.Other` becomes `x = Mod.fixed`.
+    context.send(
+      Api.Request(
+        Api.EditFileNotification(
+          mainFile,
+          Seq(
+            TextEdit(
+              model.Range(model.Position(3, 12), model.Position(3, 17)),
+              "fixed"
+            )
+          ),
+          execute = true,
+          idMap   = None
+        )
+      )
+    )
+
+    val corrected = updatesOfRun()
+    Seq(xId, yId).foreach { id =>
+      corrected.get(id) match {
+        case Some(_: Api.ExpressionUpdate.Payload.Value) =>
+        case other =>
+          fail(s"The error was not cleared from the node: $other")
+      }
+    }
+  }
+
 }
