@@ -460,6 +460,10 @@ class RuntimeNodeEnvironmentTest
   it should "forget a node that waits to run once when the program is interrupted" in
   whileAnotherNodeRuns { (_, contextId) =>
     request(Api.InterruptContextRequest(contextId))
+    // released before that, the node would write before the interrupt
+    received.exists(
+      _.payload == Api.InterruptContextResponse(contextId)
+    ) shouldBe true
     release()
     printed() should not contain "node:live"
     theProjectDecides(contextId)
