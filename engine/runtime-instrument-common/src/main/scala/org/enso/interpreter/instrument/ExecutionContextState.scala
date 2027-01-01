@@ -23,12 +23,14 @@ case class ExecutionContextState(
     */
   var lastInterrupt: Long = 0
 
-  /** Whether a run of the context is under way, and whether a client waits to
-    * be told of its end (Note [A Stop Ends When The Run Has Ended] in
+  /** Whether a job runs the context, the programs whose guest code has not
+    * ended, each with whether it may write, and whether a client waits to be told
+    * that nothing runs any more (Note [A Stop Ends When The Run Has Ended] in
     * InterruptContextCmd).
     */
-  var isRunning: Boolean        = false
-  var isStopUnanswered: Boolean = false
+  var isRunning: Boolean                     = false
+  val programs: mutable.Map[AnyRef, Boolean] = mutable.Map()
+  var isStopUnanswered: Boolean              = false
 
   /** How many interrupts had arrived when the client last asked for the
     * program to be run (Note [A Stopped Node Waits To Be Asked For] in

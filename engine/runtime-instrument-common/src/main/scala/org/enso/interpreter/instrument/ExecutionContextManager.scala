@@ -36,6 +36,8 @@ class ExecutionContextManager {
         contexts.get(id).foreach(_.close())
       }
       contexts -= id
+      // whoever waits for its programs in `beginRun`
+      notifyAll()
     }
 
   def close(): Unit = {
@@ -78,26 +80,35 @@ class ExecutionContextManager {
     *
     * @param id the context id.
     * @param number the number of the interrupt.
-    * @return whether a run is under way: then `endRun` says that the client is
-    *         to be told of its end.
+    * @return whether something runs: then the client is told of it when that has
+    *         ended.
     */
   def interrupt(id: ContextId, number: Long): Boolean =
     synchronized {
       contexts.get(id).exists { state =>
-        state.lastInterrupt                         = Math.max(state.lastInterrupt, number)
-        if (state.isRunning) state.isStopUnanswered = true
-        state.isRunning
+        state.lastInterrupt = Math.max(state.lastInterrupt, number)
+        val isRunning = state.isRunning || state.programs.nonEmpty
+        if (isRunning) state.isStopUnanswered = true
+        isRunning
       }
     }
 
   /** A run of the context begins. There is one at a time (Note [One Run Of A
-    * Context At A Time] in ExecuteJob).
+    * Context At A Time] in ExecuteJob), but the program of an earlier one may
+    * still run. If that is stopped, this waits for its end, so that the client
+    * is told of it and does not take this run for what it has stopped.
     *
     * @param id the context id.
     * @return the number of the last interrupt: a later one is for this run.
     */
+  @throws[InterruptedException]
   def beginRun(id: ContextId): Long =
     synchronized {
+      while (
+        contexts
+          .get(id)
+          .exists(state => state.isStopUnanswered && state.programs.nonEmpty)
+      ) wait()
       contexts.get(id).fold(0L) { state =>
         state.isRunning = true
         state.lastInterrupt
@@ -107,19 +118,72 @@ class ExecutionContextManager {
   /** The run of the context has ended.
     *
     * @param id the context id.
-    * @return whether an interrupt came since it began, or one from before kept
-    *         it from going on. A client may ask again after a run for what it was
-    *         not given: after such a run it would be told the same, for ever.
+    * @param tellEnd tells the client, if nothing of the context runs any more,
+    *                whether it was stopped. Called in the monitor, so that no run
+    *                begins before that
     */
-  def endRun(id: ContextId): Boolean =
+  def endRun(id: ContextId, tellEnd: Boolean => Unit): Unit =
+    synchronized {
+      contexts.get(id).foreach { state =>
+        state.isRunning = false
+        endIfNothingRuns(state, tellEnd)
+      }
+    }
+
+  /** The guest code of a program of the context begins.
+    *
+    * @param writes whether it may write
+    */
+  def programStarts(id: ContextId, program: AnyRef, writes: Boolean): Unit =
+    synchronized {
+      contexts.get(id).foreach(_.programs.update(program, writes))
+    }
+
+  /** Whether a program is all that still runs of its context, and the client has
+    * stopped it: then nobody else tells what it leaves.
+    */
+  def isLeftToBeStopped(id: ContextId, program: AnyRef): Boolean =
     synchronized {
       contexts.get(id).exists { state =>
-        val wasStopped = state.isStopUnanswered ||
-          (isHeld(state) && state.expressionReports.isAnyStopped)
-        state.isRunning        = false
-        state.isStopUnanswered = false
-        wasStopped
+        state.isStopUnanswered && !state.isRunning &&
+        state.programs.keySet == Set(program)
       }
+    }
+
+  /** The guest code of a program of the context has ended.
+    *
+    * @param tellEnd as for `endRun`
+    */
+  def programEnds(
+    id: ContextId,
+    program: AnyRef,
+    tellEnd: Boolean => Unit
+  ): Unit =
+    synchronized {
+      contexts.get(id).foreach { state =>
+        state.programs -= program
+        endIfNothingRuns(state, tellEnd)
+      }
+      notifyAll()
+    }
+
+  /** Whether the program of an earlier run still runs, and may write. */
+  def isProgramWriting(id: ContextId): Boolean =
+    synchronized(contexts.get(id).exists(_.programs.values.exists(identity)))
+
+  /** It was stopped also if an interrupt from before kept a run from going on. A
+    * client may ask again after a run for what it was not given: after such a run
+    * it would be told the same, for ever.
+    */
+  private def endIfNothingRuns(
+    state: ExecutionContextState,
+    tellEnd: Boolean => Unit
+  ): Unit =
+    if (!state.isRunning && state.programs.isEmpty) {
+      val wasStopped = state.isStopUnanswered ||
+        (isHeld(state) && state.expressionReports.isAnyStopped)
+      state.isStopUnanswered = false
+      tellEnd(wasStopped)
     }
 
   /** No value that a client has is current any more, in any context. */

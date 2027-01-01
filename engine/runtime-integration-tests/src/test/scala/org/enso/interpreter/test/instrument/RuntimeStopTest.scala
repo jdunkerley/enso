@@ -658,6 +658,203 @@ class RuntimeStopTest
       .filter(_.startsWith("shown")) shouldEqual Seq("shown second 3")
   }
 
+  private def enter(contextId: UUID, name: String, execute: Boolean): Unit =
+    request(
+      Api.PushContextRequest(
+        contextId,
+        Api.StackItem.LocalCall(program(name)),
+        execute
+      )
+    )
+
+  /** What comes while nothing ends, for a while. */
+  private def receiveForAWhile(contextId: UUID): Seq[String] = {
+    val received = ListBuffer[String]()
+    var next     = context.receiveWithTimeout(1)
+    while (next.isDefined) {
+      received ++= next.toSeq.flatMap(describe(contextId))
+      next = context.receiveWithTimeout(1)
+    }
+    received.toSeq
+  }
+
+  private def withFunction = new Program(
+    Seq(
+      "outer"   -> "work 'outer' 1",
+      "call"    -> "helper outer",
+      "written" -> "work 'written' 2",
+      "last"    -> "work 'last' 9"
+    ),
+    definitions =
+      "helper x =\n    inner_one = work 'one' x\n    inner_two = work 'two' inner_one\n    inner_two\n"
+  )
+
+  // the job of a run that is given up ends at once, and its program goes on
+  for (
+    (what, next) <- Seq[(String, UUID => Unit)](
+      ("another node is run", id => runOnce(id, "last")),
+      ("a function is entered", id => enter(id, "call", execute = false))
+    )
+  )
+    it should s"know of a node that still writes when $what that it is stopped, and when it ends" in {
+      val contextId = start(withFunction)
+      receive(contextId)(runEnds)
+      hold("written")
+      context.out.reset()
+      runOnce(contextId, "written")
+      awaitOutput("written:live")
+      next(contextId)
+      val before = receiveForAWhile(contextId)
+      before.filter(_.startsWith("ended")) shouldBe empty
+      stop(contextId)
+      val stopped = receive(contextId)(runEnds)
+      letGo()
+      stopped.filter(_.startsWith("written")).distinct shouldEqual Seq(
+        "written stopped running written=unknown writes"
+      )
+      stopped.filter(_.startsWith("ended")) shouldEqual Seq("ended, stopped")
+      stopped.last shouldEqual "ended, stopped"
+      output.filter(_.endsWith(":live")) shouldEqual Seq("written:live")
+    }
+
+  it should "say that a run ends only when its program does" in {
+    val contextId = start(withFunction)
+    receive(contextId)(runEnds)
+    hold("written")
+    context.out.reset()
+    runOnce(contextId, "written")
+    awaitOutput("written:live")
+    runOnce(contextId, "last")
+    receiveForAWhile(contextId).filter(_.startsWith("ended")) shouldBe empty
+    letGo()
+    val events = receive(contextId)(runEnds)
+    events.filter(_.startsWith("ended")) shouldEqual Seq("ended")
+    events.last shouldEqual "ended"
+    output.filter(_.endsWith(":live")) shouldEqual Seq(
+      "written:live",
+      "last:live"
+    )
+  }
+
+  it should "know of a node that writes when the shown function changes" in {
+    val contextId = start(withFunction)
+    receive(contextId)(runEnds)
+    hold("written")
+    context.out.reset()
+    writeAll(contextId)
+    awaitOutput("written:live")
+    enter(contextId, "call", execute = false)
+    receiveForAWhile(contextId)
+    stop(contextId)
+    val stopped = receive(contextId)(runEnds)
+    letGo()
+    stopped.filter(_.startsWith("written")).distinct shouldEqual Seq(
+      "written stopped running written=unknown writes"
+    )
+    stopped.last shouldEqual "ended, stopped"
+  }
+
+  it should "run nothing of the callers after a Stop inside an entered function" in {
+    val contextId = start(withFunction)
+    receive(contextId)(runEnds)
+    enter(contextId, "call", execute = true)
+    receive(contextId)(runEnds)
+    hold("outer")
+    context.out.reset()
+    refresh(contextId)
+    awaitOutput("outer:design")
+    stop(contextId)
+    receive(contextId)(runEnds)
+    letGo()
+    show(contextId, "inner_one")
+    val asked = receive(contextId)(_.exists(_.startsWith("not shown")))
+    output shouldEqual Seq("outer:design")
+    // or the client would ask again, for ever
+    asked.filter(_.startsWith("ended")).distinct shouldEqual
+    Seq("ended, stopped")
+
+    refresh(contextId)
+    receive(contextId)(runEnds) should contain("shown inner_one 1")
+  }
+
+  it should "show a value of an entered function after a Stop, and run nothing of the caller" in {
+    val contextId = start(withFunction)
+    receive(contextId)(runEnds)
+    enter(contextId, "call", execute = true)
+    receive(contextId)(runEnds)
+    hold("two")
+    context.out.reset()
+    runOnce(contextId, "inner_two")
+    awaitOutput("two:live")
+    stop(contextId)
+    receive(contextId)(runEnds)
+    letGo()
+    val before = output
+    evaluate(contextId, "inner_one", "(x+10).to_text")
+    receive(contextId)(_.exists(_.contains("shown"))) should contain(
+      "shown inner_one 11"
+    )
+    output shouldEqual before
+  }
+
+  for (
+    (what, ask) <- Seq[(String, UUID => Unit)](
+      ("a Write All", writeAll),
+      ("a Refresh", refresh)
+    )
+  )
+    it should s"keep the values although $what waited when everything was stopped" in {
+      val contextId = start(simple, parallelism = 8)
+      receive(contextId)(runEnds)
+      val other = push()
+      receive(other)(runEnds)
+      hold("third")
+      context.out.reset()
+      writeAll(contextId)
+      awaitOutput("third:live")
+      receiveForAWhile(contextId)
+      // a Write All from after another Stop is another one, and waits for its
+      // turn
+      stop(other)
+      receive(other)(runEnds)
+      ask(contextId)
+      Thread.sleep(300)
+      stop(contextId)
+      val stopped = receive(contextId)(runEnds)
+      letGo()
+      (stopped ++ receiveForAWhile(contextId))
+        .filter(e => e.startsWith("first ") || e.startsWith("second "))
+        .filter(e => e.endsWith("pending") || e.contains("stopped"))
+        .distinct shouldBe empty
+      context.out.reset()
+      evaluate(contextId, "second", "(first+20).to_text")
+      receive(contextId)(_.exists(_.contains("shown"))) should contain(
+        "shown second 21"
+      )
+      output shouldBe empty
+    }
+
+  it should "know what was written although another context runs next" in {
+    val contextId = start(simple, parallelism = 8)
+    receive(contextId)(runEnds)
+    val other = push()
+    receive(other)(runEnds)
+    for (_ <- 1 to 5) {
+      hold("second")
+      context.out.reset()
+      writeAll(contextId)
+      awaitOutput("second:live")
+      refresh(other)
+      Thread.sleep(200)
+      stop(contextId)
+      receive(contextId)(runEnds) should contain(
+        "second stopped running written=unknown writes"
+      )
+      letGo()
+      receive(other)(runEnds)
+    }
+  }
+
   private def literal(path: Path): String =
     "'" + path.toString.replace('\\', '/') + "'"
 
@@ -743,6 +940,39 @@ class RuntimeStopTest
       contextId
     ).head shouldEqual "written stopped running written=unknown writes"
     Files.readString(target) shouldEqual "oldhalf"
+  }
+
+  // the interrupt can come when the file is there and nobody has been told yet
+  it should "not leave an empty file when its write is stopped as it is created" in {
+    val target = directory.resolve("target.txt")
+    val contextId = start(
+      new Program(
+        Seq(
+          "written" -> s"save (Slow_File.Value (File.new ${literal(target)}))"
+        ),
+        definitions = Seq(
+          "save file =",
+          "    if Output.is_enabled.not then 0 else",
+          "        Write_Strategy.instance.write_handling_dry_run file Existing_File_Behavior.Error _-> stream->",
+          "            stream.write_bytes [104]",
+          "type Slow_File",
+          "    Value file",
+          "    exists self = self.file.exists",
+          "    size self = self.file.size",
+          "    delete_if_exists self = self.file.delete_if_exists",
+          "    with_output_stream self options action = self.file.with_output_stream options stream->",
+          "        work 'half' 1",
+          "        action stream",
+          ""
+        ).mkString("\n"),
+        imports = Seq(
+          "import Standard.Base.System.File.Local_File_Write_Strategy as Write_Strategy"
+        )
+      )
+    )
+    val stopped = stopHalfWay(contextId)
+    Files.exists(target) shouldEqual false
+    stopped.head should startWith("written stopped running")
   }
 
   it should "say that a node has written what it finished before it was stopped" in {

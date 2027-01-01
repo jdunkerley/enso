@@ -98,6 +98,20 @@ public class WriteLogTest {
     assertEquals(false, log.hasWritten());
   }
 
+  @Test
+  public void oneRegionInsideThatIsNotUndoneIsEnough() {
+    log.enterRegion(true);
+    log.enterRegion(true);
+    log.asked(true);
+    log.exitRegion(false);
+    log.enterRegion(true);
+    log.asked(true);
+    log.undone();
+    log.exitRegion(false);
+    log.exitRegion(false);
+    assertNull(log.hasWritten());
+  }
+
   // a dry run enables the context for the place it writes to
   @Test
   public void aDryRunWritesNothingButIsOfANodeThatWrites() {
