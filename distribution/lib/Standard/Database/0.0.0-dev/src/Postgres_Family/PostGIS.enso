@@ -60,9 +60,9 @@ sql_type coordinate_system:Integer -> SQL_Type =
    ---
    The type of a geometry column, or `Nothing` for any other type. A coordinate
    system that nobody says is longitude and latitude.
-value_type type:SQL_Type -> Value_Type | Nothing =
-    if type.typeid != Types.OTHER then Nothing else
-        name = _plain_name type.name
+value_type given:SQL_Type -> Value_Type | Nothing =
+    if given.typeid != Types.OTHER then Nothing else
+        name = _plain_name given.name
         prefix = "geometry(Geometry,"
         if name == "geometry" then Value_Type.Geometry else
             if name.starts_with prefix . not then Nothing else
@@ -77,7 +77,7 @@ value_type type:SQL_Type -> Value_Type | Nothing =
 preserved_type operation:Text arguments:Vector =
     preserving = ["FIRST", "FIRST_NOT_NULL", "LAST", "LAST_NOT_NULL", "ST_UNION_AGG", "ST_EXTENT_AGG", "FILL_NULL", "IIF"]
     if preserving.contains operation . not then Nothing else
-        references = arguments.map _known_geometry . filter (!= Nothing)
+        references = arguments.map (operand-> _known_geometry operand) . filter (!= Nothing)
         if references.is_empty then Nothing else references.first
 
 ## ---
@@ -189,8 +189,8 @@ private _on_the_ellipsoid name:Text function:Text =
 private _array_agg name:Text =
     write args =
         order = if args.length == 1 then SQL_Builder.empty else SQL_Builder.code " ORDER BY " ++ SQL_Builder.join "," (args.drop 1)
-        all = SQL_Builder.code "array_agg(" ++ args.first ++ order ++ ")"
-        if name == "ARRAY_AGG" then all else all ++ " FILTER (WHERE " ++ args.first ++ " IS NOT NULL)"
+        gathered = SQL_Builder.code "array_agg(" ++ args.first ++ order ++ ")"
+        if name == "ARRAY_AGG" then gathered else gathered ++ " FILTER (WHERE " ++ args.first ++ " IS NOT NULL)"
     [name, write]
 
 ## The name without a schema: a type that is not on the search path is named as
@@ -199,8 +199,8 @@ private _plain_name name:Text -> Text =
     if name.starts_with "geometry(" then name else
         name.split '.' . last . replace '"' ''
 
-private _is_geometry_without_system type:SQL_Type -> Boolean =
-    type.typeid == Types.OTHER && (_plain_name type.name == "geometry")
+private _is_geometry_without_system given:SQL_Type -> Boolean =
+    given.typeid == Types.OTHER && (_plain_name given.name == "geometry")
 
 ## The system of the first value, or `Nothing` where there is none to ask. Only a
    query that reads is run a second time.
