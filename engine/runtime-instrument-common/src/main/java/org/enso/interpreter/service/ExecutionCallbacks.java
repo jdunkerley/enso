@@ -6,8 +6,6 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
-import java.util.function.Function;
-import java.util.function.Predicate;
 import org.enso.interpreter.instrument.ExpressionExecutionState;
 import org.enso.interpreter.instrument.MethodCallsCache;
 import org.enso.interpreter.instrument.OneshotExpression;
@@ -45,7 +43,6 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
   private final Consumer<ExecutedVisualization> onExecutedVisualizationCallback;
   private final Consumer<ExpressionValue> onProgressCallbackOrNull;
   private ExecutionProgressObserver progressObserver;
-  private final Map<UUID, Object> savedNodeExecutionEnvironment;
 
   /**
    * Creates callbacks instance.
@@ -87,7 +84,6 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
     this.functionCallCallback = functionCallCallback;
     this.onExecutedVisualizationCallback = onExecutedVisualizationCallback;
     this.onProgressCallbackOrNull = onProgressCallbackOrNull;
-    this.savedNodeExecutionEnvironment = new HashMap<>();
   }
 
   @Override
@@ -151,6 +147,9 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
     Object result = info.getResult();
     TypeInfo resultType = typeOf(result);
     UUID nodeId = info.getId();
+    // here for every function on the stack: the updates are sent for the shown one only, and a node
+    // below it that is to run once in Live did so in each run (#1220)
+    expressionExecutionState.setExpressionExecuted(nodeId);
 
     if (progressObserver instanceof ExecutionProgressObserver o && nodeId.equals(o.nodeId())) {
       refreshObserver(null);
@@ -235,21 +234,6 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
   @CompilerDirectives.TruffleBoundary
   public Object getExecutionEnvironment(IdExecutionService.Info info) {
     return expressionExecutionState.getExecutionEnvironment(info.getId());
-  }
-
-  @Override
-  @CompilerDirectives.TruffleBoundary
-  public void updateLocalExecutionEnvironment(
-      UUID uuid, Predicate<Object> shouldUpdate, Function<Object, Object> onTestSuccess) {
-    var v = savedNodeExecutionEnvironment.get(uuid);
-    if (shouldUpdate.test(v)) {
-      var replacement = onTestSuccess.apply(v);
-      if (replacement == null) {
-        savedNodeExecutionEnvironment.remove(uuid);
-      } else {
-        savedNodeExecutionEnvironment.put(uuid, replacement);
-      }
-    }
   }
 
   @CompilerDirectives.TruffleBoundary
