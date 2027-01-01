@@ -25,6 +25,9 @@ class RecomputeContextCmd(
   request: Api.RecomputeContextRequest
 ) extends AsynchronousCommand(maybeRequestId) {
 
+  /** Read on creation, in the order the requests arrive. */
+  private val interruptsBefore = InterruptContextCmd.arrivedSoFar
+
   /** @inheritdoc */
   override def executeAsynchronously(implicit
     ctx: RuntimeContext,
@@ -106,7 +109,12 @@ class RecomputeContextCmd(
         request.expressionConfigs
       )
     ctx.state.expressionExecutionState
-      .setExpressionConfigs(executionConfig.expressionConfigs)
+      .setExpressionConfigs(
+        executionConfig.expressionConfigs,
+        () =>
+          ctx.contextManager
+            .isInterruptedSince(request.contextId, interruptsBefore)
+      )
     for {
       _ <- ctx.jobProcessor.run(EnsureCompiledJob(stack))
       _ <- ctx.jobProcessor.run(
