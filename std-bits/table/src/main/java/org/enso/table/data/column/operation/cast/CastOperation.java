@@ -3,6 +3,7 @@ package org.enso.table.data.column.operation.cast;
 import java.math.BigDecimal;
 import java.util.Map;
 import org.enso.base.Text_Utils;
+import org.enso.base.polyglot.NumericConverter;
 import org.enso.table.data.column.operation.StorageIterators;
 import org.enso.table.data.column.storage.ColumnStorage;
 import org.enso.table.data.column.storage.ColumnStorageWithInferredStorage;
@@ -310,14 +311,22 @@ public class CastOperation {
   private static class ObjectTypeAccumulator {
     private long count = 0;
     private StorageType<?> currentType = null;
+    private boolean hasNonFinite = false;
 
     public boolean accumulate(Object item) {
       count++;
+      if (NumericConverter.isFloatLike(item)) {
+        hasNonFinite |= !Double.isFinite(NumericConverter.coerceToDouble(item));
+      }
       var itemType = StorageType.forBoxedItem(item, PreciseTypeOptions.DEFAULT);
       if (currentType == null) {
         currentType = itemType;
       } else {
         currentType = reconcileTypes(currentType, itemType);
+      }
+      // No decimal is infinite or not a number: then all are floats, as in `InferredBuilder`.
+      if (hasNonFinite && currentType instanceof BigDecimalType) {
+        currentType = FloatType.FLOAT_64;
       }
 
       // If we have an AnyObjectType, we can stop accumulating.
