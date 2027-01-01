@@ -96,6 +96,13 @@ add_specs suite_builder =
             Duration.new hours=1 minutes=30 . to_display_text . should_equal "1h 30m"
             Duration.new hours=1 seconds=30 . to_display_text . should_equal "1h 0m 30s"
             Duration.new hours=1 minutes=30 seconds=30 . to_display_text . should_equal "1h 30m 30s"
+        group_builder.specify "should not pad a single digit with a zero" <|
+            Duration.new seconds=6 . to_display_text . should_equal "6s"
+            Duration.new minutes=3 seconds=6 . to_display_text . should_equal "3m 6s"
+            Duration.new hours=2 minutes=5 . to_display_text . should_equal "2h 5m"
+            Duration.new seconds=6 milliseconds=50 . to_display_text . should_equal "6.05s"
+            Duration.new milliseconds=500 . to_display_text . should_equal "0.5s"
+            Duration.new seconds=-6 . to_display_text . should_equal "-6s"
 
         group_builder.specify "should convert to Json" <|
             interval = (Duration.new nanoseconds=120) + (Duration.new seconds=30) + (Duration.new hours=14)
