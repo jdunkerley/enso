@@ -2,12 +2,6 @@
 
 #### Enso IDE
 
-- [Choosing another condition or text operation in a dropdown keeps what you
-  compare with, also where it has another name: `..Equal` to `..Less`,
-  `..Starts_With` or `..Contains` keeps the value or the connection.][NNNN]
-- [Choosing another option in a dropdown keeps the arguments the new option also
-  has. Changing `filter`'s condition from `..Equal` to `..Not_Equal` keeps the
-  value, or the connection, you gave it.][1222]
 - [A component that something open moves aside keeps the place you gave it, and
   goes back there when that is closed, in whatever order things were opened,
   moved and closed. Undo and redo around function frames, visualizations and
@@ -45,6 +39,9 @@
 - [Choosing another option in a dropdown keeps the arguments the new option also
   has. Changing `filter`'s condition from `..Equal` to `..Not_Equal` keeps the
   value, or the connection, you gave it.][1222]
+- [Choosing another condition or text operation in a dropdown keeps what you
+  compare with, also where it has another name: `..Equal` to `..Less`,
+  `..Starts_With` or `..Contains` keeps the value or the connection.][NNNN]
 - [A type name that does not fit in a visualization's toolbar is no longer cut
   short: it is hidden, and shown when the pointer is over its place.][1225]
 - ["Write All" and a component's "Write" now write what the graph shows, also
@@ -798,8 +795,6 @@
 [1202]: https://github.com/jdunkerley/enso/pull/1202
 [1235]: https://github.com/jdunkerley/enso/pull/1235
 [1258]: https://github.com/jdunkerley/enso/pull/1258
-[1222]: https://github.com/jdunkerley/enso/pull/1222
-[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
 [1064]: https://github.com/jdunkerley/enso/pull/1064
 [1147]: https://github.com/jdunkerley/enso/pull/1147
 [1239]: https://github.com/jdunkerley/enso/pull/1239
@@ -811,6 +806,7 @@
 [1231]: https://github.com/jdunkerley/enso/pull/1231
 [976]: https://github.com/jdunkerley/enso/pull/976
 [1222]: https://github.com/jdunkerley/enso/pull/1222
+[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
 [967]: https://github.com/jdunkerley/enso/pull/967
 [1130]: https://github.com/jdunkerley/enso/pull/1130
 [960]: https://github.com/jdunkerley/enso/pull/960
