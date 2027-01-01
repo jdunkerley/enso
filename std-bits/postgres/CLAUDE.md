@@ -16,6 +16,7 @@ the batched `INSERT` of `JDBCBatchInsert`.
 - The server parses each value as the column's type, so a value must be written
   as PostgreSQL would have converted the bound parameter: a `float8` into a
   `numeric` column keeps 15 digits.
+- A geometry is written as EWKT, as `PostGISValueSetter` binds it.
 - Times are cut, not rounded, to microseconds; the columns are returned and the
   Enso side warns.
 - Values of classes it cannot write (a driver's own objects, only possible in a

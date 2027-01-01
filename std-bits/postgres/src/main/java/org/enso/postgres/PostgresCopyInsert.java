@@ -23,6 +23,7 @@ import org.enso.database.JDBCValueSetter;
 import org.enso.database.audit.LocalAuditedConnection;
 import org.enso.table.data.column.storage.ColumnStorage;
 import org.enso.table.data.column.storage.type.AnyObjectType;
+import org.enso.table.geometry.Geometry;
 import org.graalvm.polyglot.Value;
 import org.postgresql.PGConnection;
 import org.postgresql.copy.CopyIn;
@@ -179,6 +180,7 @@ public final class PostgresCopyInsert implements BulkInsert {
       case LocalTime t -> true;
       case LocalDate d -> true;
       case byte[] b -> true;
+      case Geometry g -> true;
       default -> false;
     };
   }
@@ -237,6 +239,8 @@ public final class PostgresCopyInsert implements BulkInsert {
         }
         // The backslash of `\x` is itself escaped.
         case byte[] bytes -> out.append("\\\\x").append(HexFormat.of().formatHex(bytes));
+        // As `PostGISValueSetter` sends it; no character of it needs an escape.
+        case Geometry g -> out.append("SRID=").append(g.getCrs()).append(';').append(g.toWkt());
         // The integers.
         default -> out.append(value);
       }
