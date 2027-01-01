@@ -72,7 +72,7 @@ final class RuntimeCacheImpl extends RuntimeCache
    * @return {@code true} if a new value was added to the cache.
    */
   @CompilerDirectives.TruffleBoundary
-  public CacheOfferResult offer(UUID key, Object value) {
+  public synchronized CacheOfferResult offer(UUID key, Object value) {
     expressions.put(key, new WeakReference<>(value));
     if (preferences.contains(key)) {
       var ref = new CacheReference<>(value, key);
@@ -150,10 +150,10 @@ final class RuntimeCacheImpl extends RuntimeCache
   }
 
   /**
-   * @return all cache keys.
+   * @return the keys of now; the program of an aborted run may still add some (#996)
    */
-  public Set<UUID> getKeys() {
-    return cache.keySet();
+  public synchronized Set<UUID> getKeys() {
+    return new HashSet<>(cache.keySet());
   }
 
   /** Clear the cached values. */
@@ -182,7 +182,7 @@ final class RuntimeCacheImpl extends RuntimeCache
    * @return the previously cached type.
    */
   @CompilerDirectives.TruffleBoundary
-  public TypeInfo putType(UUID key, TypeInfo typeInfo) {
+  public synchronized TypeInfo putType(UUID key, TypeInfo typeInfo) {
     return types.put(key, typeInfo);
   }
 
@@ -202,7 +202,7 @@ final class RuntimeCacheImpl extends RuntimeCache
    * @return the function call that was previously associated with this expression.
    */
   @CompilerDirectives.TruffleBoundary
-  public ExecutionService.FunctionCallInfo putCall(
+  public synchronized ExecutionService.FunctionCallInfo putCall(
       UUID key, ExecutionService.FunctionCallInfo call) {
     if (call == null) {
       return calls.remove(key);
@@ -219,10 +219,10 @@ final class RuntimeCacheImpl extends RuntimeCache
   }
 
   /**
-   * @return the cached method calls.
+   * @return the cached method calls of now, as {@link #getKeys}
    */
-  public Set<UUID> getCalls() {
-    return calls.keySet();
+  public synchronized Set<UUID> getCalls() {
+    return new HashSet<>(calls.keySet());
   }
 
   /**
@@ -230,22 +230,22 @@ final class RuntimeCacheImpl extends RuntimeCache
    *
    * @param key the expression associated with the function call.
    */
-  public void removeCall(UUID key) {
+  public synchronized void removeCall(UUID key) {
     calls.remove(key);
   }
 
   /** Clear the cached calls. */
-  public void clearCalls() {
+  public synchronized void clearCalls() {
     calls.clear();
   }
 
   /** Remove the type associated with the provided key. */
-  public void removeType(UUID key) {
+  public synchronized void removeType(UUID key) {
     types.remove(key);
   }
 
   /** Clear the cached types. */
-  public void clearTypes() {
+  public synchronized void clearTypes() {
     types.clear();
   }
 
@@ -321,7 +321,8 @@ final class RuntimeCacheImpl extends RuntimeCache
    * @inheritDoc
    */
   @Override
-  public void updateEnterable(UUID key, FunctionCallInstrumentationNode.FunctionCall call) {
+  public synchronized void updateEnterable(
+      UUID key, FunctionCallInstrumentationNode.FunctionCall call) {
     enterables.put(key, call);
   }
 

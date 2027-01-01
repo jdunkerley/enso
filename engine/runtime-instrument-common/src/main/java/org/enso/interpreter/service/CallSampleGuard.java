@@ -50,15 +50,21 @@ public final class CallSampleGuard {
    * invalidated them.
    *
    * The cache counts its invalidations and knows when each key was last
-   * invalidated (RuntimeCache.isInvalidatedSince). A run takes the number when
-   * it starts to use a frame's cache, and its writes to keys invalidated after
-   * that are dropped. A run that is not aborted hardly meets such a key, as an
-   * edit is compiled under a lock that waits for it; if it does (the
-   * invalidation of a single expression for a visualization), the value is
-   * computed once more by the next run.
+   * invalidated (RuntimeCache.isInvalidatedSince). A run takes the number for
+   * a frame's cache before it starts the frame's program, while it has its
+   * locks, and its writes to keys invalidated after that are dropped. A run that
+   * is not aborted hardly meets such a key, as an edit is compiled under a lock
+   * that waits for it; if it does (a later run counts calls again, see the Note
+   * above), the value is computed once more by the next run.
    *
    * The number must be taken once for a run and a cache, not for each write
    * (CallSamplesOfRun.guardCache).
+   *
+   * The caches of the visualizations are written without the guard
+   * (ExecutionService.callFunctionWithInstrument). They hold what the
+   * visualization's own method computes. An edit of that method makes the
+   * visualization anew, with a new cache (EnsureCompiledJob.invalidateCaches),
+   * so what an old program still writes is read by nobody.
    */
 
   private final java.util.Map<Long, Set<UUID>> protectedByRun = new java.util.HashMap<>();
