@@ -23,6 +23,14 @@ public final class ExpressionExecutionState {
    * node to write. That holds: a program that has started goes on and comes to the node; one that
    * has not never entered it, so the next run does.
    *
+   * The node is invalidated when the wish is made, so that it is evaluated at all. A program that
+   * started before that can come to it too: the job of a run is aborted at once, its program goes
+   * on (#996). It must not take the wish. It can be of older code, and what it computes is not kept
+   * (Note [A Run Writes Nothing That Changed Since It Started] in CallSampleGuard): the run that
+   * was asked for then evaluated the node again, in the environment of the project, and the user
+   * saw a dry run in place of what was written. So wishes are numbered, and a run knows how many
+   * there were when it started.
+   *
    * An interrupt is for what runs and for what waits. A wish from before it does not count any
    * more. As commands can run in another order than they arrived in, interrupts are numbered on
    * arrival, and a wish knows how many there were by then. It is asked each time whether it still
@@ -34,10 +42,37 @@ public final class ExpressionExecutionState {
   private final Map<UUID, Wish> wishes = new HashMap<>();
   private final AtomicLong appliedConfigs = new AtomicLong();
 
+  /** The number of the last wish. */
+  private long lastWish = 0;
+
   /**
    * @param isInterrupted whether an interrupt came after the request
    */
-  private record Wish(ExecutionEnvironment environment, BooleanSupplier isInterrupted) {}
+  private record Wish(
+      ExecutionEnvironment environment, BooleanSupplier isInterrupted, long number) {}
+
+  /** A run of a program, as far as wishes go. */
+  public final class Run {
+    private final long wishesBefore;
+
+    private Run(long wishesBefore) {
+      this.wishesBefore = wishesBefore;
+    }
+
+    /**
+     * Uses up what was asked for an expression, which is entered now, before the run started.
+     *
+     * @return the environment to evaluate it in, or {@code null} for that of the run
+     */
+    public ExecutionEnvironment takeExecutionEnvironment(UUID expressionId) {
+      return ExpressionExecutionState.this.takeExecutionEnvironment(expressionId, wishesBefore);
+    }
+  }
+
+  /** The program of a run starts. */
+  public synchronized Run startRun() {
+    return new Run(lastWish);
+  }
 
   /**
    * @param expressionConfigs the environments, by expression
@@ -47,7 +82,7 @@ public final class ExpressionExecutionState {
   public synchronized void setExpressionConfigs(
       Map<UUID, ExecutionEnvironment> expressionConfigs, BooleanSupplier isInterrupted) {
     expressionConfigs.forEach(
-        (id, environment) -> wishes.put(id, new Wish(environment, isInterrupted)));
+        (id, environment) -> wishes.put(id, new Wish(environment, isInterrupted, ++lastWish)));
   }
 
   /**
@@ -58,14 +93,14 @@ public final class ExpressionExecutionState {
     return appliedConfigs.get();
   }
 
-  /**
-   * Uses up what was asked for an expression, which is entered now.
-   *
-   * @return the environment to evaluate it in, or {@code null} for that of the run
-   */
-  public synchronized ExecutionEnvironment takeExecutionEnvironment(UUID expressionId) {
-    var wish = wishes.remove(expressionId);
-    if (wish == null || wish.isInterrupted.getAsBoolean()) {
+  private synchronized ExecutionEnvironment takeExecutionEnvironment(
+      UUID expressionId, long wishesBefore) {
+    var wish = wishes.get(expressionId);
+    if (wish == null || wish.number > wishesBefore) {
+      return null;
+    }
+    wishes.remove(expressionId);
+    if (wish.isInterrupted.getAsBoolean()) {
       return null;
     }
     appliedConfigs.incrementAndGet();
