@@ -63,7 +63,7 @@ function exampleRules(code: string, n: number): string[] {
   const rules: string[] = []
   const imports = lines.some((line) => /^\s*(import|from)\s/.test(line))
   if (imports) rules.push(`${label} imports`)
-  // An import is a statement the panel cannot paste, so it would be reported twice.
+  // With an import, the example is to be changed anyway: what its nodes are says nothing more.
   if (!imports) {
     const nodes = exampleToNodes(code)
     if (!nodes) rules.push(`${label} does not parse`)

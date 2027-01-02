@@ -11,4 +11,6 @@ export interface CopiedNode {
   documentation?: string | undefined
   metadata?: NodeMetadataFields
   visualizationSettings?: VisualizationSettings | undefined
+  /** The import lines its code needs: pasting adds those that the project lacks. */
+  imports?: string[]
 }

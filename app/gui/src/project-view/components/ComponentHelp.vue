@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useCurrentProject } from '$/components/WithCurrentProject.vue'
+import { canAddImport } from '$/providers/openedProjects/module/writtenImports'
 import type { SuggestionId } from '$/providers/openedProjects/suggestionDatabase/entry'
 import { entryIsCallable } from '$/providers/openedProjects/suggestionDatabase/entry'
 import Breadcrumbs, {
@@ -22,7 +23,10 @@ import { panelText, withoutFrontMatterIdeKeys } from '@/components/ComponentHelp
 import { resultTablesAsTables } from '@/components/ComponentHelp/resultTables'
 import { entrySignature } from '@/components/ComponentHelp/signature'
 import { clipboardNodeData, writeClipboard } from '@/components/GraphEditor/graphClipboard'
-import { exampleDecoratorExt } from '@/components/MarkdownEditor/codemirror/decoration/examples'
+import {
+  copyableExamplesChanged,
+  exampleDecoratorExt,
+} from '@/components/MarkdownEditor/codemirror/decoration/examples'
 import MarkdownEditor from '@/components/MarkdownEditor.vue'
 import { groupColorStyle } from '@/composables/nodeColors'
 import { tryGetIndex } from '@/util/data/array'
@@ -57,15 +61,34 @@ const text = computed(() => {
   return { main: shown(main), remarks: shown(remarks) }
 })
 
-/** An example's Copy: its nodes as the Enso clipboard type, and its text without the result line. */
-const exampleCopy = exampleDecoratorExt((code) => {
+/** The nodes of an example; none also when one of its imports could not be added to a project. */
+function copyableNodes(code: string) {
   const nodes = exampleToNodes(code)
-  if (nodes)
-    void writeClipboard({
-      ...clipboardNodeData(nodes),
-      'text/plain': exampleCodeText(code),
-    })
-})
+  return (nodes?.[0]?.imports ?? []).every(canAdd) ? nodes : undefined
+}
+const canAdd = (line: string) => canAddImport(db.value.entries, projectNames.value, line)
+
+/** Which of the text's imports can be added. The entries of a library may come after the text is shown. */
+const addableImports = computed(() =>
+  text.value.main
+    .split('\n')
+    .filter((line) => /^\s*(from\s.*\simport|import)\s/.test(line))
+    .map((line) => canAdd(line.trim()))
+    .join(),
+)
+
+/** An example's Copy: its nodes as the Enso clipboard type, and its code as text. */
+const exampleCopy = exampleDecoratorExt(
+  (code) => {
+    const nodes = copyableNodes(code)
+    if (nodes)
+      void writeClipboard({
+        ...clipboardNodeData(nodes),
+        'text/plain': exampleCodeText(code),
+      })
+  },
+  (code) => copyableNodes(code) != null,
+)
 
 function syncEditor(select: (t: { main: string; remarks: string }) => string) {
   return (view: EditorView) =>
@@ -76,7 +99,10 @@ function syncEditor(select: (t: { main: string; remarks: string }) => string) {
       { immediate: true },
     )
 }
-const syncMain = syncEditor((t) => t.main)
+const syncMain = (view: EditorView) => {
+  syncEditor((t) => t.main)(view)
+  watch(addableImports, () => view.dispatch({ effects: copyableExamplesChanged.of(null) }))
+}
 const syncRemarks = syncEditor((t) => t.remarks)
 
 const methods = computed<FunctionDocs[]>(() => {
