@@ -12,4 +12,4 @@
 - get_lru_size -> Standard.Base.Any.Any
 - group_reference_regex -> Standard.Base.Any.Any
 - parse_group_number pattern:Standard.Base.Any.Any match:Standard.Base.Any.Any -> Standard.Base.Any.Any
-- replacer_cache_lookup replacement_string:Standard.Base.Any.Any -> Standard.Base.Any.Any
+- replacer_cache_lookup replacement_string:Standard.Base.Any.Any pattern:Standard.Base.Any.Any -> Standard.Base.Any.Any

@@ -91,6 +91,35 @@ add_specs suite_builder = suite_builder.group "Aggregate Columns" group_builder-
         test_aggregator data.simple_table (..Standard_Deviation "float" test_name population=True) test_name 1.712271 0.000001
         test_aggregator data.empty_table (..Standard_Deviation 0 test_name population=True) test_name Nothing
 
+    group_builder.specify "should compute the spread of large numbers that lie close together" <|
+        spread table population = table.aggregate [] [..Standard_Deviation "x" population=population] . at 0 . to_vector . first
+        [1767225600, 1700000000000000.0].each offset->
+            table = Table.new [["x", [offset, offset+1, Nothing, offset+2, offset+3]]]
+            spread table False . should_equal 1.290994448735806 epsilon=0.000000001
+            spread table True . should_equal 1.118033988749895 epsilon=0.000000001
+            table.at "x" . compute Statistic.Standard_Deviation . should_equal 1.290994448735806 epsilon=0.000000001
+
+        one = Table.new [["x", [1767225600]]]
+        spread one False . should_equal Nothing
+        spread one True . should_equal 0
+        spread (Table.new [["x", [1767225600, Number.nan, 1767225601]]]) False . is_nan . should_be_true
+
+        # Each group is measured by itself.
+        groups = Table.new [["g", ["a", "a", "b", "b"]], ["x", [1767225600, 1767225602, 5, 9]]]
+        groups.aggregate ["g"] [..Standard_Deviation "x" population=True] . at 1 . to_vector . should_equal [1, 2]
+
+    group_builder.specify "should keep the running spread of large numbers that lie close together" <|
+        small = [0, 1, Nothing, 2, 7]
+        large = small.map x-> if x.is_nothing then Nothing else x + 1767225600
+        running data statistic = Table.new [["x", data]] . running statistic "x" as="r" . at "r" . to_vector . last
+        [Statistic.Variance, Statistic.Standard_Deviation True, Statistic.Skew, Statistic.Kurtosis].each statistic->
+            running large statistic . should_equal (running small statistic) epsilon=0.000001
+
+    group_builder.specify "should number large numbers that lie close together by standard deviation" <|
+        small = [0, 1, 2, 3, 4, 20]
+        numbers data = Table.new [["x", data]] . add_group_number (..Standard_Deviation "x") name="n" . at "n" . to_vector
+        numbers (small.map x-> x + 1767225600) . should_equal (numbers small)
+
     group_builder.specify "should be able to compute median a set of values" <|
         test_aggregator data.simple_table (..Median -2) "Median float" 2.75 0.000001
         test_aggregator data.simple_table (..Median -2 test_name) test_name 2.75 0.000001

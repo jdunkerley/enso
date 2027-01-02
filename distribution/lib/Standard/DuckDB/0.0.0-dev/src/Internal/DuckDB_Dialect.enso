@@ -19,6 +19,7 @@ import Standard.Database.Dialects.Feature.Feature
 import Standard.Database.Errors.Unsupported_Database_Operation
 import Standard.Database.Internal.Base_Generator
 import Standard.Database.Internal.Common.Conversion_Helpers
+import Standard.Database.Internal.Common.Pattern_Reader.Pattern_Reader
 import Standard.Database.Internal.Common.Regex_Translation
 import Standard.Database.Internal.IR.Internal_Column.Internal_Column
 import Standard.Database.Internal.IR.Nulls_Order.Nulls_Order
@@ -716,7 +717,12 @@ contains = Base_Generator.lift_binary_sql_function "CONTAINS" "contains"
    ---
    `~` finds a match in a part of the text since DuckDB 2.0. The anchors that the
    pattern comes with do not prevent that for an alternative: `^a|c$`.
-regex_match = Base_Generator.lift_binary_sql_function "REGEX_MATCH" "regexp_full_match"
+regex_match = Base_Generator.lift_binary_op "REGEX_MATCH" str-> pattern->
+    own = Regex_Translation.map_text pattern (p-> any_character + (Regex_Translation.pattern_to_match p)) (x-> x)
+    SQL_Builder.code "regexp_full_match(" ++ str ++ ", " ++ own ++ ")"
+
+## A `.` is every character in memory, also the end of a line.
+private any_character = "(?s)"
 
 ## ---
    private: true
@@ -797,7 +803,7 @@ replace args metadata =
                     _ ->
                         SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", " ++ escaped_pattern ++ ", " ++ new_text ++ ")"
         Regex ->
-            pattern_text = SQL_Builder.interpolation raw_pattern.pattern
+            pattern_text = SQL_Builder.interpolation (any_character + (Pattern_Reader.read raw_pattern.pattern . portable))
             new_text = Regex_Translation.translate_groups "\0" raw_pattern replacement
             case replace_params.only_first of
                 False -> case replace_params.case_sensitivity of

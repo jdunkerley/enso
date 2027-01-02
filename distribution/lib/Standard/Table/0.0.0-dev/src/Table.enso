@@ -2197,8 +2197,8 @@ type Table
        - The database searches for the pattern. In PostgreSQL an expression takes
          as much as it can, or as little, but not both: one that mixes `.*?` with
          `.*` or `|` is an error. So is a group inside of a `(?=…)`. Of several
-         alternatives (`a|ab`) it takes the longest and not the first, and for
-         `\b` an `é` is a letter. DuckDB has no `(?=…)` and no `\1`.
+         alternatives (`a|ab`) it takes the longest and not the first. DuckDB has
+         no `(?=…)` and no `\1`.
 
        ## Errors
         - If the pattern is not valid, a `Regex_Syntax_Error` is raised.
@@ -2263,8 +2263,8 @@ type Table
        - The database searches for the pattern. In PostgreSQL an expression takes
          as much as it can, or as little, but not both: one that mixes `.*?` with
          `.*` or `|` is an error. So is a group inside of a `(?=…)`. Of several
-         alternatives (`a|ab`) it takes the longest and not the first, and for
-         `\b` an `é` is a letter. DuckDB has no `(?=…)` and no `\1`.
+         alternatives (`a|ab`) it takes the longest and not the first. DuckDB has
+         no `(?=…)` and no `\1`.
 
        ## Errors
         - If the pattern is not valid, a `Regex_Syntax_Error` is raised.
@@ -2331,8 +2331,8 @@ type Table
        - The database searches for the pattern. In PostgreSQL an expression takes
          as much as it can, or as little, but not both: one that mixes `.*?` with
          `.*` or `|` is an error. So is a group inside of a `(?=…)`. Of several
-         alternatives (`a|ab`) it takes the longest and not the first, and for
-         `\b` an `é` is a letter. DuckDB has no `(?=…)` and no `\1`.
+         alternatives (`a|ab`) it takes the longest and not the first. DuckDB has
+         no `(?=…)` and no `\1`.
 
        ## Errors
         - If the pattern is not valid, a `Regex_Syntax_Error` is raised.

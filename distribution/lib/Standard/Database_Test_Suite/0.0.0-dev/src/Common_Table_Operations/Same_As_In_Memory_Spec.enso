@@ -6,7 +6,7 @@ from Standard.Table.Errors import all
 
 import Standard.Database.Dialects.Feature.Feature
 import Standard.Database.Internal.Replace_Params.Replace_Params
-from Standard.Database.Errors import Unsupported_Database_Operation
+from Standard.Database.Errors import SQL_Error, Unsupported_Database_Operation
 
 from Standard.Test import all
 
@@ -88,6 +88,38 @@ private add_text_specs suite_builder setup =
                 column texts . regex_match "a|xx?c" . to_vector . should_equal [True, False, False, True, False, False]
                 column texts . regex_match "(a|c)+" . to_vector . should_equal [True, True, False, False, True, False]
 
+            group_builder.specify "regex_match should match what it matches in memory" <|
+                texts = ['caf\u00e9', 'x\u00a0y', 'a\nb', 'x\u0661', "a b", "xfoo", '\u00e9foo', "-foo", 'a\u000Bb', "[&]", 'a\n', "ab12", "", Nothing]
+                in_memory = Table.new [["X", texts]] . at "X"
+                patterns = ["\w+", "\W+", "..\d", ".\s.", ".\S.", ".[\s].", ".[\S].", "[^\s]+", "[\w\n]+", "[^\W\d]+", "a.b", "a.", "a$", ".*\bfoo", ".*\Bfoo", "\b.*\b", "\[.+", "[\[&\]]+", "(?<first>a).*", "(?:a|ab)(?:12)?", "[a-z]+?\d+", "([a-z])\d*\1?.*"]
+                patterns.each pattern-> Test.with_clue pattern+" " <|
+                    result = column texts . regex_match pattern . to_vector
+                    # (DuckDB has no `\1`.)
+                    if result.is_error && (pattern.contains "\1") then result.should_fail_with SQL_Error else
+                        result.should_equal (in_memory.regex_match pattern . to_vector)
+
+            group_builder.specify "regex_match should know the sets of characters" <|
+                texts = ["ab-c_1", "w", "1,234", "d", "a b", "&", "$", "[x]"]
+                matching pattern = column texts . regex_match pattern . to_vector . zip texts Pair.new . filter .first . map .second
+                matching "[\w-]+" . should_equal ["ab-c_1", "w", "d"]
+                matching "[\d,]+" . should_equal ["1,234"]
+                matching "[a-z\s]+" . should_equal ["w", "d", "a b"]
+                matching "[\W]" . should_equal ["&", "$"]
+                matching "[^\W\d]+" . should_equal ["w", "d"]
+                matching "[a-z&]" . should_equal ["w", "d", "&"]
+                matching "[&$]" . should_equal ["&", "$"]
+                matching "[\[\]\w]+" . should_equal ["w", "d", "[x]"]
+                matching "[\s\S]" . should_equal ["w", "d", "&", "$"]
+
+            if setup.is_database.not then group_builder.specify "regex_match should know the properties of Unicode, also in a set with others" <|
+                texts = ["a", "É", "1", "_", "&", "$", "-", "ß"]
+                matching pattern = column texts . regex_match pattern . to_vector . zip texts Pair.new . filter .first . map .second
+                matching "[[:alpha:]]" . should_equal ["a", "É", "ß"]
+                matching "\p{Lu}" . should_equal ["É"]
+                matching "[\p{Ll}\d&$-]" . should_equal ["a", "1", "&", "$", "-", "ß"]
+                matching "[^\p{L}\w]" . should_equal ["&", "$", "-"]
+                matching "\Q[:a\E|[[:digit:]_]" . should_equal ["1", "_"]
+
             group_builder.specify "regex_match should know word boundaries" <|
                 texts = ["one two", "onetwo", "one-two"]
                 column texts . regex_match ".*\btwo" . to_vector . should_equal [True, False, True]
@@ -136,12 +168,16 @@ private add_text_specs suite_builder setup =
                 c.text_replace (regex "(\w)(\w+)") "$1" only_first=True . to_vector . should_equal ["j smith", "m ann jones", "x"]
 
             group_builder.specify "should replace the text that a pattern finds in memory, or refuse the pattern" <|
-                c = column ["ab-123-4", "x"]
-                # (PostgreSQL cannot take little in one part and much in another.)
-                replaced = c.text_replace (regex "(.*?)-(\d+)") "$2"
-                if replaced.is_error then replaced.should_fail_with Illegal_Argument else replaced.to_vector . should_equal ["1234", "x"]
-                c.text_replace (regex "([^-]*)-(\d+)") "$2" . to_vector . should_equal ["1234", "x"]
-                c.text_replace (regex "[a-z]+?") "_" . to_vector . should_equal ["__-123-4", "_"]
+                texts = ["ab-123-4", 'caf\u00e9 1', 'x\u00a0y\u0661', 'a\nb', "xfoo foo", '\u00e9foo', "[&]", 'a\n', "aab", "", Nothing]
+                in_memory = Table.new [["X", texts]] . at "X"
+                patterns = ["(.*?)-(\d+)", "([^-]*)-(\d+)", "[a-z]+?", "a+?|b", "a*?b+", "\w+", "\W", "\d", "\s", "\S+", "[\s\d]", "[^\s]+", "[\W]", "a.b", "a$", "[[&]", "\bfoo", "\Bfoo", "\b", "(?<first>[a-z])(?<second>\w)", "(?:a|aa)b"]
+                patterns.each pattern-> [False, True].each only_first-> Test.with_clue pattern+" only_first="+only_first.to_text+" " <|
+                    result = column texts . text_replace (regex pattern) "<$&>" only_first=only_first
+                    # (PostgreSQL cannot take little in one part and much in another.)
+                    if result.is_error then result.should_fail_with Illegal_Argument else
+                        result.to_vector . should_equal (in_memory.text_replace (regex pattern) "<$&>" only_first=only_first . to_vector)
+                # Such a pattern can be written in another way.
+                column ["ab-123-4"] . text_replace (regex "([^-]*)-(\d+)") "$2" . to_vector . should_equal ["1234"]
 
             group_builder.specify "should know word boundaries in a pattern" <|
                 column ["one two", "twos two"] . text_replace (regex "\btwo\b") "2" . to_vector . should_equal ["one 2", "twos 2"]

@@ -720,7 +720,7 @@ ends_with = Base_Generator.lift_binary_op "ENDS_WITH" str-> sub->
    ---
 regex_match = Base_Generator.lift_binary_op "REGEX_MATCH" str-> pattern->
     # The whole text has to match, whichever of the alternatives `a|b` it is.
-    whole = Regex_Translation.map_text pattern (p-> "^(?:" + _own_word_boundaries p + ")$") p->
+    whole = Regex_Translation.map_text pattern (p-> "^(?:" + _pattern_to_match p + ")$") p->
         SQL_Builder.code "('^(?:' || " ++ p ++ " || ')$')"
     str ++ " ~ " ++ whole
 
@@ -735,10 +735,23 @@ private _pattern_to_replace pattern:Text -> Text =
     reader = Pattern_Reader.read pattern
     _pattern_to_find reader reader.portable
 
-## `\b` is a backspace in a pattern of PostgreSQL, whose word boundary is `\y`.
+## Which text it finds does not matter here, so it can mix all parts.
+private _pattern_to_match pattern:Text -> Text =
+    _own_word_boundaries (Regex_Translation.pattern_to_match pattern)
+
+## `\b` is a backspace in a pattern of PostgreSQL. Its own `\y` takes an `é` for a
+   letter, which memory does not. This is no alternative of the two kinds of
+   boundary, as an alternative would take as much as it can.
 private _own_word_boundaries pattern:Text -> Text =
-    # A `\\` is a backslash, and a `b` after it just a letter.
-    pattern.split "\\" . map (part-> part.replace "\b" "\y" . replace "\B" "\Y") . join "\\"
+    after = "(?<=[A-Za-z0-9_])"
+    not_after = "(?<![A-Za-z0-9_])"
+    before = "(?=[A-Za-z0-9_])"
+    not_before = "(?![A-Za-z0-9_])"
+    neither first second = "(?!" + first + ")(?!" + second + ")"
+    Pattern_Reader.read pattern . map_parts part-> case part of
+        "\b" -> neither after+before not_after+not_before
+        "\B" -> neither after+not_before not_after+before
+        _ -> part
 
 ## ---
    private: true

@@ -33,15 +33,22 @@ type Pattern_Reader
        not know. `\w`, `\d` and `\s` are written out, as PostgreSQL takes an `é`
        for a letter of `\w` and the in-memory table does not, and a `[` in a set
        of characters is marked, as it begins another set in Java.
-    portable self -> Text =
+
+       ## Arguments
+        - `as_java`: Whether `\s` is what it is in Java, as in `regex_match`, and
+          not in JavaScript, as everywhere else. Only the latter takes the spaces
+          that are not in ASCII, such as the one that does not break a line.
+    portable self (as_java : Boolean = False) -> Text =
+        sets = if as_java then java_sets else javascript_sets
+        negated_sets = if as_java then java_negated_sets else javascript_negated_sets
         names = self.groups.map .name
         number_of name = names.index_of name + 1
         self.map_parts part->
             if _is_named_group part then "(" else
                 if part.starts_with "\k<" then "(?:\" + (number_of (part.drop (..First 3) . drop (..Last 1))).to_text + ")" else
-                    if _is_set part then _portable_set part else
+                    if _is_set part then _portable_set part sets negated_sets else
                         if sets.contains_key part then "[" + (sets.at part) + "]" else
-                            if negated_sets.contains_key part then "[^" + (negated_sets.at part) + "]" else part
+                            if negated_sets.contains_key part then "[^" + (sets.at (part.to_case ..Lower)) + "]" else part
 
     ## Whether some quantifiers take as little as they can (`*?`) and others, or an
        `|`, as much as they can.
@@ -51,6 +58,12 @@ type Pattern_Reader
         lazy = quantifiers.any (part-> part.length > 1 && part.ends_with "?")
         greedy = quantifiers.any (part-> part.length == 1 || (part.ends_with "?" . not))
         lazy && (greedy || (self.parts.contains "|"))
+
+    ## Whether it has a set of characters in another one, or `&&` in one. Only Java
+       knows them, and other databases read something else.
+    has_nested_sets self -> Boolean =
+        nested = Regex.compile "\[\^?\]?(?:\\[\s\S]|[^\]\\])*(?:\[(?!:)|&&)"
+        self.parts.any (part-> _is_set part && ((nested.match part).is_nothing.not))
 
     ## Whether a group is captured inside of a `(?=…)` or the like.
     captures_in_look_around self -> Boolean = self.groups.any .in_look_around
@@ -107,21 +120,32 @@ private _is_set part = part.length > 1 && part.starts_with "["
 
 private _is_quantifier part = ["*", "+", "?"].any part.starts_with || (part.length > 2 && part.starts_with "{")
 
-## What JavaScript's `\w`, `\d` and `\s` are, which the in-memory table uses.
-private sets =
+## What `\w`, `\d` and `\s` are in JavaScript, which the in-memory table uses for
+   all but `regex_match`, and in Java, which it uses for that.
+private javascript_sets =
     spaces = '\t\n\u000B\f\r \u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF'
-    Dictionary.from_vector [["\w", "A-Za-z0-9_"], ["\d", "0-9"], ["\s", spaces]]
+    java_sets.insert "\s" spaces
 
-private negated_sets = Dictionary.from_vector (sets.to_vector.map pair-> [pair.first.to_case ..Upper, pair.second])
+private java_sets =
+    Dictionary.from_vector [["\w", "A-Za-z0-9_"], ["\d", "0-9"], ["\s", '\t\n\u000B\f\r ']]
 
-## What the negated ones are inside of a set, where not every database knows them.
-private ranges_outside = Dictionary.from_vector [["\W", '\u0001-/:-@\\[-\\^\u0060{-\u{10FFFF}'], ["\D", '\u0001-/:-\u{10FFFF}'], ["\S", '\u0001-\u0008\u000E-\u001F!-\u009F\u00A1-\u167F\u1681-\u1FFF\u200B-\u2027\u202A-\u202E\u2030-\u205E\u2060-\u2FFF\u3001-\uFEFE\uFF00-\u{10FFFF}']]
+## The characters that are none of these, to put them into a set, where not every
+   database knows `\S`.
+private javascript_negated_sets =
+    java_negated_sets.insert "\S" '\u0001-\u0008\u000E-\u001F!-\u009F\u00A1-\u167F\u1681-\u1FFF\u200B-\u2027\u202A-\u202E\u2030-\u205E\u2060-\u2FFF\u3001-\uFEFE\uFF00-\u{10FFFF}'
 
-private _portable_set set =
+private java_negated_sets =
+    Dictionary.from_vector [["\W", '\u0001-/:-@\\[-\\^\u0060{-\u{10FFFF}'], ["\D", '\u0001-/:-\u{10FFFF}'], ["\S", '\u0001-\u0008\u000E-\u001F!-\u{10FFFF}']]
+
+private _portable_set set sets negated_sets =
+    # (`[[:alpha:]]` is known everywhere.)
+    if set.contains "[:" then set else _portable_plain_set set sets negated_sets
+
+private _portable_plain_set set sets negated_sets =
     begin = if set.starts_with "[^" then 2 else 1
     inside = Regex.compile "\\[\s\S]|[\s\S]" . tokenize (set.drop (..First begin) . drop (..Last 1))
     portable = inside.map part-> case part of
         "[" -> "\["
         "&" -> "\&"
-        _ -> sets.get part (ranges_outside.get part part)
+        _ -> sets.get part (negated_sets.get part part)
     set.take begin + portable.join "" + "]"
