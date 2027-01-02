@@ -21,7 +21,8 @@ no JDBC driver: each backend library carries its own (`std-bits/postgres`,
 - `Transaction` — runs an action with auto-commit off and rolls back unless it
   committed, also after an engine interrupt; closes the connection when it
   cannot roll back. The only place that turns auto-commit off. `runRolledBack`
-  is what a read runs in while writing is disabled.
+  is what a read of user SQL runs in while writing is disabled: it runs plainly
+  where there is no transaction to end, and keeps the read's own error.
 - `dryrun/` — synchronisation and hidden-table bookkeeping.
 
 ## Rules

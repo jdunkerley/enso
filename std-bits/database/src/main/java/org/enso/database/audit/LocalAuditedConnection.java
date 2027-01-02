@@ -67,6 +67,11 @@ public class LocalAuditedConnection extends AuditedConnection {
     }
   }
 
+  /** The connection under the audit wrapper of {@code connection}, for calls not to be recorded. */
+  public static Connection unaudited(Connection connection) {
+    return connection instanceof AuditedConnection audited ? audited.underlying : connection;
+  }
+
   /**
    * Records a statement that runs on the driver's own objects, past the wrappers, as the wrapper of
    * {@code connection} records its statements; nothing if it is not audited.

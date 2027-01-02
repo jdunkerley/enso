@@ -155,16 +155,21 @@ type JDBC_Connection
     ## ---
        private: true
        ---
-       Runs `action`, which is to read. While writing is disabled, it runs in a
-       transaction that is rolled back, and that the database is asked to keep
-       read-only, so nothing that it writes is kept. Raw SQL that a user gave
-       may write.
-    read_only_while_writing_is_disabled : Any -> Any
-    read_only_while_writing_is_disabled self ~action =
+       Runs `action`, which reads what the SQL of a user, `sql`, says to: it may
+       write. While writing is disabled, it runs in a transaction that is rolled
+       back, so that what it writes is not kept. It runs as it is where there is
+       no transaction to end, see `Transaction.runRolledBack`.
+    roll_back_while_writing_is_disabled : Text -> Any -> Any
+    roll_back_while_writing_is_disabled self sql:Text ~action =
         if Context.Output.is_enabled || In_Transaction.is_in_transaction then action else
-            self.with_connection java_connection->
-                Transaction.runRolledBack java_connection _->
-                    In_Transaction.mark_running_in_transaction action
+            self.with_connection related_query=sql java_connection->
+                # Not in the transaction: DuckDB loads an extension here, and a
+                  rollback could undo that.
+                self.before_statement java_connection sql
+                Transaction.runRolledBack java_connection transaction->
+                    result = In_Transaction.mark_running_in_transaction action
+                    if result.is_error then transaction.fail
+                    result
 
     ## ---
        private: true

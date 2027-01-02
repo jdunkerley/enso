@@ -75,6 +75,17 @@ add_specs suite_builder =
                 r.row_count . should_equal 1
                 conn.read (SQL_Query.Raw_SQL "select * from foo") . row_count . should_equal 0
 
+        group_builder.specify "should leave a transaction that is already open to its owner" <|
+            config.with_database url->
+                conn = Generic_JDBC_Connection.connect url+";AUTOCOMMIT=OFF"
+                Panic.with_finalizer conn.close <|
+                    conn.execute "create table foo (a int)"
+                    conn.execute "insert into foo (a) values (1)"
+                    Context.Output.with_disabled <|
+                        conn.read (SQL_Query.Raw_SQL "select * from foo") . row_count . should_equal 1
+                    # Rolling back would have dropped the row, which nothing committed.
+                    conn.read (SQL_Query.Raw_SQL "select * from foo") . row_count . should_equal 1
+
         group_builder.specify "should be able to get table info" <|
             with_connection conn-> cleanup_tables conn ["foo", "bar"] <|
                 conn.execute "create table foo (a int, b text)"

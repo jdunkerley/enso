@@ -2,8 +2,12 @@ package org.enso.database;
 
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.sql.SQLFeatureNotSupportedException;
 import java.util.function.Function;
+import org.enso.database.audit.LocalAuditedConnection;
 import org.graalvm.polyglot.Value;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * A database transaction that is rolled back unless {@link #commit} was called.
@@ -28,10 +32,17 @@ public final class Transaction {
    * is unknown: the next statement could commit the half that should have gone, or never be
    * committed itself. The connection is closed then. The database rolls back what a closed
    * connection left open.
+   *
+   * A read that is rolled back ({@link #runRolledBack}) differs: a driver that cannot roll back at
+   * all keeps what was written, as it would without a transaction, and an error of the read is not
+   * replaced by that of a rollback which failed, as when the connection is lost.
    */
+
+  private static final Logger LOGGER = LoggerFactory.getLogger(Transaction.class);
 
   private final Connection connection;
   private boolean committed = false;
+  private boolean failed = false;
 
   private Transaction(Connection connection) {
     this.connection = connection;
@@ -64,39 +75,86 @@ public final class Transaction {
   }
 
   /**
-   * Runs {@code action}, which only reads, in a transaction that is rolled back however it ends,
-   * and that the database is asked to keep read-only: nothing it writes is kept. A driver that
-   * cannot make a connection read-only still has the transaction rolled back.
+   * Runs {@code action}, which is to read, in a transaction that is rolled back however it ends, so
+   * that what it writes in the database is not kept.
+   *
+   * <p>It runs without one where there is none to end: a driver without transactions, or that
+   * refuses to start one, and a connection whose auto-commit is already off, whose open transaction
+   * is not ours to end.
+   *
+   * <p>An action that returns its error, instead of throwing it, must say so with {@link #fail}.
+   *
+   * @throws SQLException if the action ended well but the rollback failed; the connection has been
+   *     closed
    */
   public static Value runRolledBack(Connection connection, Function<Transaction, Value> action)
       throws SQLException {
-    var madeReadOnly = !isReadOnly(connection) && setReadOnly(connection, true);
+    var transaction = new Transaction(connection);
+    // The two calls that begin and end it are not statements to audit: one entry says it all.
+    var control = LocalAuditedConnection.unaudited(connection);
+    if (!startsTransaction(control)) {
+      return action.apply(transaction);
+    }
+
+    Value result;
     try {
-      return run(connection, action);
-    } finally {
-      // A connection that stays read-only would refuse the writes that follow.
-      if (madeReadOnly && !connection.isClosed() && !setReadOnly(connection, false)) {
-        connection.close();
+      result = action.apply(transaction);
+    } catch (Throwable e) {
+      var notRolledBack = transaction.rollBackRead(control);
+      if (notRolledBack != null) {
+        e.addSuppressed(notRolledBack);
       }
+      throw e;
     }
+
+    var notRolledBack = transaction.rollBackRead(control);
+    if (notRolledBack != null) {
+      if (!transaction.failed) {
+        throw notRolledBack;
+      }
+      // The action's own error says more, and is what is returned.
+      LOGGER.warn("{}", notRolledBack.getMessage(), notRolledBack);
+    }
+    return result;
   }
 
-  private static boolean isReadOnly(Connection connection) {
+  /** Turns auto-commit off, and says whether it did: only then is there a transaction to end. */
+  private static boolean startsTransaction(Connection connection) {
     try {
-      return connection.isReadOnly();
-    } catch (SQLException e) {
-      return false;
-    }
-  }
-
-  /** Returns whether the driver took it. */
-  private static boolean setReadOnly(Connection connection, boolean readOnly) {
-    try {
-      connection.setReadOnly(readOnly);
+      if (!connection.getAutoCommit() || !connection.getMetaData().supportsTransactions()) {
+        return false;
+      }
+      connection.setAutoCommit(false);
       return true;
-    } catch (SQLException e) {
+    } catch (SQLException | UnsupportedOperationException | AbstractMethodError e) {
       return false;
     }
+  }
+
+  /** Returns nothing, or why the connection had to be closed. */
+  private SQLException rollBackRead(Connection control) {
+    try {
+      try {
+        control.rollback();
+      } catch (SQLException | UnsupportedOperationException | AbstractMethodError e) {
+        // A driver without rollback keeps what was written, as it does without a transaction.
+        if (e instanceof SQLException sql
+            && !(sql instanceof SQLFeatureNotSupportedException)
+            && !"0A000".equals(sql.getSQLState())) {
+          throw sql;
+        }
+      }
+      control.setAutoCommit(true);
+      LocalAuditedConnection.auditStatement(connection, "transaction", "rollback after a read");
+      return null;
+    } catch (Throwable e) {
+      return closed(e);
+    }
+  }
+
+  /** Says that the action of {@link #runRolledBack} ends with an error that it returns. */
+  public void fail() {
+    failed = true;
   }
 
   /** Commits the transaction. If this throws, the transaction is rolled back. */
