@@ -12,6 +12,7 @@ from Standard.Table import expr
 
 from Standard.Database import all
 import Standard.Database.Dialects.Feature.Feature
+from Standard.Database.Errors import Unsupported_Database_Operation
 
 import project.Comparison.Comparison_Case.Case_Group
 from project.Comparison.Standard_Data import all
@@ -22,8 +23,9 @@ from project.Comparison.Standard_Data import all
 all_groups -> Vector Case_Group =
     columns = [arithmetic, division_by_zero, mathematics, decimal_numbers, conditions, missing_values, without_numbers, text_functions, text_comparisons, conversions, date_functions, time_functions, clock_functions]
     tables = [filters, text_filters, sorting, text_sorting, distinct_rows, row_numbers, group_numbers, offsets, samples, generated_rows, column_selections, cleansing, constant_tables]
+    statistics = [column_statistics, statistics_of_texts, statistics_of_dates, statistics_of_decimals, statistics_of_no_numbers, first_row_names]
     combining = [joins, range_joins, cross_joins, unions, merges, replacements]
-    columns + tables + aggregates + combining
+    columns + tables + aggregates + statistics + combining
 
 arithmetic = Case_Group.build "arithmetic" numbers Feature.Column_Operations cases->
     cases.formula "[i] + [j]"
@@ -360,6 +362,67 @@ aggregates =
         cases.table "concatenate" (t-> t.sort "id" . aggregate ["g"] on_problems=..Report_Error [..Concatenate "t" separator=", "])
         cases.table "concatenate with quotes" (t-> t.sort "id" . aggregate ["g"] on_problems=..Report_Error [..Concatenate "t" separator="," prefix="<" suffix=">" quote_char="'"])
     [counts, statistics, values]
+
+## The description of the columns that a database gives too. The type says how
+   long a text can be, which is different in every database.
+private info_of table names=["Minimum", "Maximum"] =
+    names_of_all = ["Column", "Items Count", "# Nothing", "# Distinct"]
+    info = table.column_info
+    if info.column_names.contains "# Distinct" then info.select_columns names_of_all+names else
+        Error.throw (Unsupported_Database_Operation.Error "the statistics of `column_info`")
+
+column_statistics = Case_Group.build "statistics of a column" numbers Feature.Column_Statistics cases->
+    cases.table "compute, of whole numbers" (t-> t.at "i" . compute_bulk [..Count, ..Minimum, ..Maximum, ..Sum, ..Mean])
+    cases.table "compute, of numbers with a fraction" (t-> t.at "g" . compute_bulk [..Count, ..Minimum, ..Maximum, ..Sum, ..Mean])
+    cases.table "compute, variance" (t-> t.at "g" . compute_bulk [..Variance, ..Variance True])
+    cases.table "compute, standard deviation" (t-> t.at "i" . compute_bulk [..Standard_Deviation, ..Standard_Deviation True])
+    cases.table "compute, one statistic" (t-> t.at "i" . compute ..Sum)
+    cases.table "compute, the count" (t-> t.at "i" . compute)
+    cases.table "compute, of one value" (t-> t.filter "id" (..Equal 1) . at "i" . compute_bulk [..Count, ..Mean, ..Variance, ..Variance True])
+    cases.table "compute, of no values" (t-> t.filter "id" (..Equal 5) . at "i" . compute_bulk [..Count, ..Sum, ..Mean, ..Variance, ..Standard_Deviation True])
+    cases.table "compute, the minimum of no values" (t-> t.filter "id" (..Equal 5) . at "i" . compute ..Minimum . catch . to_display_text)
+    cases.table "compute, of a formula" (t-> (t.at "i" * 2) . compute_bulk [..Count, ..Maximum, ..Sum])
+    cases.table "compute, of the first rows" (t-> t.sort "id" . take 3 . at "i" . compute ..Sum)
+    cases.table "compute, of an aggregate" (t-> t.aggregate ["b"] [..Maximum "j" as="m"] . at "m" . compute ..Sum)
+    cases.table "compute, of Booleans" (t-> t.at "b" . compute_bulk [..Count, ..Minimum, ..Maximum])
+    cases.table "compute, the sum of Booleans" (t-> t.at "b" . compute ..Sum . catch . to_display_text)
+    cases.table "compute, product" (t-> t.at "g" . compute ..Product)
+    cases.table "compute, skew" (t-> t.at "g" . compute ..Skew)
+    cases.table "compute, kurtosis" (t-> t.at "g" . compute ..Kurtosis)
+    cases.table "compute, correlation" (t-> t.at "id" . compute (..Pearson [1, 2, 3, 4, 5, 6, 7, 9]))
+    cases.table "column_info, of numbers" (t-> info_of t)
+    # (Memory leaves the columns `Minimum` and `Maximum` out, where there are none.)
+    cases.table "column_info, of no rows" (t-> info_of (t.filter "id" (..Greater 100)) [])
+    cases.table "column_info, of the first rows" (t-> info_of (t.sort "id" . take 3))
+
+statistics_of_texts = Case_Group.build "statistics of texts" groups Feature.Column_Statistics cases->
+    cases.table "compute, of texts" (t-> t.at "t" . compute_bulk [..Count, ..Minimum, ..Maximum])
+    cases.table "compute, the mean of texts" (t-> t.at "t" . compute ..Mean . catch . to_display_text)
+    cases.table "compute, the sum of no texts" (t-> t.filter "id" (..Equal 6) . at "t" . compute ..Sum)
+    cases.table "column_info, of texts" (t-> info_of t ["Minimum", "Maximum", "# Empty"])
+    cases.table "column_info, of an aggregate" (t-> info_of (t.aggregate ["g"] [..Maximum "i" as="m", ..Count as="n"]) ["Minimum", "Maximum", "# Empty"])
+
+statistics_of_dates = Case_Group.build "statistics of dates" dates Feature.Column_Statistics cases->
+    cases.table "compute, of dates" (t-> t.at "d" . compute_bulk [..Count, ..Minimum, ..Maximum])
+    cases.table "column_info, of dates" (t-> info_of t)
+
+statistics_of_decimals = Case_Group.build "statistics of decimal numbers" decimals Feature.Column_Statistics cases->
+    cases.table "compute, of decimals" (t-> t.at "x" . compute_bulk [..Count, ..Minimum, ..Maximum, ..Sum])
+    cases.table "compute, the deviation of decimals" (t-> t.at "y" . compute_bulk [..Mean, ..Standard_Deviation])
+    cases.table "column_info, of decimals" (t-> info_of t)
+
+statistics_of_no_numbers = Case_Group.build "statistics of what is not a number" not_numbers Feature.Column_Statistics cases->
+    cases.table "compute, without NaN" (t-> t.filter "id" (..Is_In [1, 2, 6]) . at "f" . compute_bulk [..Count, ..Minimum, ..Maximum, ..Sum, ..Standard_Deviation])
+    cases.table "compute, of infinities" (t-> t.at "f" . compute_bulk [..Count, ..Minimum, ..Maximum, ..Sum])
+    cases.table "column_info, with NaN" (t-> info_of t)
+
+first_row_names = Case_Group.build "names from the first row" groups Feature.First_Row_As_Names cases->
+    cases.table "first row as names" (t-> t.sort "id" . filter "id" (..Greater 1) . use_first_row_as_names) ordered=True
+    cases.table "first row as names, twice the same" (t-> t.sort "id" . use_first_row_as_names) ordered=True
+    cases.table "first row as names, some empty" (t-> t.sort "id" . filter "id" (..Greater 3) . use_first_row_as_names) ordered=True
+    cases.table "first row as names, of another order" (t-> t.sort [..Name "id" ..Descending] . use_first_row_as_names) ordered=True
+    cases.table "first row as names, of one row" (t-> t.filter "id" (..Equal 1) . sort "id" . use_first_row_as_names)
+    cases.table "first row as names, of no rows" (t-> t.filter "id" (..Equal 100) . sort "id" . use_first_row_as_names . catch . to_display_text)
 
 joins = Case_Group.build "joins" groups Feature.Join cases->
     cases.table "join, inner" (t-> k-> t.join k ..Inner (..Equals "g" "k")) other=keys

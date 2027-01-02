@@ -125,6 +125,18 @@ type Feature
     ## ---
        private: true
        ---
+       the statistics of a column, with `compute` and in `column_info`
+    Column_Statistics
+
+    ## ---
+       private: true
+       ---
+       take the names of the columns from the first row
+    First_Row_As_Names
+
+    ## ---
+       private: true
+       ---
        spatial operations
     Spatial
 

@@ -349,8 +349,6 @@ private add_error_specs suite_builder setup =
         unsupported name ~action =
             group_builder.specify name+" should say so" <| action . should_fail_with Unsupported_Database_Operation
 
-        unsupported "Column.compute" <| data.get.at "X" . compute Statistic.Sum
-        unsupported "Column.compute_bulk" <| data.get.at "X" . compute_bulk [Statistic.Sum]
         unsupported "Column.running" <| data.get.at "X" . running Statistic.Sum
         unsupported "Column.last" <| data.get.at "X" . last
         unsupported "Column.reverse_rows" <| data.get.at "X" . reverse_rows

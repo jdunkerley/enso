@@ -343,6 +343,8 @@ type SQLServer_Dialect
             Feature.Text_Cleanse -> False
             Feature.Add_Row_Number -> True
             Feature.Sample -> True
+            Feature.Column_Statistics -> True
+            Feature.First_Row_As_Names -> True
             Feature.Spatial -> False
             _ -> False
 

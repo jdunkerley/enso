@@ -1,0 +1,34 @@
+private
+
+from Standard.Base import all
+import Standard.Base.Errors.Common.Index_Out_Of_Bounds
+
+import Standard.Table.Internal.Problem_Builder.Problem_Builder
+from Standard.Table import Table
+
+import project.DB_Table.DB_Table
+import project.Internal.Common.Ordering_Helpers
+
+## ---
+   private: true
+   ---
+   Implementation of `use_first_row_as_names`. It reads the first row at once:
+   SQL has no columns that are not known in advance.
+
+   The same row number says which row has the names and which rows are the rest,
+   so the two cannot disagree about rows that tie in the order.
+use_first_row_as_names (table : Table & DB_Table) on_problems:Problem_Behavior =
+    Ordering_Helpers.require_ordering table "use_first_row_as_names" <|
+        number = table.make_temp_column_name
+        numbered = table.add_row_number name=number from=0
+        first_row = numbered.filter number (..Equal 0) . remove_columns [number] . read
+        first_row.if_not_error <| if first_row.row_count == 0 then Error.throw (Index_Out_Of_Bounds.Error 0 0) else
+            new_names = first_row.first_row.to_vector.map value->
+                if value.is_nothing then Nothing else value.to_text
+            unique = table.column_naming_helper.create_unique_name_strategy
+            unique_names = unique.make_all_unique new_names
+            problem_builder = Problem_Builder.new
+            problem_builder.report_unique_name_strategy unique
+            problem_builder.attach_problems_before on_problems <|
+                rest = numbered.filter number (..Greater 0) . remove_columns [number]
+                rest.rename_columns unique_names on_problems=on_problems
