@@ -796,10 +796,10 @@
   (the IDE's Log SQL queries setting), each statement is logged with the
   connection's URL, with common forms of a password in it masked. Only the SQL
   text is logged, never the values bound to a query's parameters.
-- [Uploading to SQL Server is several times faster, as rows go through its bulk
-  loader. SQL Server connections gain `bulk_load` and `create_index`, list their
-  temporary tables, and `update_rows` writes whole numbers into `INT` columns.
-  SQL Server 2022 or Azure SQL is the oldest supported.][NNNN]
+- [Uploading to SQL Server is several times faster, as large ones go through its
+  bulk loader. SQL Server connections gain `bulk_load` and `create_index`, list
+  their temporary tables, and `update_rows` writes whole numbers into `INT`
+  columns. SQL Server 2022 or Azure SQL is the oldest supported.][NNNN]
 - [`log_message` logs under a `User.` logger name, so the IDE can show your own
   log messages separately from the libraries'.][339]
 - [Database connections and tables can be saved as local datalinks][276]:

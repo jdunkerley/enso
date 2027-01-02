@@ -417,7 +417,7 @@ add_specs suite_builder =
                     connection.query (..Table_Name name) . row_count . should_equal 0
 
                 group_builder.specify "should name the column, row and value that does not fit" <|
-                    name = create '"k" INT, "d" DECIMAL(5,2), "r" REAL'
+                    name = create '"k" INT, "d" DECIMAL(5,2), "r" REAL, "t" NVARCHAR(5)'
                     bad row value = 0.up_to 600 . to_vector . map i-> if i == row - 1 then value else 1
                     check columns message =
                         result = append name (Table.new columns)
@@ -426,6 +426,7 @@ add_specs suite_builder =
                     check [["k", bad 550 5000000000]] 'Column "k", row 550: 5000000000 does not fit INT.'
                     check [["d", bad 7 12345.6]] 'Column "d", row 7: 12345.6 does not fit DECIMAL(5,2).'
                     check [["r", bad 600 (10.0 ^ 300)]] 'Column "r", row 600: 1.0E300 does not fit REAL.'
+                    check [["t", bad 3 "abcdef" . map .to_text]] 'Column "t", row 3: abcdef does not fit NVARCHAR(5).'
                     ## The server refuses the same of a few rows.
                     append name (Table.new [["k", [5000000000]]]) . should_fail_with SQL_Error
                     append name (Table.new [["d", [12345.6]]]) . should_fail_with SQL_Error
@@ -507,7 +508,7 @@ add_specs suite_builder =
                     source = Table.new [["k", ["a" * 451]]]
                     result = source.select_into_database_table connection (Name_Generator.random_name "long-key") primary_key=["k"] temporary=True
                     result.should_fail_with SQL_Error
-                    result.catch.to_display_text . should_contain "target column k"
+                    result.catch.to_display_text . should_contain "column 'k'"
 
             suite_builder.group "[SQLServer] Column operations" group_builder->
                 connection = Database.connect connection_details

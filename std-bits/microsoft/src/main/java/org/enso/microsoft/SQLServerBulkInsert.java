@@ -27,13 +27,12 @@ import org.graalvm.polyglot.Value;
  * and for whatever bulk copy would not write as an insert does.
  */
 public final class SQLServerBulkInsert implements BulkInsert {
-  /** Below this many rows, plain inserts are the quicker. */
-  static final int BULK_ROWS = 500;
+  /** Below this many rows plain inserts are the quicker, with 40 ms to the server and back. */
+  static final int BULK_ROWS = 300;
 
   private static final int BATCH_ROWS = 10_000;
 
   private final JDBCBatchInsert plain = new JDBCBatchInsert();
-  private final JDBCValueSetter values = new SQLServerJDBCValueSetter();
 
   @Override
   public String statement(String insertTemplate, String tableName, String[] columnNames) {
@@ -71,7 +70,7 @@ public final class SQLServerBulkInsert implements BulkInsert {
         insertTemplate,
         tableName,
         columnNames,
-        values,
+        jdbcValueSetter,
         storages,
         batchSize,
         dateTimeWithTimezone,
