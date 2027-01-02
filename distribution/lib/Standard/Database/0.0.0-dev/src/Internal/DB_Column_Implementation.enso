@@ -415,8 +415,10 @@ type DB_Column_Implementation
         Value_Type_Checks.is_text this_column
         Value_Type_Checks.is_text string_pattern
         new_name = (naming_helper this_column).binary_operation_name "regex_match" this_column pattern
-        if this_column.connection.dialect.is_operation_supported "REGEX_MATCH" then make_binary_op this_column "REGEX_MATCH" string_pattern new_name else
-            Error.throw (Unsupported_Database_Operation.Error ("regex_match"))
+        if this_column.connection.dialect.is_operation_supported "REGEX_MATCH" . not then Error.throw (Unsupported_Database_Operation.Error ("regex_match")) else
+            matched = make_binary_op this_column "REGEX_MATCH" string_pattern new_name
+            # (See `text_replace`.)
+            (matched : DB_Column).to_sql.if_not_error matched
 
 
     trim (this_column : Column & DB_Column) where:Location=..Both (what : Column | Text) =
@@ -440,7 +442,9 @@ type DB_Column_Implementation
                 raw_term = case term of
                     _ : Regex -> term.pattern
                     _ -> term
-                make_op this_column "REPLACE" [raw_term, new_text] new_name [term, params]
+                replaced = make_op this_column "REPLACE" [raw_term, new_text] new_name [term, params]
+                # A pattern that the database cannot use shows in the SQL, and not only when the values are read.
+                if input_type != Regex then replaced else (replaced : DB_Column).to_sql.if_not_error replaced
 
     text_cleanse (this_column : Column & DB_Column) (remove : Vector Named_Pattern) =
       remove.map (Text_Cleanse.Value _) . fold this_column (current-> tc-> tc.apply current)

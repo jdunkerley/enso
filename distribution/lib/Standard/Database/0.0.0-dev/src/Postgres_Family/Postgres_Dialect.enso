@@ -19,6 +19,7 @@ import project.Internal.Base_Generator
 import project.Internal.Base_Generator.Dialect_Operations
 import project.Internal.Common.Conversion_Helpers
 import project.Internal.Common.Database_Distinct_Helper
+import project.Internal.Common.Pattern_Reader.Pattern_Reader
 import project.Internal.Common.Regex_Translation
 import project.Internal.Common.Database_Join_Helper
 import project.Internal.Internals_Access
@@ -715,14 +716,38 @@ ends_with = Base_Generator.lift_binary_op "ENDS_WITH" str-> sub->
    ---
 regex_match = Base_Generator.lift_binary_op "REGEX_MATCH" str-> pattern->
     # The whole text has to match, whichever of the alternatives `a|b` it is.
-    whole = Regex_Translation.map_text pattern (p-> "^(?:" + _own_word_boundaries p + ")$") p->
+    whole = Regex_Translation.map_text pattern (p-> "^(?:" + _pattern_to_match p + ")$") p->
         SQL_Builder.code "('^(?:' || " ++ p ++ " || ')$')"
     str ++ " ~ " ++ whole
 
-## `\b` is a backspace in a pattern of PostgreSQL, whose word boundary is `\y`.
+## A pattern for what depends on which text is found, and not only on whether one
+   is. PostgreSQL decides once for the whole expression whether it takes as much
+   or as little as it can, so `(.*?)-(\d+)` would find `ab-1` in `ab-123`.
+private _pattern_to_find reader:Pattern_Reader pattern:Text -> Text =
+    if reader.mixes_lazy_and_greedy.not then _own_word_boundaries pattern else
+        Error.throw (Illegal_Argument.Error "PostgreSQL cannot mix parts that take as little as they can (`*?`, `+?`, `??`) with parts that take as much as they can, or with `|`: it would find another text than the in-memory table. Write the pattern without `?` after the quantifier, such as `([^-]*)-(\d+)` instead of `(.*?)-(\d+)`, or use `.read`.")
+
+private _pattern_to_replace pattern:Text -> Text =
+    reader = Pattern_Reader.read pattern
+    _pattern_to_find reader reader.portable
+
+## Which text it finds does not matter here, so it can mix all parts.
+private _pattern_to_match pattern:Text -> Text =
+    _own_word_boundaries (Regex_Translation.pattern_to_match pattern)
+
+## `\b` is a backspace in a pattern of PostgreSQL. Its own `\y` takes an `é` for a
+   letter, which memory does not. This is no alternative of the two kinds of
+   boundary, as an alternative would take as much as it can.
 private _own_word_boundaries pattern:Text -> Text =
-    # A `\\` is a backslash, and a `b` after it just a letter.
-    pattern.split "\\" . map (part-> part.replace "\b" "\y" . replace "\B" "\Y") . join "\\"
+    after = "(?<=[A-Za-z0-9_])"
+    not_after = "(?<![A-Za-z0-9_])"
+    before = "(?=[A-Za-z0-9_])"
+    not_before = "(?![A-Za-z0-9_])"
+    neither first second = "(?!" + first + ")(?!" + second + ")"
+    Pattern_Reader.read pattern . map_parts part-> case part of
+        "\b" -> neither after+before not_after+not_before
+        "\B" -> neither after+not_before not_after+before
+        _ -> part
 
 ## ---
    private: true
@@ -939,7 +964,7 @@ supported_replace_params =
 make_replace own_pattern own_text own_groups =
     args-> metadata-> _replace args metadata own_pattern own_text own_groups
 
-private replace = make_replace _own_word_boundaries Regex_Translation.escape_backslashes (Regex_Translation.translate_groups "\&")
+private replace = make_replace _pattern_to_replace Regex_Translation.escape_backslashes (Regex_Translation.translate_groups "\&")
 
 private _replace args:(Vector SQL_Builder) metadata own_pattern own_text own_groups -> SQL_Builder =
     input = args.at 0
@@ -968,9 +993,10 @@ private _replace args:(Vector SQL_Builder) metadata own_pattern own_text own_gro
                     _ ->
                         SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", " ++ escaped_pattern ++ ", " ++ new_text ++ ")"
         Regex ->
-            pattern_text = SQL_Builder.interpolation (own_pattern raw_pattern.pattern)
+            used_pattern = own_pattern raw_pattern.pattern
+            pattern_text = SQL_Builder.interpolation used_pattern
             new_text = own_groups raw_pattern replacement
-            case replace_params.only_first of
+            if used_pattern.is_error then used_pattern else case replace_params.only_first of
                 False -> case replace_params.case_sensitivity of
                     Case_Sensitivity.Insensitive _ ->
                         SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", " ++ pattern_text ++ ", " ++ new_text ++ ", 'ig')"

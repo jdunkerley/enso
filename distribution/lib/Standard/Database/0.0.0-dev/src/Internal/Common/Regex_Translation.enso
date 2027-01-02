@@ -1,6 +1,8 @@
 from Standard.Base import all
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 import Standard.Base.Data.Vector.No_Wrap
 
+import project.Internal.Common.Pattern_Reader.Pattern_Reader
 import project.SQL.SQL_Builder
 from project.Errors import Unsupported_Database_Operation
 
@@ -13,6 +15,15 @@ map_text value:SQL_Builder (change_text : Text -> Text) (change_sql : SQL_Builde
     if value.is_constant.not then change_sql value else
         constant = value.extract_constant
         if constant.is_a Text then SQL_Builder.interpolation (change_text constant) else value
+
+## ---
+   private: true
+   ---
+   The pattern of a `regex_match`, as databases read it like the in-memory table.
+pattern_to_match pattern:Text -> Text =
+    reader = Pattern_Reader.read pattern
+    if reader.has_nested_sets.not then reader.portable as_java=True else
+        Error.throw (Illegal_Argument.Error "The database does not know a set of characters in another one, or `&&`. Write a `[` in a set as `\[` if it is meant as the character, or use `.read`.")
 
 ## ---
    private: true
