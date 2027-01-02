@@ -47,6 +47,11 @@ final class ProgressAggregator {
    * @param max maximum number of steps the progress can "advance to"
    */
   public synchronized void create(Object key, long max) {
+    // nobody closes a progress when its work is done: only its steps are reported. What comes after
+    // it is not a part of it
+    while (!stack.isEmpty() && stack.peek().isDone()) {
+      stack.pop();
+    }
     Progress p;
     if (stack.isEmpty()) {
       p = new Progress(max, 0.0, 1.0);
@@ -119,6 +124,10 @@ final class ProgressAggregator {
       this.max = max;
       this.from = from;
       this.to = to;
+    }
+
+    private boolean isDone() {
+      return steps >= max;
     }
 
     private final double singleStep() {
