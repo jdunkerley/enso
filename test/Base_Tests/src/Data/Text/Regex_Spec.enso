@@ -609,8 +609,28 @@ add_specs suite_builder =
             0.up_to get_lru_size+1 . map i->
                 result = pattern.replace "abcdef" ("$1$1x" + i.to_text)
                 result . should_not_equal Nothing
-            replacer_cache_lookup "$1$1x0" . should_equal Nothing
-            replacer_cache_lookup "$1$1x1" . should_not_equal Nothing
+            replacer_cache_lookup "$1$1x0" pattern . should_equal Nothing
+            replacer_cache_lookup "$1$1x1" pattern . should_not_equal Nothing
+
+        group_builder.specify "one replacement text names the groups of each pattern" <|
+            first = Regex.compile "(?<b>\w)(?<a>\w)"
+            second = Regex.compile "(?<a>\w)(?<b>\w)"
+            # Both ways, as the second one in a session was wrong.
+            first.replace "xy" "<$<b>>" . should_equal "<x>"
+            second.replace "xy" "<$<b>>" . should_equal "<y>"
+            first.replace "xy" "<$<b>>" . should_equal "<x>"
+            "xy".replace "(?<b>\w)\w".to_regex "[$<b>]" . should_equal "[x]"
+            "xy".replace "\w(?<b>\w)".to_regex "[$<b>]" . should_equal "[y]"
+
+        group_builder.specify "a group that the pattern does not have is an error, also after one that has it" <|
+            "xy".replace "(\w)(\w)".to_regex "{$2}" . should_equal "{y}"
+            "xy".replace "(\w)\w".to_regex "{$2}" . should_fail_with No_Such_Group
+            "xy".replace "(?<c>\w)\w".to_regex "{$<c>}" . should_equal "{x}"
+            "xy".replace "(?<d>\w)\w".to_regex "{$<c>}" . should_fail_with No_Such_Group
+
+        group_builder.specify "a replacement text that was an error works for a pattern that has the group" <|
+            "xy".replace "\w\w".to_regex "($1)" . should_fail_with No_Such_Group
+            "xy".replace "(\w)\w".to_regex "($1)" . should_equal "(x)"
 
 main filter=Nothing =
     suite = Test.build suite_builder->
