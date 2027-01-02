@@ -622,7 +622,9 @@ type Connection
             keys_table = result_set_to_table rs tm.column_fetcher_factory tm.sql_type_to_value_type
             # The names of the columns are sometimes lowercase and sometimes uppercase, so we do a case insensitive select first.
             selected = keys_table.select_columns ["COLUMN_NAME", "KEY_SEQ", "TABLE_SCHEM", "TABLE_CAT"] case_sensitivity=Case_Sensitivity.Insensitive reorder=True
-            rows = _rows_of_one_table self selected.rows.to_vector
+            found = selected.rows.to_vector
+            rows = if schema_name != "" || found.is_empty then found else
+                _rows_of_one_table self found (_tables_named self metadata table_name)
             key_column_names = rows.sort on=(_.at 1) . map (_.at 0)
             if key_column_names.is_empty then Nothing else key_column_names
 
@@ -670,17 +672,35 @@ make_schema_selector connection include_any:Boolean=False =
     any_entry = if include_any then [Option "any schema" "'*'"] else []
     Single_Choice values=(schemas_without_nothing.map t-> Option t t.pretty)+any_entry
 
+## The catalogue and schema of every table and view of the name, in any schema.
+private _tables_named connection metadata table_name:Text -> Vector =
+    rs = metadata.getTables Nothing Nothing (_like_pattern table_name) Nothing
+    tm = connection.type_mapping
+    listed = result_set_to_table rs tm.column_fetcher_factory tm.sql_type_to_value_type
+    selected = listed.select_columns ["TABLE_CAT", "TABLE_SCHEM", "TABLE_NAME"] case_sensitivity=Case_Sensitivity.Insensitive reorder=True
+    # The pattern finds more than the name itself.
+    named = selected.rows.to_vector.filter row-> (row.at 2).equals_ignore_case table_name
+    named.map row-> [row.at 0, row.at 1]
+
 ## The rows of a list of key columns that are of the table that its bare name
    means. Without a schema, a database lists the keys of every table of that
-   name. If it is not certain which one is meant, there are no rows.
-private _rows_of_one_table connection rows =
-    table_of row = [row.at 3, row.at 2]
-    tables = rows.map table_of . distinct
+   name, which may be none of that one. If it is not certain which table is
+   meant, there are no rows.
+
+   `listed` is every table of the name that the database lists, as
+   `[catalogue, schema]`. DuckDB does not list temporary tables, so those with a
+   key are added from `rows`.
+private _rows_of_one_table connection rows listed =
+    # Not every driver names the catalogue in both lists.
+    in_catalogue catalogue = catalogue.if_nothing connection.database
+    table_of row = [in_catalogue (row.at 3), row.at 2]
+    tables = (listed.map (t-> [in_catalogue (t.at 0), t.at 1]) + rows.map table_of) . distinct
     # As DuckDB and PostgreSQL report them.
     is_temporary table = table.at 0 == "temp" || (table.at 1 . is_a Text && (table.at 1 . starts_with "pg_temp"))
     if tables.length <= 1 then rows else
         # A temporary table hides the others.
-        own = if tables.any is_temporary then [] else
+        temporary = tables.filter is_temporary
+        own = if temporary.not_empty then temporary else
             in_schema = tables.filter (t-> t.at 1 == connection.schema)
             if in_schema.length <= 1 then in_schema else in_schema.filter (t-> t.at 0 == connection.database)
         if own.length == 1 then rows.filter (row-> table_of row == own.first) else []
