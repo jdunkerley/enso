@@ -22,6 +22,7 @@
     - Reports_Aggregation_Problems
     - Rolls_Back_Reads_In_Design_Mode
     - Row_Min_Max_Ignores_Nothing
+    - Server_Checks_Integer_Range
     - Supports_8bit_Integer
     - Supports_Case_Insensitive_Ordering
     - Supports_Case_Sensitive_Columns

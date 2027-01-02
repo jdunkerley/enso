@@ -114,6 +114,9 @@ type Process_Builder
        ---
        Create a process using a builder returning the result of execution.
 
+       It runs at once, also while writing is disabled: it does not ask, as
+       `Process.run` does.
+
        ## Arguments
         - `redirect_out_err`: Redirect stdout/stderr to `Process_Result`.
 
