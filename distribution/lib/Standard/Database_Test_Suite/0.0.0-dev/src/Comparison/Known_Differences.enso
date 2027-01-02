@@ -159,6 +159,15 @@ type Known_Differences
         list.append (Known_Difference.Value "text to a shorter text" ["DuckDB", "SQLite"] cut "1 | '1.'; 2 | '-0'; warnings: none" "1 | '1.5'; 2 | '-0.25'; warnings: Inexact_Type_Coercion")
         list.append (Known_Difference.Value "an integer to a shorter text" ["DuckDB", "SQLite"] cut "4 | '90'; 5 | '46'; warnings: Conversion_Failure" "4 | '9007199254740993'; 5 | '4611686018427387904'; warnings: Inexact_Type_Coercion")
 
+        not_read = "The database does not read a number like `1.234,5`. The column stays text, and a warning says so."
+        list.append (Known_Difference.Value "numbers as only memory reads them" ["DuckDB", "PostgreSQL", "SQLite", "SQL Server"] not_read "result: Float; 1 | 1234.5; 2 | 1; 3 | 5.67; 5 | 2; warnings: none" "result: Char; 1 | '1.234,5'; 2 | '1'; 3 | '5,67'; 5 | '2'; warnings: Column_Left_As_Text")
+
+        no_null_type = "A database has no type for a column without values: it stays text."
+        list.append (Known_Difference.Value "a column of `Nothing`" ["DuckDB", "PostgreSQL", "SQLite", "SQL Server"] no_null_type "result: Null" "result: Char")
+
+        no_dates = "SQLite has no dates and times. The columns stay text, and warnings say so."
+        list.append (Known_Difference.Value "dates, times and moments" ["SQLite"] no_dates "day: Date; time: Time; moment: Date_Time; either: Date_Time; 1 | 2024-02-29 | 10:00:00 | 2024-02-29 10:11:12.0 | 2024-02-29 00:00:00.0 | '2023-02-29' | '2024-02-29'; 2 | 1999-12-31 | 23:59:59.5 | 2024-02-29 10:11:00.0 | 2024-02-29 10:11:12.0 | '2024-02-29' | '10:00'; 3 | Nothing | Nothing | 2024-02-29 08:11:12.0 | Nothing | '2024-01-01' | '2024-01-01'; warnings: none" "day: Char; time: Char; moment: Char; either: Char; 1 | '2024-02-29' | '10:00' | '2024-02-29 10:11:12' | '2024-02-29' | '2023-02-29' | '2024-02-29'; 2 | '1999-12-31' | '23:59:59.5' | '2024-02-29T10:11' | '2024-02-29 10:11:12Z' | '2024-02-29' | '10:00'; 3 | Nothing | Nothing | '2024-02-29T10:11:12+02:00' | Nothing | '2024-01-01' | '2024-01-01'; warnings: Column_Left_As_Text")
+
         one_size = "All whole numbers have 64 bits. The database warns of that."
         list.append (Known_Difference.Value "an integer too large for 32 bits" ["SQLite"] one_size "4 | Nothing; 5 | Nothing; warnings: Conversion_Failure" "4 | 9007199254740993; 5 | 4611686018427387904; warnings: Inexact_Type_Coercion")
 

@@ -75,6 +75,9 @@ raw = conn.query (..Raw_SQL "SELECT id, name FROM users WHERE active = true")
   all columns counts such values for the warning. Which texts are a number or a
   date is decided there (`text_pattern`), not by the database. `make_cast`, the
   plain cast, is for where the library itself needs another type.
+- `src/Internal/Common/Type_Detection.enso` — the types that `parse` without a
+  type and `auto_cast` choose, by one query for up to 250 columns. `TEXT_CLASS`
+  of a dialect says what a text is: see Note [One Number For Each Text].
 - **Reads while writing is disabled** may run SQL that writes: a user's raw SQL,
   which some backends also run to learn its columns, or a function or condition
   given as SQL. The SQL built from them is marked

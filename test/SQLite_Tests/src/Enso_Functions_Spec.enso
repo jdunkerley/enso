@@ -83,6 +83,23 @@ add_specs suite_builder =
             data.for_each texts 'enso_to_float("x")' . should_equal (parsed Value_Type.Float . map v-> if v.is_a Float && v.is_nan then Nothing else v)
             data.for_each texts 'enso_to_boolean("x")' . should_equal (parsed Value_Type.Boolean . map v-> if v.is_nothing then Nothing else if v then 1 else 0)
 
+        group_builder.specify "what a text is, as `parse` without a type takes it" <|
+            dates = ["2024-02-29", "2023-02-29", "2024-02-29 10:11", "2024-02-29T10:11:12+01:00[Europe/Paris]", "2024-02-29Z", "10:00", "10:00:00.5", "25:00", "a:b", "1-2-3"]
+            numbers = ["5", "-5", "(5)", "1,234", "007", "0", "0.5", "00.5", "1.5", "1,234.5", "9223372036854775808", "Infinity", "$5", "1e3"]
+            others = ["True", "false", "tRue", "", "x", "(", "-"]
+            texts = dates + numbers + others
+            class_of text = case Column.from_vector "x" [text] . parse . value_type of
+                Value_Type.Date -> 1
+                Value_Type.Date_Time _ -> 2
+                Value_Type.Time -> 5
+                Value_Type.Integer _ -> 8
+                Value_Type.Float _ -> 9
+                Value_Type.Boolean -> 12
+                _ -> 14
+            data.for_each texts+[Nothing] 'enso_text_class("x")' . should_equal (texts.map class_of)+[Nothing]
+            # Numbers that only memory reads, as it knows other separators, and that SQLite cannot hold.
+            data.for_each ["1.234,5", "1 234", "NaN"] 'enso_text_class("x")' . should_equal [10, 10, 10]
+
         group_builder.specify "a number that is no whole number in 64 bits is missing" <|
             data.value "enso_to_integer(3.7)" . should_equal 3
             data.value "enso_to_integer(-3.7)" . should_equal -3

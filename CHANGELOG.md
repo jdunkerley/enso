@@ -745,6 +745,11 @@
   Server, a time without a zone is one of your computer's time zone, and a
   number keeps all its digits as text. A text with an exponent, such as `1e-05`,
   is no longer read as a number: it was not in memory, either.][1336]
+- [`parse` without a type, and `auto_cast`, work on PostgreSQL, DuckDB, SQLite
+  and SQL Server tables][NNNN]: one query finds the type of every column, as in
+  memory. A column stays text, with a warning, if only memory can read its
+  values, such as `1.234,5`, or a date in SQLite. The types stay as they were
+  found when the data changes.
 - [`update_rows` and `delete_rows` on a database table of another schema change
   that table. Before, they changed the table of the same name in the
   connection's own schema.][1307]
@@ -889,6 +894,7 @@
 [1064]: https://github.com/jdunkerley/enso/pull/1064
 [1312]: https://github.com/jdunkerley/enso/pull/1312
 [1336]: https://github.com/jdunkerley/enso/pull/1336
+[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
 [1147]: https://github.com/jdunkerley/enso/pull/1147
 [1239]: https://github.com/jdunkerley/enso/pull/1239
 [1006]: https://github.com/jdunkerley/enso/pull/1006

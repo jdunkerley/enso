@@ -1670,21 +1670,29 @@ type Table
        ## Remarks
 
        ### Auto type detection
-       In the in-memory backend, if the `type` is `Auto, the process will attempt
-       to work out the type of the column.
+       If the `type` is `Auto`, the process will attempt to work out the type of
+       the column. A column that has no such type stays text, without the white
+       space around its values.
        The default parser only parse values where the process is reversible
        (e.g., 0123 would not be converted to an integer as there is a leading 0).
        However, this can be overridden by providing a `Data_Formatter`.
 
        ### In Database Support
-       In a database the type has to be given, and a format cannot be. Numbers
-       are read as `1,234.5`, whatever the other values look like. A currency
-       symbol is not read, nor an exponent, as in `1e-05`, which a number that
-       was cast to text can have.
-       One more query for all columns counts the values that are not of the
-       type, and gives the smallest and the largest as examples. It reads the
-       whole table; set `on_problems` to `..Ignore` to leave it out. In Snowflake
-       and Redshift such a value fails the query with an `SQL_Error` instead.
+       In a database a format cannot be given. Numbers are read as `1,234.5`,
+       whatever the other values look like. A currency symbol is not read, nor an
+       exponent, as in `1e-05`, which a number that was cast to text can have.
+       With a type, one more query for all columns counts the values that are not
+       of the type, and gives the smallest and the largest as examples. It reads
+       the whole table; set `on_problems` to `..Ignore` to leave it out. In
+       Snowflake and Redshift such a value fails the query with an `SQL_Error`
+       instead.
+       Without a type, one query finds the types of all columns (one for each 250
+       columns), and reads the whole table. The types are those of memory. If the
+       database cannot read values that memory reads, as `1.234,5` or a date in
+       SQLite, the column stays text, with a warning. So does, without one, a
+       column with no values. The types stay as they were found if the data
+       changes: a later value of another type becomes `Nothing`. Snowflake and
+       Redshift need a type.
 
        ### Default Number Parsing
        If the type is set to a number, the default parser will attempt to find
@@ -1963,6 +1971,17 @@ type Table
        - Otherwise, if a text column is variable length, but all text elements
        are no longer than 255 characters, the column will get a max length of
        255. Otherwise, the column size limit will stay unchanged.
+
+       ### In a database
+       One query finds the types of all columns (one for each 250 columns), and
+       reads the whole table. There is none if no column could change. A type
+       that the database does not have is left out: SQLite has one size of
+       integers, and DuckDB and SQLite have no limit of a text. Texts of the same
+       length get that length as their limit, and not a fixed length, for which
+       a database adds spaces to shorter texts. The types stay as they were found
+       if the data changes: a later number that does not fit becomes `Nothing`, a
+       later fraction is cut off, and so is a text. Snowflake and Redshift do not
+       support this.
     @columns (Widget.Column_Names regex=True by_type=True)
     auto_cast self (columns : Table_Selector = self.column_names) shrink_types:Boolean=False error_on_missing_columns:Boolean=True on_problems:Problem_Behavior=..Report_Warning -> Table & Any = _profile_time_execution "Table.auto_cast" <|
         columns.act_if_any self error_on_missing_columns selected->
@@ -2013,8 +2032,7 @@ type Table
        are no longer than 255 characters, the column will get a max length of
        255. Otherwise, the column size limit will stay unchanged.
     @columns (Widget.Column_Names regex=True by_type=True)
-    auto_value_types : Vector (Text | Integer | Regex | By_Type) | Text | Integer | Regex | By_Type -> Boolean -> Boolean -> Problem_Behavior -> Table
-    auto_value_types self columns:(Vector (Text | Integer | Regex | By_Type) | Text | Integer | Regex | By_Type)=self.column_names shrink_types:Boolean=False error_on_missing_columns:Boolean=True on_problems:Problem_Behavior=..Report_Warning = _profile_time_execution "Table.auto_value_types" <|
+    auto_value_types self (columns : Table_Selector = self.column_names) shrink_types:Boolean=False error_on_missing_columns:Boolean=True on_problems:Problem_Behavior=..Report_Warning = _profile_time_execution "Table.auto_value_types" <|
         columns.act_if_any self error_on_missing_columns selected->
             self.implementation.auto_value_types self.underlying selected shrink_types error_on_missing_columns=True on_problems
 

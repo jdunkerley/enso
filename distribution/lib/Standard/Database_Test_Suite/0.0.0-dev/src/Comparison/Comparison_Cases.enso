@@ -20,7 +20,7 @@ from project.Comparison.Standard_Data import all
    private: true
    ---
 all_groups -> Vector Case_Group =
-    columns = [arithmetic, division_by_zero, mathematics, decimal_numbers, conditions, missing_values, without_numbers, text_functions, text_comparisons, conversions, number_texts, date_texts, number_sizes, empty_numbers, date_functions, time_functions, clock_functions]
+    columns = [arithmetic, division_by_zero, mathematics, decimal_numbers, conditions, missing_values, without_numbers, text_functions, text_comparisons, conversions, number_texts, date_texts, untyped_texts, untyped_dates, auto_casts, number_sizes, empty_numbers, date_functions, time_functions, clock_functions]
     tables = [filters, text_filters, sorting, text_sorting, distinct_rows, row_numbers, group_numbers, offsets, samples, generated_rows, column_selections, cleansing, constant_tables]
     combining = [joins, range_joins, cross_joins, unions, merges, replacements]
     columns + tables + aggregates + combining
@@ -201,6 +201,20 @@ date_texts = Case_Group.build "texts with dates" dates_in_texts Feature.Column_O
     cases.column "texts to dates, some are none" (t-> t.at "day" . parse ..Date)
     cases.column "texts to times, some are none" (t-> t.at "time" . parse ..Time)
     cases.column "texts to moments, some are none" (t-> t.at "moment" . parse ..Date_Time)
+
+untyped_texts = Case_Group.build "texts of no given type" texts_without_type Feature.Column_Operations cases->
+    cases.table "numbers, Booleans and words" (t-> t.parse ["whole", "fraction", "bracket", "truth", "zeros", "signs", "too_large", "gaps", "words", "mixed"])
+    cases.column "numbers as only memory reads them" (t-> t.at "european" . parse)
+    cases.column "a column of `Nothing`" (t-> t.at "nothing" . parse)
+    cases.column "texts with NaN and words" (t-> t.at "no_number" . parse)
+    cases.column "calculate with a number that was text" (t-> (t.at "whole" . parse) * 2)
+
+untyped_dates = Case_Group.build "dates of no given type" dates_without_type Feature.Column_Operations cases->
+    cases.table "dates, times and moments" (t-> t.parse ["day", "time", "moment", "either", "no_day", "both"])
+
+auto_casts = Case_Group.build "the best type" numbers Feature.Column_Operations cases->
+    cases.table "auto_cast" (t-> t.set (expr "[i] * 1.0") "whole" . auto_cast)
+    cases.table "auto_cast, smallest types" (t-> t.set (expr "[i] * 1.0") "whole" . auto_cast shrink_types=True)
 
 number_sizes = Case_Group.build "numbers that are too large" extreme_numbers Feature.Column_Operations cases->
     cases.column "a float too large for an integer" (t-> t.at "f" . cast ..Integer)

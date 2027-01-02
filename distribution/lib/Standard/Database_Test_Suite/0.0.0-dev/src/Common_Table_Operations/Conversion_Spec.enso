@@ -1,12 +1,13 @@
 from Standard.Base import all
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 
-from Standard.Table import Bits, Column, Value_Type
+from Standard.Table import Bits, Column, Table, Value_Type
 from Standard.Table.Errors import Conversion_Failure, Invalid_Format, Invalid_Value_Type, Loss_Of_Decimal_Precision, Loss_Of_Integer_Precision, Missing_Input_Columns
 
-from Standard.Database.Errors import Unsupported_Database_Operation, Unsupported_Database_Type
+from Standard.Database.Errors import Column_Left_As_Text, Unsupported_Database_Operation, Unsupported_Database_Type
 
 import Standard.Database.Dialects.Feature.Feature
+import Standard.Database.Extensions.Upload_Table
 
 from Standard.Test import all
 
@@ -771,11 +772,123 @@ add_conversion_specs suite_builder setup =
                 days = table_builder [["O", [1, 2]], ["D", [Date.new 9999 12 31, Date.new 1 1 1]]] . sort "O"
                 days.at "D" . cast Value_Type.Date_Time . is_nothing . to_vector . should_equal [False, False]
 
-    if setup.is_database then suite_builder.group prefix+"(Conversion_Spec) Table/Column auto value type" group_builder->
+    if setup.is_database && supports_conversion_failure_reporting.not then suite_builder.group prefix+"(Conversion_Spec) types found from the values" group_builder->
         group_builder.specify "should report unsupported" <|
-            t = table_builder [["X", [1, 2, 3]]]
+            t = table_builder [["X", [1, 2, 3]], ["T", ["1", "2", "3"]]]
             t.auto_cast . should_fail_with Unsupported_Database_Operation
             t.at "X" . auto_cast . should_fail_with Unsupported_Database_Operation
+            t.parse ["T"] . should_fail_with Unsupported_Database_Operation
+            t.at "T" . parse . should_fail_with Unsupported_Database_Operation
+
+    ## What the types and the values are, the comparison with memory shows (`Comparison_Cases`).
+       These are the cases that it cannot have.
+    if setup.is_database && supports_conversion_failure_reporting then suite_builder.group prefix+"(Conversion_Spec) Table/Column.parse without a type" group_builder->
+        table = Lazy_Ref.Value <|
+            build_sorted_table setup [["O", [1, 2, 3, 4]], ["N", ["3", "1,234", "-7", "x"]], ["F", ["1.5", "2", Nothing, "-.25"]], ["T", [" a", "b ", "", Nothing]], ["E", ["1.234,5", "1", "2", "3"]]]
+        group_builder.specify "should find the type in the rows of the table only" <|
+            all_rows = table.get.parse ["N"]
+            all_rows.at "N" . value_type . is_text . should_be_true
+            all_rows.at "N" . to_vector . should_equal ["3", "1,234", "-7", "x"]
+            first_rows = table.get.take 3 . parse ["N", "F"]
+            setup.expect_integer_type <| first_rows.at "N"
+            first_rows.at "N" . to_vector . should_equal [3, 1234, -7]
+            first_rows.at "F" . to_vector . should_equal [1.5, 2.0, Nothing]
+            last_rows = table.get.sort [..Name "O" ..Descending] . take 2 . at "N" . parse
+            last_rows.to_vector . should_equal ["x", "-7"]
+            filtered = table.get.filter "N" (..Not_Equal "x") . at "N" . parse
+            filtered.to_vector . should_equal [3, 1234, -7]
+            Problems.assume_no_problems first_rows
+
+        group_builder.specify "should give a column that any operation can use" <|
+            t = table.get.filter "O" (..Less 4) . parse ["N"]
+            (t.at "N" + 1) . to_vector . should_equal [4, 1235, -6]
+            t.sort "N" . at "N" . to_vector . should_equal [-7, 3, 1234]
+            t.filter "N" (..Greater 5) . at "N" . to_vector . should_equal [1234]
+            t.aggregate [] [..Maximum "N"] . at 0 . to_vector . should_equal [1234]
+            joined = t.join (t.select_columns ["O", "N"]) on="N"
+            joined.row_count . should_equal 3
+
+        group_builder.specify "should remove white space from a column that stays text, as memory does" <|
+            parsed = table.get.parse ["T"]
+            parsed.at "T" . value_type . is_text . should_be_true
+            parsed.at "T" . to_vector . should_equal ["a", "b", "", Nothing]
+            Problems.assume_no_problems parsed
+            # The others are left alone, and so is a table where no column is chosen.
+            table.get.parse ["F"] . at "T" . to_vector . should_equal [" a", "b ", "", Nothing]
+            table.get.select_columns "O" . parse . at "O" . to_vector . should_equal [1, 2, 3, 4]
+
+        group_builder.specify "should warn of a column that memory would convert" <|
+            parsed = table.get.parse ["E", "F"]
+            parsed.at "E" . to_vector . should_equal ["1.234,5", "1", "2", "3"]
+            parsed.at "F" . value_type . is_floating_point . should_be_true
+            warning = Problems.expect_only_warning Column_Left_As_Text parsed
+            warning.column . should_equal "E"
+            warning.example . should_equal "1.234,5"
+            Problems.assume_no_problems (table.get.parse ["E"] on_problems=..Ignore)
+            table.get.parse ["E"] on_problems=..Report_Error . should_fail_with Column_Left_As_Text
+
+        group_builder.specify "should keep the type that it found when the data changes" <|
+            source = setup.table_builder [["O", [1, 2]], ["N", ["1", "2"]]]
+            parsed = source.parse ["N"] . sort "O"
+            parsed.at "N" . to_vector . should_equal [1, 2]
+            source.update_rows (Table.new [["O", [2, 3]], ["N", ["x", "4"]]]) key_columns=["O"] . is_error . should_be_false
+            parsed.at "N" . value_type . should_equal (source.parse ["N"] Value_Type.Integer on_problems=..Ignore . at "N" . value_type)
+            parsed.at "N" . to_vector . should_equal [1, Nothing, 4]
+
+        group_builder.specify "should fail for a column of another type, and for a format" <|
+            table.get.parse ["N", "O"] . should_fail_with Invalid_Value_Type
+            table.get.at "O" . parse . should_fail_with Invalid_Value_Type
+            table.get.parse ["N"] format="0.00" . should_fail_with Unsupported_Database_Operation
+
+        group_builder.specify "should work for a table with a few hundred columns" <|
+            count = 260
+            wide = setup.table_builder <| 0.up_to count . map i->
+                ["c"+i.to_text, if i % 3 == 0 then ["1", "2"] else if i % 3 == 1 then ["1.5", "2"] else ["x", "2"]]
+            values = wide.parse.read . rows . map .to_vector . sort on=(row-> row.at 1)
+            row first fraction text = 0.up_to count . map i->
+                if i % 3 == 0 then first else if i % 3 == 1 then fraction else text
+            values.should_equal [row 1 1.5 "x", row 2 2.0 "2"]
+
+    if setup.is_database && supports_conversion_failure_reporting then suite_builder.group prefix+"(Conversion_Spec) Table/Column.auto_cast" group_builder->
+        has_sizes = setup.flagged ..Different_Size_Integer_Types
+        has_lengths = setup.flagged ..Length_Restricted_Text_Columns
+        integer bits = Value_Type.Integer (if has_sizes then bits else Bits.Bits_64)
+        text limit = if has_lengths then Value_Type.Char limit else Value_Type.Char
+        table = Lazy_Ref.Value <|
+            build_sorted_table setup [["O", [1, 2, 3]], ["whole", [1.0, -2.0, Nothing]], ["large", [1.0, 40000.0, 2.0]], ["fraction", [1.0, 2.5, 3.0]], ["huge", [1.0, 10.0^20, 2.0]], ["long", [1, 2^40, 3]], ["word", ["ab", "cd", Nothing]], ["words", ["a", "bcd", ""]], ["lines", ["a"*300, "b", "c"]], ["empty", ["", "", ""]]]
+        group_builder.specify "should make integers of floats that are whole" <|
+            cast = table.get.auto_cast
+            cast.at "whole" . value_type . should_equal (Value_Type.Integer Bits.Bits_64)
+            cast.at "whole" . to_vector . should_equal [1, -2, Nothing]
+            cast.at "large" . value_type . should_equal (Value_Type.Integer Bits.Bits_64)
+            cast.at "fraction" . value_type . is_floating_point . should_be_true
+            cast.at "huge" . value_type . is_floating_point . should_be_true
+            cast.at "word" . value_type . should_equal (table.get.at "word" . value_type)
+            Problems.assume_no_problems cast
+            column = table.get.at "whole" . auto_cast
+            column.value_type . should_equal (Value_Type.Integer Bits.Bits_64)
+            column.to_vector . should_equal [1, -2, Nothing]
+
+        group_builder.specify "should find the smallest types that the database has" <|
+            cast = table.get.auto_cast shrink_types=True
+            cast.at "O" . value_type . should_equal (integer Bits.Bits_16)
+            cast.at "whole" . value_type . should_equal (integer Bits.Bits_16)
+            cast.at "large" . value_type . should_equal (integer Bits.Bits_32)
+            cast.at "long" . value_type . should_equal (integer Bits.Bits_64)
+            cast.at "fraction" . value_type . is_floating_point . should_be_true
+            # A limit, where memory takes a fixed length: a database adds spaces to shorter texts.
+            cast.at "word" . value_type . should_equal (text 2)
+            cast.at "words" . value_type . should_equal (text 255)
+            cast.at "lines" . value_type . should_equal (table.get.at "lines" . value_type)
+            cast.at "empty" . value_type . should_equal (table.get.at "empty" . value_type)
+            ["O", "whole", "large", "fraction", "long", "word", "words", "lines", "empty"].each name-> Test.with_clue name+" " <|
+                cast.at name . to_vector . should_equal (table.get.at name . to_vector)
+
+        group_builder.specify "should look at the selected columns and the rows of the table only" <|
+            table.get.auto_cast ["large"] . at "whole" . value_type . is_floating_point . should_be_true
+            table.get.auto_cast [..By_Type ..Float] . at "whole" . value_type . should_equal (Value_Type.Integer Bits.Bits_64)
+            table.get.take 1 . auto_cast . at "fraction" . value_type . should_equal (Value_Type.Integer Bits.Bits_64)
+            table.get.filter "O" (..Equal 3) . auto_cast . at "whole" . value_type . is_floating_point . should_be_true
 
     # The in-memory functionality of `expand_column` is tested in test/Table_Tests/src/In_Memory/Table_Conversion_Spec.enso
     if setup.is_database then suite_builder.group prefix+"(Conversion_Spec) Table.expand_column" group_builder->

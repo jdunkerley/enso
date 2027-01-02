@@ -2438,8 +2438,7 @@ type Column
 
        ## Arguments
         - `type`: The type to parse the column to. Defaults to `Auto` meaning
-          that the type will be inferred from the data. In the Database backends,
-          `Auto` is not supported, so a specific type must be selected.
+          that the type will be inferred from the data.
         - `format`: The formatting settings to use when parsing the column. For
           `Date`, `Time_Of_Day` and `Date_Time`, a Java date time style can be
           used. For `Boolean`, it should be two values that represent true and
@@ -2525,13 +2524,18 @@ type Column
          bracket.
 
        ### In a database
-       The type has to be given, and a format cannot be. Numbers are read as
-       `1,234.5`, whatever the other values look like. A currency symbol is not
-       read, nor an exponent, as in `1e-05`, which a number that was cast to text
-       can have. One more query counts the values that are not of the type, and
+       A format cannot be given. Numbers are read as `1,234.5`, whatever the other
+       values look like. A currency symbol is not read, nor an exponent, as in
+       `1e-05`, which a number that was cast to text can have.
+       With a type, one more query counts the values that are not of the type, and
        gives the smallest and the largest as examples. It reads the whole
        table; set `on_problems` to `..Ignore` to leave it out. In Snowflake and
        Redshift such a value fails the query with an `SQL_Error` instead.
+       Without a type, one query finds the type, which is that of memory, and
+       reads the whole table. If the database cannot read values that memory
+       reads, as `1.234,5` or a date in SQLite, the column stays text, with a
+       warning. The type stays as it was found if the data changes: a later value
+       of another type becomes `Nothing`. Snowflake and Redshift need a type.
     @type Widget_Helpers.parse_type_selector
     @format Widget_Helpers.make_format_chooser_for_parse
     parse self (type : Value_Type | Auto = Auto) (format : Text | Data_Formatter = "") on_problems:Problem_Behavior=..Report_Warning -> Column & Any =
@@ -2749,6 +2753,14 @@ type Column
        - Otherwise, if a text column is variable length, but all text elements
          are no longer than 255 characters, the column will get a max length of
          255. Otherwise, the column size limit will stay unchanged.
+
+       ### In a database
+       One query finds the type, and reads the whole table. A type that the
+       database does not have is left out, and texts of the same length get that
+       length as their limit, not a fixed length. The type stays as it was found
+       if the data changes: a later number that does not fit becomes `Nothing`, a
+       later fraction is cut off, and so is a text. Snowflake and Redshift do not
+       support this.
     auto_cast self shrink_types:Boolean=False -> Column & Any =
         self.implementation.auto_cast self shrink_types
 

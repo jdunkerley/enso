@@ -7,6 +7,8 @@
 
 from Standard.Base import all
 
+from Standard.Table import Column, Value_Type
+
 import Standard.Database.Dialects.Dialect_Flag.Dialect_Flag
 
 import project.Comparison.Comparison_Case.Case_Data
@@ -97,6 +99,44 @@ dates_in_texts -> Case_Data =
     time = ["time", ["10:00:00", "10:00", "1:02:03", "10:00:00.5", "23:59:59.123456", "24:00:00", "23:59:60", "10:00 PM", " 10:00:00 ", "10", "23:60", "noon", "10:00:00,5", Nothing, ""]]
     moment = ["moment", ["2024-02-29 10:11:12", "2024-02-29T10:11:12", "2024-02-29 10:11", "2024-02-29 10:11:12.5", "2024-02-29", "2024-02-29 10:11:12Z", "2024-02-29T10:11:12+02:00", "2024-02-29T10:11:12.123456-05:30", "2024-02-29 25:00:00", " 2024-02-29 10:11:12 ", "2024-02-29  10:11:12", "29/02/2024 10:00", "now", Nothing, ""]]
     Case_Data.Value "dates_in_texts" [id, day, time, moment] needs=Dialect_Flag.Date_Time
+
+## ---
+   private: true
+   ---
+   Columns of texts that `parse` gives a type without being told one, and
+   columns that stay text.
+texts_without_type -> Case_Data =
+    id = ["id", [1, 2, 3, 4, 5]]
+    whole = ["whole", ["12", "+5", " -7 ", "1,234,567", Nothing]]
+    fraction = ["fraction", ["1.5", "12", "-.25", "1,234.5", "0.5"]]
+    bracket = ["bracket", ["(5)", "7", "(1,234)", Nothing, "0"]]
+    truth = ["truth", ["True", "false", " TRUE", Nothing, "False"]]
+    zeros = ["zeros", ["007", "1", "2", "3", Nothing]]
+    signs = ["signs", ["-5", "(3)", "1", "2", Nothing]]
+    too_large = ["too_large", ["99999999999999999999", "1", "2", Nothing, "3"]]
+    gaps = ["gaps", ["1", "", "2", Nothing, "3"]]
+    words = ["words", [" a", "b ", '\tc d\n', "", Nothing]]
+    mixed = ["mixed", ["True", "1", "2024-01-01", "1.5", Nothing]]
+    european = ["european", ["1.234,5", "1", "5,67", Nothing, "2"]]
+    nothing = Column.from_vector "nothing" (Vector.fill 5 Nothing) value_type=Value_Type.Char
+    no_number = ["no_number", ["NaN", "1", "none", Nothing, "2"]]
+    Case_Data.Value "texts_without_type" [id, whole, fraction, bracket, truth, zeros, signs, too_large, gaps, words, mixed, european, nothing, no_number]
+
+## ---
+   private: true
+   ---
+   Columns of dates and times as texts. In `either` some have no time, in `both`
+   a date and a time of day are in one column, and `no_day` has a day that is
+   none.
+dates_without_type -> Case_Data =
+    id = ["id", [1, 2, 3]]
+    day = ["day", ["2024-02-29", " 1999-12-31", Nothing]]
+    time = ["time", ["10:00", "23:59:59.5", Nothing]]
+    moment = ["moment", ["2024-02-29 10:11:12", "2024-02-29T10:11", "2024-02-29T10:11:12+02:00"]]
+    either = ["either", ["2024-02-29", "2024-02-29 10:11:12Z", Nothing]]
+    no_day = ["no_day", ["2023-02-29", "2024-02-29", "2024-01-01"]]
+    both = ["both", ["2024-02-29", "10:00", "2024-01-01"]]
+    Case_Data.Value "dates_without_type" [id, day, time, moment, either, no_day, both]
 
 ## ---
    private: true

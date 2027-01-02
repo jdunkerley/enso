@@ -20,6 +20,7 @@ answers:
 | `enso_regex_match(text, pattern)`                                           | `Column.regex_match`: the whole text                           |
 | `text REGEXP pattern` (`regexp(pattern, text)`)                             | any part of the text, as elsewhere in SQL                      |
 | `enso_to_integer(x)`, `enso_to_float(x)`, `enso_to_boolean(x)`              | `parse` with `1,234.5`; missing on failure and out of range    |
+| `enso_text_class(text)`                                                     | what `parse` without a type takes the text for, as a number    |
 | `enso_format_number(x, format[, language])`                                 | `Float.format`                                                 |
 | `enso_mode(x)`, also as a window                                            | `Mode`, but the smallest of equally common values              |
 | `enso_median(x)`, `enso_percentile(x, p)`                                   | `Median`, `Percentile`                                         |
