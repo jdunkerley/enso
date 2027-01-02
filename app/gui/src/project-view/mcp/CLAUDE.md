@@ -129,14 +129,24 @@ node statement (`parseNodeStatement`, `add_nodes`), a node expression
 `add_nodes`) and an evaluated expression (`evaluate_expression`, parsed with
 `Ast.parseBlock`).
 
+**`write_operation`.** A component that writes takes it, and `False` lets it
+write while writing is disabled, so it is refused too
+(`WRITE_OPERATION_REFUSED_ERROR`): the named argument unless it is `True`, and a
+positional argument that stands where `write_operation` does and may be a
+Boolean. `writeOperationPositions.json` says where that is, by function name;
+`tools/ci/check-write-operation.mjs --write` regenerates it from the library.
+Like the rest it is not a boundary: a method taken as a value
+(`d = file.delete`) and applied later is not seen.
+
 **What it is.** A list of names matched over the AST. It walks the whole tree
 (`Ast.visitRecursive`, as `hasSyntaxError` does) and refuses:
 
 - an `Ident` token in `OUTPUT_ENABLING_IDENTIFIERS` (`WRITE_REFUSED_ERROR`):
   `with_enabled_context` (the module function in
   `distribution/lib/Standard/Base/0.0.0-dev/src/Runtime.enso`, which the Write
-  prefix calls) and `with_enabled` (the method `Context.with_enabled`). Both
-  call `Context_Helpers.with_context` in a `private` module. The disabling
+  prefix calls), `with_enabled` (the method `Context.with_enabled`) and
+  `with_write_operation` (what a component's `write_operation` runs through).
+  All call `Context_Helpers.with_context` in a `private` module. The disabling
   functions are allowed;
 - an `Ident` token in `REFLECTION_IDENTIFIERS` (`REFLECTION_REFUSED_ERROR`):
   `meta`. `Meta.meta` of an unresolved symbol (`.x`) gives a `Meta.Unresolved`,

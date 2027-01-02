@@ -212,9 +212,9 @@ that it is safe to run on every change, so it writes for real, each time.
 
 - Wrap the body on the signature line, never with a check of your own:
   `save self path write_operation:Boolean=True = Context.Output.with_write_operation write_operation [path] <|`.
-- The vector is what the write is made of: where one of them carries the
-  warning of a dry run, nothing is written. A method does not see the warnings
-  on its `self` (the engine takes them off), so a database table and a file pass
+- The vector is what the write is made of: where one of them carries the warning
+  of a dry run, nothing is written. A method does not see the warnings on its
+  `self` (the engine takes them off), so a database table and a file pass
   `dry_run_marker` for themselves. An in-memory table read from a dry run is not
   detected.
 - A lazy argument must not be evaluated inside the wrapper: wrap only the write

@@ -18,6 +18,7 @@
  * security boundary; a real guarantee needs engine-side enforcement.
  */
 import { Ast } from '@/util/ast'
+import writeOperationPositions from './writeOperationPositions.json'
 
 /**
  * The identifiers through which Enso code can enable an execution context, from
@@ -25,7 +26,8 @@ import { Ast } from '@/util/ast'
  * - `with_enabled_context`: the module function `Runtime.with_enabled_context context action`,
  *   which the per-node Write prefix calls;
  * - `with_enabled`: the method `Context.with_enabled self action`, as in
- *   `Context.Output.with_enabled <| …`.
+ *   `Context.Output.with_enabled <| …`;
+ * - `with_write_operation`: what the `write_operation` argument of a component runs through.
  *
  * Both call `Context_Helpers.with_context` (`src/Internal/Context_Helpers.enso`), which is in a
  * `private` module that a project cannot import. Disabling a context (`with_disabled_context`,
@@ -34,7 +36,25 @@ import { Ast } from '@/util/ast'
 export const OUTPUT_ENABLING_IDENTIFIERS: ReadonlySet<string> = new Set([
   'with_enabled_context',
   'with_enabled',
+  'with_write_operation',
 ])
+
+/**
+ * The argument of a component that writes which, set to `False`, lets it write while writing is
+ * disabled: to an agent's code as much a way to turn Write on as the names above.
+ */
+const WRITE_OPERATION = 'write_operation'
+
+/**
+ * For the functions that take `write_operation`, by name: which positional argument would set it.
+ * `tools/ci/check-write-operation.mjs` keeps it in step with the library.
+ */
+const WRITE_OPERATION_POSITIONS: Readonly<Record<string, readonly number[] | undefined>> =
+  writeOperationPositions
+
+/** The answer to code that sets `write_operation`, or may set it. */
+export const WRITE_OPERATION_REFUSED_ERROR =
+  'Only the user can let a component write while writing is disabled. Remove the write_operation argument or set it to True. Where a value at that position is meant for another argument, name that argument (for example on_existing_file=..Backup).'
 
 /**
  * The identifiers through which Enso code can build a method name from text, so that the enabling
@@ -105,6 +125,105 @@ export const NAME_LOOKUP_REFUSED_ERROR =
 export const BUILTIN_REFUSED_ERROR =
   'Code that binds a runtime builtin (@Builtin_Method) is refused.'
 
+const isBooleanName = (name: string) => name === 'True' || name === 'False'
+const isCapitalized = (name: string) => /^[A-Z]/.test(name)
+
+function unparenthesized(ast: Ast.Expression): Ast.Expression {
+  return ast instanceof Ast.Group && ast.expression ? unparenthesized(ast.expression) : ast
+}
+
+/** The name of `True`, `Boolean.True`, `..True` and the like. */
+function constructorName(ast: Ast.Expression): string | undefined {
+  if (ast instanceof Ast.Ident) return ast.code()
+  if (ast instanceof Ast.AutoscopedIdentifier) return ast.identifier.code()
+  if (ast instanceof Ast.PropertyAccess) return ast.rhs.code()
+}
+
+const isTrue = (ast: Ast.Expression) => constructorName(unparenthesized(ast)) === 'True'
+
+/**
+ * Whether an argument is plainly no Boolean, so that it cannot set `write_operation` even where it
+ * stands at its position: a literal, or a constructor of another type.
+ */
+function isNoBoolean(ast: Ast.Expression): boolean {
+  const value = unparenthesized(ast)
+  if (value instanceof Ast.App) return isNoBoolean(value.function)
+  if (
+    value instanceof Ast.TextLiteral ||
+    value instanceof Ast.NumericLiteral ||
+    value instanceof Ast.NegationApp ||
+    value instanceof Ast.Vector
+  )
+    return true
+  if (value instanceof Ast.Ident) return value.code() === 'Nothing'
+  const name = constructorName(value)
+  if (name == null || isBooleanName(name) || !isCapitalized(name)) return false
+  if (value instanceof Ast.AutoscopedIdentifier) return true
+  if (!(value instanceof Ast.PropertyAccess) || !value.lhs) return false
+  return isCapitalized(constructorName(value.lhs) ?? '')
+}
+
+/** What a chain of applications calls, and how many positional arguments it gives. */
+function callOf(ast: Ast.Expression): { callee: Ast.Expression; positional: number } {
+  const inner = unparenthesized(ast)
+  if (inner instanceof Ast.App) {
+    const { callee, positional } = callOf(inner.function)
+    return { callee, positional: positional + (inner.argumentName ? 0 : 1) }
+  }
+  if (inner instanceof Ast.OprApp && inner.operator.ok) {
+    const operator = inner.operator.value.code()
+    const called =
+      operator === '<|' ? inner.lhs
+      : operator === '|>' ? inner.rhs
+      : undefined
+    if (called) {
+      const { callee, positional } = callOf(called)
+      return { callee, positional: positional + 1 }
+    }
+  }
+  return { callee: inner, positional: 0 }
+}
+
+/** Whether `argument`, the positional argument number `position` of `callee`, may set the option. */
+function maySetByPosition(
+  callee: Ast.Expression,
+  position: number,
+  argument: Ast.Expression,
+): boolean {
+  const name = constructorName(callee)
+  // `hasOwn`: a method named like a property of every object is not in the table.
+  const positions =
+    name != null && Object.hasOwn(WRITE_OPERATION_POSITIONS, name) ?
+      WRITE_OPERATION_POSITIONS[name]
+    : undefined
+  if (!positions) return false
+  // Called on the type (`Table.write table path`), the first argument is `self`.
+  const onType =
+    callee instanceof Ast.PropertyAccess &&
+    !!callee.lhs &&
+    isCapitalized(constructorName(callee.lhs) ?? '')
+  const atPosition = positions.includes(position) || (onType && positions.includes(position - 1))
+  return atPosition && !isTrue(argument) && !isNoBoolean(argument)
+}
+
+/** Whether this node gives an argument that sets `write_operation`, or may set it. */
+function setsWriteOperation(node: Ast.Ast): boolean {
+  if (node instanceof Ast.App) {
+    if (node.argumentName)
+      return node.argumentName.code() === WRITE_OPERATION && !isTrue(node.argument)
+    const { callee, positional } = callOf(node)
+    return maySetByPosition(callee, positional, node.argument)
+  }
+  if (node instanceof Ast.OprApp && node.operator.ok && node.lhs && node.rhs) {
+    const operator = node.operator.value.code()
+    if (operator !== '<|' && operator !== '|>') return false
+    const [called, argument] = operator === '<|' ? [node.lhs, node.rhs] : [node.rhs, node.lhs]
+    const { callee, positional } = callOf(called)
+    return maySetByPosition(callee, positional + 1, argument)
+  }
+  return false
+}
+
 /**
  * Why `ast` is refused, or `undefined` when it is not. Anywhere in its tree (plain or qualified,
  * called or not, as a method name after a dot, inside a nested expression, a function body or a
@@ -114,13 +233,16 @@ export const BUILTIN_REFUSED_ERROR =
  * - an identifier token in {@link EVAL_IDENTIFIERS} ({@link EVAL_REFUSED_ERROR});
  * - an identifier token in {@link NAME_LOOKUP_IDENTIFIERS} ({@link NAME_LOOKUP_REFUSED_ERROR});
  * - an `@Builtin_Method` annotation: the parser's annotation operator token followed by that
- *   identifier ({@link BUILTIN_REFUSED_ERROR}).
+ *   identifier ({@link BUILTIN_REFUSED_ERROR});
+ * - an argument that sets `write_operation` to anything but `True`, or a positional argument that
+ *   stands where `write_operation` is and may be a Boolean ({@link WRITE_OPERATION_REFUSED_ERROR}).
  *
  * Text and comments are not identifiers and do not count.
  */
 export function writeRefusal(ast: Ast.Ast): string | undefined {
   let refusal: string | undefined
   Ast.visitRecursive(ast, (node) => {
+    if (setsWriteOperation(node)) refusal ??= WRITE_OPERATION_REFUSED_ERROR
     let previous: Ast.Token | undefined
     for (const child of node.children()) {
       if (!Ast.isToken(child)) {
