@@ -128,9 +128,10 @@ raw = conn.query (..Raw_SQL "SELECT id, name FROM users WHERE active = true")
   database promises an order only by the `ORDER BY` of the outermost query (SQL
   Server ignores one in a subquery).
 - `Concatenate` orders its rows inside the function (`CONCAT_IN_ORDER`, for
-  PostgreSQL and DuckDB), by a row number that `Aggregate_Helper` adds to the
-  table. A sorted subquery is not enough: DuckDB puts 400,000 rows together in
-  several threads, and the text then began in the middle.
+  PostgreSQL, DuckDB and SQLite), by a row number that `Aggregate_Helper` adds
+  to the table. A sorted subquery is not enough: DuckDB puts 400,000 rows
+  together in several threads, and the text then began in the middle; SQLite
+  reads the rows in the order of a window next to it, as `First` has one.
 - A column of a subquery, a union or a literal table is called
   `name_in_subquery name` inside of it (`SQL_IR_Source.enso`), not `name`:
   SQLite cannot read one named `True` or `False` there.
