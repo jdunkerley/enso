@@ -160,18 +160,19 @@ type Known_Differences
         list.append (Known_Difference.Value "text to a shorter text" ["DuckDB", "SQLite"] cut "1 | '1.'; 2 | '-0'; warnings: none" "1 | '1.5'; 2 | '-0.25'; warnings: Inexact_Type_Coercion")
 
         not_yet = "Not built for this database."
-        list.append_vector_range (Known_Difference.refused ["is_nan([f])", "replace a pattern", "replace by a group of the pattern", "matches one of two patterns", "matches a pattern", "count distinct rows", "median", "percentile", "mode", "first", "first but Nothing", "last", "shortest and longest"] ["SQLite", "SQL Server"] not_yet)
-        list.append_vector_range (Known_Difference.refused ["replace a text, ignoring case", "replace by a column", "reverse([t])", "last_index_of([t], 'p')", "text_cleanse, spaces around", "text_cleanse, letters"] ["SQLite"] not_yet)
-        list.append_vector_range (Known_Difference.refused ["cross_tab, median", "cross_tab, longest", "cross_tab, first by a column", "cross_tab, first and last of the rows", "cross_tab, first Boolean"] ["SQLite", "SQL Server"] not_yet)
-        list.append_vector_range (Known_Difference.refused ["product"] ["PostgreSQL", "SQLite", "SQL Server"] not_yet)
+        list.append_vector_range (Known_Difference.refused ["is_nan([f])", "replace a pattern", "replace by a group of the pattern", "count distinct rows"] ["SQLite", "SQL Server"] not_yet)
+        list.append_vector_range (Known_Difference.refused ["matches one of two patterns", "matches a pattern", "median", "percentile", "mode", "first", "first but Nothing", "last", "shortest and longest"] ["SQL Server"] not_yet)
+        list.append_vector_range (Known_Difference.refused ["replace a text, ignoring case", "replace by a column", "last_index_of([t], 'p')", "text_cleanse, spaces around", "text_cleanse, letters"] ["SQLite"] not_yet)
+        list.append_vector_range (Known_Difference.refused ["product"] ["PostgreSQL", "SQL Server"] not_yet)
+        list.append_vector_range (Known_Difference.refused ["cross_tab, median", "cross_tab, longest", "cross_tab, first by a column", "cross_tab, first and last of the rows", "cross_tab, first Boolean"] ["SQL Server"] not_yet)
 
         overflow = "A result that is too large stops the query."
         list.append (Known_Difference.Value "[i] * 4" ["DuckDB", "PostgreSQL", "SQL Server"] overflow "a result" "error: SQL_Error")
         list.append (Known_Difference.Value "a large sum" ["SQLite", "SQL Server"] overflow "a result" "error: SQL_Error")
         list.append (Known_Difference.Value "exp([i])" ["PostgreSQL"] overflow "a result" "error: SQL_Error")
 
-        overflow_cut = "bug: a result that is too large becomes the largest whole number."
-        list.append (Known_Difference.Value "[i] * 4" ["SQLite"] overflow_cut "5 | Nothing; warnings: Arithmetic_Overflow" "5 | 9223372036854775807; warnings: none")
+        overflow_read = "A result that is too large is empty too, but the warning comes only when the result is read."
+        list.append (Known_Difference.Value "[i] * 4" ["SQLite"] overflow_read "warnings: Arithmetic_Overflow" "warnings: none")
 
         domain = "A number that has no result stops the query."
         list.append (Known_Difference.Value "asin([g])" ["PostgreSQL"] domain "a result" "error: SQL_Error")
@@ -194,10 +195,6 @@ type Known_Differences
 
         other_type = "The database does not compare a number with a text."
         list.append (Known_Difference.Value "filter, one of another type" ["PostgreSQL"] other_type "a result" "error: SQL_Error")
-
-        ascii = "bug: only the letters A to Z change."
-        list.append (Known_Difference.Value "upper([t])" ["SQLite"] ascii "6 | 'CAFÉ'; 17 | 'STRASSE'" "6 | 'CAFé'; 17 | 'STRAßE'")
-        list.append (Known_Difference.Value "lower([t])" ["SQLite"] ascii "16 | 'été'" "16 | 'ÉtÉ'")
 
         eszett = "The letter ß stays, or becomes a capital one, where memory writes SS."
         list.append (Known_Difference.Value "upper([t])" ["DuckDB"] eszett "17 | 'STRASSE'" "17 | 'STRAẞE'")

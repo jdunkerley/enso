@@ -54,9 +54,11 @@ final class ScalarFunction extends Function {
     return args();
   }
 
-  /** The argument as a text; numbers are written as SQLite writes them. */
+  /**
+   * The argument as a text, as SQLite's own functions read it: numbers as SQLite writes them, and
+   * binary data as UTF-8. (A column of texts may have a cell with binary data.)
+   */
   String text(int argument) throws SQLException {
-    requireNoBinary(argument);
     return value_text(argument);
   }
 
@@ -67,11 +69,5 @@ final class ScalarFunction extends Function {
       case Codes.SQLITE_FLOAT -> (Object) value_double(argument);
       default -> text(argument);
     };
-  }
-
-  private void requireNoBinary(int argument) throws SQLException {
-    if (value_type(argument) == Codes.SQLITE_BLOB) {
-      throw new IllegalArgumentException("It cannot be used with binary data.");
-    }
   }
 }

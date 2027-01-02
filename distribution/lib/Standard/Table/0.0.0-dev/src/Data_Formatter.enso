@@ -241,7 +241,7 @@ type Data_Formatter
     make_decimal_parser self auto_mode=False =
         decimal_point = if self.decimal_point == Auto then Nothing else self.decimal_point
         thousand_separator = if self.thousand_separator.is_empty then Nothing else self.thousand_separator
-        NumberParser.createDecimalParser auto_mode.not (auto_mode.not || self.allow_leading_zeros) self.trim_values self.allow_exponential_notation decimal_point thousand_separator
+        NumberParser.createDecimalParser auto_mode.not (auto_mode.not || self.allow_leading_zeros) self.trim_values self.allow_exponential_notation decimal_point thousand_separator auto_mode.not
 
     ## ---
        private: true
