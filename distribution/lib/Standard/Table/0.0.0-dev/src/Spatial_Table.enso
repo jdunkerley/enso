@@ -316,7 +316,8 @@ type Spatial_Table
        Between opposite points of the earth, such as the two poles, there is no
        single shortest line, and often none between nearly opposite points. In memory, a shape with such an edge, as in a box
        around the whole world, gives Nothing and a warning. DuckDB gives a number
-       that means nothing, such as an area of 0, and PostgreSQL gives an error.
+       that means nothing, such as an area of 0, and PostgreSQL gives an error
+       between exactly opposite points.
     @column _spatial_widget single_choice=True
     st_perimeter self (column : Column | Expression | Text | Integer = _default_if_single self) as:Text="" unit:Distance_Units=..Meters =
         resolved = _resolve_column column self.parent
@@ -349,7 +350,8 @@ type Spatial_Table
        Between opposite points of the earth, such as the two poles, there is no
        single shortest line, and often none between nearly opposite points. In memory, a shape with such an edge, as in a box
        around the whole world, gives Nothing and a warning. DuckDB gives a number
-       that means nothing, such as an area of 0, and PostgreSQL gives an error.
+       that means nothing, such as an area of 0, and PostgreSQL gives an error
+       between exactly opposite points.
     @column _spatial_widget single_choice=True
     st_area self (column : Column | Expression | Text | Integer = _default_if_single self) as:Text="" unit:Area_Units=..Square_Meters =
         resolved = _resolve_column column self.parent
