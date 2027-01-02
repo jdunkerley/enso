@@ -29,3 +29,14 @@ type Safe_Cast_Metadata
        private: true
        ---
     Value (source : Value_Type) (target : Value_Type)
+
+## ---
+   private: true
+   ---
+   Marks the value of a column that was made for a name in the data, as
+   `cross_tab` does: see `Reshape_Helpers.has_columns_from_data`.
+type Column_From_Data_Metadata
+    ## ---
+       private: true
+       ---
+    Value

@@ -62,10 +62,12 @@ import project.Dialects.Feature.Feature
 import project.Internal.Aggregate_Helper
 import project.Internal.Base_Generator
 import project.Internal.Common.Database_Join_Helper
+import project.Internal.Common.Decimal_Helpers
 import project.Internal.Common.Group_Number_Helpers
 import project.Internal.Common.Lookup_Query_Helper
 import project.Internal.Common.Offset_Helpers
 import project.Internal.Common.Ordering_Helpers
+import project.Internal.Common.Reshape_Helpers
 import project.Internal.Common.Row_Number_Helpers
 import project.Internal.DB_Data_Link_Helpers
 import project.Internal.DB_Viz_Source.DB_Viz_Source
@@ -639,11 +641,14 @@ type DB_Table_Implementation
                 mapping = this_table.connection.type_mapping
                 merged_columns = matched_column_sets.map column_set->
                     sql_type_from_value_type value_type =
-                        mapping.value_type_to_sql value_type Problem_Behavior.Report_Error . catch Inexact_Type_Coercion error->
+                        # Decimals of two sizes may need more digits than the backend has: that is reported below.
+                        on_inexact_type = if value_type.is_decimal then Problem_Behavior.Ignore else Problem_Behavior.Report_Error
+                        mapping.value_type_to_sql value_type on_inexact_type . catch Inexact_Type_Coercion error->
                             Panic.throw <|
                                 Illegal_State.Error "Unexpected inexact type coercion in Union. The union logic should only operate in types supported by the given backend. This is a bug in the Database library. The coercion was: "+error.to_display_text cause=error
                     case Table_Helpers.unify_result_type_for_union column_set all_tables problem_builder_for_unification of
                         Union_Result_Type.Common_Type common_type ->
+                            Decimal_Helpers.report_open_decimal common_type mapping column_set.name problem_builder_for_unification
                             [column_set, sql_type_from_value_type common_type, common_type]
                         Union_Result_Type.Fallback_To_Text ->
                             [column_set, sql_type_from_value_type Value_Type.Char, Value_Type.Char]
@@ -717,16 +722,10 @@ type DB_Table_Implementation
             Aggregate_Helper.aggregate this_table group_by columns error_on_missing_columns on_problems
 
     transpose (this_table : Table & DB_Table) (key_columns : Vector (Integer | Text | Regex) | Text | Integer | Regex) attribute_column_name:Text value_column_name:Text error_on_missing_columns:Boolean on_problems:Problem_Behavior =
-        ## Avoid unused arguments warning. We cannot rename arguments to `_`,
-           because we need to keep the API consistent with the in-memory table.
-        _ = [this_table, key_columns, attribute_column_name, value_column_name, error_on_missing_columns, on_problems]
-        Error.throw (Unsupported_Database_Operation.Error "transpose")
+        Feature.Reshape.if_supported_else_throw this_table.connection.dialect "transpose" (Reshape_Helpers.transpose this_table key_columns attribute_column_name value_column_name error_on_missing_columns on_problems)
 
     cross_tab (this_table : Table & DB_Table) (group_by : Vector (Integer | Text | Regex | Aggregate_Column) | Text | Integer | Regex) (names : Text | Integer) (values : Aggregate_Column | Vector Aggregate_Column) on_problems:Problem_Behavior =
-        ## Avoid unused arguments warning. We cannot rename arguments to `_`,
-           because we need to keep the API consistent with the in-memory table.
-        _ = [this_table, group_by, names, values, on_problems]
-        Error.throw (Unsupported_Database_Operation.Error "cross_tab")
+        Feature.Reshape.if_supported_else_throw this_table.connection.dialect "cross_tab" (Reshape_Helpers.cross_tab this_table group_by names values on_problems)
 
     parse (this_table : Table & DB_Table) (columns : Vector (Text | Integer | Regex) | Text | Integer | Regex) (type : Value_Type | Auto) (format : Text | Data_Formatter) error_on_missing_columns:Boolean on_problems:Problem_Behavior =
         selected = this_table.columns_helper.select_columns columns Case_Sensitivity.Default reorder=False error_on_missing_columns=error_on_missing_columns on_problems=on_problems error_on_empty=False . map this_table.make_column
