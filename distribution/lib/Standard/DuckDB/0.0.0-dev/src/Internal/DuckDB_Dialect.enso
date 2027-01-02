@@ -18,6 +18,7 @@ import Standard.Database.Dialects.Dialect_Flag.Dialect_Flag
 import Standard.Database.Dialects.Feature.Feature
 import Standard.Database.Errors.Unsupported_Database_Operation
 import Standard.Database.Internal.Base_Generator
+import Standard.Database.Internal.Common.Regex_Translation
 import Standard.Database.Internal.IR.Internal_Column.Internal_Column
 import Standard.Database.Internal.IR.Nulls_Order.Nulls_Order
 import Standard.Database.Internal.IR.Operation_Metadata.Date_Period_Metadata
@@ -170,7 +171,10 @@ type DuckDB_Dialect
                 final_cast = SQL_IR_Expression.Operation "CAST" [inner_cast, SQL_IR_Expression.Literal target_type_sql_text]
                 new_sql_type_reference = infer_result_type_from_database_callback final_cast
                 Internal_Column.Value column.name new_sql_type_reference final_cast
-            False -> self.parent.make_cast column mapping target_type infer_result_type_from_database_callback
+            False ->
+                checked = if source_type.is_text then _check_shape column target_value_type else column
+                self.parent.make_cast checked mapping target_type infer_result_type_from_database_callback
+
 
     ## ---
        private: true
@@ -399,6 +403,32 @@ type DuckDB_Dialect
     spatial_types self =
         _ = self
         Hashset.from_vector ["GEOMETRY", "POINT_2D", "LINESTRING_2D", "BOX_2D", "POLYGON_2D"]
+## DuckDB reads more texts as a number, a Boolean or a date than `parse` does in
+   memory: `1.5` and `0x1F` as integers, `yes` as `True`, `2024-2-9` as a date.
+   Such a text fails the query instead, as one that DuckDB cannot read does. The
+   commas between thousands are taken out.
+private _check_shape (column : Internal_Column) target_type -> Internal_Column =
+    digits = "(\d+|\d{1,3}(,\d{3})+)"
+    shape = if target_type.is_integer then "[+-]?"+digits else
+        if target_type.is_floating_point || target_type.is_decimal then "[+-]?("+digits+"(\.\d*)?|\.\d+)([eE][+-]?\d+)?|(?i:nan|[+-]?inf(inity)?)" else
+            if target_type.is_boolean then "True|true|TRUE|False|false|FALSE" else
+                if target_type == Value_Type.Date then "\d{4}-\d{2}-\d{2}" else Nothing
+    if shape.is_nothing then column else
+        checked = SQL_IR_Expression.Operation "CHECKED_TEXT" [column.expression, SQL_IR_Expression.Text_Literal shape, SQL_IR_Expression.Text_Literal target_type.to_display_text]
+        without_commas = if target_type.is_numeric.not then checked else
+            SQL_IR_Expression.Operation "REPLACE" [checked, SQL_IR_Expression.Text_Literal ",", SQL_IR_Expression.Text_Literal ""] [",", Replace_Params.Value Text Case_Sensitivity.Sensitive False]
+        Internal_Column.Value column.name column.sql_type_reference without_commas
+
+## The characters around a text that `parse` leaves out in memory, as `strip` of
+   Java does. `trim` takes only spaces by itself, and not the end of a line.
+private whitespace =
+    codes = [0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x1C, 0x1D, 0x1E, 0x1F, 0x20, 0x1680, 0x2028, 0x2029, 0x205F, 0x3000] + (0x2000.up_to 0x2007).to_vector + [0x2008, 0x2009, 0x200A]
+    codes.map (code-> "chr("+code.to_text+")") . join " || "
+
+private checked_text arguments:Vector =
+    text = SQL_Builder.code "trim(" ++ arguments.at 0 ++ ", " ++ whitespace ++ ")"
+    message = SQL_Builder.code "'Cannot read ''' || " ++ text ++ " || ''' as ' || " ++ arguments.at 2
+    SQL_Builder.code "CASE WHEN " ++ text ++ " IS NULL OR regexp_full_match(" ++ text ++ ", " ++ arguments.at 1 ++ ") THEN " ++ text ++ " ELSE error(" ++ message ++ ") END"
 
 ## ---
    private: true
@@ -436,10 +466,10 @@ duckdb_dialect_name = "DuckDB"
    Dialect operation overrides for DuckDB.
 private duckdb_overrides =
     text_ops = [make_case_sensitive, make_add_text, ["REPLACE", replace], ends_with, contains, index_of, ["REVERSE", Base_Generator.make_function "reverse"], _make_pad "PAD_LEFT", _make_pad "PAD_RIGHT", ["PROPER", Nothing], regex_match]
-    scalars = [["ROUND_BANKERS", Base_Generator.make_function "ROUND_EVEN"], ["GROUP_NUMBER_EQUAL_COUNT", make_group_number_equal_count], modulus]
+    scalars = [["ROUND_FLOAT", Base_Generator.make_function "ROUND"], mod_op, decimal_div, decimal_mod, ["ROUND_BANKERS", Base_Generator.make_function "ROUND_EVEN"], ["GROUP_NUMBER_EQUAL_COUNT", make_group_number_equal_count], modulus]
     date_ops = [["quarter", make_quarter],["date_diff", make_date_diff], ["date_add", make_date_add]]
-    aggs = [make_first_aggr, make_first_aggr not_null=True, make_last_aggr, make_last_aggr not_null=True, agg_shortest, agg_longest, agg_median, agg_stddev, agg_stddev_pop, agg_unary_function "MODE", agg_unary_function "ST_UNION_AGG", agg_unary_function "ST_INTERSECTION_AGG", agg_unary_function "ST_EXTENT_AGG", agg_array_agg "ARRAY_AGG", agg_array_agg "ARRAY_AGG_NOT_NULL"]
-    other = [["RUNTIME_ERROR", make_runtime_error_op], make_st_to_geojson, make_st_distance_spheroid, ["PRODUCT", Base_Generator.make_function "product"]]
+    aggs = [make_first_aggr, make_first_aggr not_null=True, make_last_aggr, make_last_aggr not_null=True, agg_shortest, agg_longest, agg_median, agg_stddev, agg_stddev_pop, agg_mode, agg_unary_function "ST_UNION_AGG", agg_unary_function "ST_INTERSECTION_AGG", agg_unary_function "ST_EXTENT_AGG", agg_array_agg "ARRAY_AGG", agg_array_agg "ARRAY_AGG_NOT_NULL"]
+    other = [["RUNTIME_ERROR", make_runtime_error_op], ["CHECKED_TEXT", checked_text], make_st_to_geojson, make_st_distance_spheroid, ["PRODUCT", Base_Generator.make_function "product"]]
     text_ops + scalars + date_ops + aggs + other
 
 ## ---
@@ -533,16 +563,34 @@ make_date_diff arguments (metadata : Date_Period_Metadata) =
     end = arguments.at 1
 
     case metadata.period of
-        Date_Period.Year    -> SQL_Builder.code "DATE_SUB('year', " ++ start ++ ", " ++ end ++ ")"
-        Date_Period.Month   -> SQL_Builder.code "DATE_SUB('month', " ++ start ++ ", " ++ end ++ ")"
-        Date_Period.Quarter -> SQL_Builder.code "(DATE_SUB('month', " ++ start ++ ", " ++ end ++ ") / 3) :: INTEGER"
-        Date_Period.Week _  -> SQL_Builder.code "(DATE_SUB('day', " ++ start ++ ", " ++ end ++ ") / 7) :: INTEGER"
+        Date_Period.Year    -> _whole_months start end metadata 12
+        Date_Period.Month   -> _whole_months start end metadata 1
+        Date_Period.Quarter -> _whole_months start end metadata 3
+        Date_Period.Week _  -> SQL_Builder.code "(DATE_SUB('day', " ++ start ++ ", " ++ end ++ ") // 7) :: INTEGER"
         Date_Period.Day     -> SQL_Builder.code "DATE_SUB('day', " ++ start ++ ", " ++ end ++ ")"
         Time_Period.Hour    -> SQL_Builder.code "DATE_SUB('hour', " ++ start ++ ", " ++ end ++ ")"
         Time_Period.Minute  -> SQL_Builder.code "DATE_SUB('minute', " ++ start ++ ", " ++ end ++ ")"
         Time_Period.Second  -> SQL_Builder.code "DATE_SUB('second', " ++ start ++ ", " ++ end ++ ")"
         Time_Period.Millisecond -> SQL_Builder.code "DATE_SUB('millisecond', " ++ start ++ ", " ++ end ++ ")"
         Time_Period.Microsecond -> SQL_Builder.code "DATE_SUB('microsecond', " ++ start ++ ", " ++ end ++ ")"
+
+## The whole months from `start` to `end`, divided by `divisor`.
+
+   `DATE_SUB` takes the last day of a month for a whole month after any later day
+   of an earlier one: from 31 January to 29 February. In memory that is not one.
+   So the months and days are counted in one number, with 32 days to a month, and
+   the rest is cut off. Of two moments, the times of day are a part of that
+   number too: the last day counts only once its time of day is reached.
+private _whole_months start end metadata:Date_Period_Metadata divisor:Integer -> SQL_Builder =
+    is_date = metadata.input_value_type == Value_Type.Date
+    moment x = SQL_Builder.code "CAST(" ++ x ++ " AS TIMESTAMP)"
+    date x = if is_date then x else SQL_Builder.code "CAST(" ++ moment x ++ " AS DATE)"
+    time x = SQL_Builder.code "CAST(" ++ moment x ++ " AS TIME)"
+    days = SQL_Builder.code "(date_diff('month', " ++ date start ++ ", " ++ date end ++ ") * 32 + day(" ++ date end ++ ") - day(" ++ date start ++ "))"
+    if is_date then SQL_Builder.code "(" ++ days ++ " // " ++ (32*divisor).to_text ++ ")::INTEGER" else
+        microseconds = 24*60*60*1000000
+        of_day = SQL_Builder.code "date_diff('microsecond', " ++ time start ++ ", " ++ time end ++ ")"
+        SQL_Builder.code "((" ++ days ++ " * " ++ microseconds.to_text ++ " + " ++ of_day ++ ") // " ++ (32*divisor*microseconds).to_text ++ ")::INTEGER"
 
 ## ---
    private: true
@@ -657,6 +705,17 @@ agg_unary_function name:Text function_name:Text=name = Base_Generator.lift_unary
     SQL_Builder.code (function_name + "(") ++ arg ++ ")"
 
 ## ---
+   private: true
+   ---
+   Of values that are equally common it gives the smallest, as PostgreSQL does.
+   A plain `MODE` gives the one that a thread met first, which of a large table
+   is another one each time; an ordered one sorts every row. So the values are
+   counted, and only the counts are sorted.
+agg_mode = Base_Generator.lift_unary_op "MODE" arg->
+    counts = SQL_Builder.code "map_entries(histogram(" ++ arg ++ "))"
+    SQL_Builder.code "(list_sort(list_transform(" ++ counts ++ ", lambda e: {'n': -CAST(e.value AS BIGINT), 'v': e.key}))[1].v)"
+
+## ---
     private: true
     ---
     Compute an aggregate that uses array_agg with ordering and optional not null filtering
@@ -697,7 +756,28 @@ modulus = Base_Generator.lift_binary_op "%" x-> y->
    private: true
    ---
 index_of = Base_Generator.lift_binary_op "INDEX_OF" str-> substr->
-    SQL_Builder.code "instr(" ++ str ++ ", " ++ substr ++ ") - 1"
+    SQL_Builder.code "(instr(" ++ str ++ ", " ++ substr ++ ") - 1)"
+
+## ---
+   private: true
+   ---
+mod_op = Base_Generator.lift_binary_op "MOD" x-> y->
+    # A remainder of a division by zero is an error since DuckDB 2.0, where memory gives NaN.
+    divisor = SQL_Builder.code "CASE WHEN " ++ y ++ " = 0 THEN CAST('NaN' AS DOUBLE) ELSE CAST(" ++ y ++ " AS DOUBLE) END"
+    SQL_Builder.code "(CAST(" ++ x ++ " AS DOUBLE) % (" ++ divisor ++ "))"
+
+## ---
+   private: true
+   ---
+   Without a cast: a plain `decimal` has only 3 decimal places here.
+decimal_div = Base_Generator.lift_binary_op "DECIMAL_DIV" x-> y->
+    SQL_Builder.code "(" ++ x ++ " / NULLIF(" ++ y ++ ", 0))"
+
+## ---
+   private: true
+   ---
+decimal_mod = Base_Generator.lift_binary_op "DECIMAL_MOD" x-> y->
+    SQL_Builder.code "(" ++ x ++ " % NULLIF(" ++ y ++ ", 0))"
 
 ## ---
    private: true
@@ -730,42 +810,45 @@ replace args metadata =
         Text ->
             ## To use REGEXP_REPLACE on a non-regex, we have to escape it.
             escaped_pattern = SQL_Builder.interpolation (Regex.escape raw_pattern)
+            new_text = Regex_Translation.escape_backslashes replacement
             case replace_params.only_first of
                 False -> case replace_params.case_sensitivity of
                     Case_Sensitivity.Insensitive _ ->
-                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", " ++ escaped_pattern ++ ", " ++ replacement ++ ", 'ig')"
+                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", " ++ escaped_pattern ++ ", " ++ new_text ++ ", 'ig')"
                     _ ->
                         SQL_Builder.code "REPLACE(" ++ input ++ ", " ++ pattern ++ ", " ++ replacement ++ ")"
                 True -> case replace_params.case_sensitivity of
                     Case_Sensitivity.Insensitive _ ->
-                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", " ++ escaped_pattern ++ ", " ++ replacement ++ ", 'i')"
+                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", " ++ escaped_pattern ++ ", " ++ new_text ++ ", 'i')"
                     _ ->
-                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", " ++ escaped_pattern ++ ", " ++ replacement ++ ")"
+                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", " ++ escaped_pattern ++ ", " ++ new_text ++ ")"
         Regex ->
             pattern_text = SQL_Builder.interpolation raw_pattern.pattern
+            new_text = Regex_Translation.translate_groups "\0" raw_pattern replacement
             case replace_params.only_first of
                 False -> case replace_params.case_sensitivity of
                     Case_Sensitivity.Insensitive _ ->
-                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", " ++ pattern_text ++ ", " ++ replacement ++ ", 'ig')"
+                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", " ++ pattern_text ++ ", " ++ new_text ++ ", 'ig')"
                     _ ->
-                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", " ++ pattern_text ++ ", " ++ replacement ++ ", 'g')"
+                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", " ++ pattern_text ++ ", " ++ new_text ++ ", 'g')"
                 True -> case replace_params.case_sensitivity of
                     Case_Sensitivity.Insensitive _ ->
-                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", " ++ pattern_text ++ ", " ++ replacement ++ ", 'i')"
+                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", " ++ pattern_text ++ ", " ++ new_text ++ ", 'i')"
                     _ ->
-                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", " ++ pattern_text ++ ", " ++ replacement ++ ")"
+                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", " ++ pattern_text ++ ", " ++ new_text ++ ")"
         Column ->
+            new_text = Regex_Translation.escape_backslashes replacement
             case replace_params.only_first of
                 False -> case replace_params.case_sensitivity of
                     Case_Sensitivity.Insensitive _ ->
-                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", REGEXP_ESCAPE(" ++ pattern ++ "), REGEXP_ESCAPE(" ++ replacement ++ "), 'ig')"
+                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", REGEXP_ESCAPE(" ++ pattern ++ "), " ++ new_text ++ ", 'ig')"
                     _ ->
                         SQL_Builder.code "REPLACE(" ++ input ++ ", " ++ pattern ++ ", " ++ replacement ++ ")"
                 True -> case replace_params.case_sensitivity of
                     Case_Sensitivity.Insensitive _ ->
-                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", REGEXP_ESCAPE(" ++ pattern ++ "), REGEXP_ESCAPE(" ++ replacement ++ "), 'i')"
+                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", REGEXP_ESCAPE(" ++ pattern ++ "), " ++ new_text ++ ", 'i')"
                     _ ->
-                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", REGEXP_ESCAPE(" ++ pattern ++ "), REGEXP_ESCAPE(" ++ replacement ++ "))"
+                        SQL_Builder.code "REGEXP_REPLACE(" ++ input ++ ", REGEXP_ESCAPE(" ++ pattern ++ "), " ++ new_text ++ ")"
     expression.if_nothing (replace_params.throw_unsupported duckdb_dialect_name)
 
 ## ---

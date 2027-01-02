@@ -98,3 +98,12 @@ add_specs suite_builder = suite_builder.group "[In-Memory] Boolean Column operat
                     got_2 = op x_col scalar
                     expected_2 = xs.map x-> enso_op x scalar
                     got_2.to_vector . should_equal expected_2
+
+    group_builder.specify "should skip a missing value in min and max, also of a column that is computed" <|
+        column = Column.from_vector "X" [True, False, Nothing]
+        # The negated column has another storage.
+        [column, column.not.not].each x->
+            x.min True . to_vector . should_equal [True, False, True]
+            x.min False . to_vector . should_equal [False, False, False]
+            x.max True . to_vector . should_equal [True, True, True]
+            x.max False . to_vector . should_equal [True, False, False]

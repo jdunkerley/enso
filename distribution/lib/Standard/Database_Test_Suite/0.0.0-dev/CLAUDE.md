@@ -44,6 +44,10 @@ it downloadable is tracked in
 - `src/Comparison/` — the comparison with memory: `Comparison_Cases` (the
   cases), `Standard_Data` (their tables), `Known_Differences` (the list),
   `Comparison_Spec` (the runner).
+- `src/Common_Table_Operations/Same_As_In_Memory_Spec.enso` — details the
+  comparison has no case for, with the expected values written out: special
+  characters in each form of `text_replace`, the ends of months, constants in a
+  group's key. What one case can show goes to the comparison instead.
 
 ## Comparison with memory
 

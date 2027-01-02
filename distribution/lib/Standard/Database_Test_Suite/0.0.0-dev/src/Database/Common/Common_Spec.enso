@@ -417,10 +417,13 @@ add_commmon_specs (suite_builder : Suite_Builder) (prefix : Text) (create_connec
             c = data.df.at 'rating'
 
             r_1 = c.sort
-            r_1.to_vector.should_equal [Nothing, Nothing, 2.2, 3.0, 3.0, 7.3]
+            r_1.to_vector.should_equal [2.2, 3.0, 3.0, 7.3, Nothing, Nothing]
 
             r_2 = c.sort Sort_Direction.Descending
             r_2.to_vector.should_equal [7.3, 3.0, 3.0, 2.2, Nothing, Nothing]
+
+            r_3 = c.sort missing_last=False
+            r_3.to_vector.should_equal [Nothing, Nothing, 2.2, 3.0, 3.0, 7.3]
 
 
     suite_builder.group prefix+"Aggregation" group_builder->
