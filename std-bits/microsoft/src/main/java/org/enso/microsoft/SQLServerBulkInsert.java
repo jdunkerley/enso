@@ -144,7 +144,16 @@ public final class SQLServerBulkInsert implements BulkInsert {
       for (int c = 0; c < columns.length; c++) {
         bulk.addColumnMapping(c + 1, columns[c].position());
       }
-      bulk.writeToServer(new Rows(columns, storages, numRows, progress));
+      var rows = new Rows(columns, storages, numRows, progress);
+      try {
+        bulk.writeToServer(rows);
+      } catch (SQLException e) {
+        // The driver says of any exception from the data only that it could not read it.
+        if (rows.stopped != null) {
+          throw rows.stopped;
+        }
+        throw e;
+      }
     }
   }
 
@@ -154,6 +163,7 @@ public final class SQLServerBulkInsert implements BulkInsert {
     private final int numRows;
     private final ProgressReporter progress;
     private int next = 0;
+    private RuntimeException stopped;
 
     private Rows(
         SQLServerColumn[] columns,
@@ -211,7 +221,14 @@ public final class SQLServerBulkInsert implements BulkInsert {
         // Not to be reached: every value was converted before the first was sent.
         throw new IllegalStateException(e);
       }
-      progress.advance();
+      // Also where an interrupt from the engine stops the upload. Not in next(): the driver closes
+      // the connection on an exception from there, and keeps it on one from here.
+      try {
+        progress.advance();
+      } catch (RuntimeException e) {
+        stopped = e;
+        throw e;
+      }
       return row;
     }
   }
