@@ -11,7 +11,6 @@ import Standard.Table.Internal.In_Memory_Column_Implementation.In_Memory_Column_
 import Standard.Table.Internal.In_Memory_Table_Implementation.In_Memory_Table_Implementation
 
 from Standard.Database import all
-import Standard.Database.DB_Column.DB_Column
 import Standard.Database.Connection.Connection.Connection
 import Standard.Database.Dialects.Dialect_Flag.Dialect_Flag
 import Standard.Database.Dialects.Feature.Feature
