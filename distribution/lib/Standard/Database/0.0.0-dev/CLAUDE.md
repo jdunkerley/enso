@@ -69,6 +69,15 @@ raw = conn.query (..Raw_SQL "SELECT id, name FROM users WHERE active = true")
   (`DB_Table.schema_of_trivial_query`): without it, it would change the table of
   the same name in the connection's own schema. `drop_table`, `truncate_table`
   and the uploads take a name, which the database resolves as `query` does.
+- `src/Internal/Common/Statistics_Helpers.enso` — `column_info`, `compute` and
+  `compute_bulk`, for every dialect that answers yes to
+  `Feature.Column_Statistics`. All statistics are aggregates of one query, read
+  with `read_statement`: `DB_Table.read` asks for the type of each column with a
+  query of its own. A type that is only read as a text (an enum, a
+  `uniqueidentifier`) is cast to one first. If the query fails all the same,
+  `column_info` still gives the counts, with a warning.
+- `src/Internal/Common/First_Row_Helpers.enso` — `use_first_row_as_names`, which
+  reads the first row at once and refuses a table without an order.
 - `src/Internal/Common/Reshape_Helpers.enso` — `cross_tab` and `transpose`, for
   every dialect that answers yes to `Feature.Reshape`. It is plain SQL, with no
   `PIVOT` or `UNPIVOT`, and adds no operation to a dialect.

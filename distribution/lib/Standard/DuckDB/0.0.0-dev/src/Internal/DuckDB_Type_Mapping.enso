@@ -93,16 +93,11 @@ type DuckDB_Type_Mapping
         Types.SMALLINT -> Value_Type.Integer Bits.Bits_16
         Types.INTEGER -> Value_Type.Integer Bits.Bits_32
         Types.BIGINT ->
-            ## Note: DuckDB BIGINT can represent larger integers than 64 bits,
-            case sql_type.name of
-                "BIGNUM" ->
-                    ## Not sure how a BigNum will come through from DuckDB in JDBC
-                    Value_Type.Decimal Nothing 0
-                "HUGEINT" -> Value_Type.Decimal Nothing 0
-                "UHUGEINT" -> Value_Type.Decimal Nothing 0
-                "UBIGINT" -> Value_Type.Decimal Nothing 0
-                _        -> Value_Type.Integer Bits.Bits_64
+            # `DuckDB_Types.bignum` has this type id, which the driver does not give it.
+            if sql_type.name == "BIGNUM" then Value_Type.Decimal Nothing 0 else Value_Type.Integer Bits.Bits_64
         Types.REAL -> Value_Type.Float Bits.Bits_32
+        # The driver's id for a `FLOAT`, which has 32 bits.
+        Types.FLOAT -> Value_Type.Float Bits.Bits_32
         Types.DOUBLE -> Value_Type.Float Bits.Bits_64
         Types.DECIMAL -> Value_Type.Decimal sql_type.precision sql_type.scale
         Types.VARCHAR -> Value_Type.Char Nothing True
@@ -116,8 +111,8 @@ type DuckDB_Type_Mapping
         Types.BLOB -> if sql_type.name == "GEOMETRY" then Value_Type.Unsupported_Data_Type sql_type.name sql_type else
             Value_Type.Binary Nothing False
         Types.BIT -> Value_Type.Binary Nothing False
-        # The type of an untyped NULL, which was INTEGER before DuckDB 2.0. The driver gives the quotes.
-        _ -> if sql_type.name == '"NULL"' then Value_Type.Null else if json_as_text.not || sql_type.name!="JSON" then Value_Type.Unsupported_Data_Type sql_type.name sql_type else
+        # The whole numbers of more than 64 bits, such as the sum of a column of 32 bits. The driver's id for them is OTHER.
+        _ -> if large_integers.contains sql_type.name then Value_Type.Decimal Nothing 0 else if sql_type.name == '"NULL"' then Value_Type.Null else if json_as_text.not || sql_type.name!="JSON" then Value_Type.Unsupported_Data_Type sql_type.name sql_type else
             result = Value_Type.Char size=Nothing variable_length=True
             Warning.attach (Inexact_Type_Coercion.Warning (Value_Type.Unsupported_Data_Type sql_type.name sql_type) result) result
 
@@ -215,6 +210,8 @@ type DuckDB_Type_Mapping
        error types.
     error_mapper : DuckDB_Error_Mapper
     error_mapper self = DuckDB_Error_Mapper
+
+private large_integers = ["HUGEINT", "UHUGEINT", "UBIGINT"]
 
 ## Set of predefined DuckDB SQL types.
 type DuckDB_Types

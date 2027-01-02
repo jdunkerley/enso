@@ -244,6 +244,24 @@ postgres_specific_spec suite_builder create_connection_fn db_name setup =
             i.at "Items Count" . to_vector . should_equal [3, 1, 2, 3]
             i.at "Value Type" . to_vector . should_equal [default_text, Value_Type.Integer, Value_Type.Boolean, Value_Type.Float]
 
+        group_builder.specify "should describe a table with an enum, also an empty one" <|
+            mood = Name_Generator.random_name "mood" . replace "-" "_"
+            data.connection.execute ('CREATE TYPE "' + mood + '"' + " AS ENUM ('ok', 'sad')")
+            Panic.with_finalizer (data.connection.execute ('DROP TYPE "' + mood + '"')) <|
+                table = data.connection.query (..Raw_SQL ("SELECT CAST(unnest(ARRAY['sad', 'ok', 'ok', NULL]) AS "+'"'+mood+'"'+") AS m, 1 AS n"))
+                info = table.column_info
+                info.at "Items Count" . to_vector . should_equal [3, 4]
+                info.at "# Distinct" . to_vector . should_equal [2, 1]
+                info.at "Minimum" . to_vector . should_equal ["ok", 1]
+                info.at "# Empty" . to_vector . should_equal [0, Nothing]
+                table.at "m" . compute ..Maximum . should_equal "sad"
+                table.filter "n" (..Greater 5) . column_info . at "# Distinct" . to_vector . should_equal [0, 0]
+
+        group_builder.specify "should add up real numbers with 64 bits" <|
+            table = data.connection.query (..Raw_SQL "SELECT CAST(unnest(ARRAY[16777216, 1, 1]) AS real) AS x")
+            table.at "x" . compute ..Sum . should_equal 16777218.0
+            table.at "x" . compute ..Mean . should_equal (16777218 / 3) epsilon=0.0001
+
         group_builder.specify "should pivot by every type, also of the user's own" <|
             pivot_type = Name_Generator.random_name "pivot_status" . replace "-" "_"
             data.connection.execute ('CREATE TYPE "' + pivot_type + '"' + " AS ENUM ('open', 'done')")

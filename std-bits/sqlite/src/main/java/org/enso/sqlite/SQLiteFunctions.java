@@ -88,6 +88,8 @@ public final class SQLiteFunctions {
     add(sqlite, "enso_format_number", 3, formatNumber());
 
     add(sqlite, "enso_mode", 1, new ModeFunction());
+    add(sqlite, "enso_deviation", 1, new DeviationFunction(false));
+    add(sqlite, "enso_deviation_population", 1, new DeviationFunction(true));
   }
 
   private static void add(

@@ -1,4 +1,5 @@
 from Standard.Base import all
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 
 from Standard.Table import all
 from Standard.Table.Errors import all
@@ -24,6 +25,7 @@ add_specs suite_builder setup =
         add_number_specs suite_builder setup
         add_date_specs suite_builder setup
         add_table_specs suite_builder setup
+        if setup.is_database then add_database_statistics_specs suite_builder setup
         add_error_specs suite_builder setup
 
 private add_text_specs suite_builder setup =
@@ -407,6 +409,53 @@ private add_table_specs suite_builder setup =
             t = setup.table_builder [["O", [1, 2, 3, 4]], ["X", [1, Nothing, 1, 2]]]
             t.add_group_number (..Equal_Sum "X" 2 order_by="O") "n" . sort "O" . at "n" . to_vector . should_equal [0, 0, 0, 1]
 
+private add_database_statistics_specs suite_builder setup =
+    suite_builder.group setup.prefix+"(Same_As_In_Memory) statistics in a database" group_builder->
+        data = Lazy_Ref.Value <| setup.table_builder [["X", [1, 2, 3]], ["T", ["a", "", Nothing]]]
+
+        if setup.is_feature_supported ..Column_Statistics then
+            group_builder.specify "are those of the rows that `limit` leaves" <|
+                limited = data.get.sort "X" . limit 2
+                limited.at "X" . compute ..Sum . should_equal 3
+                limited.column_info.at "Maximum" . to_vector . should_equal [2, "a"]
+
+            group_builder.specify "count what is empty and what is missing in a text" <|
+                info = data.get.column_info
+                info.at "# Nothing" . to_vector . should_equal [0, 1]
+                info.at "# Empty" . to_vector . should_equal [Nothing, 1]
+
+            group_builder.specify "do not count a text of spaces as empty" <|
+                spaces = setup.table_builder [["T", ["   ", "", "a ", Nothing]]]
+                spaces.column_info.at "# Empty" . to_vector . should_equal [1]
+                counts = spaces.aggregate [] [..Count_Empty "T", ..Count_Not_Empty "T"] . read
+                # `Count_Empty` of an aggregate counts the missing value too, as in memory.
+                counts.rows.first.to_vector . should_equal [2, 2]
+
+            group_builder.specify "do not overflow with large whole numbers" <|
+                # Days, as Unix timestamps. (SQL Server and memory lose the differences of a few seconds.)
+                days = setup.table_builder [["X", [1700000000, 1700086400, 1700172800, 1700259200]]]
+                expected = 86400 * (5/3).sqrt
+                days.at "X" . compute ..Standard_Deviation . should_equal expected epsilon=0.1
+                days.at "X" . compute (..Standard_Deviation True) . should_equal (86400 * (5/4).sqrt) epsilon=0.1
+                days.aggregate [] [..Standard_Deviation "X"] . read . at 0 . at 0 . should_equal expected epsilon=0.1
+                large = setup.table_builder [["X", [5000000000000000000, 5000000000000000000]]]
+                large.at "X" . compute ..Mean . should_equal 5000000000000000000.0
+                large.at "X" . compute ..Standard_Deviation . should_equal 0.0
+
+            group_builder.specify "describe more columns than one query can" <|
+                names = 0.up_to 301 . map i-> "c" + i.to_text
+                wide = setup.table_builder (names.map_with_index i-> name-> [name, [i, i+1]])
+                info = wide.column_info
+                info.at "Column" . to_vector . should_equal names
+                info.at "Maximum" . to_vector . should_equal (1.up_to 302 . to_vector)
+
+        if setup.is_feature_supported ..First_Row_As_Names then
+            group_builder.specify "take no names from the first row where no row is the first" <|
+                # (The table builder gives a table without a primary key.)
+                unordered = data.get.use_first_row_as_names
+                unordered.should_fail_with Illegal_Argument
+                unordered.catch.to_display_text . should_contain "`use_first_row_as_names` requires an ordering"
+
 private add_error_specs suite_builder setup =
     prefix = setup.prefix
     data = Lazy_Ref.Value <| setup.table_builder [["X", [1, 2, 3]], ["T", ["a", "b", "c"]], ["J", ['{"a": 1}', '[]', '2']]]
@@ -425,8 +474,6 @@ private add_error_specs suite_builder setup =
             unsupported "Table.reverse" <| data.get.reverse
             unsupported "Table.slice" <| data.get.slice 0 2
             unsupported "Table.running" <| data.get.running Statistic.Sum "X"
-        unsupported "Column.compute" <| data.get.at "X" . compute Statistic.Sum
-        unsupported "Column.compute_bulk" <| data.get.at "X" . compute_bulk [Statistic.Sum]
         unsupported "Column.randbetween" <| data.get.at "X" . randbetween 10
         unsupported "Column.parse_json" <| data.get.at "J" . parse_json
         unsupported "Column.to_case with a locale" <| data.get.at "T" . to_case Case.Upper (Locale.new "tr")

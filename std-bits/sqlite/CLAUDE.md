@@ -22,6 +22,7 @@ answers:
 | `enso_to_integer(x)`, `enso_to_float(x)`, `enso_to_boolean(x)`              | `parse` with `1,234.5`; missing on failure and out of range    |
 | `enso_format_number(x, format[, language])`                                 | `Float.format`                                                 |
 | `enso_mode(x)`, also as a window                                            | `Mode`, with its rule for ties                                 |
+| `enso_deviation(x)`, `enso_deviation_population(x)`                         | the standard deviation, without sums of squares that overflow  |
 
 - **Use SQLite's own function where it gives the same answer**: a call of ours
   costs about 1 µs a row. The driver has `median` and `percentile_cont`, which

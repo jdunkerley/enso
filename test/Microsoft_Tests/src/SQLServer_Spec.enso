@@ -249,6 +249,15 @@ add_specs suite_builder =
                     compared = filled.set (filled.at "filled" > 9) "compared"
                     compared.at "compared" . to_vector . should_equal [True, False, Nothing]
 
+                group_builder.specify "should describe a table with a uniqueidentifier" <|
+                    id = "CAST('6F9619FF-8B86-D011-B42D-00C04FC964FF' AS UNIQUEIDENTIFIER)"
+                    table = connection.query (..Raw_SQL ("SELECT "+id+" AS id, 1 AS n UNION ALL SELECT "+id+", 2 UNION ALL SELECT NULL, 3"))
+                    info = table.column_info
+                    info.at "Items Count" . to_vector . should_equal [2, 3]
+                    info.at "# Distinct" . to_vector . should_equal [1, 3]
+                    info.at "# Empty" . to_vector . should_equal [0, Nothing]
+                    table.at "id" . compute ..Maximum . should_equal "6F9619FF-8B86-D011-B42D-00C04FC964FF"
+
                 group_builder.specify "should not sort by the key to number groups that need no order" <|
                     grouped = (keyed Nothing).add_group_number (..Unique ["v"]) "g"
                     grouped.to_sql.prepare.first . split ")" . last . should_not_contain "ORDER BY"

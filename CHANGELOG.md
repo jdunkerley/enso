@@ -737,6 +737,10 @@
   duplicates, and `slice`, `reverse` and take the `last` row, without reading
   the table. The rows need an order: sort the table, or give it a primary
   key.][NNNN]
+- [`Column.compute` and `Table.use_first_row_as_names` work on tables in
+  PostgreSQL, DuckDB, SQLite and SQL Server, and `Table.column_info` gives
+  missing and distinct values, minimum and maximum there too, without reading
+  the table.][NNNN]
 - [`update_rows` and `delete_rows` on a database table of another schema change
   that table. Before, they changed the table of the same name in the
   connection's own schema.][1307]
@@ -864,6 +868,7 @@
 [1307]: https://github.com/jdunkerley/enso/pull/1307
 [NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
 [1327]: https://github.com/jdunkerley/enso/pull/1327
+[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
 [1290]: https://github.com/jdunkerley/enso/pull/1290
 [1234]: https://github.com/jdunkerley/enso/pull/1234
 [1157]: https://github.com/jdunkerley/enso/pull/1157

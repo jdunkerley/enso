@@ -26,6 +26,8 @@ from Standard.Table.Internal.Column_Type_Helpers import get_underlying_from_colu
 import project.Connection.Connection.Connection
 import project.DB_Column.DB_Column
 import project.DB_Table.DB_Table
+import project.Dialects.Feature.Feature
+import project.Internal.Common.Statistics_Helpers
 import project.Internal.Common.Window_Helpers
 import project.Internal.DB_Viz_Source.DB_Viz_Source
 import project.Internal.Helpers
@@ -600,13 +602,15 @@ type DB_Column_Implementation
     pretty_implementation (this_column : Column & DB_Column) =
         "(Database Column "+this_column.name.pretty+")"
 
-    compute (this_column : Column & DB_Column) statistic =
-        _ = [this_column, statistic]
-        Error.throw (Unsupported_Database_Operation.Error "`compute`")
+    compute (this_column : Column & DB_Column) statistic:Statistic =
+        Feature.Column_Statistics.if_supported_else_throw this_column.connection.dialect "`compute`" <|
+            Statistics_Helpers.compute this_column [statistic] . first
 
-    compute_bulk (this_column : Column & DB_Column) statistics =
-        _ = [this_column, statistics]
-        Error.throw (Unsupported_Database_Operation.Error "`compute_bulk`")
+    compute_bulk (this_column : Column & DB_Column) (statistics : Vector Statistic) =
+        Feature.Column_Statistics.if_supported_else_throw this_column.connection.dialect "`compute_bulk`" <|
+            resolved = statistics.map s-> s:Statistic
+            values = Statistics_Helpers.compute this_column resolved
+            Table.from_rows (resolved.map .to_text) [values]
 
     default_row_limit_for_read = ..First_With_Warning 1000
 

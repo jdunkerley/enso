@@ -56,6 +56,8 @@ private operation feature:Feature = case feature of
     Feature.Window_Operations -> _.reverse
     Feature.Window_Variance -> (t-> t.sort "i" . running (..Variance False) "i")
     Feature.Generate_Rows -> (_.generate_rows (..Integer_Range 0 2))
+    Feature.Column_Statistics -> (table-> table.at "i" . compute ..Sum)
+    Feature.First_Row_As_Names -> _.use_first_row_as_names
     Feature.Reshape -> _.transpose
     _ -> Nothing
 
@@ -108,6 +110,12 @@ add_specs suite_builder =
                     run = operation feature
                     run.should_not_equal Nothing
                     run table . should_fail_with Unsupported_Database_Operation
+
+        group_builder.specify "without the statistics of columns still counts the values" <|
+            without = dialects.filter dialect-> dialect.is_feature_supported Feature.Column_Statistics . not
+            without.map .name . should_contain Redshift_Dialect.redshift.name
+            without.each dialect-> Test.with_clue dialect.name+": " <|
+                (table_of dialect).column_info.column_names . should_equal ["Column", "Items Count", "Value Type"]
 
         check_claims dialect known =
             claimed = features.filter dialect.is_feature_supported . map .to_text

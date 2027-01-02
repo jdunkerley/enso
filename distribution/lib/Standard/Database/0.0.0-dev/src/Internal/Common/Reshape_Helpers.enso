@@ -20,6 +20,7 @@ import project.DB_Table as DB_Table_Module
 import project.DB_Table.DB_Table
 import project.Internal.Aggregate_Helper
 import project.Internal.Common.Row_Number_Helpers
+import project.Internal.Common.Text_Type_Helpers
 import project.Internal.DB_Wrapped_Error.DB_Wrapped_Error
 import project.Internal.IR.Internal_Column.Internal_Column
 from project.Internal.IR.Operation_Metadata import Column_From_Data_Metadata
@@ -315,16 +316,10 @@ private _is_value source (column : Internal_Column) value -> SQL_IR_Expression =
     cast expression target = connection.dialect.make_cast (Internal_Column.Value "name" column.sql_type_reference expression) mapping target (_ -> SQL_Type_Reference.null) . expression
     constant = SQL_IR_Expression.Constant value
     operands = if value_type.is_date_or_time || value_type.is_floating_point then [column.expression, cast constant (SQL_Type.Value sql_type.typeid sql_type.name)] else
-        is_own_type = value_type.is_text && (known_text_types.contains (sql_type.name.to_case ..Lower) . not)
+        is_own_type = value_type.is_text && (Text_Type_Helpers.is_plain_text sql_type . not)
         if is_own_type.not then [column.expression, constant] else
             [cast column.expression (mapping.value_type_to_sql Value_Type.Char Problem_Behavior.Ignore), constant]
     SQL_IR_Expression.Operation "==" operands
-
-## ---
-   private: true
-   ---
-   The types of texts that a database compares with a text as it is.
-private known_text_types = ["text", "varchar", "bpchar", "char", "nvarchar", "nchar", "name", "citext"]
 
 ## ---
    private: true

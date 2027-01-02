@@ -107,6 +107,15 @@ add_specs suite_builder =
             expected = table.aggregate ["g"] [..Mode "v"] . sort "g"
             from_sql.at "Mode v" . to_vector . should_equal (expected.at "Mode v" . to_vector)
 
+        group_builder.specify "the standard deviation of large numbers with small differences" <|
+            # Four seconds, as Unix timestamps.
+            seconds = Table.new [["v", [1700000000, 1700000001, 1700000002, Nothing, 1700000003]]] . select_into_database_table data.connection "seconds" temporary=True primary_key=[]
+            result = seconds.aggregate [] [..Standard_Deviation "v" as="sample", ..Standard_Deviation "v" as="all" population=True] . read
+            result.at "sample" . at 0 . should_equal (5/3).sqrt epsilon=0.000001
+            result.at "all" . at 0 . should_equal (5/4).sqrt epsilon=0.000001
+            one = seconds.filter "v" (..Equal 1700000000) . aggregate [] [..Standard_Deviation "v", ..Standard_Deviation "v" population=True] . read
+            one.rows.first.to_vector . should_equal [Nothing, 0.0]
+
         group_builder.specify "the most common value of a window" <|
             sql = '''
                 WITH t(k, v) AS (VALUES (1, 'x'), (2, 'y'), (3, 'y'), (4, 'x'), (5, NULL), (6, 'x'))

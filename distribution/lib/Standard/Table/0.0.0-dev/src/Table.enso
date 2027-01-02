@@ -1222,6 +1222,34 @@ type Table
                | John | 25 | abc | 123 |
                |------|----|-----|-----|
 
+       ### Take the names from the first row of a table in a database.
+
+       ```
+             from Standard.Database import all
+             from Standard.DuckDB import all
+
+             connection = Database.connect DuckDB.In_Memory
+             raw = Table.new [["Line", [1, 2, 3]], ["A", ["Name", "Ann", "Bob"]], ["B", ["City", "Leeds", "York"]]]
+             in_database = raw.select_into_database_table connection "raw"
+             in_database.sort "Line" . remove_columns "Line" . use_first_row_as_names
+       ```
+
+       Returns a Table
+
+             | Name | City  |
+             |------|-------|
+             | Ann  | Leeds |
+             | Bob  | York  |
+
+       ## Remarks
+
+       ### In a Database
+       PostgreSQL, DuckDB, SQLite and SQL Server read only the first row, when this
+       component runs. If the data changes later, the names stay as they are.
+
+       The table needs an order that says which row is the first: `sort` it
+       before, or give it a primary key. Otherwise it is an error.
+
        ## Errors
         - If any of the new names are invalid (e.g. `Nothing` or ``""`), an
           `Invalid_Column_Names`.
@@ -3469,7 +3497,7 @@ type Table
        ---
        Returns a Table describing this table's contents.
        The table lists all columns, counts of non-null items and value types of
-       each column.
+       each column, and its missing and distinct values, minimum and maximum.
 
        ## Examples
        ### Get information about a table.
@@ -3490,6 +3518,39 @@ type Table
              | total_stock | 8           | Integer (64 bits)                          | 1         | 7          | 3                          | 100              | Nothing | Nothing     | Nothing                  |
              | sold_stock  | 8           | Integer (64 bits)                          | 1         | 7          | 1                          | 47               | Nothing | Nothing     | Nothing                  |
 
+       ### Get information about a table in a database.
+
+       ```
+             from Standard.Database import all
+             from Standard.DuckDB import all
+
+             connection = Database.connect DuckDB.In_Memory
+             sales = Table.new [["Region", ["North", "South", "North"]], ["Amount", [10, Nothing, 30]]]
+             in_database = sales.select_into_database_table connection "sales"
+             in_database.column_info
+       ```
+
+       Returns a Table
+
+             | Column | Items Count | Value Type                                 | # Nothing | # Distinct | Minimum | Maximum | # Empty |
+             |--------|-------------|--------------------------------------------|-----------|------------|---------|---------|---------|
+             | Region | 3           | Char (variable length, max_size=unlimited) | 0         | 2          | North   | South   | 0       |
+             | Amount | 2           | Integer (64 bits)                          | 1         | 2          | 10      | 30      | Nothing |
+
+       ## Remarks
+
+       ### In a Database
+       PostgreSQL, DuckDB, SQLite and SQL Server compute all of this without
+       reading the table. They go through the whole table, which takes a while for
+       a large one. If that fails, you get the first three columns, with a warning
+       that says why.
+
+       - There is no `# Untrimmed` and no `# Non-Trivial Whitespace`.
+       - A column of a type that cannot be compared, such as JSON, has only its
+         counts of values.
+       - The database compares: in SQL Server `a` and `A` are one distinct value,
+         and so are two texts that differ only in the spaces after them.
+       - Redshift and Snowflake give the first three columns only.
     column_info self -> Table & Any =
         self.implementation.column_info self.underlying
 

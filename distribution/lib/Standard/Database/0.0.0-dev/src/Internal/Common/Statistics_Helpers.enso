@@ -1,0 +1,224 @@
+## The statistics of columns: `column_info`, `compute` and `compute_bulk`. The
+   database computes them all in one query, as aggregates.
+private
+
+from Standard.Base import all
+import Standard.Base.Data.Vector.No_Wrap
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
+from Standard.Base.Data.Statistics import empty_value
+
+import Standard.Table.Value_Type.Bits
+from Standard.Table import Aggregate_Column, Column, Table, Value_Type
+
+import project.DB_Column.DB_Column
+import project.DB_Table.DB_Table
+import project.Dialects.Feature.Feature
+import project.Internal.Common.Text_Type_Helpers
+import project.Internal.IR.Internal_Column.Internal_Column
+import project.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
+import project.Internal.IR.SQL_IR_Source.SQL_IR_Source
+import project.Internal.IR.SQL_IR_Statement.SQL_IR_Statement
+import project.Internal.SQL_Type_Reference.SQL_Type_Reference
+from project.Errors import SQL_Error, Unsupported_Database_Operation
+
+## ---
+   private: true
+   ---
+   The most columns that one query describes. PostgreSQL allows 1,664 expressions
+   in a query, and each column takes up to five. DuckDB takes half a second to
+   plan 50 distinct counts, 13 seconds for 200, and can crash with 300.
+private _columns_per_query dialect -> Integer = if dialect.name == "DuckDB" then 50 else 300
+
+## ---
+   private: true
+   ---
+   Implementation of `column_info`.
+
+   A dialect without `Feature.Column_Statistics` only counts the values. So does
+   any other one if its query fails: a type that nobody thought of must not take
+   the counts away.
+column_info (table : Table & DB_Table) -> Table =
+    mapping = table.connection.type_mapping
+    types = table.internal_columns.map column-> mapping.sql_type_to_value_type column.sql_type_reference.get
+    if table.connection.dialect.is_feature_supported Feature.Column_Statistics . not then _count_values table types else
+        _describe table types . catch Any error->
+            Warning.attach error (_count_values table types)
+
+private _count_values (table : Table & DB_Table) (types : Vector Value_Type) -> Table =
+    ## Performing a subquery is the most robust way to handle both regular
+       columns and aggregates. Naively wrapping each column in a `COUNT(...)`
+       will not always work as aggregates cannot be nested.
+    setup = table.context.as_subquery table.name [table.internal_columns]
+    new_columns = setup.new_columns.first.map column->
+        [column.name, SQL_IR_Expression.Operation "COUNT" [column.expression]]
+    query = SQL_IR_Statement.Select new_columns (SQL_IR_Source.for_subquery setup.subquery)
+    count_table = table.connection.base_connection.read_statement (table.connection.dialect.generate_sql query)
+    counts = if types.is_empty then [] else count_table.columns.map c-> c.at 0
+    _basic_info table types counts
+
+private _basic_info table types counts -> Table =
+    Table.new [["Column", table.internal_columns.map .name], ["Items Count", counts], ["Value Type", types]]
+
+private _describe (table : Table & DB_Table) (types : Vector Value_Type) -> Table =
+    # A subquery, as what is an aggregate itself cannot be aggregated.
+    source = table.updated_columns (table.internal_columns.map (_as_plain_text table)) . as_subquery
+    step = _columns_per_query table.connection.dialect
+    described = 0.up_to types.length . with_step step . to_vector . flat_map on_problems=No_Wrap.Value start->
+        indices = start.up_to (types.length.min start+step) . to_vector
+        row = _read_row source [Aggregate_Column.Count "rows"]+(indices.flat_map i-> _aggregates_of i (types.at i))
+        row.if_not_error <| indices.map i->
+            # `Nothing` also where a column of this type has no such statistic.
+            kind-> if kind == "rows" then row.get "rows" else row.get (_name i kind)
+    described.if_not_error <|
+        values kind = described.map get-> get kind
+        counts = values "count"
+        missing = (values "rows").zip counts (-)
+        info = _basic_info table types counts
+            . set (Column.from_vector "# Nothing" missing)
+            . set (Column.from_vector "# Distinct" (values "distinct"))
+            . set (Column.from_vector "Minimum" (values "minimum"))
+            . set (Column.from_vector "Maximum" (values "maximum"))
+        if types.any .is_text . not then info else
+            # `Count_Empty` counts the missing values too.
+            empty = (values "empty").zip missing empty-> missing-> if empty.is_nothing then Nothing else empty-missing
+            info.set (Column.from_vector "# Empty" empty)
+
+## ---
+   private: true
+   ---
+   The column, as a text if it has another type that is only read as one: an enum
+   of PostgreSQL has no value `''` to compare with, nor has a `uniqueidentifier`
+   of SQL Server.
+private _as_plain_text (table : DB_Table) (column : Internal_Column) -> Internal_Column =
+    mapping = table.connection.type_mapping
+    sql_type = column.sql_type_reference.get
+    is_read_as_text = mapping.sql_type_to_value_type sql_type . is_text
+    if is_read_as_text.not || (Text_Type_Helpers.is_plain_text sql_type) then column else
+        text_type = mapping.value_type_to_sql Value_Type.Char Problem_Behavior.Ignore
+        table.connection.dialect.make_cast column mapping text_type (_ -> SQL_Type_Reference.from_constant text_type)
+
+## ---
+   private: true
+   ---
+   The aggregates that describe the column at the index `i`. Not every type of a
+   database can be compared, and one that cannot would fail the whole query.
+private _aggregates_of i (value_type : Value_Type) -> Vector =
+    is_ordered = value_type.is_numeric || value_type.is_text || value_type.is_date_or_time
+    is_comparable = is_ordered || value_type.is_boolean || value_type == Value_Type.Mixed
+    count = [Aggregate_Column.Count_Not_Nothing i (_name i "count")]
+    distinct = if is_comparable then [Aggregate_Column.Count_Distinct i (_name i "distinct") ignore_nothing=True] else []
+    extremes = if is_ordered then [Aggregate_Column.Minimum i (_name i "minimum"), Aggregate_Column.Maximum i (_name i "maximum")] else []
+    empty = if value_type.is_text then [Aggregate_Column.Count_Empty i (_name i "empty")] else []
+    count+distinct+extremes+empty
+
+private _name i:Integer kind:Text -> Text = kind + " " + i.to_text
+
+## ---
+   private: true
+   ---
+   Implementation of `compute_bulk`: a value for each of `statistics`, by the
+   rules of `Statistic.compute_bulk` in memory.
+compute (column : Column & DB_Column) (statistics : Vector Statistic) -> Vector =
+    unsupported = statistics.find _is_unsupported if_missing=Nothing
+    if unsupported.is_nothing.not then Error.throw (Unsupported_Database_Operation.Error unsupported.to_text) else
+        value_type = column.value_type
+        is_numeric = value_type.is_numeric
+        # `NaN` does not count as a value.
+        has_nan = value_type.is_floating_point && (column.connection.dialect.flagged ..Supports_Separate_NaN)
+        values = if has_nan then column.is_nan.iif Nothing column else column
+        wanted = statistics.flat_map (_aggregates_for _ value_type) . distinct
+        table = (values.rename "value").to_table
+        plain = _as_plain_text table table.internal_columns.first
+        # PostgreSQL adds up a `real` with its 32 bits, which 16,777,216 + 1 does not fit into.
+        to_add = if value_type != (Value_Type.Float Bits.Bits_32) then plain else Internal_Column.from (values.cast Value_Type.Float)
+        # A subquery, as the table can have a limit of its own.
+        row = _read_row (table.updated_columns [plain, to_add.rename "to add"]).as_subquery [Aggregate_Column.Count_Not_Nothing 0 "count"]+wanted
+        row.if_not_error <|
+            count = row.get "count"
+            not_numeric = if is_numeric || count == 0 then Nothing else statistics.find _needs_numbers if_missing=Nothing
+            if not_numeric.is_nothing.not then Error.throw (Illegal_Argument.Error ("Can only compute " + not_numeric.to_text + " on numerical data sets.")) else
+                statistics.map on_problems=No_Wrap.Value statistic->
+                    if count == 0 then empty_value statistic else _value_of statistic row count value_type
+
+## ---
+   private: true
+   ---
+   What no database computes here: it lacks the function, or the statistic needs
+   values that are in memory.
+private _is_unsupported statistic:Statistic -> Boolean = case statistic of
+    Statistic.Skew _ -> True
+    Statistic.Kurtosis -> True
+    Statistic.Covariance _ -> True
+    Statistic.Pearson _ -> True
+    Statistic.Spearman _ -> True
+    Statistic.R_Squared _ -> True
+    _ -> False
+
+private _needs_numbers statistic:Statistic -> Boolean = case statistic of
+    Statistic.Count -> False
+    Statistic.Minimum -> False
+    Statistic.Maximum -> False
+    _ -> True
+
+private _aggregates_for statistic:Statistic (value_type : Value_Type) -> Vector =
+    if value_type.is_numeric.not && (_needs_numbers statistic) then [] else case statistic of
+        Statistic.Count -> []
+        Statistic.Minimum -> [Aggregate_Column.Minimum 0 "minimum"]
+        Statistic.Maximum -> [Aggregate_Column.Maximum 0 "maximum"]
+        Statistic.Sum -> [Aggregate_Column.Sum 1 "sum"]
+        # The mean of a decimal is a decimal. Any other one is a `Float`, also where the sum would be too large for a whole number.
+        Statistic.Mean -> if value_type.is_decimal then [Aggregate_Column.Sum 1 "sum"] else [Aggregate_Column.Average 0 "mean"]
+        Statistic.Product -> [Aggregate_Column.Product 0 "product"]
+        Statistic.Variance population -> [Aggregate_Column.Standard_Deviation 0 (_deviation population) population]
+        Statistic.Standard_Deviation population -> [Aggregate_Column.Standard_Deviation 0 (_deviation population) population]
+
+private _deviation population:Boolean -> Text = if population then "population deviation" else "deviation"
+
+private _value_of statistic:Statistic row count (value_type : Value_Type) =
+    ## Some databases add up whole numbers as decimals. SQLite has an empty value
+       for `NaN`, the sum of both infinities.
+    sum _ = case row.get "sum" of
+        Nothing -> Number.nan
+        total -> if value_type.is_integer then _to_integer total else total
+    # One value has no deviation as a sample.
+    deviation population = case row.get (_deviation population) of
+        Nothing -> Number.nan
+        value -> _to_float value
+    case statistic of
+        Statistic.Count -> count
+        Statistic.Minimum -> row.get "minimum"
+        Statistic.Maximum -> row.get "maximum"
+        Statistic.Sum -> sum Nothing
+        Statistic.Mean -> if value_type.is_decimal then sum Nothing / count else
+            case row.get "mean" of
+                Nothing -> Number.nan
+                mean -> _to_float mean
+        Statistic.Product -> row.get "product"
+        Statistic.Variance population -> (deviation population) ^ 2
+        Statistic.Standard_Deviation population -> deviation population
+
+private _to_integer value = case value of
+    _ : Decimal -> value.to_integer
+    _ : Float -> value.truncate
+    _ -> value
+
+private _to_float value = case value of
+    _ : Float -> value
+    _ -> value.to_float
+
+## ---
+   private: true
+   ---
+   The values of `aggregates` of the whole table, by their names.
+
+   It does not use `DB_Table.read`, which asks for the type of each column with
+   a query of its own.
+private _read_row (table : Table & DB_Table) (aggregates : Vector Aggregate_Column) -> Dictionary Text Any =
+    aggregated = table.aggregate [] aggregates on_problems=..Report_Error
+    aggregated.if_not_error <|
+        db_table = aggregated : DB_Table
+        types = db_table.internal_columns.map .sql_type_reference
+        result = db_table.connection.base_connection.read_statement db_table.to_sql types . catch SQL_Error error->
+            Error.throw (db_table.connection.type_mapping.error_mapper.transform_custom_errors error)
+        result.if_not_error <|
+            Dictionary.from_vector (result.columns.map column-> [column.name, column.at 0])

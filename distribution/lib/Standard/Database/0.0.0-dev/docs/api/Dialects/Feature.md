@@ -5,9 +5,11 @@
     - Add_Row_Number
     - Aggregate
     - Column_Operations
+    - Column_Statistics
     - Cross_Join
     - Distinct
     - Filter
+    - First_Row_As_Names
     - Generate_Rows
     - Integration_Tests
     - Join

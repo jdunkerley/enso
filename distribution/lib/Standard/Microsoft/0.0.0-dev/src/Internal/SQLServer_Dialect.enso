@@ -346,6 +346,8 @@ type SQLServer_Dialect
             Feature.Text_Cleanse -> False
             Feature.Add_Row_Number -> True
             Feature.Sample -> True
+            Feature.Column_Statistics -> True
+            Feature.First_Row_As_Names -> True
             Feature.Spatial -> False
             _ -> False
 
@@ -787,13 +789,14 @@ agg_count_is_null = Base_Generator.lift_unary_op "COUNT_IS_NULL" arg->
    private: true
    ---
 agg_count_empty = Base_Generator.lift_unary_op "COUNT_EMPTY" arg->
-    SQL_Builder.code "COALESCE(SUM(CASE WHEN (" ++ arg.paren ++ " IS NULL) OR (" ++ arg.paren ++ " = '') THEN 1 ELSE 0 END), 0)"
+    # `= ''` is also true of a text of spaces.
+    SQL_Builder.code "COALESCE(SUM(CASE WHEN (" ++ arg.paren ++ " IS NULL) OR (DATALENGTH(" ++ arg ++ ") = 0) THEN 1 ELSE 0 END), 0)"
 
 ## ---
    private: true
    ---
 agg_count_not_empty = Base_Generator.lift_unary_op "COUNT_NOT_EMPTY" arg->
-    SQL_Builder.code "COALESCE(SUM(CASE WHEN (" ++ arg.paren ++ " IS NOT NULL) AND (" ++ arg.paren ++ " != '') THEN 1 ELSE 0 END), 0)"
+    SQL_Builder.code "COALESCE(SUM(CASE WHEN DATALENGTH(" ++ arg ++ ") > 0 THEN 1 ELSE 0 END), 0)"
 
 ## ---
    private: true

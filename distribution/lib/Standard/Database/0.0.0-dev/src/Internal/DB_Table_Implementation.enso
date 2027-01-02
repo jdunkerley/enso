@@ -62,11 +62,13 @@ import project.Dialects.Feature.Feature
 import project.Internal.Aggregate_Helper
 import project.Internal.Base_Generator
 import project.Internal.Common.Database_Join_Helper
+import project.Internal.Common.First_Row_Helpers
 import project.Internal.Common.Group_Number_Helpers
 import project.Internal.Common.Lookup_Query_Helper
 import project.Internal.Common.Ordering_Helpers
 import project.Internal.Common.Reshape_Helpers
 import project.Internal.Common.Row_Number_Helpers
+import project.Internal.Common.Statistics_Helpers
 import project.Internal.Common.Window_Helpers
 import project.Internal.DB_Data_Link_Helpers
 import project.Internal.DB_Viz_Source.DB_Viz_Source
@@ -229,8 +231,8 @@ type DB_Table_Implementation
                         this_table.updated_columns (this_table.internal_columns.map c-> c.rename (names.at c.name))
 
     use_first_row_as_names (this_table : Table & DB_Table) on_problems:Problem_Behavior =
-        _ = [this_table, on_problems]
-        Error.throw (Unsupported_Database_Operation.Error "use_first_row_as_names")
+        Feature.First_Row_As_Names.if_supported_else_throw this_table.connection.dialect "use_first_row_as_names" <|
+            First_Row_Helpers.use_first_row_as_names this_table on_problems
 
     resolve (this_table : Table & DB_Table) column =
         Feature.Select_Columns.if_supported_else_throw this_table.connection.dialect "resolve" <|
@@ -825,25 +827,7 @@ type DB_Table_Implementation
             Telemetry.log "DB_Table.read" "Materialize Table: connection_type={}, output={}, row_count={}, column_count={}" [this_table.connection.to Meta.Type . name, "Table", result.row_count, result.column_count]
             with_problems
 
-    column_info (this_table : Table & DB_Table) =
-        cols = this_table.internal_columns
-        count_query =
-            ## Performing a subquery is the most robust way to handle both
-               regular columns and aggregates.
-               Naively wrapping each column in a `COUNT(...)` will not
-               always work as aggregates cannot be nested.
-            setup = this_table.context.as_subquery this_table.name [this_table.internal_columns]
-            new_ctx = SQL_IR_Source.for_subquery setup.subquery
-            new_columns = setup.new_columns.first.map column->
-                [column.name, SQL_IR_Expression.Operation "COUNT" [column.expression]]
-            query = SQL_IR_Statement.Select new_columns new_ctx
-            this_table.connection.dialect.generate_sql query
-        count_table = this_table.connection.base_connection.read_statement count_query
-        counts = if cols.is_empty then [] else count_table.columns.map c-> c.at 0
-        mapping = this_table.connection.type_mapping
-        types = cols.map col->
-            mapping.sql_type_to_value_type col.sql_type_reference.get
-        Table.new [["Column", cols.map .name], ["Items Count", counts], ["Value Type", types]]
+    column_info (this_table : Table & DB_Table) = Statistics_Helpers.column_info this_table
 
     ## ---
        private: true

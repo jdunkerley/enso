@@ -561,21 +561,13 @@ agg_count_not_empty = Base_Generator.lift_unary_op "COUNT_NOT_EMPTY" arg->
    private: true
    ---
 agg_stddev_pop = Base_Generator.lift_unary_op "STDDEV_POP" arg->
-    sum_of_squares = SQL_Builder.code "SUM(" ++ arg.paren ++ "*" ++ arg.paren ++ ")"
-    square_of_sums = SQL_Builder.code "SUM(" ++ arg ++ ") * SUM(" ++ arg ++ ")"
-    n = SQL_Builder.code "CAST(COUNT(" ++ arg ++ ") AS REAL)"
-    var = SQL_Builder.code "(" ++ sum_of_squares ++ " - (" ++ square_of_sums ++ " / " ++ n ++ ")) / " ++ n
-    SQL_Builder.code "SQRT(" ++ var ++ ")"
+    SQL_Builder.code "enso_deviation_population(" ++ arg ++ ")"
 
 ## ---
    private: true
    ---
 agg_stddev_samp = Base_Generator.lift_unary_op "STDDEV_SAMP" arg->
-    sum_of_squares = SQL_Builder.code "SUM(" ++ arg.paren ++ "*" ++ arg.paren ++ ")"
-    square_of_sums = SQL_Builder.code "SUM(" ++ arg ++ ") * SUM(" ++ arg ++ ")"
-    n = SQL_Builder.code "CAST(COUNT(" ++ arg ++ ") AS REAL)"
-    var = SQL_Builder.code "(" ++ sum_of_squares ++ " - (" ++ square_of_sums ++ " / " ++ n ++ ")) / (" ++ n ++ " - 1)"
-    SQL_Builder.code "SQRT(" ++ var ++ ")"
+    SQL_Builder.code "enso_deviation(" ++ arg ++ ")"
 
 ## ---
    private: true
