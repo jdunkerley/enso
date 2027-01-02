@@ -185,3 +185,7 @@
 - type Unquoted_Delimiter
     - Error column:Standard.Base.Data.Text.Text rows:((Standard.Base.Data.Vector.Vector Standard.Base.Data.Numbers.Integer)|(Standard.Base.Data.Array.Array Standard.Base.Data.Numbers.Integer))
     - to_display_text self -> Standard.Base.Any.Any
+- type Wide_Geometry
+    - Edge column:Standard.Base.Data.Text.Text rows:Standard.Base.Data.Numbers.Integer first_row:Standard.Base.Data.Numbers.Integer
+    - Shape column:Standard.Base.Data.Text.Text rows:Standard.Base.Data.Numbers.Integer first_row:Standard.Base.Data.Numbers.Integer
+    - to_display_text self -> Standard.Base.Data.Text.Text
