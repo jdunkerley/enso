@@ -16,6 +16,7 @@ from Standard.Test import all
 import Standard.Test.Suite.Suite_Builder
 
 import project.Database.Common.Default_Ordering_Spec
+import project.Database.Common.Design_Mode_Spec
 import project.Database.Common.Names_Length_Limits_Spec
 import project.Database.Common.Other_Schema_Spec
 import project.Database.Common.Single_Column_Table_Spec
@@ -157,6 +158,7 @@ add_specs (suite_builder : Suite_Builder) (prefix : Text) (create_connection_fn 
 add_commmon_specs (suite_builder : Suite_Builder) (prefix : Text) (create_connection_fn : (Nothing -> Any)) default_connection setup =
 
     Default_Ordering_Spec.add_specs suite_builder prefix create_connection_fn setup
+    Design_Mode_Spec.add_specs suite_builder prefix create_connection_fn setup
     Names_Length_Limits_Spec.add_specs suite_builder prefix create_connection_fn setup
     Other_Schema_Spec.add_specs suite_builder prefix create_connection_fn default_connection
     Single_Column_Table_Spec.add_specs suite_builder prefix setup
