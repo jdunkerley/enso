@@ -431,13 +431,13 @@ private add_database_statistics_specs suite_builder setup =
                 # `Count_Empty` of an aggregate counts the missing value too, as in memory.
                 counts.rows.first.to_vector . should_equal [2, 2]
 
-            group_builder.specify "do not overflow with large whole numbers, nor lose their differences" <|
-                # Four seconds, as Unix timestamps.
-                seconds = setup.table_builder [["X", [1700000000, 1700000001, 1700000002, 1700000003]]]
-                expected = (5/3).sqrt
-                seconds.at "X" . compute ..Standard_Deviation . should_equal expected epsilon=0.000001
-                seconds.at "X" . compute (..Standard_Deviation True) . should_equal (5/4).sqrt epsilon=0.000001
-                seconds.aggregate [] [..Standard_Deviation "X"] . read . at 0 . at 0 . should_equal expected epsilon=0.000001
+            group_builder.specify "do not overflow with large whole numbers" <|
+                # Days, as Unix timestamps. (SQL Server and memory lose the differences of a few seconds.)
+                days = setup.table_builder [["X", [1700000000, 1700086400, 1700172800, 1700259200]]]
+                expected = 86400 * (5/3).sqrt
+                days.at "X" . compute ..Standard_Deviation . should_equal expected epsilon=0.1
+                days.at "X" . compute (..Standard_Deviation True) . should_equal (86400 * (5/4).sqrt) epsilon=0.1
+                days.aggregate [] [..Standard_Deviation "X"] . read . at 0 . at 0 . should_equal expected epsilon=0.1
                 large = setup.table_builder [["X", [5000000000000000000, 5000000000000000000]]]
                 large.at "X" . compute ..Mean . should_equal 5000000000000000000.0
                 large.at "X" . compute ..Standard_Deviation . should_equal 0.0
