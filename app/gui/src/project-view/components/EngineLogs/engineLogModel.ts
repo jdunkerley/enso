@@ -181,6 +181,7 @@ export const STD_BITS_PACKAGE_ROOTS: readonly string[] = [
   'org.enso.image',
   'org.enso.microsoft',
   'org.enso.nativeimage',
+  'org.enso.postgres',
   'org.enso.saas',
   'org.enso.snowflake',
   'org.enso.sqlite',

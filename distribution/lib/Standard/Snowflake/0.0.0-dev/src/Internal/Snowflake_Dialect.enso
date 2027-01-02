@@ -349,6 +349,7 @@ type Snowflake_Dialect
             Dialect_Flag.Text_Reverse_Keeps_Grapheme_Clusters -> False
             Dialect_Flag.Reads_Rows_In_Insertion_Order -> False
             Dialect_Flag.Enforces_Primary_Key_Uniqueness -> False
+            Dialect_Flag.Table_Names_Follow_Search_Path -> False
             Dialect_Flag.Supports_Safe_Conversions -> False
 
     ## ---

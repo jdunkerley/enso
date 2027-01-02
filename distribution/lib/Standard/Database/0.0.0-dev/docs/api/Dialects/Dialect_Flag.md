@@ -42,6 +42,7 @@
     - Supports_Time_Duration
     - Supports_Unicode_Casing
     - Supports_Unicode_Normalization
+    - Table_Names_Follow_Search_Path
     - Text_Length_Limited_Columns
     - Text_Reverse_Keeps_Grapheme_Clusters
     - Use_Builtin_Bankers
