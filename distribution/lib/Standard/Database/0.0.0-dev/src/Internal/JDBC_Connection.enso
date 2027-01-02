@@ -155,6 +155,20 @@ type JDBC_Connection
     ## ---
        private: true
        ---
+       Runs `action`, which is to read. While writing is disabled, it runs in a
+       transaction that is rolled back, and that the database is asked to keep
+       read-only, so nothing that it writes is kept. Raw SQL that a user gave
+       may write.
+    read_only_while_writing_is_disabled : Any -> Any
+    read_only_while_writing_is_disabled self ~action =
+        if Context.Output.is_enabled || In_Transaction.is_in_transaction then action else
+            self.with_connection java_connection->
+                Transaction.runRolledBack java_connection _->
+                    In_Transaction.mark_running_in_transaction action
+
+    ## ---
+       private: true
+       ---
        Insert rows from an in-memory table using a prepared query template in
        batches for efficiency.
        It is the caller's responsibility to call this method from within a

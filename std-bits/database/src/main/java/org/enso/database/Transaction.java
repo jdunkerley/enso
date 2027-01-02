@@ -63,6 +63,42 @@ public final class Transaction {
     }
   }
 
+  /**
+   * Runs {@code action}, which only reads, in a transaction that is rolled back however it ends, and
+   * that the database is asked to keep read-only: nothing it writes is kept. A driver that cannot
+   * make a connection read-only still has the transaction rolled back.
+   */
+  public static Value runRolledBack(Connection connection, Function<Transaction, Value> action)
+      throws SQLException {
+    var madeReadOnly = !isReadOnly(connection) && setReadOnly(connection, true);
+    try {
+      return run(connection, action);
+    } finally {
+      // A connection that stays read-only would refuse the writes that follow.
+      if (madeReadOnly && !connection.isClosed() && !setReadOnly(connection, false)) {
+        connection.close();
+      }
+    }
+  }
+
+  private static boolean isReadOnly(Connection connection) {
+    try {
+      return connection.isReadOnly();
+    } catch (SQLException e) {
+      return false;
+    }
+  }
+
+  /** Returns whether the driver took it. */
+  private static boolean setReadOnly(Connection connection, boolean readOnly) {
+    try {
+      connection.setReadOnly(readOnly);
+      return true;
+    } catch (SQLException e) {
+      return false;
+    }
+  }
+
   /** Commits the transaction. If this throws, the transaction is rolled back. */
   public void commit() throws SQLException {
     connection.commit();

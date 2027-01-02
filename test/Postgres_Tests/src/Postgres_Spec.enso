@@ -3,6 +3,7 @@ import Standard.Base.Enso_Cloud.Data_Link.Data_Link
 import Standard.Base.Errors.File_Error.File_Error
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 import Standard.Base.Errors.Illegal_State.Illegal_State
+import Standard.Base.Runtime.Context
 import Standard.Base.System.File.Data_Link_Access.Data_Link_Access
 
 from Standard.Table import Table, Value_Type, Aggregate_Column, Bits, expr
@@ -757,6 +758,31 @@ postgres_specific_spec suite_builder create_connection_fn db_name setup =
             do_round data 231 0 . should_be_a Float
             do_round data 231 . should_be_a Float
             do_round data 231 -1 . should_be_a Decimal
+
+    suite_builder.group "[PostgreSQL] Raw SQL with a function that writes" group_builder->
+        data = Basic_Test_Data.setup create_connection_fn
+
+        group_builder.teardown <|
+            data.teardown
+
+        group_builder.specify "should not run it while writing is disabled" <|
+            name = Name_Generator.random_name "design-mode-function"
+            data.connection.execute 'CREATE TABLE "'+name+'" ("x" int)'
+            data.connection.execute 'INSERT INTO "'+name+'" VALUES (1)'
+            function = '"'+name+'-wipe"'
+            data.connection.execute ('CREATE FUNCTION '+function+'() RETURNS int LANGUAGE sql AS $body$DELETE FROM "'+name+'"; SELECT 1$body$')
+            left _ = data.connection.read (..Raw_SQL 'SELECT * FROM "'+name+'"') . row_count
+            Panic.with_finalizer (data.connection.execute 'DROP FUNCTION '+function+'(); DROP TABLE "'+name+'"') <|
+                sql = "SELECT " + function + '() AS "n"'
+                refused = Context.Output.with_disabled <|
+                    data.connection.read (..Raw_SQL sql)
+                left Nothing . should_equal 1
+                refused.should_fail_with SQL_Error
+                refused.catch.to_display_text . should_contain "read-only transaction"
+
+                # Nothing is different while writing is enabled.
+                data.connection.read (..Raw_SQL sql) . at "n" . to_vector . should_equal [1]
+                left Nothing . should_equal 0
 
 add_postgres_specs suite_builder create_connection_fn db_name =
     backend = Backend.Value "PostgreSQL" create_connection_fn known_differences=(Known_Differences.of "PostgreSQL")

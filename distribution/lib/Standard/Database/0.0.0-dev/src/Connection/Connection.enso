@@ -335,7 +335,7 @@ type Connection
         - `last_row_only`: If set true, only the last row of the query is
           fetched. Defaults to false.
     read_statement : SQL_Statement -> (Nothing | Vector SQL_Type_Reference) -> Boolean -> Table
-    read_statement self statement column_types=Nothing last_row_only=False =
+    read_statement self statement column_types=Nothing last_row_only=False = self.reading <|
         type_overrides = self.type_mapping.prepare_type_overrides column_types
         self.jdbc_connection.with_prepared_statement statement self.type_mapping.statement_setter stmt->
             rs = stmt.executeQuery
@@ -350,6 +350,16 @@ type Connection
             tm = self.type_mapping
             SQL_Warning_Helper.process_warnings stmt <|
                 result_set_to_table rs tm.column_fetcher_factory (tm.sql_type_to_value_type json_as_text=True) type_overrides last_row_only
+
+    ## ---
+       private: true
+       ---
+       Runs `action`, which is to read. While writing is disabled, nothing that
+       it writes is kept, if the dialect can do that.
+    reading : Any -> Any
+    reading self ~action =
+        if self.dialect.flagged ..Rolls_Back_Reads_In_Design_Mode . not then action else
+            self.jdbc_connection.read_only_while_writing_is_disabled action
 
     ## ---
        private: true

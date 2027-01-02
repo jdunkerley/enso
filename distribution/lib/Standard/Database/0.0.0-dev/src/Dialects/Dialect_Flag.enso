@@ -257,3 +257,9 @@ type Dialect_Flag
        Specifies if the database rejects rows that break the uniqueness of a
        `PRIMARY KEY`. Some backends accept them.
     Enforces_Primary_Key_Uniqueness
+    ## ---
+       private: true
+       ---
+       Specifies if, while writing is disabled, the backend reads in a
+       transaction that is rolled back, so that what a query writes is not kept.
+    Rolls_Back_Reads_In_Design_Mode
