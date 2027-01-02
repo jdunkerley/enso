@@ -299,7 +299,7 @@ add_specs suite_builder =
                     texts = table [["o", [1, 2, 3]], ["t", ["2024-07-01 10:30:00", "2024-01-01 10:30", "2024-07-01 10:30:00+05:00"]]]
                     # The database keeps the offset of the zone, not its name.
                     check column expected =
-                        column.to_vector . map (_.at_zone Time_Zone.utc) . should_equal (expected.map (_.at_zone Time_Zone.utc))
+                        column.to_vector . map (_.at_time_zone Time_Zone.utc) . should_equal (expected.map (_.at_time_zone Time_Zone.utc))
                     check (texts.at "t" . parse Value_Type.Date_Time) [summer, winter, Date_Time.new 2024 7 1 10 30 zone=(Time_Zone.new 5)]
                     days = table [["o", [1, 2]], ["d", [summer.date, winter.date]]]
                     check (days.at "d" . cast Value_Type.Date_Time) [Date_Time.new 2024 7 1, Date_Time.new 2024 1 1]
