@@ -291,7 +291,9 @@ private add_once_wrong_specs suite_builder setup =
         if setup.is_database && setup.flagged Dialect_Flag.Supports_Decimal_Type then group_builder.specify "sums and means of decimals are not cut to the type of the column" <|
             narrow = Value_Type.Decimal 4 2
             connection = setup.default_connection.get
-            rows = setup.table_builder [["ix", [1, 2, 3]], ["v", [Decimal.new "99.99", Decimal.new "99.99", Decimal.new "0.01"], narrow]] connection=connection . sort "ix"
+            loaded = setup.table_builder [["ix", [1, 2, 3]], ["v", [Decimal.new "99.99", Decimal.new "99.99", Decimal.new "0.01"], narrow]] connection=connection . sort "ix"
+            ## An upload from memory widens the type, so the database narrows it.
+            rows = loaded.set (loaded.at "v" . cast narrow) "v" set_mode=..Update
             result = rows.running ..Sum "v" as="sum" . running ..Mean "v" as="mean"
             uploaded = result.select_into_database_table connection ("windows_"+(Random.uuid.replace "-" "" . take 8)) primary_key=Nothing temporary=True
             read = uploaded.sort "ix" . read
@@ -317,11 +319,14 @@ private add_once_wrong_specs suite_builder setup =
         if setup.is_database then group_builder.specify "the last of the rows that tie is the last by the primary key" <|
             rows = Table.new [["id", [3, 1, 2]], ["k", [1, 1, 1]]]
             name = "windows_"+(Random.uuid.replace "-" "" . take 8)
-            keyed = rows.select_into_database_table setup.default_connection.get name primary_key=["id"] temporary=True
-            sorted = keyed.sort "k"
-            sorted.last_row.to_vector . should_equal [3, 1]
-            sorted.reverse . at "id" . to_vector . should_equal [3, 2, 1]
-            sorted.at "id" . last . should_equal 3
+            ## Not a temporary table: SQL Server does not report the key of one.
+            connection = setup.default_connection.get
+            keyed = rows.select_into_database_table connection name primary_key=["id"] temporary=False
+            Panic.with_finalizer (connection.drop_table name) <|
+                sorted = keyed.sort "k"
+                sorted.last_row.to_vector . should_equal [3, 1]
+                sorted.reverse . at "id" . to_vector . should_equal [3, 2, 1]
+                sorted.at "id" . last . should_equal 3
 
 private expect_same actual expected has_nan =
     read = actual.read
