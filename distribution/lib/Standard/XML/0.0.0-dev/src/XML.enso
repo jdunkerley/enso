@@ -1,4 +1,5 @@
 from Standard.Base import all
+import Standard.Base.Runtime.Context
 import Standard.Base.Errors.Common.Index_Out_Of_Bounds
 import Standard.Base.Errors.Common.Type_Error
 import Standard.Base.Errors.Deprecated.Deprecated
@@ -331,6 +332,12 @@ type XML_Document
           declaration in the output. (e.g. `<?xml version="1.0"
           encoding="UTF-8"?>`)
         - `on_problems`: Specifies how to handle any encountered problems.
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run:
+          appending adds the data again, and with `..Backup` the backup soon
+          holds the last run's file, not the original.
 
        ## Remarks
 
@@ -340,7 +347,7 @@ type XML_Document
        will be automatically deleted on exit of the Enso process.
        This allows for building the workflow without affecting the real files.
     @path (Widget.Text_Input)
-    write self path:Writable_File=(Missing_Argument.throw "path") (encoding : Encoding = Encoding.utf_8) (on_existing_file : Existing_File_Behavior = ..Backup) (include_xml_declaration : Boolean = True) (on_problems : Problem_Behavior = ..Report_Warning) -> File =
+    write self path:Writable_File=(Missing_Argument.throw "path") (encoding : Encoding = Encoding.utf_8) (on_existing_file : Existing_File_Behavior = ..Backup) (include_xml_declaration : Boolean = True) (on_problems : Problem_Behavior = ..Report_Warning) write_operation:Boolean=True -> File = Context.Output.with_write_operation write_operation [path] <|
         write_impl self.java_document path encoding on_existing_file include_xml_declaration on_problems
 
     ## ---
@@ -845,6 +852,12 @@ type XML_Element
           declaration in the output. (e.g. `<?xml version="1.0"
           encoding="UTF-8"?>`)
         - `on_problems`: Specifies how to handle any encountered problems.
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run:
+          appending adds the data again, and with `..Backup` the backup soon
+          holds the last run's file, not the original.
 
        ## Remarks
 
@@ -854,7 +867,7 @@ type XML_Element
        will be automatically deleted on exit of the Enso process.
        This allows for building the workflow without affecting the real files.
     @path (Widget.Text_Input)
-    write self path:Writable_File=(Missing_Argument.throw "path") (encoding : Encoding = Encoding.utf_8) (on_existing_file : Existing_File_Behavior = ..Backup) (include_xml_declaration : Boolean = True) (on_problems : Problem_Behavior = ..Report_Warning) -> File =
+    write self path:Writable_File=(Missing_Argument.throw "path") (encoding : Encoding = Encoding.utf_8) (on_existing_file : Existing_File_Behavior = ..Backup) (include_xml_declaration : Boolean = True) (on_problems : Problem_Behavior = ..Report_Warning) write_operation:Boolean=True -> File = Context.Output.with_write_operation write_operation [path] <|
         write_impl self.java_element path encoding on_existing_file include_xml_declaration on_problems
 
     ## ---

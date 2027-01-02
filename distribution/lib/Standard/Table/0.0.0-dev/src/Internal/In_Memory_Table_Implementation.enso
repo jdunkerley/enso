@@ -732,6 +732,15 @@ type In_Memory_Table_Implementation
     reverse (this_table : Table & In_Memory_Table) =
         from_java_table <| this_table.java_table.reverse
 
+    ## ---
+       private: true
+       ---
+       An in-memory table of a dry run cannot be told apart from another: see
+       `DB_Table_Implementation.dry_run_marker`.
+    dry_run_marker this_table =
+        _ = this_table
+        Nothing
+
     write (this_table : Table & In_Memory_Table) (path : Writable_File) format on_existing_file:Existing_File_Behavior match_columns:Match_Columns on_problems:Problem_Behavior =
         case format of
             _ : Auto_Detect ->

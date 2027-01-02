@@ -29,6 +29,12 @@ type Table_Upload_Implementation
     ## ---
        private: true
        ---
+       A mark, where the table is of a dry run.
+    dry_run_marker self table = self.implementation.dry_run_marker (get_underlying_from_table table)
+
+    ## ---
+       private: true
+       ---
        Call onto the implementation of select_into_database_table.
     select_into_database_table self target_table connection (table_name : Text) primary_key=[] temporary=False on_problems:Problem_Behavior=..Report_Warning =
         self.implementation.select_into_database_table target_table connection table_name primary_key temporary on_problems

@@ -267,6 +267,11 @@ type Redshift_Connection
           provided.
         - `on_problems`: the behavior to use when encountering non-fatal
           problems. Defaults to reporting them as warning.
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run:
+          once the table is there, the next run fails.
 
        ## Errors
         - If a table with the given name already exists, then a
@@ -289,8 +294,8 @@ type Redshift_Connection
        missing columns) and if successful, return a temporary table with a
        `Dry_Run_Operation` warning attached.
     @structure make_structure_creator
-    create_table : Text  -> Vector Column_Description | Table -> Vector Text | Nothing -> Boolean -> Boolean -> Problem_Behavior -> Table & DB_Table ! Table_Already_Exists
-    create_table self (table_name : Text) (structure : Vector Column_Description | Table) (primary_key : (Vector Text | Nothing) = [first_column_name_in_structure structure]) (temporary : Boolean = False) (allow_existing : Boolean = False) (on_problems:Problem_Behavior = ..Report_Warning) =
+    create_table : Text  -> Vector Column_Description | Table -> Vector Text | Nothing -> Boolean -> Boolean -> Problem_Behavior -> Boolean -> Table & DB_Table ! Table_Already_Exists
+    create_table self (table_name : Text) (structure : Vector Column_Description | Table) (primary_key : (Vector Text | Nothing) = [first_column_name_in_structure structure]) (temporary : Boolean = False) (allow_existing : Boolean = False) (on_problems:Problem_Behavior = ..Report_Warning) write_operation:Boolean=True = Context.Output.with_write_operation write_operation [structure] <|
         create_table_implementation self table_name structure primary_key temporary allow_existing on_problems
 
     ## ---
@@ -363,8 +368,13 @@ type Redshift_Connection
        ## Arguments
         - `query`: either raw SQL code as Text or an instance of SQL_Statement
           representing the query to execute.
-    execute : Text | SQL_Statement -> Integer
-    execute self query =
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run,
+          running the statement again.
+    execute : Text | SQL_Statement -> Boolean -> Integer
+    execute self query write_operation:Boolean=True = Context.Output.with_write_operation write_operation [query] <|
         self.connection.execute query
 
     ## ---
@@ -378,6 +388,13 @@ type Redshift_Connection
 
        If the load fails or is interrupted, an existing table is left as it was,
        whatever `if_exists` says.
+
+       ## Arguments
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run,
+          adding the rows again where they are appended.
 
        ## Arguments:
        - `table`: The input table to upload. Must be an in-memory table; 
@@ -409,7 +426,7 @@ type Redshift_Connection
        - `Table_Already_Exists` if the table exists and `if_exists` is set to 
          `Raise_Error`.
     @staging_bucket _make_staging_bucket_widget
-    bulk_load self table:Table=(Missing_Argument.throw "table") table_name:Text=(Missing_Argument.throw "table_name") staging_bucket_credentials:Credentials|AWS_Credential=..Profile staging_bucket:Text=(Missing_Argument.throw "staging_bucket") iam_role:Text=(Missing_Argument.throw "iam_role") if_exists:Bulk_Load_Exists=..Raise_Error temporary:Boolean=False = case table of
+    bulk_load self table:Table=(Missing_Argument.throw "table") table_name:Text=(Missing_Argument.throw "table_name") staging_bucket_credentials:Credentials|AWS_Credential=..Profile staging_bucket:Text=(Missing_Argument.throw "staging_bucket") iam_role:Text=(Missing_Argument.throw "iam_role") if_exists:Bulk_Load_Exists=..Raise_Error temporary:Boolean=False write_operation:Boolean=True = Context.Output.with_write_operation write_operation [table] <| case table of
         _ : DB_Table ->
             Error.throw (Illegal_Argument.Error "Cannot bulk load from a DB_Table, use `read` to materialize or use `select_into_database_table` if on same server.")
         _ : In_Memory_Table ->
@@ -483,8 +500,13 @@ type Redshift_Connection
         - `table_name`: the name of the table to drop.
         - `if_exists`: if set to `True`, the operation will not fail if the table
           does not exist. Defaults to `False`.
-    drop_table : Text -> Boolean -> Nothing
-    drop_table self table_name if_exists=False =
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run:
+          without `if_exists`, a second drop fails.
+    drop_table : Text -> Boolean -> Boolean -> Nothing
+    drop_table self table_name if_exists=False write_operation:Boolean=True = Context.Output.with_write_operation write_operation [table_name] <|
         self.connection.drop_table table_name if_exists
 
     ## ---
@@ -494,8 +516,13 @@ type Redshift_Connection
 
        ## Arguments
         - `table_name`: the name of the table to truncate.
-    truncate_table : Text -> Nothing ! Table_Not_Found
-    truncate_table self table_name =
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run,
+          removing the rows added since.
+    truncate_table : Text -> Boolean -> Nothing ! Table_Not_Found
+    truncate_table self table_name write_operation:Boolean=True = Context.Output.with_write_operation write_operation [table_name] <|
         self.connection.truncate_table table_name
 
     ## ---
@@ -513,9 +540,16 @@ type Redshift_Connection
          on_existing_file: always
        ---
        Creates a Data Link that will open the same connection.
+
+       ## Arguments
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run,
+          writing the data link again.
     @path (File_Browse file_types=[File_Type.Option "DataLink" ["datalink"]] existing_only=False)
     @on_existing_file (Existing_File_Behavior.widget include_backup=False include_append=False)
-    save_as_data_link self path:(Enso_File | File) (on_existing_file:Existing_File_Behavior = ..Error) =
+    save_as_data_link self path:(Enso_File | File) (on_existing_file:Existing_File_Behavior = ..Error) write_operation:Boolean=True = Context.Output.with_write_operation write_operation [path] <|
         self.base_connection.save_as_data_link path on_existing_file
 
     ## ---

@@ -325,6 +325,11 @@ type S3_File
         - `destination`: the destination to copy the file to.
         - `replace_existing`: specifies if the operation should proceed if the
           destination file already exists. Defaults to `False`.
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run,
+          copying again.
 
        ## Returns
        - The destination file if the operation was successful.
@@ -336,8 +341,8 @@ type S3_File
           currently supported.
         - If the Output operations are disabled, a `Forbidden_Operation` panic
           will occur.
-    copy_to : File_Like -> Boolean -> Any ! S3_Error | File_Error
-    copy_to self (destination : File_Like) (replace_existing : Boolean = False) = Data_Link_Helpers.disallow_links_in_copy self destination <|
+    copy_to : File_Like -> Boolean -> Boolean -> Any ! S3_Error | File_Error
+    copy_to self (destination : File_Like) (replace_existing : Boolean = False) write_operation:Boolean=True = Context.Output.with_write_operation write_operation [destination] <| Data_Link_Helpers.disallow_links_in_copy self destination <|
         if self.is_directory then Error.throw (S3_Error.Error "Copying S3 folders is currently not implemented." self.uri)
         Context.Output.check_enabled disabled_message="As writing is disabled, cannot copy to a file. Press the Write button ▶ to perform the operation."
 
@@ -362,6 +367,11 @@ type S3_File
         - `destination`: the destination to move the file to.
         - `replace_existing`: specifies if the operation should proceed if the
           destination file already exists. Defaults to `False`.
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run:
+          once the file has moved, the next run fails.
 
        ## Returns
        - The destination file if the operation was successful.
@@ -381,8 +391,8 @@ type S3_File
        a copy followed by delete. Keep in mind that the space usage of the file
        will briefly be doubled and that the operation may not be as fast as a
        local move often is.
-    move_to : File_Like -> Boolean -> Any ! File_Error
-    move_to self (destination : File_Like) (replace_existing : Boolean = False) =
+    move_to : File_Like -> Boolean -> Boolean -> Any ! File_Error
+    move_to self (destination : File_Like) (replace_existing : Boolean = False) write_operation:Boolean=True = Context.Output.with_write_operation write_operation [destination] <|
         Data_Link_Helpers.disallow_links_in_move self destination <|
             if self.is_directory then Error.throw (S3_Error.Error "Moving S3 folders is currently not implemented." self.uri)
             Context.Output.check_enabled disabled_message="As writing is disabled, cannot move the file. Press the Write button ▶ to perform the operation."
@@ -404,6 +414,11 @@ type S3_File
           removed if this is set to `True`. Defaults to `False`, meaning that the
           operation will fail if the directory is not empty. This option has no
           effect for files or data links.
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run:
+          a second delete fails.
 
        ## Errors
         - If the target is a directory and `recursive` is `False`, a
@@ -420,8 +435,8 @@ type S3_File
        ### Data Links
        If the file is a data link, this will delete the link itself, not
        affecting its target.
-    delete : Boolean -> Nothing
-    delete self (recursive : Boolean = False) =
+    delete : Boolean -> Boolean -> Nothing
+    delete self (recursive : Boolean = False) write_operation:Boolean=True = Context.Output.with_write_operation write_operation [] <|
         if self.exists.not then Error.throw (File_Error.Not_Found self) else
             self.delete_if_exists recursive
 
@@ -435,6 +450,11 @@ type S3_File
           removed if this is set to `True`. Defaults to `False`, meaning that the
           operation will fail if the directory is not empty. This option has no
           effect for files or data links.
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run,
+          deleting a file that was made again since.
 
        ## Errors
         - If the target is a directory and `recursive` is `False`, a
@@ -444,8 +464,8 @@ type S3_File
           error is thrown.
         - If the Output operations are disabled, a `Forbidden_Operation` panic
           will occur.
-    delete_if_exists : Boolean -> Nothing
-    delete_if_exists self (recursive : Boolean = False) =
+    delete_if_exists : Boolean -> Boolean -> Nothing
+    delete_if_exists self (recursive : Boolean = False) write_operation:Boolean=True = Context.Output.with_write_operation write_operation [] <|
         Context.Output.check_enabled disabled_message="As writing is disabled, cannot delete the file. Press the Write button ▶ to perform the operation."
         case self.is_directory_no_follow_links of
             True ->
@@ -471,8 +491,14 @@ type S3_File
        `False` until the directory is populated with some files.
        To warn about this specific behaviour, a warning is attached to the
        result.
-    create_directory : File
-    create_directory self =
+
+       ## Arguments
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run.
+    create_directory : Boolean -> File
+    create_directory self write_operation:Boolean=True = Context.Output.with_write_operation write_operation [] <|
         _invalidate_caches_on_write self
         warning = S3_Warning.Warning "The `create_directory` on `S3_File` is only kept for compatibility, it does not do anything. To make sure a directory reports as `exists` you must put some files into it."
         Warning.attach warning self

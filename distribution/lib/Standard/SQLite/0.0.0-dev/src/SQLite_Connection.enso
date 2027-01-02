@@ -3,6 +3,7 @@ from Standard.Visualization.Viz_Table import Viz_Table
 from Standard.Base.Metadata.Choice import Option
 from Standard.Base.Metadata.Widget import Single_Choice, Text_Input
 
+import Standard.Base.Runtime.Context
 import Standard.Base.Metadata.Widget
 import Standard.Table.Rows_To_Read.Rows_To_Read
 from Standard.Table import Table
@@ -246,6 +247,11 @@ type SQLite_Connection
           provided.
         - `on_problems`: the behavior to use when encountering non-fatal
           problems. Defaults to reporting them as warning.
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run:
+          once the table is there, the next run fails.
 
        ## Errors
         - If a table with the given name already exists, then a
@@ -268,8 +274,8 @@ type SQLite_Connection
        missing columns) and if successful, return a temporary table with a
        `Dry_Run_Operation` warning attached.
     @structure make_structure_creator
-    create_table : Text  -> Vector Column_Description | Table -> Vector Text | Nothing -> Boolean -> Boolean -> Problem_Behavior -> Table & DB_Table ! Table_Already_Exists
-    create_table self (table_name : Text) (structure : Vector Column_Description | Table) (primary_key : (Vector Text | Nothing) = [first_column_name_in_structure structure]) (temporary : Boolean = False) (allow_existing : Boolean = False) (on_problems:Problem_Behavior = ..Report_Warning) =
+    create_table : Text  -> Vector Column_Description | Table -> Vector Text | Nothing -> Boolean -> Boolean -> Problem_Behavior -> Boolean -> Table & DB_Table ! Table_Already_Exists
+    create_table self (table_name : Text) (structure : Vector Column_Description | Table) (primary_key : (Vector Text | Nothing) = [first_column_name_in_structure structure]) (temporary : Boolean = False) (allow_existing : Boolean = False) (on_problems:Problem_Behavior = ..Report_Warning) write_operation:Boolean=True = Context.Output.with_write_operation write_operation [structure] <|
         create_table_implementation self table_name structure primary_key temporary allow_existing on_problems
 
     ## ---
@@ -342,8 +348,13 @@ type SQLite_Connection
        ## Arguments
         - `query`: either raw SQL code as Text or an instance of SQL_Statement
           representing the query to execute.
-    execute : Text | SQL_Statement -> Integer
-    execute self query =
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run,
+          running the statement again.
+    execute : Text | SQL_Statement -> Boolean -> Integer
+    execute self query write_operation:Boolean=True = Context.Output.with_write_operation write_operation [query] <|
         self.connection.execute query
 
     ## ---
@@ -373,8 +384,13 @@ type SQLite_Connection
         - `table_name`: the name of the table to drop.
         - `if_exists`: if set to `True`, the operation will not fail if the table
           does not exist. Defaults to `False`.
-    drop_table : Text -> Boolean -> Nothing
-    drop_table self table_name if_exists=False =
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run:
+          without `if_exists`, a second drop fails.
+    drop_table : Text -> Boolean -> Boolean -> Nothing
+    drop_table self table_name if_exists=False write_operation:Boolean=True = Context.Output.with_write_operation write_operation [table_name] <|
         self.connection.drop_table table_name if_exists
 
     ## ---
@@ -384,8 +400,13 @@ type SQLite_Connection
 
        ## Arguments
         - `table_name`: the name of the table to truncate.
-    truncate_table : Text -> Nothing ! Table_Not_Found
-    truncate_table self table_name =
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run,
+          removing the rows added since.
+    truncate_table : Text -> Boolean -> Nothing ! Table_Not_Found
+    truncate_table self table_name write_operation:Boolean=True = Context.Output.with_write_operation write_operation [table_name] <|
         self.connection.truncate_table table_name
 
     ## ---

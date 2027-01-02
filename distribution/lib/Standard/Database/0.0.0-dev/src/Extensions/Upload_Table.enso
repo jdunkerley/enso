@@ -1,4 +1,5 @@
 from Standard.Base import all
+import Standard.Base.Runtime.Context
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 
 import Standard.Base.Metadata.Widget
@@ -31,6 +32,11 @@ from project.Internal.Upload.Helpers.Default_Arguments import default_key_column
       will be dropped once the `connection` is closed. Defaults to `False`.
     - `on_problems`: the behavior to use when encountering non-fatal problems.
       Defaults to reporting them as warning.
+    - `write_operation`: if `True` (the default), this happens only while
+      writing is enabled: press the Write button ▶. If `False`, it also runs
+      while writing is disabled, for real, each time the component runs, unless
+      an input comes from a dry run. It repeats on every run: once the table is
+      there, the next run fails.
 
    ## Errors
     - If a table with the given name already exists, then a
@@ -58,8 +64,8 @@ from project.Internal.Upload.Helpers.Default_Arguments import default_key_column
    More expensive checks, like clashing keys are checked only on the sample of
    rows, so errors may still occur when the output action is enabled.
 @primary_key (Widget.Column_Vector)
-Table.select_into_database_table : Connection -> Text -> Vector Text | Nothing -> Boolean -> Problem_Behavior -> Table & DB_Table ! Table_Already_Exists | Inexact_Type_Coercion | Missing_Input_Columns | Non_Unique_Key | SQL_Error | Illegal_Argument
-Table.select_into_database_table self connection (table_name : Text) primary_key=[] temporary=False on_problems:Problem_Behavior=..Report_Warning =
+Table.select_into_database_table : Connection -> Text -> Vector Text | Nothing -> Boolean -> Problem_Behavior -> Boolean -> Table & DB_Table ! Table_Already_Exists | Inexact_Type_Coercion | Missing_Input_Columns | Non_Unique_Key | SQL_Error | Illegal_Argument
+Table.select_into_database_table self connection (table_name : Text) primary_key=[] temporary=False on_problems:Problem_Behavior=..Report_Warning write_operation:Boolean=True = Context.Output.with_write_operation write_operation [(Table_Upload_Implementation.resolve self "select_into_database_table").dry_run_marker self] <|
     (Table_Upload_Implementation.resolve self "select_into_database_table").select_into_database_table self connection table_name primary_key temporary on_problems
 
 
@@ -85,6 +91,11 @@ Table.select_into_database_table self connection (table_name : Text) primary_key
       this will trigger a `SQL_Error`. If set to `True`, any columns missing from
       the source will cause an error. - on_problems: the behavior to use when
       encountering non-fatal problems.
+    - `write_operation`: if `True` (the default), this happens only while
+      writing is enabled: press the Write button ▶. If `False`, it also runs
+      while writing is disabled, for real, each time the component runs, unless
+      an input comes from a dry run. It repeats on every run: appended rows are
+      added again.
 
    ## Errors
     - If `key_columns` are not present in either the source or target tables, a
@@ -126,7 +137,7 @@ Table.select_into_database_table self connection (table_name : Text) primary_key
    on a sample of rows, so errors may still occur when the output action is
    enabled.
 @key_columns (Widget.Column_Vector)
-Table.update_rows self (source_table : Table = Missing_Argument.throw "source_table") (update_action : Update_Action = ..Update_Or_Insert) (key_columns : Vector | Nothing = default_key_columns self) (error_on_missing_columns : Boolean = False) (on_problems : Problem_Behavior = ..Report_Warning) -> Table =
+Table.update_rows self (source_table : Table = Missing_Argument.throw "source_table") (update_action : Update_Action = ..Update_Or_Insert) (key_columns : Vector | Nothing = default_key_columns self) (error_on_missing_columns : Boolean = False) (on_problems : Problem_Behavior = ..Report_Warning) write_operation:Boolean=True -> Table = Context.Output.with_write_operation write_operation [(Table_Upload_Implementation.resolve self "update_rows").dry_run_marker self, source_table] <|
     (Table_Upload_Implementation.resolve self "update_rows").update_rows self source_table update_action key_columns error_on_missing_columns on_problems
 
 ## ---
@@ -156,6 +167,11 @@ Table.update_rows self (source_table : Table = Missing_Argument.throw "source_ta
       value matches more than one row, an error will be reported and no rows will
       be deleted. This setting is meant to prevent additional deletion of too
       many rows.
+    - `write_operation`: if `True` (the default), this happens only while
+      writing is enabled: press the Write button ▶. If `False`, it also runs
+      while writing is disabled, for real, each time the component runs, unless
+      an input comes from a dry run. It repeats on every run, deleting matching
+      rows added since.
 
    ## Examples
    ### Remove students that have graduated from the `students` table.
@@ -187,5 +203,5 @@ Table.update_rows self (source_table : Table = Missing_Argument.throw "source_ta
    and returns the count of rows that would have been deleted by this operation,
    with a `Dry_Run_Operation` warning attached.
 @key_columns (Widget.Column_Vector)
-Table.delete_rows self (key_values_to_delete : Table) (key_columns : Vector Text | Nothing = default_key_columns_required self) (allow_duplicate_matches : Boolean = False) -> Integer =
+Table.delete_rows self (key_values_to_delete : Table) (key_columns : Vector Text | Nothing = default_key_columns_required self) (allow_duplicate_matches : Boolean = False) write_operation:Boolean=True -> Integer = Context.Output.with_write_operation write_operation [(Table_Upload_Implementation.resolve self "delete_rows").dry_run_marker self, key_values_to_delete] <|
     (Table_Upload_Implementation.resolve self "delete_rows").delete_rows self key_values_to_delete key_columns allow_duplicate_matches

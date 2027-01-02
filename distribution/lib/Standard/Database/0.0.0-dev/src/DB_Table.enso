@@ -1,4 +1,5 @@
 from Standard.Base import all
+import Standard.Base.Runtime.Context
 import Standard.Base.Data.Time.Errors.Date_Time_Format_Parse_Error
 import Standard.Base.Errors.Common.Additional_Warnings
 import Standard.Base.Errors.Common.Floating_Point_Equality
@@ -35,6 +36,7 @@ import project.Internal.Common.Offset_Helpers
 import project.Internal.Common.Ordering_Helpers
 import project.Internal.Common.Row_Number_Helpers
 import project.Internal.DB_Data_Link_Helpers
+import project.Internal.DB_Table_Implementation.DB_Table_Implementation
 from project.Internal.Data_Link_Setup import with_data_link_extension
 import project.Internal.Helpers
 import project.Internal.IR.Internal_Column.Internal_Column
@@ -333,9 +335,16 @@ type DB_Table
        ---
        Creates a Data Link that will act as a view into the query represented by
        this table.
+
+       ## Arguments
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run,
+          writing the data link again.
     @path (Widget.File_Browse file_types=[File_Type.Option "DataLink" ["datalink"]] existing_only=False)
     @on_existing_file (Existing_File_Behavior.widget include_backup=False include_append=False)
-    save_as_data_link self path:(Enso_File | File) on_existing_file:Existing_File_Behavior=..Error =
+    save_as_data_link self path:(Enso_File | File) on_existing_file:Existing_File_Behavior=..Error write_operation:Boolean=True = Context.Output.with_write_operation write_operation [DB_Table_Implementation.dry_run_marker self, path] <|
         if path.is_data_link then DB_Data_Link_Helpers.save_table_as_data_link self path on_existing_file else
             self.save_as_data_link (with_data_link_extension path) on_existing_file
 

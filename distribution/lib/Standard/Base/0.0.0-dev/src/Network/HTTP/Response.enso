@@ -1,3 +1,5 @@
+from project.Data.Boolean import True
+import project.Runtime.Context
 import project.Any.Any
 import project.Data.Boolean.Boolean
 import project.Data.Json.JS_Object
@@ -235,6 +237,12 @@ type Response
         - `file`: The file to write the body to.
         - `on_existing_file`: Specifies how to proceed if the file already
           exists.
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run:
+          appending adds the data again, and with `..Backup` the backup soon
+          holds the last run's file, not the original.
 
        ## Examples
        ### Write the contents of the request body to a scratch file on disk. The
@@ -251,8 +259,8 @@ type Response
        Writes the response to the example scratch file.
 
     @file (Widget.Text_Input)
-    write : Writable_File -> Existing_File_Behavior -> File
-    write self file:Writable_File on_existing_file:Existing_File_Behavior=..Backup =
+    write : Writable_File -> Existing_File_Behavior -> Boolean -> File
+    write self file:Writable_File on_existing_file:Existing_File_Behavior=..Backup write_operation:Boolean=True = Context.Output.with_write_operation write_operation [file] <|
         self.body.write file on_existing_file
 
     ## ---

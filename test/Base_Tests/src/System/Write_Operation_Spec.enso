@@ -1,0 +1,89 @@
+from Standard.Base import all
+import Standard.Base.Errors.Common.Dry_Run_Operation
+import Standard.Base.Errors.Common.Forbidden_Operation
+import Standard.Base.Runtime.Context
+
+from Standard.Test import all
+
+## `write_operation=False` of the components that write, with writing disabled.
+   `tools/ci/check-write-operation.mjs` checks that they all have it.
+add_specs suite_builder = suite_builder.group "write_operation=False" group_builder->
+    with_directory ~action =
+        directory = File.create_temporary_file "write-operation" ".dir"
+        directory.delete
+        directory.create_directory
+        files _ = directory.list
+        Panic.with_finalizer (files Nothing . each (_.delete recursive=True) . if_not_error directory.delete) (action directory)
+
+    refusal result =
+        result.should_fail_with Forbidden_Operation
+        result.catch.to_display_text . should_contain "an input comes from a dry run"
+
+    group_builder.specify "should write files for real, without the warning of a dry run" <|
+        with_directory directory->
+            text = directory / "a.txt"
+            bytes = directory / "b.bin"
+            Context.Output.with_disabled <|
+                written = "hello".write text write_operation=False
+                Warning.get_all written . should_equal []
+                [1, 2, 3].write_bytes bytes write_operation=False . should_succeed
+            text.read . should_equal "hello"
+            bytes.size . should_equal 3
+
+    group_builder.specify "should create, copy, move and delete" <|
+        with_directory directory->
+            source = directory / "source.txt"
+            "x".write source
+            sub = directory / "sub"
+            Context.Output.with_disabled <|
+                sub.create_directory write_operation=False . should_succeed
+                source.copy_to (sub / "copy.txt") write_operation=False . should_succeed
+                (sub / "copy.txt").move_to (sub / "moved.txt") write_operation=False . should_succeed
+            (sub / "moved.txt").exists . should_be_true
+            (sub / "copy.txt").exists . should_be_false
+            Context.Output.with_disabled <|
+                (sub / "moved.txt").delete write_operation=False . should_succeed
+                source.delete_if_exists write_operation=False . should_succeed
+            (sub / "moved.txt").exists . should_be_false
+            source.exists . should_be_false
+
+    group_builder.specify "should need writing enabled without it, as before" <|
+        with_directory directory->
+            file = directory / "kept.txt"
+            "x".write file
+            Context.Output.with_disabled <|
+                file.delete . should_fail_with Forbidden_Operation
+                file.delete write_operation=True . should_fail_with Forbidden_Operation
+                file.copy_to (directory / "other.txt") . should_fail_with Forbidden_Operation
+                dry = "y".write (directory / "dry.txt")
+                Problems.expect_only_warning Dry_Run_Operation dry
+            file.exists . should_be_true
+            (directory / "other.txt").exists . should_be_false
+            (directory / "dry.txt").exists . should_be_false
+
+    group_builder.specify "should write nothing when an input comes from a dry run" <|
+        with_directory directory->
+            source = directory / "source.txt"
+            "x".write source
+            Context.Output.with_disabled <|
+                dry = "y".write (directory / "dry.txt")
+                # As an argument, and as the file that is copied.
+                refusal ("z".write dry write_operation=False)
+                refusal (source.copy_to dry write_operation=False)
+                refusal (dry.copy_to (directory / "copied.txt") write_operation=False)
+                refusal (dry.move_to (directory / "moved.txt") write_operation=False)
+            (directory / "copied.txt").exists . should_be_false
+            (directory / "moved.txt").exists . should_be_false
+            # With writing enabled, the option changes nothing.
+            "z".write (directory / "enabled.txt") write_operation=False . should_succeed
+
+    group_builder.specify "should not run what a component evaluates itself with writing enabled" <|
+        with_directory directory->
+            file = directory / "by-argument.txt"
+            content _ =
+                "x".write file
+                "content"
+            Context.Output.with_disabled <|
+                (content Nothing).write (directory / "a.txt") write_operation=False . should_succeed
+            (directory / "a.txt").exists . should_be_true
+            file.exists . should_be_false

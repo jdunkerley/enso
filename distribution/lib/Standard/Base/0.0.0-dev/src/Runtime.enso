@@ -1,3 +1,6 @@
+import project.Data.Vector.Map_Error
+import project.Errors.Common.Dry_Run_Operation
+import project.Warning.Warning
 import project.Any.Any
 import project.Data.Numbers.Integer
 import project.Data.Text.Text
@@ -246,6 +249,27 @@ type Context
 
     ## ---
        private: true
+       advanced: true
+       ---
+       The one way that the write of a component with a `write_operation`
+       argument runs while writing is disabled. Only that write runs so: the
+       arguments of the component are evaluated by then, as its caller runs.
+
+       ## Arguments
+        - `write_operation`: if `True`, `action` runs as it is, so it writes
+          only while writing is enabled. If `False`, the caller says that it is
+          safe to run on every change, and `action` runs with writing enabled.
+        - `inputs`: what the write is made of. Where one of them comes from a
+          dry run, nothing is written: it may be a part of the data, or stand
+          for a temporary file or table.
+    with_write_operation : Boolean -> Vector -> Any -> Any
+    with_write_operation self write_operation:Boolean ~inputs ~action =
+        if write_operation || self.is_enabled then action else
+            if _comes_from_dry_run inputs then Error.throw (Forbidden_Operation.Error "As writing is disabled, nothing was written: an input comes from a dry run, so it may be incomplete, or stand for a temporary file or table. Write the components that it comes from first, with their Write button ▶.") else
+                self.with_enabled action
+
+    ## ---
+       private: true
        ---
        Run an action with the Context enabled.
     with_enabled : Function -> Any
@@ -288,3 +312,15 @@ with_enabled_context context ~action =
 with_disabled_context : Context -> Function -> Any
 with_disabled_context context ~action =
     Context_Helpers.with_context context False action
+
+## ---
+   private: true
+   ---
+   Whether a value among `inputs` carries the warning of a dry run. The warnings
+   of the values of a vector are on the vector, each in a `Map_Error`.
+private _comes_from_dry_run inputs -> Boolean =
+    of_dry_run warning = case warning of
+        Map_Error.Error _ inner -> of_dry_run inner
+        _ : Dry_Run_Operation -> True
+        _ -> False
+    Warning.get_all inputs . any warning-> of_dry_run warning.value

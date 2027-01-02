@@ -40,6 +40,11 @@ public class DryRunFileManager {
         });
   }
 
+  /** Whether the path is that of a temporary file of a dry run. */
+  public static boolean isTemporaryFile(String path) {
+    return files.containsValue(path);
+  }
+
   public static String preExistingTemporaryFile(String path) {
     if (files.containsValue(path)) {
       return path;

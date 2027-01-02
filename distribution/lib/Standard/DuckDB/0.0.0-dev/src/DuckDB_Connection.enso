@@ -286,14 +286,19 @@ type DuckDB_Connection
           not provided, no primary key will be created.
         - `replace_if_present`: if set to `True`, will replace the table if it
           already exists.
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run:
+          once the table is there, the next run fails unless it is replaced.
 
        ## Returns
        A `DB_Table` referencing the newly created table.
     @path Text_Input
     @as Text_Input
     @key_columns Vector_Editor item_editor=Text_Input item_default='"Column"'
-    read_file : Text | URI | File -> Text -> DuckDB_Format -> Vector Text -> Boolean -> DB_Table
-    read_file self path=(Missing_Argument.throw "path") as:Text="NewTable" (format:DuckDB_Format=..Auto) key_columns:Vector=[] replace_if_present:Boolean=False =
+    read_file : Text | URI | File -> Text -> DuckDB_Format -> Vector Text -> Boolean -> Boolean -> DB_Table
+    read_file self path=(Missing_Argument.throw "path") as:Text="NewTable" (format:DuckDB_Format=..Auto) key_columns:Vector=[] replace_if_present:Boolean=False write_operation:Boolean=True = Context.Output.with_write_operation write_operation [path] <|
         if self.is_in_memory.not then Context.Output.check_enabled disabled_message="As writing is disabled, cannot create a new table. Press the Write button ▶ to perform the operation."
 
         escaped_as = as.replace '"' '""'
@@ -327,14 +332,19 @@ type DuckDB_Connection
           not provided, no primary key will be created.
         - `replace_if_present`: if set to `True`, will replace the table if it
           already exists.
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run:
+          once the table is there, the next run fails unless it is replaced.
 
        ## Returns
        A `DB_Table` referencing the newly created table.
     @path Text_Input
     @as Text_Input
     @key_columns Vector_Editor item_editor=Text_Input item_default='"Column"'
-    read_spatial_file : Text | URI | File -> Text -> Vector Text -> Boolean -> DB_Table
-    read_spatial_file self path=(Missing_Argument.throw "path") as:Text="NewSpatialTable" key_columns:Vector=[] replace_if_present:Boolean=False =
+    read_spatial_file : Text | URI | File -> Text -> Vector Text -> Boolean -> Boolean -> DB_Table
+    read_spatial_file self path=(Missing_Argument.throw "path") as:Text="NewSpatialTable" key_columns:Vector=[] replace_if_present:Boolean=False write_operation:Boolean=True = Context.Output.with_write_operation write_operation [path] <|
         if self.is_in_memory.not then Context.Output.check_enabled disabled_message="As writing is disabled, cannot create a new table. Press the Write button ▶ to perform the operation."
 
         resolved_file = Data_Link_Helpers.resolve_path path
@@ -376,14 +386,19 @@ type DuckDB_Connection
         - `as`: the name of the index to create. Defaults to `<table>_INDEX`.
         - `replace_if_present`: if set to `True`, will replace the index if it
           already exists.
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run:
+          once the index is there, the next run fails unless it is replaced.
 
        ## Returns
        A `DB_Table` referencing the newly created table.
     @table (make_table_name_selector add_custom=True)
     @key_columns _column_names_widget
     @as Text_Input
-    create_index : Text -> Vector Text -> Text -> Boolean -> DB_Table
-    create_index self (table=Missing_Argument.throw "table") (key_columns:Vector=Missing_Argument.throw "key_columns") as:Text="" replace_if_present:Boolean=False =
+    create_index : Text -> Vector Text -> Text -> Boolean -> Boolean -> DB_Table
+    create_index self (table=Missing_Argument.throw "table") (key_columns:Vector=Missing_Argument.throw "key_columns") as:Text="" replace_if_present:Boolean=False write_operation:Boolean=True = Context.Output.with_write_operation write_operation [table, key_columns] <|
         if self.is_in_memory.not then Context.Output.check_enabled disabled_message="As writing is disabled, cannot create a new index. Press the Write button ▶ to perform the operation."
 
         table_name = _resolve_table self table
@@ -417,14 +432,19 @@ type DuckDB_Connection
         - `as`: the name of the index to create. Defaults to `<table>_<column>_INDEX`.
         - `replace_if_present`: if set to `True`, will replace the index if it
           already exists.
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run:
+          once the index is there, the next run fails unless it is replaced.
 
        ## Returns
        A `DB_Table` referencing the newly created table.
     @table (make_table_name_selector add_custom=True)
     @column _column_name_widget
     @as Text_Input
-    create_spatial_index : Text -> Text -> Text -> Boolean -> DB_Table
-    create_spatial_index self (table=Missing_Argument.throw "table") (column:Text=Missing_Argument.throw "column") as:Text="" replace_if_present:Boolean=False =
+    create_spatial_index : Text -> Text -> Text -> Boolean -> Boolean -> DB_Table
+    create_spatial_index self (table=Missing_Argument.throw "table") (column:Text=Missing_Argument.throw "column") as:Text="" replace_if_present:Boolean=False write_operation:Boolean=True = Context.Output.with_write_operation write_operation [table, column] <|
         if self.is_in_memory.not then Context.Output.check_enabled disabled_message="As writing is disabled, cannot create a new index. Press the Write button ▶ to perform the operation."
 
         table_name = _resolve_table self table
@@ -468,6 +488,11 @@ type DuckDB_Connection
           provided.
         - `on_problems`: the behavior to use when encountering non-fatal
           problems. Defaults to reporting them as warning.
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run:
+          once the table is there, the next run fails.
 
        ## Errors
         - If a table with the given name already exists, then a
@@ -490,8 +515,8 @@ type DuckDB_Connection
        missing columns) and if successful, return a temporary table with a
        `Dry_Run_Operation` warning attached.
     @structure make_structure_creator
-    create_table : Text  -> Vector Column_Description | Table -> Vector Text | Nothing -> Boolean -> Boolean -> Problem_Behavior -> Table & DB_Table ! Table_Already_Exists
-    create_table self (table_name : Text) (structure : Vector Column_Description | Table) (primary_key : (Vector Text | Nothing) = [first_column_name_in_structure structure]) (temporary : Boolean = False) (allow_existing : Boolean = False) (on_problems:Problem_Behavior = ..Report_Warning) =
+    create_table : Text  -> Vector Column_Description | Table -> Vector Text | Nothing -> Boolean -> Boolean -> Problem_Behavior -> Boolean -> Table & DB_Table ! Table_Already_Exists
+    create_table self (table_name : Text) (structure : Vector Column_Description | Table) (primary_key : (Vector Text | Nothing) = [first_column_name_in_structure structure]) (temporary : Boolean = False) (allow_existing : Boolean = False) (on_problems:Problem_Behavior = ..Report_Warning) write_operation:Boolean=True = Context.Output.with_write_operation write_operation [structure] <|
         create_table_implementation self table_name structure primary_key temporary allow_existing on_problems
 
     ## ---
@@ -564,8 +589,13 @@ type DuckDB_Connection
        ## Arguments
         - `query`: either raw SQL code as Text or an instance of SQL_Statement
           representing the query to execute.
-    execute : Text | SQL_Statement -> Integer
-    execute self query =
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run,
+          running the statement again.
+    execute : Text | SQL_Statement -> Boolean -> Integer
+    execute self query write_operation:Boolean=True = Context.Output.with_write_operation write_operation [query] <|
         self.connection.execute query
 
     ## ---
@@ -575,6 +605,13 @@ type DuckDB_Connection
 
        If the load fails or is interrupted, an existing table is left as it was,
        whatever `if_exists` says.
+
+       ## Arguments
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run,
+          adding the rows again where they are appended.
 
        ## Arguments:
        - `table`: The input table to upload.
@@ -590,8 +627,8 @@ type DuckDB_Connection
 
        ## Returns
        A `DB_Table` representing the created table.
-    bulk_load : Table -> Text -> Bulk_Load_Exists -> Boolean -> Table & DB_Table ! Table_Already_Exists
-    bulk_load self table:Table=(Missing_Argument.throw "table") table_name:Text=(Missing_Argument.throw "table_name") if_exists:Bulk_Load_Exists=..Raise_Error temporary:Boolean=False = case table of
+    bulk_load : Table -> Text -> Bulk_Load_Exists -> Boolean -> Boolean -> Table & DB_Table ! Table_Already_Exists
+    bulk_load self table:Table=(Missing_Argument.throw "table") table_name:Text=(Missing_Argument.throw "table_name") if_exists:Bulk_Load_Exists=..Raise_Error temporary:Boolean=False write_operation:Boolean=True = Context.Output.with_write_operation write_operation [table] <| case table of
         _ : DB_Table ->
             Error.throw (Illegal_Argument.Error "Cannot bulk load from a DB_Table, use `read` to materialize or use `select_into_database_table` if on same server.")
         in_memory : In_Memory_Table ->
@@ -660,8 +697,13 @@ type DuckDB_Connection
         - `table_name`: the name of the table to drop.
         - `if_exists`: if set to `True`, the operation will not fail if the table
           does not exist. Defaults to `False`.
-    drop_table : Text -> Boolean -> Nothing
-    drop_table self table_name if_exists=False =
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run:
+          without `if_exists`, a second drop fails.
+    drop_table : Text -> Boolean -> Boolean -> Nothing
+    drop_table self table_name if_exists=False write_operation:Boolean=True = Context.Output.with_write_operation write_operation [table_name] <|
         if _is_only_in_another_schema self table_name . not then self.connection.drop_table table_name if_exists else
             if if_exists then Nothing else Error.throw (Table_Not_Found.Error table_name)
 
@@ -672,8 +714,13 @@ type DuckDB_Connection
 
        ## Arguments
         - `table_name`: the name of the table to truncate.
-    truncate_table : Text -> Nothing ! Table_Not_Found
-    truncate_table self table_name =
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run,
+          removing the rows added since.
+    truncate_table : Text -> Boolean -> Nothing ! Table_Not_Found
+    truncate_table self table_name write_operation:Boolean=True = Context.Output.with_write_operation write_operation [table_name] <|
         if _is_only_in_another_schema self table_name then Error.throw (Table_Not_Found.Error table_name) else
             self.connection.truncate_table table_name
 
@@ -720,12 +767,17 @@ type DuckDB_Connection
           without any data. Defaults to `False`.
         - `on_existing_file`: The behavior to use if the file already exists.
            Defaults to `Backup`, which will create a backup of the existing file.
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run,
+          writing the file again.
 
        ## Returns
        A new DuckDB_Connection connected to the written database.
     @path Text_Input
-    write_database : Writable_File -> Boolean -> Existing_File_Behavior -> DuckDB_Connection
-    write_database self (path:Writable_File=Missing_Argument.throw "path") schema_only:Boolean=False on_existing_file:Existing_File_Behavior=..Backup =
+    write_database : Writable_File -> Boolean -> Existing_File_Behavior -> Boolean -> DuckDB_Connection
+    write_database self (path:Writable_File=Missing_Argument.throw "path") schema_only:Boolean=False on_existing_file:Existing_File_Behavior=..Backup write_operation:Boolean=True = Context.Output.with_write_operation write_operation [path] <|
         ## Check a local file (to do add support for non-local files later)
         if path.is_local.not then Error.throw (Illegal_Argument.Error "Only local files are currently supported for writing DuckDB databases. Write to a local file and then copy it to the desired location.")
         path_as_file = path.file
@@ -763,13 +815,19 @@ type DuckDB_Connection
         - `path`: The path to write the database to.
         - `on_existing_file`: The behavior to use if the file already exists.
            Defaults to `Backup`, which will create a backup of the existing file.
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run:
+          appending adds the data again, and with `..Backup` the backup soon
+          holds the last run's file, not the original.
 
        ## Returns
        A file pointing at the written file.
     @query (make_table_name_with_schema_selector schema_black_list=schema_black_list add_custom=True)
     @on_existing_file Existing_File_Behavior.widget include_append=False
-    write_file : (SQL_Query_With_Schema | SQL_Query | Table) -> Writable_File -> DuckDB_Format -> Existing_File_Behavior -> Writable_File
-    write_file self (query:(SQL_Query_With_Schema | SQL_Query | Table)=Missing_Argument.throw "query") (path:Writable_File=Missing_Argument.throw "path") (format:DuckDB_Format=..Auto) on_existing_file:Existing_File_Behavior=..Backup =
+    write_file : (SQL_Query_With_Schema | SQL_Query | Table) -> Writable_File -> DuckDB_Format -> Existing_File_Behavior -> Boolean -> Writable_File
+    write_file self (query:(SQL_Query_With_Schema | SQL_Query | Table)=Missing_Argument.throw "query") (path:Writable_File=Missing_Argument.throw "path") (format:DuckDB_Format=..Auto) on_existing_file:Existing_File_Behavior=..Backup write_operation:Boolean=True = Context.Output.with_write_operation write_operation [query, path] <|
         Error.return_if_error query
 
         ## Check a local file (to do add support for non-local files later)
@@ -812,13 +870,18 @@ type DuckDB_Connection
         - `format`: The spatial format to use when writing the file.
         - `on_existing_file`: The behavior to use if the file already exists.
            Defaults to `Backup`, which will create a backup of the existing file.
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run,
+          writing the file again.
 
        ## Returns
        A file pointing at the written file.
     @query (make_table_name_with_schema_selector schema_black_list=schema_black_list add_custom=True)
     @on_existing_file Existing_File_Behavior.widget include_append=False
-    write_spatial_file : (SQL_Query_With_Schema | SQL_Query | Table) -> Writable_File -> DuckDB_GeoFormat -> Existing_File_Behavior -> Writable_File
-    write_spatial_file self (query:(SQL_Query_With_Schema | SQL_Query | Table)=Missing_Argument.throw "query") (path:Writable_File=Missing_Argument.throw "path") (format:DuckDB_GeoFormat=Missing_Argument.throw "format") on_existing_file:Existing_File_Behavior=..Backup =
+    write_spatial_file : (SQL_Query_With_Schema | SQL_Query | Table) -> Writable_File -> DuckDB_GeoFormat -> Existing_File_Behavior -> Boolean -> Writable_File
+    write_spatial_file self (query:(SQL_Query_With_Schema | SQL_Query | Table)=Missing_Argument.throw "query") (path:Writable_File=Missing_Argument.throw "path") (format:DuckDB_GeoFormat=Missing_Argument.throw "format") on_existing_file:Existing_File_Behavior=..Backup write_operation:Boolean=True = Context.Output.with_write_operation write_operation [query, path] <|
         Error.return_if_error query
 
         ## Check a local file (to do add support for non-local files later)

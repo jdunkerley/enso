@@ -1,7 +1,12 @@
 from Standard.Base import all
+import Standard.Base.Errors.Common.Dry_Run_Operation
+import Standard.Base.Errors.Common.Forbidden_Operation
 import Standard.Base.Runtime.Context
 
+from Standard.Table import Table, Value_Type
+
 from Standard.Database import all
+from Standard.Database.Errors import Table_Not_Found
 
 from Standard.Test import all
 import Standard.Test.Suite.Suite_Builder
@@ -64,3 +69,72 @@ type Data
     teardown self =
         self.connection.execute_update ("DROP TABLE " + self.table)
         self.connection.close
+
+## `write_operation=False` of the components that write, with writing disabled.
+add_write_operation_specs (suite_builder : Suite_Builder) (prefix : Text) (create_connection_fn : Any) =
+    suite_builder.group prefix+"write_operation=False" group_builder->
+        connection = create_connection_fn Nothing
+        big = Table.new [["x", 0.up_to 1500 . to_vector]]
+
+        group_builder.teardown connection.close
+
+        new_name _ = Name_Generator.random_name "write-operation"
+        dropping name ~action = Panic.with_finalizer (connection.drop_table name if_exists=True) action
+        rows name = connection.query (..Table_Name name) . row_count
+
+        refusal result =
+            result.should_fail_with Forbidden_Operation
+            result.catch.to_display_text . should_contain "an input comes from a dry run"
+
+        group_builder.specify "should create the real table, with all the rows" <|
+            name = new_name Nothing
+            dropping name <|
+                Context.Output.with_disabled <|
+                    written = big.select_into_database_table connection name write_operation=False
+                    Warning.get_all written . should_equal []
+                rows name . should_equal 1500
+
+        group_builder.specify "should create an empty table for real" <|
+            name = new_name Nothing
+            dropping name <|
+                Context.Output.with_disabled <|
+                    connection.create_table name [Column_Description.Value "x" Value_Type.Integer] primary_key=[] write_operation=False . should_succeed
+                rows name . should_equal 0
+
+        group_builder.specify "should change the rows, empty and drop the table for real" <|
+            name = new_name Nothing
+            dropping name <|
+                target = (Table.new [["x", [1, 2, 3]]]).select_into_database_table connection name primary_key=["x"]
+                table = connection.dialect.wrap_identifier name . build . unsafe_to_raw_sql
+                Context.Output.with_disabled <|
+                    target.update_rows (Table.new [["x", [4]]]) write_operation=False . should_succeed
+                    target.delete_rows (Table.new [["x", [1]]]) write_operation=False . should_succeed
+                    connection.execute ("DELETE FROM " + table + ' WHERE "x" = 2') write_operation=False . should_succeed
+                connection.query (..Table_Name name) . at "x" . to_vector . sort . should_equal [3, 4]
+                Context.Output.with_disabled <|
+                    connection.truncate_table name write_operation=False . should_succeed
+                rows name . should_equal 0
+                Context.Output.with_disabled <|
+                    connection.drop_table name write_operation=False . should_succeed
+                connection.query (..Table_Name name) . should_fail_with Table_Not_Found
+
+        group_builder.specify "should need writing enabled without it" <|
+            name = new_name Nothing
+            dropping name <|
+                big.select_into_database_table connection name
+                Context.Output.with_disabled <|
+                    connection.truncate_table name . should_fail_with Forbidden_Operation
+                    connection.drop_table name . should_fail_with Forbidden_Operation
+                rows name . should_equal 1500
+
+        group_builder.specify "should write nothing from the table of a dry run" <|
+            name = new_name Nothing
+            dropping name <|
+                Context.Output.with_disabled <|
+                    dry = big.select_into_database_table connection (new_name Nothing)
+                    Problems.expect_only_warning Dry_Run_Operation dry
+                    # The table itself, one built on it, and one of its rows as an argument.
+                    refusal (dry.select_into_database_table connection name write_operation=False)
+                    refusal ((dry.filter "x" (..Greater 5)).select_into_database_table connection name write_operation=False)
+                    refusal (connection.create_table name dry write_operation=False)
+                connection.query (..Table_Name name) . should_fail_with Table_Not_Found

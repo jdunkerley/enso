@@ -1,3 +1,5 @@
+from project.Data.Boolean import Boolean, True
+import project.Runtime.Context
 import project.Any.Any
 import project.Data.Number_Utils
 import project.Data.Text.Encoding.Encoding
@@ -30,6 +32,12 @@ from project.Metadata import Widget
     - `encoding`: The encoding to use when writing the file.
     - `on_existing_file`: Specifies how to proceed if the file already exists.
     - `on_problems`: Specifies how to handle any encountered problems.
+    - `write_operation`: if `True` (the default), this happens only while
+      writing is enabled: press the Write button ▶. If `False`, it also runs
+      while writing is disabled, for real, each time the component runs, unless
+      an input comes from a dry run. It repeats on every run: appending adds
+      the data again, and with `..Backup` the backup soon holds the last run's
+      file, not the original.
 
    ## Errors
    If a character cannot be converted to a byte, an `Encoding_Error` is raised.
@@ -51,8 +59,8 @@ from project.Metadata import Widget
    automatically deleted on exit of the Enso process.
    This allows for building the workflow without affecting the real files.
 @path (Widget.Text_Input)
-Text.write : Writable_File -> Encoding -> Existing_File_Behavior -> Problem_Behavior -> File ! Encoding_Error | Illegal_Argument | File_Error
-Text.write self (path : Writable_File) (encoding : Encoding = Encoding.utf_8) (on_existing_file : Existing_File_Behavior = ..Backup) (on_problems : Problem_Behavior = ..Report_Warning) =
+Text.write : Writable_File -> Encoding -> Existing_File_Behavior -> Problem_Behavior -> Boolean -> File ! Encoding_Error | Illegal_Argument | File_Error
+Text.write self (path : Writable_File) (encoding : Encoding = Encoding.utf_8) (on_existing_file : Existing_File_Behavior = ..Backup) (on_problems : Problem_Behavior = ..Report_Warning) write_operation:Boolean=True = Context.Output.with_write_operation write_operation [path] <|
     bytes = self.bytes encoding on_problems
     bytes.if_not_error <|
         path.write_handling_dry_run on_existing_file effective_file-> stream->
@@ -78,6 +86,12 @@ Text.write self (path : Writable_File) (encoding : Encoding = Encoding.utf_8) (o
    ## Arguments
     - `path`: The path to the target file.
     - `on_existing_file`: Specifies how to proceed if the file already exists.
+    - `write_operation`: if `True` (the default), this happens only while
+      writing is enabled: press the Write button ▶. If `False`, it also runs
+      while writing is disabled, for real, each time the component runs, unless
+      an input comes from a dry run. It repeats on every run: appending adds
+      the data again, and with `..Backup` the backup soon holds the last run's
+      file, not the original.
 
    ## Examples
    ### Write the UTF-8 bytes of the text "$£§€¢" to a file.
@@ -100,8 +114,8 @@ Text.write self (path : Writable_File) (encoding : Encoding = Encoding.utf_8) (o
 
    Writes the bytes to the example scratch file, unless the file exists.
 
-Vector.write_bytes : Writable_File -> Existing_File_Behavior -> Any ! Illegal_Argument | File_Error
-Vector.write_bytes self (path : Writable_File) (on_existing_file : Existing_File_Behavior = ..Backup) =
+Vector.write_bytes : Writable_File -> Existing_File_Behavior -> Boolean -> Any ! Illegal_Argument | File_Error
+Vector.write_bytes self (path : Writable_File) (on_existing_file : Existing_File_Behavior = ..Backup) write_operation:Boolean=True = Context.Output.with_write_operation write_operation [path] <|
     Panic.catch Unsupported_Argument_Types handler=(_ -> Error.throw (Illegal_Argument.Error "Only Vectors consisting of bytes (integers in the range from -128 to 127) are supported by the `write_bytes` method.")) <|
         ## Output_Stream does this conversion, but we do it here as well so that
            opening a file for a write that will fail won't overwrite existing

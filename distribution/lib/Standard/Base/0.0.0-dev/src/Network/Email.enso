@@ -60,7 +60,8 @@ type Email
        ---
        Sends an email.
 
-       Sends an email using the specified email provider. Only sends an email in write mode.
+       Sends an email using the specified email provider. It always needs the
+       Write button ▶: it has no `write_operation` option.
        The Test_Only email provider can be used to simulate sending an email without actually sending it.
     @to _email_vector_widget
     @cc _email_vector_widget
@@ -89,7 +90,8 @@ type Email
        ---
        Sends an email.
 
-       Sends an email using the specified email provider. Only sends an email in write mode.
+       Sends an email using the specified email provider. It always needs the
+       Write button ▶: it has no `write_operation` option.
        The Test_Only email provider can be used to simulate sending an email without actually sending it.
     @provider (Widget.from Email_Provider)
     send_message self provider=(Missing_Argument.throw "provider") -> Send_Response =

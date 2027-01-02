@@ -303,6 +303,11 @@ type Snowflake_Connection
           provided.
         - `on_problems`: the behavior to use when encountering non-fatal
           problems. Defaults to reporting them as warning.
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run:
+          once the table is there, the next run fails.
 
        ## Errors
         - If a table with the given name already exists, then a
@@ -325,8 +330,8 @@ type Snowflake_Connection
        missing columns) and if successful, return a temporary table with a
        `Dry_Run_Operation` warning attached.
     @structure make_structure_creator
-    create_table : Text  -> Vector Column_Description | Table -> Vector Text | Nothing -> Boolean -> Boolean -> Problem_Behavior -> Table & DB_Table ! Table_Already_Exists
-    create_table self (table_name : Text) (structure : Vector Column_Description | Table) (primary_key : (Vector Text | Nothing) = [first_column_name_in_structure structure]) (temporary : Boolean = False) (allow_existing : Boolean = False) (on_problems:Problem_Behavior = ..Report_Warning) =
+    create_table : Text  -> Vector Column_Description | Table -> Vector Text | Nothing -> Boolean -> Boolean -> Problem_Behavior -> Boolean -> Table & DB_Table ! Table_Already_Exists
+    create_table self (table_name : Text) (structure : Vector Column_Description | Table) (primary_key : (Vector Text | Nothing) = [first_column_name_in_structure structure]) (temporary : Boolean = False) (allow_existing : Boolean = False) (on_problems:Problem_Behavior = ..Report_Warning) write_operation:Boolean=True = Execution_Context.Output.with_write_operation write_operation [structure] <|
         create_table_implementation self table_name structure primary_key temporary allow_existing on_problems
 
     ## ---
@@ -399,8 +404,13 @@ type Snowflake_Connection
        ## Arguments
         - `query`: either raw SQL code as Text or an instance of SQL_Statement
           representing the query to execute.
-    execute : Text | SQL_Statement -> Integer
-    execute self query =
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run,
+          running the statement again.
+    execute : Text | SQL_Statement -> Boolean -> Integer
+    execute self query write_operation:Boolean=True = Execution_Context.Output.with_write_operation write_operation [query] <|
         self.connection.execute query
 
     ## ---
@@ -430,8 +440,13 @@ type Snowflake_Connection
         - `table_name`: the name of the table to drop.
         - `if_exists`: if set to `True`, the operation will not fail if the table
           does not exist. Defaults to `False`.
-    drop_table : Text -> Boolean -> Nothing
-    drop_table self table_name if_exists=False =
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run:
+          without `if_exists`, a second drop fails.
+    drop_table : Text -> Boolean -> Boolean -> Nothing
+    drop_table self table_name if_exists=False write_operation:Boolean=True = Execution_Context.Output.with_write_operation write_operation [table_name] <|
         self.connection.drop_table table_name if_exists
 
     ## ---
@@ -441,8 +456,13 @@ type Snowflake_Connection
 
        ## Arguments
         - `table_name`: the name of the table to truncate.
-    truncate_table : Text -> Nothing ! Table_Not_Found
-    truncate_table self table_name =
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run,
+          removing the rows added since.
+    truncate_table : Text -> Boolean -> Nothing ! Table_Not_Found
+    truncate_table self table_name write_operation:Boolean=True = Execution_Context.Output.with_write_operation write_operation [table_name] <|
         self.connection.truncate_table table_name
 
     ## ---
@@ -460,9 +480,16 @@ type Snowflake_Connection
          on_existing_file: always
        ---
        Creates a Data Link that will open the same connection.
+
+       ## Arguments
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run,
+          writing the data link again.
     @path (File_Browse file_types=[File_Type.Option "DataLink" ["datalink"]] existing_only=False)
     @on_existing_file (Existing_File_Behavior.widget include_backup=False include_append=False)
-    save_as_data_link self path:(Enso_File | File) (on_existing_file:Existing_File_Behavior = ..Error) =
+    save_as_data_link self path:(Enso_File | File) (on_existing_file:Existing_File_Behavior = ..Error) write_operation:Boolean=True = Execution_Context.Output.with_write_operation write_operation [path] <|
         self.base_connection.save_as_data_link path on_existing_file
 
     ## ---
@@ -579,6 +606,11 @@ type Snowflake_Connection
        - `pattern`: Optional regex pattern to match names against.
        - `if_not_found`: what to return if no files are found. Defaults to
           raising a `Not_Found` error.
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run,
+          downloading the files again.
 
        ## Returns
        A vector of files that were downloaded or if none were found, the
@@ -586,16 +618,17 @@ type Snowflake_Connection
     @stage (make_stage_selector include_home=True)
     @directory (Folder_Browse)
     get_from_stage : Identifier -> Text -> File -> Text -> Any -> Table ! Stage_Not_Found
-    get_from_stage self stage:Identifier=(Missing_Argument.throw "stage") path:Text=(Missing_Argument.throw "path") directory=(Missing_Argument.throw "directory") pattern:Text="" ~if_not_found=(Error.throw Not_Found) =
+    get_from_stage self stage:Identifier=(Missing_Argument.throw "stage") path:Text=(Missing_Argument.throw "path") directory=(Missing_Argument.throw "directory") pattern:Text="" ~if_not_found=(Error.throw Not_Found) write_operation:Boolean=True =
         if directory.is_a File == False then Error.throw (Illegal_Argument.Error "Only local folders are supported for downloading from Snowflake stages.")
-        Execution_Context.Output.check_enabled disabled_message="As writing is disabled, cannot download from stage. Press the Write button ▶ to perform the operation."
-
         identifier = stage.to_identifier
         Stage_Not_Found.rethrow identifier <|
             stage_and_path = identifier + if path == "" then "" else '/' + path
             file_uri = "'file://" + (directory.path.replace "\" "/" . replace "'" "''") + "'"
             query = "GET '@" + (stage_and_path.replace "'" "''") + "' " + file_uri + (if pattern=="" then "" else "pattern='" + (pattern.replace "'" "''") + "'")
-            table = self.execute_query query Rows_To_Read.All_Rows write_operation=True
+            # Only the download runs with writing enabled, not `if_not_found`.
+            table = Execution_Context.Output.with_write_operation write_operation [directory] <|
+                Execution_Context.Output.check_enabled disabled_message="As writing is disabled, cannot download from stage. Press the Write button ▶ to perform the operation."
+                self.execute_query query Rows_To_Read.All_Rows write_operation=True
             Error.return_if_error table
 
             if table.row_count == 0 then if_not_found else
@@ -615,13 +648,18 @@ type Snowflake_Connection
        - `path`: The path (or prefix) to the files to list.
        - `overwrite`: If set to `True`, will overwrite existing files. Defaults
           to `False`.
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run,
+          uploading again.
 
        ## Returns
        The name of the uploaded file in the stage.
     @file (Text_Input)
     @stage (make_stage_selector include_home=True)
-    put_to_stage : Text | URI | File -> Identifier -> Text -> Boolean -> Text ! Stage_Not_Found | Snowflake_Error
-    put_to_stage self file stage:Identifier=(Missing_Argument.throw "stage") path:Text="" overwrite:Boolean=False =
+    put_to_stage : Text | URI | File -> Identifier -> Text -> Boolean -> Boolean -> Text ! Stage_Not_Found | Snowflake_Error
+    put_to_stage self file stage:Identifier=(Missing_Argument.throw "stage") path:Text="" overwrite:Boolean=False write_operation:Boolean=True = Execution_Context.Output.with_write_operation write_operation [file] <|
         Execution_Context.Output.check_enabled disabled_message="As writing is disabled, cannot upload to stage. Press the Write button ▶ to perform the operation."
         Data_Link_Helpers.as_file file used_file->
             identifier = stage.to_identifier
@@ -652,9 +690,14 @@ type Snowflake_Connection
           properties from.
        - `path`: The path (or prefix) to the files to remove.
        - `pattern`: Optional regex pattern to match names against.
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run,
+          removing files that were uploaded since.
     @stage (make_stage_selector include_home=True)
-    remove_from_stage : Identifier -> Text -> Text -> Table ! Stage_Not_Found
-    remove_from_stage self stage:Identifier=(Missing_Argument.throw "stage") path:Text=(Missing_Argument.throw "path") pattern:Text=""  =
+    remove_from_stage : Identifier -> Text -> Text -> Boolean -> Table ! Stage_Not_Found
+    remove_from_stage self stage:Identifier=(Missing_Argument.throw "stage") path:Text=(Missing_Argument.throw "path") pattern:Text="" write_operation:Boolean=True = Execution_Context.Output.with_write_operation write_operation [path, pattern] <|
         Execution_Context.Output.check_enabled disabled_message="As writing is disabled, cannot remove the target. Press the Write button ▶ to perform the operation."
         identifier = stage.to_identifier
         Stage_Not_Found.rethrow identifier <|
@@ -735,11 +778,16 @@ type Snowflake_Connection
           manner. Defaults to `True`.
        - `truncate_first`: If set to `True`, the target table will be truncated
           before loading data into it. Defaults to `False`.
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run,
+          adding the rows again where they are appended.
     @table_name (make_table_name_selector add_custom=False)
     @stage (make_stage_selector include_home=True)
     @format Snowflake_File_Format.make_format_chooser
-    copy_into_table : Text -> Identifier -> Text -> Snowflake_File_Format -> Boolean -> Boolean -> DB_Table
-    copy_into_table self table_name:Text=(Missing_Argument.throw "table_name") stage:Identifier=(Missing_Argument.throw "stage") file_name:Text=(Missing_Argument.throw "file_name") format:Snowflake_File_Format=(Missing_Argument.throw "format") match_names_insensitively:Boolean=True truncate_first:Boolean=False =
+    copy_into_table : Text -> Identifier -> Text -> Snowflake_File_Format -> Boolean -> Boolean -> Boolean -> DB_Table
+    copy_into_table self table_name:Text=(Missing_Argument.throw "table_name") stage:Identifier=(Missing_Argument.throw "stage") file_name:Text=(Missing_Argument.throw "file_name") format:Snowflake_File_Format=(Missing_Argument.throw "format") match_names_insensitively:Boolean=True truncate_first:Boolean=False write_operation:Boolean=True = Execution_Context.Output.with_write_operation write_operation [file_name] <|
         ## Verity the table exists
         db_table = self.query (..Table_Name table_name)
 
@@ -785,6 +833,13 @@ type Snowflake_Connection
        takes the old one's place; Snowflake refuses that between a temporary
        table and a permanent one.
 
+       ## Arguments
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run,
+          adding the rows again where they are appended.
+
        ## Arguments:
        - `table`: The input table to upload.
        - `table_name`: The name of the table to create.
@@ -799,8 +854,8 @@ type Snowflake_Connection
 
        ## Returns
        A `DB_Table` representing the created table.
-    bulk_load : Table -> Text -> Bulk_Load_Exists -> Boolean -> Table & DB_Table ! Table_Already_Exists
-    bulk_load self table:Table=(Missing_Argument.throw "table") table_name:Text=(Missing_Argument.throw "table_name") if_exists:Bulk_Load_Exists=..Raise_Error temporary:Boolean=False = case table of
+    bulk_load : Table -> Text -> Bulk_Load_Exists -> Boolean -> Boolean -> Table & DB_Table ! Table_Already_Exists
+    bulk_load self table:Table=(Missing_Argument.throw "table") table_name:Text=(Missing_Argument.throw "table_name") if_exists:Bulk_Load_Exists=..Raise_Error temporary:Boolean=False write_operation:Boolean=True = Execution_Context.Output.with_write_operation write_operation [table] <| case table of
         _ : DB_Table ->
             Error.throw (Illegal_Argument.Error "Cannot bulk load from a DB_Table, use `read` to materialize or use `select_into_database_table` if on same server.")
         _ : In_Memory_Table ->

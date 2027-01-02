@@ -159,6 +159,7 @@ add_commmon_specs (suite_builder : Suite_Builder) (prefix : Text) (create_connec
 
     Default_Ordering_Spec.add_specs suite_builder prefix create_connection_fn setup
     Design_Mode_Spec.add_specs suite_builder prefix create_connection_fn setup
+    Design_Mode_Spec.add_write_operation_specs suite_builder prefix create_connection_fn
     Names_Length_Limits_Spec.add_specs suite_builder prefix create_connection_fn setup
     Other_Schema_Spec.add_specs suite_builder prefix create_connection_fn default_connection
     Single_Column_Table_Spec.add_specs suite_builder prefix setup

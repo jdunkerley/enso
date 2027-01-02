@@ -5,6 +5,8 @@ private
    well-behaved `Table & DB_Table`.
 
 from Standard.Base import all
+import Standard.Base.Errors.Common.Dry_Run_Operation
+import Standard.Base.Runtime.Ref.Ref
 import Standard.Base.Data.Array_Proxy.Array_Proxy
 import Standard.Base.Data.Time.Errors.Date_Time_Format_Parse_Error
 import Standard.Base.Data.Vector.Builder
@@ -859,6 +861,22 @@ type DB_Table_Implementation
     column_naming_helper (this_table : Table & DB_Table) = this_table.connection.base_connection.column_naming_helper
 
     to_text (this_table : Table & DB_Table) = "(Database Table "+this_table.name.to_text+")"
+
+    ## ---
+       private: true
+       ---
+       A mark, where `this_table` reads a table of a dry run: a method cannot see
+       the warning of a dry run on its `self`.
+    dry_run_marker (this_table : DB_Table) =
+        found = Ref.new False
+        this_table.context.from_spec.traverse node->
+            case node of
+                SQL_IR_From_Part.Table _ _ _ reference ->
+                    if reference.is_nothing . not then found.put True
+                _ -> Nothing
+            node
+        if found.get . not then Nothing else
+            Warning.attach (Dry_Run_Operation.Warning "This table reads a table of a dry run.") Nothing
 
     write (this_table : Table & DB_Table) (path : Writable_File) format on_existing_file:Existing_File_Behavior match_columns:Match_Columns on_problems:Problem_Behavior = path.if_not_error <|
         row_limit = 100000

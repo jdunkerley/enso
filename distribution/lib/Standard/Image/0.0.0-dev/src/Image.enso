@@ -110,6 +110,11 @@ type Image
        ## Arguments
         - `path`: The location to write the image to.
         - `flags`: A vector of flags that control how the image is written.
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. It repeats on every run,
+          writing the file again.
 
        ## Examples
        ### Write an image to a file.
@@ -145,8 +150,8 @@ type Image
        Writes the image to `image.png` in the project's data folder.
 
     @path (Widget.Text_Input)
-    write : Writable_File  -> (Write_Flag | Vector) -> Nothing ! File_Error
-    write self path:Writable_File flags=[] =
+    write : Writable_File  -> (Write_Flag | Vector) -> Boolean -> Nothing ! File_Error
+    write self path:Writable_File flags=[] write_operation:Boolean=True = Context.Output.with_write_operation write_operation [path] <|
         Context.Output.check_enabled disabled_message="As writing is disabled, cannot write to a file. Press the Write button ▶ to perform the operation."
         write_flags = case flags of
             _ : Vector -> flags

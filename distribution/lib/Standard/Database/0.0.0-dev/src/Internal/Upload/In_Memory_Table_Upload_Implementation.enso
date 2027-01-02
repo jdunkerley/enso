@@ -13,6 +13,10 @@ from project.Internal.Upload.Operations.Select_Into import select_into_table_imp
 from project.Internal.Upload.Table_Upload_Implementation import table_upload_from_implementation
 
 type In_Memory_Table_Upload_Implementation
+    dry_run_marker this_table =
+        _ = this_table
+        Nothing
+
     select_into_database_table this_table connection (table_name : Text) primary_key=[] temporary=False on_problems:Problem_Behavior=..Report_Warning =
         select_into_table_implementation this_table connection table_name primary_key temporary on_problems
 

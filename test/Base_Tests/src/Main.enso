@@ -91,6 +91,7 @@ import project.System.Reporting_Stream_Encoder_Spec
 import project.System.Runner_Spec
 import project.System.System_Spec
 import project.System.Temporary_File_Spec
+import project.System.Write_Operation_Spec
 
 import project.Logging_Spec
 import project.Metadata_Spec
@@ -119,6 +120,7 @@ main filter=Nothing =
         Embedded_Native_Libs_Spec.add_specs suite_builder
         File_Spec.add_specs suite_builder
         Temporary_File_Spec.add_specs suite_builder
+        Write_Operation_Spec.add_specs suite_builder
         File_Read_Spec.add_specs suite_builder
         Input_Stream_Spec.add_specs suite_builder
         Reporting_Stream_Decoder_Spec.add_specs suite_builder

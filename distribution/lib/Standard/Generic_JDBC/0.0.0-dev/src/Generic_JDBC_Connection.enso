@@ -171,10 +171,11 @@ type Generic_JDBC_Connection
 
        ## Arguments
         - `sql`: The SQL query or statement to execute.
-        - `write_operation`: if set to `True`, the statement is expected to be a
-          write operation and will only run if the output context is enabled. If
-          set to `False`, it is expected to write nothing and will run
-          regardless of the output context. Defaults to `True`.
+        - `write_operation`: if `True` (the default), this happens only while
+          writing is enabled: press the Write button ▶. If `False`, it also
+          runs while writing is disabled, for real, each time the component
+          runs, unless an input comes from a dry run. Set it to `False` for a
+          statement that writes nothing. It repeats on every run.
 
        ## Returns
        - the row count for a SQL DML statement, or 0 for SQL statements that
@@ -190,7 +191,7 @@ type Generic_JDBC_Connection
 
        Returns an Integer
 
-    execute self (sql : Text = (Missing_Argument.throw "sql")) (write_operation : Boolean = True) -> Integer =
+    execute self (sql : Text = (Missing_Argument.throw "sql")) (write_operation : Boolean = True) -> Integer = Context.Output.with_write_operation write_operation [sql] <|
         if write_operation then Context.Output.check_enabled disabled_message="As writing is disabled, cannot execute an update query. Press the Write button ▶ to perform the operation."
         self.jdbc_connection.with_prepared_statement sql statement_setter stmt->
             stmt.executeUpdate

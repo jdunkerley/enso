@@ -400,8 +400,11 @@ fetch (uri:(URI | Text)=(Missing_Argument.throw "uri")) (method:HTTP_Method=..Ge
     - `response_format`: The format to use for interpreting the response.
       Defaults to `Auto_Detect`. If `Raw_Response` is selected or if the format
       cannot be determined automatically, a raw HTTP `Response` will be returned.
-    - `write_operation`: perform the operation only if the `Output` context is
-      enabled. Defaults to `True`.
+    - `write_operation`: if `True` (the default), this happens only while
+      writing is enabled: press the Write button ▶. If `False`, it also runs
+      while writing is disabled, for real, each time the component runs, unless
+      an input comes from a dry run. It repeats on every run, sending the
+      request again.
 
    ## Examples
    ### Write a text string to an HTTP endpoint.
@@ -529,7 +532,7 @@ fetch (uri:(URI | Text)=(Missing_Argument.throw "uri")) (method:HTTP_Method=..Ge
 @headers (Widget.from Header)
 @response_format Data_Read_Helpers.format_widget_with_raw_response
 post : (URI | Text) -> Request_Body -> HTTP_Method -> Vector (Header | Pair Text Text) -> File_Format -> Boolean -> Any ! Request_Error | HTTP_Error
-post (uri:(URI | Text)=(Missing_Argument.throw "uri")) (body:Request_Body=..Empty) (method:HTTP_Method=..Post) (headers:(Vector (Header | Pair Text Text))=[]) (response_format = Auto_Detect) write_operation:Boolean=True =
+post (uri:(URI | Text)=(Missing_Argument.throw "uri")) (body:Request_Body=..Empty) (method:HTTP_Method=..Post) (headers:(Vector (Header | Pair Text Text))=[]) (response_format = Auto_Detect) write_operation:Boolean=True = Context.Output.with_write_operation write_operation [uri, body, headers] <|
     response = HTTP.post uri body method headers write_operation
     Data_Read_Helpers.decode_http_response_following_data_links response (Data_Read_Helpers.handle_legacy_format "post" "response_format" response_format)
 
@@ -556,11 +559,16 @@ post (uri:(URI | Text)=(Missing_Argument.throw "uri")) (body:Request_Body=..Empt
       to `HTTP_Method.Get`.
     - `headers`: The headers to send with the request. Defaults to an empty
       vector.
+    - `write_operation`: if `True` (the default), this happens only while
+      writing is enabled: press the Write button ▶. If `False`, it also runs
+      while writing is disabled, for real, each time the component runs, unless
+      an input comes from a dry run. It repeats on every run, downloading again
+      where `replace_existing` says to.
 @uri (Text_Input)
 @method HTTP_Method.default_fetch_widget
 @headers (Widget.from Header)
-download : (URI | Text) -> Writable_File -> Download_Mode -> HTTP_Method -> Vector (Header | Pair Text Text) -> File ! Request_Error | HTTP_Error
-download (uri:(URI | Text)=(Missing_Argument.throw "uri")) file:Writable_File (replace_existing:Download_Mode=..If_Not_Exists) (method:HTTP_Method=..Get) (headers:(Vector (Header | Pair Text Text))=[]) =
+download : (URI | Text) -> Writable_File -> Download_Mode -> HTTP_Method -> Vector (Header | Pair Text Text) -> Boolean -> File ! Request_Error | HTTP_Error
+download (uri:(URI | Text)=(Missing_Argument.throw "uri")) file:Writable_File (replace_existing:Download_Mode=..If_Not_Exists) (method:HTTP_Method=..Get) (headers:(Vector (Header | Pair Text Text))=[]) write_operation:Boolean=True = Context.Output.with_write_operation write_operation [uri, file] <|
     Context.Output.check_enabled disabled_message="As writing is disabled, cannot download to a file. Press the Write button ▶ to perform the operation."
     if replace_existing.should_download file . not then file.file else
         response = HTTP.fetch uri method headers cache_policy=Cache_Policy.No_Cache
