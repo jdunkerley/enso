@@ -260,8 +260,9 @@ type Dialect_Flag
     ## ---
        private: true
        ---
-       Specifies if, while writing is disabled, the backend reads in a
-       transaction that is rolled back, so that what a query writes is not kept.
+       Specifies if, while writing is disabled, the backend runs a user's SQL to
+       read in a transaction that is rolled back, so that what it writes is not
+       kept.
     Rolls_Back_Reads_In_Design_Mode
 
     ## ---
