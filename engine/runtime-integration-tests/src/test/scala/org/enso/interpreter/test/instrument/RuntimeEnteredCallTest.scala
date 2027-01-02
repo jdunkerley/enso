@@ -145,17 +145,16 @@ class RuntimeEnteredCallTest
     )
   }
 
-  private def untilComplete(contextId: UUID): Seq[Api.Response] = {
+  private def until(last: Api): Unit = {
     val received = mutable.ListBuffer[Api.Response]()
-    while (
-      !received.lastOption
-        .exists(_.payload == Api.ExecutionComplete(contextId))
-    )
+    while (!received.lastOption.exists(_.payload == last))
       received += context
         .receiveWithTimeout(60)
-        .getOrElse(fail(s"No end of the run: $received"))
-    received.toSeq
+        .getOrElse(fail(s"No $last in $received"))
   }
+
+  private def untilComplete(contextId: UUID): Unit =
+    until(Api.ExecutionComplete(contextId))
 
   private def request(payload: ApiRequest): Unit =
     context.send(Api.Request(UUID.randomUUID(), payload))
@@ -176,6 +175,7 @@ class RuntimeEnteredCallTest
       )
     )
     request(Api.CreateContextRequest(contextId))
+    until(Api.CreateContextResponse(contextId))
     request(
       Api.PushContextRequest(
         contextId,

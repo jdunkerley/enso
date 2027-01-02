@@ -316,7 +316,8 @@ object ProgramExecutionSupport {
           )
         }
       case item :: tail =>
-        val callInfo = executionFrame.cache
+        val callerCache = executionFrame.cache
+        val callInfo = callerCache
           .asInstanceOf[RuntimeCache.Immutable]
           .getCall(item.expressionId)
         if (callInfo != null) {
@@ -327,7 +328,7 @@ object ProgramExecutionSupport {
           val hasOtherArguments = EnteredCall.enter(
             contextId,
             item.expressionId,
-            executionFrame.cache,
+            callerCache,
             InstrumentFrame(
               Api.StackItem.LocalCall(item.expressionId),
               item.cache,
