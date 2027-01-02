@@ -209,7 +209,7 @@ public class NumberParser extends IncrementalDatatypeParser {
   private static boolean hasSign(String text) {
     for (int i = 0; i < text.length(); i++) {
       switch (text.charAt(i)) {
-        case '-', '−', '+', '(' -> {
+        case '-', '\u2212', '+', '(' -> {
           return true;
         }
         default -> {}
