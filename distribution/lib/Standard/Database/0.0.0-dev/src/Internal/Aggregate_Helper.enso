@@ -147,7 +147,10 @@ aggregate table:DB_Table group_by:(Vector | Text | Integer | Regex) columns:Vect
     if normalized_group_by.is_empty && columns.is_empty then Missing_Argument.throw "columns" "Provide a value for either the `group_by` or `columns` arguments." else
         ## This is a fix for #10321 - if the source query contains an ORDER BY,
            we need to push it into a subquery to not interfere with aggregations.
-        ordered_table = if table.context.orders.not_empty then table.as_subquery else table
+           A `LIMIT` too: beside the aggregates it would limit their result, and
+           not the rows they are made of.
+        is_plain = table.context.orders.is_empty && table.context.limit.is_nothing
+        ordered_table = if is_plain then table else table.as_subquery
 
         validated = Aggregate_Column_Helper.prepare_aggregate_columns (ordered_table:Table).column_naming_helper normalized_group_by columns ordered_table error_on_missing_columns=error_on_missing_columns
 

@@ -100,7 +100,8 @@ type DB_Table
        The limit is applied at the very end, so the new Table behaves exactly as
        the old one, just limiting its results when being materialized.
        Specifically, applying further filters will still apply to the whole
-       result set and the limit will be taken after applying these filters.
+       result set and the limit will be taken after applying these filters. An
+       aggregate is made of the rows of the limit only.
 
        ## Arguments
         - `max_rows`: The maximum number of rows to get from the table. A
