@@ -32,6 +32,13 @@ add_specs suite_builder =
             t6 = t5.parse type=Value_Type.Float
             t6.at "floats" . to_vector . should_equal [0.0, 0.0, 1.0, 0.1, 0.123, -0.1, 0.1, 0.0, 0.1234, Nothing, 11111111.111]
 
+        group_builder.specify "should choose the separators of a column knowing how it writes negatives" <|
+            # The first sign is a `-`, so the bracketed numbers are read by no separators, and say
+            # nothing of which ones the column uses.
+            t1 = Table.new [["x", ["-1", "(1,5)", "(2,5)", "3.5"]]]
+            t2 = t1.parse type=Value_Type.Float
+            t2.at "x" . to_vector . should_equal [-1, Nothing, Nothing, 3.5]
+
         group_builder.specify "should parse leading zeros in numbers" <|
             t1 = Table.new [["ints", ["0", "+00", "-00", "+01", "-01", "01", "000", "0010", "12345", Nothing]]]
             t2 = Table.new [["floats", ["0.0000", ".0", "00.", "01.0", "-0010.0000", "1.0000"]]]
@@ -399,6 +406,38 @@ add_specs suite_builder =
             r2 = t1.parse columns=["nonexistent column :D", -42] error_on_missing_columns=False on_problems=..Report_Warning
             r2 . should_equal t1
             Problems.assume_no_problems r2
+
+    suite_builder.group "Parsing numbers with mixed separators" group_builder->
+        ## Parses `values` and the same values in the opposite order, which must give the same
+           results in the opposite order.
+        check values expected type=Auto =
+            Column.from_vector "x" values . parse type . to_vector . should_equal expected
+            Column.from_vector "x" values.reverse . parse type . to_vector . should_equal expected.reverse
+
+        group_builder.specify "gives a column one meaning for its separators" <|
+            check ["1,234", "5,67"] [1.234, 5.67]
+            check ["1,234", "5,67"] [1.234, 5.67] Value_Type.Float
+            check ["1.234", "1.234,5"] [1234.0, 1234.5] Value_Type.Float
+            check ["12345", "1,5"] [12345.0, 1.5] Value_Type.Float
+            check ["12345", "1,234"] [12345, 1234] Value_Type.Float
+            Problems.assume_no_problems (Column.from_vector "x" ["1,234", "5,67"] . parse Value_Type.Float)
+
+        group_builder.specify "leaves a column text when no meaning fits all of it" <|
+            check ["12,34", "1,234", "1.5"] ["12,34", "1,234", "1.5"]
+            check ["1.5", "2,5"] ["1.5", "2,5"]
+
+        group_builder.specify "empties the misfits of an asked-for type, naming the separators used" <|
+            check ["1,234", "12,34", "1.5"] [1234, Nothing, 1.5] Value_Type.Float
+            check ["1.234", "1,234"] [Nothing, 1234] Value_Type.Integer
+            r = Column.from_vector "x" ["1,234", "12,34", "1.5"] . parse Value_Type.Float
+            w = Problems.get_attached_warnings r . find w-> w.is_a Invalid_Format
+            w.cells . should_equal ["12,34"]
+            w.to_display_text . should_contain "`.` as the decimal point and `,` as the thousands separator"
+
+        group_builder.specify "says nothing of separators when a misfit is no number under any" <|
+            r = Column.from_vector "x" ["1,234", "abc"] . parse Value_Type.Float
+            r.to_vector . should_equal [1234, Nothing]
+            Problems.get_attached_warnings r . should_equal [Invalid_Format.Error "x" Value_Type.Float 1 ["abc"]]
 
     suite_builder.group "Column.parse" group_builder->
         group_builder.specify "should correctly parse integers" <|
