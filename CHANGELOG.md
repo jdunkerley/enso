@@ -90,6 +90,9 @@
 - [The slider of a number argument with a minimum and a maximum, such as the
   month of `Date.new`, shows its filled part clearly, also on a selected
   node.][967]
+- [Components made from a visualization, such as the filters of a selection in a
+  scatter plot or what a table has filtered, sorted and hidden, are now one
+  component for each step, connected one after another.][1306]
 - [An argument that takes a value or a list of them, such as
   `Text | Vector Text`, offers the list as a kind of its own. Switching from a
   text to the list wraps the text in a list, and switching back keeps a single
@@ -870,6 +873,7 @@
 [1130]: https://github.com/jdunkerley/enso/pull/1130
 [960]: https://github.com/jdunkerley/enso/pull/960
 [953]: https://github.com/jdunkerley/enso/pull/953
+[1306]: https://github.com/jdunkerley/enso/pull/1306
 [1217]: https://github.com/jdunkerley/enso/pull/1217
 [949]: https://github.com/jdunkerley/enso/pull/949
 [940]: https://github.com/jdunkerley/enso/pull/940

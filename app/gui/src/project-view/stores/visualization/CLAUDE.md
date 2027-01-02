@@ -188,6 +188,19 @@ imports a bare name outside the list (or uses a dynamic `import()`). Widening
 the list widens what every library can rely on, so it is the owner's decision
 (`sql-formatter` was added for the SQL Query view, approved 2026-11-16).
 
+## The components a visualization makes
+
+`config.createNodes({ content, commit: true })` takes a `Pattern`: a function of
+the visualized node's expression. The graph splits a chain of method calls on
+that node (`node.filter a . sort b`) into a component for each call, one below
+the other, each reading the one before it, in one undo step, with the last one
+selected (`components/GraphEditor/chainNodes.ts`). Chains given in one call that
+begin alike share those components. So a library's visualization, or a plain
+action of a value (`Viz_Actions`) whose template is `first . second`, needs to
+do nothing: write the chain. An expression that is anything else, and one call,
+is one component. Calls made separately (one `createNodes` each) each read the
+visualized node, so make what belongs in one line of components one chain.
+
 ## Tests
 
 - `__tests__/folderLoader.test.ts`, `libraryVisualizations.test.ts` — the
