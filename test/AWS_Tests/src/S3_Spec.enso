@@ -40,7 +40,9 @@ api_pending = if test_credentials.is_error then test_credentials.catch.message e
 
 bucket_name = "enso-data-samples"
 writable_bucket_name = "enso-ci-s3-test-stage"
-writable_root = S3_File.new "s3://"+writable_bucket_name+"/" test_credentials
+# Without credentials its groups are pending, but they are still built, and an
+# error here would stop the whole suite.
+writable_root = S3_File.new "s3://"+writable_bucket_name+"/" (test_credentials.catch Any _->(AWS_Credential.Key "none" "none"))
 not_a_bucket_name = "not_a_bucket_enso"
 
 delete_on_panic file ~action =
