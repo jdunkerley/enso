@@ -29,6 +29,9 @@
   `on` and `by` of `Vector.sort`, can have its function created too: a
   component's `+` menu of further arguments has "Create function for on", which
   writes the function and opens it as a frame.][1145]
+- [A tall component, such as a table being typed in or a text of several lines,
+  no longer hides what is below it: a component under it is shown just below,
+  also in a project you only open. Where you put it is not changed.][1291]
 - [Typing a comment no longer runs the program again: neither the comment of a
   component nor the documentation of a function. A program that is running goes
   on.][1130]
@@ -77,6 +80,10 @@
   Connections can be made between the components of a frame, from its
   parameters, and from components outside it; a value from inside a frame cannot
   be connected to a component outside it.][997]
+- [The Geo Map works with no account and no access token: its background map is
+  OpenFreeMap, and your data is never sent anywhere. Without a network your data
+  still shows, over the outlines of the countries. The Mapbox token setting is
+  gone.][1313]
 - [A function written in place as an argument, such as the `item-> ...` of
   `prices.map`, can be opened below its component as a frame of components: its
   parameters are inputs, each line of its body is a component, and values from
@@ -87,6 +94,9 @@
 - [The slider of a number argument with a minimum and a maximum, such as the
   month of `Date.new`, shows its filled part clearly, also on a selected
   node.][967]
+- [Components made from a visualization, such as the filters of a selection in a
+  scatter plot or what a table has filtered, sorted and hidden, are now one
+  component for each step, connected one after another.][1306]
 - [An argument that takes a value or a list of them, such as
   `Text | Vector Text`, offers the list as a kind of its own. Switching from a
   text to the list wraps the text in a list, and switching back keeps a single
@@ -652,6 +662,10 @@
 
 #### Enso Standard Library
 
+- [PostgreSQL tables of other schemas can be picked, queried and uploaded to:
+  `query (..Table_Name "orders" "sales")`. `update_rows` also takes whole
+  numbers into smaller integer columns, and the server refuses a number that
+  does not fit.][1323]
 - [Uploading to PostgreSQL is much faster: `select_into_database_table`,
   `update_rows` and the new `bulk_load` use `COPY`. Times are now cut to the
   microsecond, with a warning, rather than rounded.][1317]
@@ -752,6 +766,10 @@
   and every argument has a widget][800]
 - [`Date.yesterday` and `Date.tomorrow` give the day before and after
   today.][789]
+- [`add_group_number ..Equal_Count` makes the number of groups you ask for in
+  memory too, their sizes differing by at most one, the larger first, as
+  databases do: 9 rows in 4 groups are 3, 2, 2 and 2, where memory made three
+  groups of 3. Existing workflows can get other group numbers.][1322]
 - [EDI files are read by the new Standard.EDI library; add
   `from Standard.EDI import all` to use `EDI_Format` by name.][733]
 - [Fixed-width text files are read by the new Standard.Fixed_Width library; add
@@ -797,6 +815,8 @@
   (the IDE's Log SQL queries setting), each statement is logged with the
   connection's URL, with common forms of a password in it masked. Only the SQL
   text is logged, never the values bound to a query's parameters.
+- [A table in memory has `limit`, as a database table does, so a workflow with
+  it runs on both.][1322]
 - [`log_message` logs under a `User.` logger name, so the IDE can show your own
   log messages separately from the libraries'.][339]
 - [Database connections and tables can be saved as local datalinks][276]:
@@ -831,6 +851,7 @@
   respectively). Strava's `stats` function keeps its own `statistics` tag, which
   now has a real bar-chart icon rather than falling back to the logo too.
 
+[1323]: https://github.com/jdunkerley/enso/pull/1323
 [1317]: https://github.com/jdunkerley/enso/pull/1317
 [1246]: https://github.com/jdunkerley/enso/pull/1246
 [1314]: https://github.com/jdunkerley/enso/pull/1314
@@ -846,11 +867,13 @@
 [1212]: https://github.com/jdunkerley/enso/pull/1212
 [1243]: https://github.com/jdunkerley/enso/pull/1243
 [1012]: https://github.com/jdunkerley/enso/pull/1012
+[1291]: https://github.com/jdunkerley/enso/pull/1291
 [1256]: https://github.com/jdunkerley/enso/pull/1256
 [1145]: https://github.com/jdunkerley/enso/pull/1145
 [1249]: https://github.com/jdunkerley/enso/pull/1249
 [1126]: https://github.com/jdunkerley/enso/pull/1126
 [1225]: https://github.com/jdunkerley/enso/pull/1225
+[1313]: https://github.com/jdunkerley/enso/pull/1313
 [1202]: https://github.com/jdunkerley/enso/pull/1202
 [1235]: https://github.com/jdunkerley/enso/pull/1235
 [1258]: https://github.com/jdunkerley/enso/pull/1258
@@ -874,6 +897,7 @@
 [1130]: https://github.com/jdunkerley/enso/pull/1130
 [960]: https://github.com/jdunkerley/enso/pull/960
 [953]: https://github.com/jdunkerley/enso/pull/953
+[1306]: https://github.com/jdunkerley/enso/pull/1306
 [1217]: https://github.com/jdunkerley/enso/pull/1217
 [949]: https://github.com/jdunkerley/enso/pull/949
 [940]: https://github.com/jdunkerley/enso/pull/940
@@ -913,6 +937,7 @@
 [904]: https://github.com/jdunkerley/enso/pull/904
 [902]: https://github.com/jdunkerley/enso/pull/902
 [800]: https://github.com/jdunkerley/enso/pull/800
+[1322]: https://github.com/jdunkerley/enso/pull/1322
 [795]: https://github.com/jdunkerley/enso/pull/795
 [790]: https://github.com/jdunkerley/enso/pull/790
 [789]: https://github.com/jdunkerley/enso/pull/789

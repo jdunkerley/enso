@@ -28,7 +28,6 @@ test('the Engine section has the switch, on, and a change is sent', async ({
     TEXT.localVersionsSettingsSection,
     TEXT.engineSettingsSection,
     TEXT.engineLogsSettingsSection,
-    TEXT.mapsSettingsSection,
   ])
   // By role: the name of the (i) beside it, "About Pre-start the engine", holds the label too.
   const toggle = settingsPanel(page).getByRole('switch', { name: TEXT.preStartEngineSetting })

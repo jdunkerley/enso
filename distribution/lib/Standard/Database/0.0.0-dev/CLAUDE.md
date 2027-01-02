@@ -101,6 +101,9 @@ raw = conn.query (..Raw_SQL "SELECT id, name FROM users WHERE active = true")
   `take`) wraps it with `DB_Table.as_ordered_subquery`, not `as_subquery`: a
   database promises an order only by the `ORDER BY` of the outermost query (SQL
   Server ignores one in a subquery).
+- A column of a subquery, a union or a literal table is called
+  `name_in_subquery name` inside of it (`SQL_IR_Source.enso`), not `name`:
+  SQLite cannot read one named `True` or `False` there.
 
 ## Things to avoid in generated code
 

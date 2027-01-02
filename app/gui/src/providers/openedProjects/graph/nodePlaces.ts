@@ -113,6 +113,8 @@ interface Size {
   bare: Point
   size: Point
   open: boolean
+  /** Taller than a row with nothing open on it (see `PushNode.covers`). */
+  covers?: boolean | undefined
   /** Of these, its frame or its rows, without the visualization under them. */
   extent?: Point | undefined
 }
@@ -140,13 +142,22 @@ function sizeOf(
   // (A frame hangs from one line: a node has no rows with it, and its extent has the height.)
   const node = frame ? Vec2.FromXY(bare) : (rows ?? Vec2.FromXY(given))
   const box = nodeBox(Vec2.Zero, node, vis, frame)
+  const open = vis?.visible === true || frame != null || rows != null || isLarger
   return {
     bare,
     size: { x: box.right - box.left, y: box.bottom - box.top },
-    open: vis?.visible === true || frame != null || rows != null || isLarger,
+    open,
+    // By its own widgets alone: a table that is typed in, a text of several lines.
+    covers: !open && height == null && bare.y > BODY_ROW_HEIGHT + 1,
     extent: frame ?? rows,
   }
 }
+
+/** As a layout saved with the places of nodes was made: nothing moved for a node merely tall. */
+const uncovered = <T extends { covers?: boolean | undefined }>(node: T) => ({
+  ...node,
+  covers: false,
+})
 
 /** The size as it was saved, for a node that is not measured; `undefined` when it does not say. */
 function savedSizeOf(node: PlacesNode): Size | undefined {
@@ -288,7 +299,7 @@ export function useNodePlaces(
       if (waits) next = Math.min(next, shrinkAt)
       used.set(id, {
         ...size,
-        ...(waits ? largest : {}),
+        ...(waits ? { ...largest, covers: size.covers === true || old?.covers === true } : {}),
         savedSize,
         shrinkAt: waits ? shrinkAt : undefined,
         isCached: !isMeasured && old?.isCached === true,
@@ -358,7 +369,7 @@ export function useNodePlaces(
   }
 
   function looksAsSaved(nodes: readonly PlacesNode[], homes: ReadonlyMap<string, NodePlace>) {
-    const { places } = derivePushes(withHomes(nodes, homes))
+    const { places } = derivePushes(withHomes(nodes, homes).map(uncovered))
     return nodes.every(
       (node) => !isUnmarked(node) || isSamePlace(places.get(node.id), pointOf(node.home!)),
     )
@@ -404,27 +415,34 @@ export function useNodePlaces(
         contacts: home?.contacts ?? [],
         earlier: home?.earlier,
       }
-      const { bare, size, open } = used.get(id)!
-      return { id, bare, size, open, fixed: fixed || (!solved && isUnmarked(node)), ...place }
+      const { bare, size, open, covers } = used.get(id)!
+      const isFixed = fixed || (!solved && isUnmarked(node))
+      return { id, bare, size, open, covers, fixed: isFixed, ...place }
     })
   }
 
   // === Saved sizes ===
 
   /**
-   * The sizes to save of each node, for the next first picture: of what is open, and of what is
-   * pushed. `undefined` while they are not known: before all is measured, during a drag, and in a
+   * The sizes to save of each node, for the next first picture: of what is open, of what covers
+   * another, and of what is pushed. `undefined` while they are not known: before all is measured, during a drag, and in a
    * method that is saved with places, whose first picture is these.
    */
   const sizes = shallowRef<ReadonlyMap<NodeId, CachedSizes>>()
 
-  function sizesOf(nodes: readonly PlacedNode[], places: ReadonlyMap<string, Point>) {
+  function sizesOf(
+    nodes: readonly PlacedNode[],
+    { places, pushes }: ReturnType<typeof derivePushes>,
+  ) {
+    const covering = new Set(pushes.flatMap((push) => (push.covering ? [push.by] : [])))
     return new Map(
       nodes.map((node): [NodeId, CachedSizes] => {
         const isPushed = !isSamePlace(places.get(node.id), node.home)
         return [
           node.id as NodeId,
-          node.open || isPushed ? sizesToSave(used.get(node.id as NodeId)!) : {},
+          node.open || isPushed || covering.has(node.id) ?
+            sizesToSave(used.get(node.id as NodeId)!)
+          : {},
         ]
       }),
     )
@@ -438,8 +456,14 @@ export function useNodePlaces(
     const placed = input.value.filter(({ home }) => home)
     return (
       !placed.some(
-        ({ vis, frame, inRows, height, width }) =>
-          vis?.visible || frame || inRows || height != null || width != null,
+        ({ vis, frame, inRows, height, width, cached }) =>
+          vis?.visible ||
+          frame ||
+          inRows ||
+          height != null ||
+          width != null ||
+          // Saved only of a node that is open, covers another or was pushed.
+          (cached?.bareSize?.height ?? 0) > BODY_ROW_HEIGHT,
       ) || placed.every((node) => node.isMeasured || savedSizeOf(node) != null)
     )
   })
@@ -456,11 +480,12 @@ export function useNodePlaces(
       if (draftFrame) drafts.set(id, sizeOf(used.get(id)!.bare, vis, draftFrame, undefined, node))
     }
     const nodes = placedNodes(false).map((node) => ({ ...node, ...drafts.get(node.id) }))
-    const derived = derivePushes(nodes).places
+    const picture = derivePushes(nodes)
+    const derived = picture.places
     if (drafts.size === 0)
       sizes.value =
         isAllMeasured(input.value) && !input.value.some(isUnmarked) ?
-          sizesOf(nodes, derived)
+          sizesOf(nodes, picture)
         : undefined
     const places = new Map<NodeId, Vec2>()
     for (const [id, { x, y }] of derived)
