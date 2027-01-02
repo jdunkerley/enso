@@ -810,8 +810,8 @@ postgres_specific_spec suite_builder create_connection_fn db_name setup =
 
         group_builder.specify "should read a table or view as it is" <|
             name = Name_Generator.random_name "design-mode-view"
-            data.connection.execute 'CREATE VIEW "'+name+'" AS SELECT set_config(' + "'enso.view_read', 'on', false) AS v"
-            Panic.with_finalizer (data.connection.execute 'DROP VIEW "'+name+'"') <|
+            data.connection.execute ('CREATE VIEW "'+name+'" AS SELECT set_config(' + "'enso.view_read', 'on', false) AS v") . should_succeed
+            Panic.with_finalizer (data.connection.execute ('DROP VIEW "'+name+'"')) <|
                 Context.Output.with_disabled <|
                     data.connection.read (..Table_Name name) . row_count . should_equal 1
                 # No transaction was rolled back around it: the setting stayed.
@@ -821,9 +821,9 @@ postgres_specific_spec suite_builder create_connection_fn db_name setup =
             with_wiping_function name-> _->
                 sequence = '"' + name + '-sequence"'
                 temporary = '"' + name + '-temporary"'
-                data.connection.execute "CREATE SEQUENCE " + sequence
-                data.connection.execute ('CREATE FUNCTION ' + temporary + '() RETURNS int LANGUAGE plpgsql AS $body$BEGIN CREATE TEMPORARY TABLE "design_mode_tmp" (x int) ON COMMIT DROP; RETURN 1; END$body$')
-                Panic.with_finalizer (data.connection.execute "DROP SEQUENCE " + sequence + "; DROP FUNCTION " + temporary + "()") <|
+                data.connection.execute ("CREATE SEQUENCE " + sequence) . should_succeed
+                data.connection.execute ('CREATE FUNCTION ' + temporary + '() RETURNS int LANGUAGE plpgsql AS $body$BEGIN CREATE TEMPORARY TABLE "design_mode_tmp" (x int) ON COMMIT DROP; RETURN 1; END$body$') . should_succeed
+                Panic.with_finalizer (data.connection.execute ("DROP SEQUENCE " + sequence + "; DROP FUNCTION " + temporary + "()")) <|
                     Context.Output.with_disabled <|
                         data.connection.read (..Raw_SQL ("SELECT nextval('" + sequence + "') AS n")) . at "n" . to_vector . should_equal [1]
                         data.connection.read (..Raw_SQL ('SELECT * FROM "' + name + '" FOR SHARE')) . row_count . should_equal 1
