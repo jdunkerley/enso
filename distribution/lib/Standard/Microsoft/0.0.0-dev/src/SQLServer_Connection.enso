@@ -22,12 +22,13 @@ import Standard.Database.Internal.Common.Connections_Helpers
 import Standard.Database.Internal.Common.Encoding_Limited_Naming_Properties.Encoding_Limited_Naming_Properties
 import Standard.Database.Internal.Connection.Entity_Naming_Properties.Entity_Naming_Properties
 import Standard.Database.Internal.Data_Link_Setup.Data_Link_Setup
+import Standard.Database.Internal.Internals_Access
 import Standard.Database.Internal.JDBC_Connection
 import Standard.Database.SQL.SQL_Statement
 import Standard.Database.SQL.SQL_Builder
 import Standard.Database.SQL_Query.SQL_Query
 from Standard.Database.Connection.Connection import make_database_selector, make_schema_selector, make_structure_creator, make_table_name_selector, make_table_name_with_schema_selector, make_table_types_selector
-from Standard.Database.Errors import SQL_Error, Table_Already_Exists, Table_Not_Found
+from Standard.Database.Errors import Different_Connections, SQL_Error, Table_Already_Exists, Table_Not_Found
 from Standard.Database.Internal.Upload.Helpers.Default_Arguments import first_column_name_in_structure
 from Standard.Database.Internal.Upload.Helpers.Insert_In_Memory import attach_cut_time_warning, check_load_types, insert_in_memory_rows
 from Standard.Database.Internal.Upload.Operations.Create import create_table_implementation
@@ -395,10 +396,15 @@ type SQLServer_Connection
         - `key_columns`: the names of the columns to index, in order.
         - `as`: the name of the index. Defaults to `<table>_INDEX`.
         - `replace_if_present`: if set to `True`, an index of the same name on
-          the table is replaced.
+          the table is replaced; it stays if the new one cannot be made.
 
        ## Returns
        A `DB_Table` referencing the table.
+
+       ## Errors
+        - `Different_Connections` if `table` is a `DB_Table` of another
+          connection.
+        - `SQL_Error` if the server cannot make the index.
     @table (make_table_name_selector add_custom=True)
     @key_columns _column_names_widget
     @as Text_Input
@@ -409,11 +415,15 @@ type SQLServer_Connection
         table_name.if_not_error <|
             quote name = '"' + name.replace '"' '""' + '"'
             index = quote (if as == "" then table_name + "_INDEX" else as) + ' ON ' + quote table_name
-            dropped = if replace_if_present && key_columns.not_empty then self.execute_update ("DROP INDEX IF EXISTS " + index) else Nothing
-            dropped.if_not_error <|
-                created = if key_columns.is_empty then Nothing else self.execute_update ('CREATE INDEX ' + index + ' (' + (key_columns.map quote . join ', ') + ')')
-                created.if_not_error <|
-                    if table.is_a DB_Table then table else self.query (SQL_Query.Table_Name table_name)
+            ## In one transaction, so that an index that is to be replaced stays
+               if the new one cannot be made.
+            created = if key_columns.is_empty then Nothing else
+                self.jdbc_connection.run_within_transaction <|
+                    dropped = if replace_if_present then self.execute_update ("DROP INDEX IF EXISTS " + index) else Nothing
+                    dropped.if_not_error <|
+                        self.execute_update ('CREATE INDEX ' + index + ' (' + (key_columns.map quote . join ', ') + ')')
+            created.if_not_error <|
+                if table.is_a DB_Table then table else self.query (SQL_Query.Table_Name table_name)
 
     ## ---
        private: true
@@ -648,7 +658,7 @@ private _resolve_table connection table = case table of
     _ : Text -> table
     _ : DB_Table ->
         names = table.table_name_schema
-        if names.is_nothing then Error.throw (Illegal_Argument.Error "Cannot use a non-trivial DB_Table to select table.") else
+        if (Internals_Access.get_connection table).jdbc_connection != connection.jdbc_connection then Error.throw Different_Connections.Error else if names.is_nothing then Error.throw (Illegal_Argument.Error "Cannot use a non-trivial DB_Table to select table.") else
             if names.length == 2 && names.first != connection.schema then Error.throw (Illegal_Argument.Error "Cannot use a DB_Table from a different schema to select table.") else names.last
     _ -> Error.throw (Illegal_Argument.Error "Expect table name or a DB_Table.")
 

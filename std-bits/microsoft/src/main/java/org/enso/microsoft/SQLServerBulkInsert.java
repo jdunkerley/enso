@@ -136,7 +136,7 @@ public final class SQLServerBulkInsert implements BulkInsert {
     options.setCheckConstraints(true);
     options.setFireTriggers(true);
     options.setBatchSize(BATCH_ROWS);
-    options.setBulkCopyTimeout(0);
+    options.setBulkCopyTimeout(copyTimeout(connection, numRows));
     try (var bulk = new SQLServerBulkCopy(connection.unwrap(SQLServerConnection.class));
         var progress = ProgressReporter.createWithStep("batchInsert", numRows, BATCH_ROWS)) {
       bulk.setBulkCopyOptions(options);
@@ -154,6 +154,19 @@ public final class SQLServerBulkInsert implements BulkInsert {
         }
         throw e;
       }
+    }
+  }
+
+  /**
+   * The `queryTimeout` of the connection for each batch, as it applies to each batch of plain
+   * inserts; 0, which is no limit, if it has none.
+   */
+  private static int copyTimeout(Connection connection, int numRows) throws SQLException {
+    // A statement starts with the timeout that the connection was given.
+    try (var statement = connection.createStatement()) {
+      long batches = (numRows + BATCH_ROWS - 1L) / BATCH_ROWS;
+      long seconds = Math.max(0, statement.getQueryTimeout()) * batches;
+      return (int) Math.min(seconds, Integer.MAX_VALUE);
     }
   }
 

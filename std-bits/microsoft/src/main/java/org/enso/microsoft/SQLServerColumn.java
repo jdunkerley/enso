@@ -14,6 +14,7 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeFormatterBuilder;
 import java.time.temporal.ChronoField;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -37,6 +38,16 @@ record SQLServerColumn(
   private static final int UNBOUNDED = Integer.MAX_VALUE / 2;
   private static final BigInteger LEAST_LONG = BigInteger.valueOf(Long.MIN_VALUE);
   private static final BigInteger MOST_LONG = BigInteger.valueOf(Long.MAX_VALUE);
+
+  // Each has one more at its lower end than at its upper one.
+  private static final BigDecimal LEAST_MONEY = new BigDecimal("-922337203685477.5808");
+  private static final BigDecimal MOST_MONEY = new BigDecimal("922337203685477.5807");
+  private static final BigDecimal LEAST_SMALLMONEY = new BigDecimal("-214748.3648");
+  private static final BigDecimal MOST_SMALLMONEY = new BigDecimal("214748.3647");
+
+  private static final LocalDateTime FIRST_DATETIME = LocalDateTime.of(1753, 1, 1, 0, 0);
+  private static final LocalDateTime FIRST_SMALLDATETIME = LocalDateTime.of(1900, 1, 1, 0, 0);
+  private static final LocalDateTime LAST_SMALLDATETIME = LocalDateTime.of(2079, 6, 6, 23, 59);
 
   // Built once: a formatter for each value is a large part of the time of an upload.
   private static final DateTimeFormatter[] TIME = new DateTimeFormatter[8];
@@ -252,20 +263,21 @@ record SQLServerColumn(
       number = BigDecimal.valueOf(((Number) value).longValue());
     }
     var rounded = number.setScale(scale, RoundingMode.HALF_UP);
-    var most =
-        switch (type) {
-          case "money" -> new BigDecimal("922337203685477.5807");
-          case "smallmoney" -> new BigDecimal("214748.3647");
-          default -> null;
-        };
     boolean tooLarge =
-        most == null
-            ? rounded.precision() - rounded.scale() > precision - scale && rounded.signum() != 0
-            : rounded.abs().compareTo(most) > 0;
+        switch (type) {
+          case "money" -> outside(rounded, LEAST_MONEY, MOST_MONEY);
+          case "smallmoney" -> outside(rounded, LEAST_SMALLMONEY, MOST_SMALLMONEY);
+          default ->
+              rounded.signum() != 0 && rounded.precision() - rounded.scale() > precision - scale;
+        };
     if (tooLarge) {
       throw doesNotFit(value, row);
     }
     return rounded;
+  }
+
+  private static <T extends Comparable<? super T>> boolean outside(T value, T least, T most) {
+    return value.compareTo(least) < 0 || value.compareTo(most) > 0;
   }
 
   /** As the server does, spaces that end a text are cut where they are all that does not fit. */
@@ -323,12 +335,45 @@ record SQLServerColumn(
   }
 
   private String local(ZonedDateTime value, long row) throws SQLException {
-    long unit = unit(places());
-    // The server rounds `SMALLDATETIME` to the minute itself, from the seconds as they are.
-    long half = type.equals("smalldatetime") ? 0 : unit / 2;
-    LocalDateTime later = value.toLocalDateTime().plusNanos(half);
-    var rounded = later.withNano((int) (later.getNano() / unit * unit));
-    return year(rounded.getYear(), value, row, DATE_TIME[places()].format(rounded));
+    var given = value.toLocalDateTime();
+    var rounded =
+        switch (type) {
+          case "datetime" -> toTick(given);
+          // The server rounds to the minute itself, from the seconds as they are.
+          case "smalldatetime" -> given.truncatedTo(ChronoUnit.SECONDS);
+          default -> {
+            long unit = unit(places());
+            var later = given.plusNanos(unit / 2);
+            yield later.withNano((int) (later.getNano() / unit * unit));
+          }
+        };
+    checkRange(rounded, value, row);
+    return DATE_TIME[places()].format(rounded);
+  }
+
+  /**
+   * `DATETIME` counts in three hundredths of a second. The nearest is taken from the nanoseconds at
+   * once, and written as the milliseconds the server reads as that count.
+   */
+  private static LocalDateTime toTick(LocalDateTime value) {
+    long ticks = (value.getNano() * 300L + 500_000_000L) / 1_000_000_000L;
+    long millis = (ticks * 10 + 1) / 3;
+    return value.withNano(0).plusNanos(millis * 1_000_000);
+  }
+
+  private void checkRange(LocalDateTime rounded, Object value, long row) throws SQLException {
+    boolean outside =
+        switch (type) {
+          case "datetime" -> rounded.isBefore(FIRST_DATETIME) || rounded.getYear() > 9999;
+          case "smalldatetime" -> {
+            var minute = rounded.plusSeconds(30).truncatedTo(ChronoUnit.MINUTES);
+            yield outside(minute, FIRST_SMALLDATETIME, LAST_SMALLDATETIME);
+          }
+          default -> rounded.getYear() < 1 || rounded.getYear() > 9999;
+        };
+    if (outside) {
+      throw doesNotFit(value, row);
+    }
   }
 
   /**

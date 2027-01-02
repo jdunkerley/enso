@@ -450,6 +450,80 @@ add_specs suite_builder =
                     old_server_message 8 12 . should_equal Nothing
                     old_server_message Nothing 17 . should_equal Nothing
 
+                group_builder.specify "should keep the ends of the range of the money types" <|
+                    name = create '"m" MONEY, "s" SMALLMONEY'
+                    ## A float cannot tell the last places of the ends of `MONEY`.
+                    money = [-922337203685477, 922337203685477]
+                    small = [-214748.3648, 214748.3647]
+                    sql = 'SELECT DISTINCT CONCAT(CONVERT(VARCHAR(30), "m", 2), \'|\', CONVERT(VARCHAR(30), "s", 2)) AS v FROM "'+name+'"'
+                    sizes.each n->
+                        connection.truncate_table name . should_succeed
+                        append name (Table.new [["m", repeated money n], ["s", repeated small n]]) . should_succeed
+                        texts = connection.read (..Raw_SQL sql) . at "v" . to_vector
+                        texts . sort . should_equal ["-922337203685477.0000|-214748.3648", "922337203685477.0000|214748.3647"]
+                    append name (Table.new [["s", repeated [-214748.3649] 600]]) . should_fail_with SQL_Error
+                    append name (Table.new [["s", repeated [214748.3648] 600]]) . should_fail_with SQL_Error
+
+                group_builder.specify "should round a DATETIME as a plain insert does" <|
+                    ## It counts in three hundredths of a second.
+                    moment n = Date_Time.new 2024 7 1 12 30 15 nanosecond=n zone=Time_Zone.utc
+                    last = Date_Time.new 2024 12 31 23 59 59 nanosecond=999000000 zone=Time_Zone.utc
+                    moments = ([1600000, 1700000, 4999900, 5000100, 8333400, 999000000, 999999999] . map moment) + [last]
+                    count = moments.length
+                    stored_after n =
+                        name = create '"i" INT, "v" DATETIME'
+                        append name (Table.new [["i", numbered n], ["v", repeated moments n]]) . should_succeed
+                        sql = 'SELECT "i", CONVERT(VARCHAR(30), "v", 121) AS t FROM "'+name+'" WHERE "i" < '+count.to_text
+                        connection.read (..Raw_SQL sql) . sort "i" . at "t" . to_vector
+                    stored_after 600 . should_equal (stored_after count)
+
+                group_builder.specify "should name a date that a legacy date type cannot hold" <|
+                    name = create '"d" DATETIME, "s" SMALLDATETIME'
+                    moment year month day hour=0 minute=0 second=0 = Date_Time.new year month day hour minute second zone=Time_Zone.utc
+                    ends = [["d", [moment 1753 1 1, moment 9999 12 31 23 59 59]], ["s", [moment 1900 1 1, moment 2079 6 6 23 59 29]]]
+                    sizes.each n->
+                        append name (Table.new (ends.map pair-> [pair.first, repeated pair.second n])) . should_succeed
+                    check column value shown =
+                        values = 0.up_to 600 . to_vector . map i-> if i == 1 then value else (moment 2000 1 1)
+                        result = append name (Table.new [[column, values]])
+                        result.should_fail_with SQL_Error
+                        result.catch.to_display_text . should_contain ('Column "'+column+'", row 2: '+shown)
+                    check "d" (moment 1752 12 31) "1752-12-31"
+                    check "s" (moment 1899 12 31) "1899-12-31"
+                    check "s" (moment 2079 6 6 23 59 30) "2079-06-06"
+
+                group_builder.specify "should end a bulk copy that waits longer than the queryTimeout" <|
+                    table_name = Name_Generator.random_name "bulk_timeout"
+                    connection.execute 'CREATE TABLE "'+table_name+'" ("v" INT)' . should_succeed
+                    Panic.with_finalizer (connection.drop_table table_name) <|
+                        impatient = Database.connect connection_details (..Value [["queryTimeout", "3"]])
+                        Panic.with_finalizer impatient.close <|
+                            sizes.each n->
+                                ## A shared lock on the table: it can be read, but not written.
+                                connection.execute 'BEGIN TRANSACTION' . should_succeed
+                                Panic.with_finalizer (connection.execute 'ROLLBACK') <|
+                                    connection.execute_query 'SELECT * FROM "'+table_name+'" WITH (TABLOCK, HOLDLOCK)' . should_succeed
+                                    started = System.nano_time
+                                    result = impatient.bulk_load (Table.new [["v", numbered n]]) table_name if_exists=..Append_To_Table
+                                    result.is_error . should_be_true
+                                    (System.nano_time - started < 60000000000) . should_be_true
+                                impatient.query (..Table_Name table_name) . row_count . should_equal 0
+
+                group_builder.specify "should keep the index that cannot be replaced" <|
+                    table = (Table.new [["a", [1, 2]], ["b", [3, 4]]]).select_into_database_table connection (random "kept-index") temporary=True primary_key=Nothing
+                    sql = "SELECT COUNT(*) AS c FROM tempdb.sys.index_columns WHERE object_id = OBJECT_ID('tempdb..' + QUOTENAME('"+table.name+"')) AND index_id > 0"
+                    connection.create_index table ["a"] as="kept" . should_succeed
+                    connection.create_index table ["missing"] as="kept" replace_if_present=True . should_fail_with SQL_Error
+                    connection.read (..Raw_SQL sql) . at "c" . at 0 . should_equal 1
+
+                group_builder.specify "should refuse a table of another connection for an index" <|
+                    name = create '"a" INT'
+                    other = Database.connect connection_details
+                    Panic.with_finalizer other.close <|
+                        theirs = (Table.new [["a", [1]]]).select_into_database_table other (random "theirs") temporary=True primary_key=Nothing
+                        connection.create_index theirs ["a"] . should_fail_with Different_Connections
+                    connection.create_index (connection.query (..Table_Name name)) ["a"] . should_succeed
+
                 group_builder.specify "should create and replace an index" <|
                     name = random "indexed"
                     table = (Table.new [["a", [1, 2]], ["b", [3, 4]]]).select_into_database_table connection name temporary=True primary_key=Nothing

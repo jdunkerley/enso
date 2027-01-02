@@ -8,7 +8,9 @@ Java side of `Standard.Microsoft`.
   with our own `ISQLServerBulkData`; fewer rows, and whatever bulk copy would
   not write as an insert does (identity, computed and `rowversion` columns, a
   value of another kind than its column), go through plain inserts, where the
-  server converts or refuses.
+  server converts or refuses. A bulk copy has one limit of time for the whole of
+  it: the connection's `queryTimeout` for each batch of 10,000 rows, and none if
+  it has none.
 - `SQLServerColumn` — what bulk copy is given for each type of column. Dates and
   times are given as text, which the server converts: an offset with seconds, as
   places had before time zones, must first be moved to whole minutes at the same
