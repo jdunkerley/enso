@@ -827,7 +827,7 @@
 - [Large uploads to SQL Server are much faster, as they go through its bulk
   loader. SQL Server connections gain `bulk_load` and `create_index`, list their
   temporary tables, and `update_rows` writes whole numbers into `INT` columns.
-  SQL Server 2022 or Azure SQL is the oldest supported.][NNNN]
+  SQL Server 2022 or Azure SQL is the oldest supported.][1341]
 - [A table in memory has `limit`, as a database table does, so a workflow with
   it runs on both.][1322]
 - [`log_message` logs under a `User.` logger name, so the IDE can show your own
@@ -1006,7 +1006,7 @@
 [339]: https://github.com/jdunkerley/enso/pull/339
 [342]: https://github.com/jdunkerley/enso/pull/342
 [344]: https://github.com/jdunkerley/enso/pull/344
-[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
+[1341]: https://github.com/jdunkerley/enso/pull/1341
 [343]: https://github.com/jdunkerley/enso/pull/343
 [345]: https://github.com/jdunkerley/enso/pull/345
 [347]: https://github.com/jdunkerley/enso/pull/347
