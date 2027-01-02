@@ -54,6 +54,35 @@ add_specs suite_builder =
             rows "main" . should_equal [1, 2]
             connection.drop_table "t" . should_succeed
 
+    suite_builder.group "[DuckDB] the primary key of a table that an attached database has too" group_builder->
+        file = File.create_temporary_file "key-own" ".duckdb"
+        attached = File.create_temporary_file "key-attached" ".duckdb"
+        file.delete
+        attached.delete
+        connection = Database.connect (DuckDB.From_File file)
+        connection.execute_update "ATTACH '"+attached.path+"' AS attached"
+        ["t", "u", "v"].each name->
+            key = if name == "u" then "" else " PRIMARY KEY"
+            connection.execute_update 'CREATE TABLE "'+name+'" ("K" INTEGER'+key+', "V" INTEGER)'
+            connection.execute_update 'CREATE TABLE attached.main."'+name+'" ("K" INTEGER, "V" INTEGER PRIMARY KEY)'
+        group_builder.teardown <|
+            connection.close
+            file.delete_if_exists
+            attached.delete_if_exists
+
+        group_builder.specify "should be that of the connection's own database, with and without a schema" <|
+            ["", "main"].each schema-> Test.with_clue schema.pretty+" " <|
+                connection.fetch_primary_key "t" schema . should_equal ["K"]
+                connection.fetch_primary_key "u" schema . should_equal Nothing
+            connection.query (..Table_Name "u" "main") . get_primary_key . should_equal Nothing
+
+        group_builder.specify "should be that of a temporary table, where the name means that" <|
+            connection.execute_update 'CREATE TEMPORARY TABLE "v" ("K" INTEGER, "V" INTEGER, "T" INTEGER PRIMARY KEY)'
+            ["", "main"].each schema-> Test.with_clue schema.pretty+" " <|
+                columns = connection.query (..Table_Name "v" schema) . column_names
+                expected = if columns.contains "T" then ["T"] else ["K"]
+                connection.fetch_primary_key "v" schema . should_equal expected
+
     suite_builder.group "[DuckDB] bulk_load keeps the old rows unless the new ones are loaded" group_builder->
         connection = Database.connect DuckDB.In_Memory
         group_builder.teardown connection.close

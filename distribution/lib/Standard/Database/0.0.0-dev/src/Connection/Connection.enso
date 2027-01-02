@@ -623,8 +623,8 @@ type Connection
             # The names of the columns are sometimes lowercase and sometimes uppercase, so we do a case insensitive select first.
             selected = keys_table.select_columns ["COLUMN_NAME", "KEY_SEQ", "TABLE_SCHEM", "TABLE_CAT"] case_sensitivity=Case_Sensitivity.Insensitive reorder=True
             found = selected.rows.to_vector
-            rows = if schema_name != "" || found.is_empty then found else
-                _rows_of_one_table self found (_tables_named self metadata table_name)
+            rows = if found.is_empty then found else
+                _rows_of_one_table self found (_tables_named self metadata table_name) schema_name
             key_column_names = rows.sort on=(_.at 1) . map (_.at 0)
             if key_column_names.is_empty then Nothing else key_column_names
 
@@ -682,28 +682,46 @@ private _tables_named connection metadata table_name:Text -> Vector =
     named = selected.rows.to_vector.filter row-> (row.at 2).equals_ignore_case table_name
     named.map row-> [row.at 0, row.at 1]
 
-## The rows of a list of key columns that are of the table that its bare name
-   means. Without a schema, a database lists the keys of every table of that
-   name, which may be none of that one. If it is not certain which table is
-   meant, there are no rows.
+## The rows of a list of key columns that are of the table that its name means.
+   A database lists the keys of every table of the name, in every attached
+   database and, without a schema, in every schema. They may all be of another
+   table than the one meant. If it is not certain which table is meant, there
+   are no rows.
 
    `listed` is every table of the name that the database lists, as
    `[catalogue, schema]`. DuckDB does not list temporary tables, so those with a
    key are added from `rows`.
-private _rows_of_one_table connection rows listed =
+private _rows_of_one_table connection rows listed schema_name:Text =
     # Not every driver names the catalogue in both lists.
     in_catalogue catalogue = catalogue.if_nothing connection.database
     table_of row = [in_catalogue (row.at 3), row.at 2]
-    tables = (listed.map (t-> [in_catalogue (t.at 0), t.at 1]) + rows.map table_of) . distinct
-    # As DuckDB and PostgreSQL report them.
-    is_temporary table = table.at 0 == "temp" || (table.at 1 . is_a Text && (table.at 1 . starts_with "pg_temp"))
-    if tables.length <= 1 then rows else
-        # A temporary table hides the others.
-        temporary = tables.filter is_temporary
+    # SQL Server ignores the case of names, PostgreSQL does not.
+    of_schema tables name =
+        exact = tables.filter (t-> t.at 1 == name)
+        if exact.not_empty then exact else tables.filter (t-> t.at 1 . is_a Text && (t.at 1 . equals_ignore_case name))
+    in_temporary_schema table = table.at 1 . is_a Text && (table.at 1 . starts_with "pg_temp" || (table.at 1 . starts_with "pg_toast_temp"))
+    all = (listed.map (t-> [in_catalogue (t.at 0), t.at 1]) + rows.map table_of) . distinct
+    candidates = if schema_name == "" then all else of_schema all schema_name
+    # PostgreSQL lists the temporary tables of other sessions too.
+    own_temporary_schema = if candidates.any in_temporary_schema then _own_temporary_schema connection else Nothing
+    tables = if own_temporary_schema.is_nothing then candidates else
+        candidates.filter (t-> in_temporary_schema t . not || (t.at 1 == own_temporary_schema))
+    meant = rows.filter (row-> tables.contains (table_of row))
+    if tables.length <= 1 then meant else
+        # A temporary table hides the others. DuckDB reports them like this.
+        temporary = tables.filter (t-> t.at 0 == "temp" || (in_temporary_schema t))
+        # Where the database does not say which ones are this session's, none is certain.
+        unsure = own_temporary_schema.is_nothing && (temporary.any in_temporary_schema)
         own = if temporary.not_empty then temporary else
-            in_schema = tables.filter (t-> t.at 1 == connection.schema)
+            in_schema = if schema_name == "" then of_schema tables connection.schema else tables
             if in_schema.length <= 1 then in_schema else in_schema.filter (t-> t.at 0 == connection.database)
-        if own.length == 1 then rows.filter (row-> table_of row == own.first) else []
+        if own.length == 1 && unsure.not then meant.filter (row-> table_of row == own.first) else []
+
+## The schema of the temporary tables of this session (`-` if it has none yet),
+   or `Nothing` where the database does not say.
+private _own_temporary_schema connection -> Text | Nothing =
+    if connection.dialect.name != "PostgreSQL" then Nothing else
+        connection.execute_query "SELECT pg_my_temp_schema()::regnamespace::text" limit=..All_Rows write_operation=False . at 0 . at 0
 
 ## ---
    private: true

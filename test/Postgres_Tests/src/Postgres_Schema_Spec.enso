@@ -88,6 +88,38 @@ add_specs suite_builder create_connection_fn =
                 source.select_into_database_table data.connection temporary temporary=False . should_fail_with Table_Already_Exists
                 data.connection.create_table temporary [Column_Description.Value "X" Value_Type.Integer] temporary=True . should_fail_with Table_Already_Exists
 
+        group_builder.specify "should not take the temporary table of another session for the table of a name" <|
+            connection = data.connection
+            other = create_connection_fn Nothing
+            Panic.with_finalizer other.close <|
+                check permanent theirs expected =
+                    name = Name_Generator.random_name "their-temporary"
+                    connection.execute_update ('CREATE TABLE "'+name+'" '+permanent) . should_succeed
+                    Panic.with_finalizer (connection.execute_update ('DROP TABLE public."'+name+'"')) <|
+                        other.execute_update ('CREATE TEMPORARY TABLE "'+name+'" '+theirs) . should_succeed
+                        connection.fetch_primary_key name . should_equal expected
+                        connection.query (..Table_Name name) . get_primary_key . should_equal expected
+                with_key = '("K" int PRIMARY KEY, "V" int)'
+                without_key = '("K" int, "V" int)'
+                other_key = '("K" int, "V" int PRIMARY KEY)'
+                check with_key without_key ["K"]
+                check without_key other_key Nothing
+                check with_key other_key ["K"]
+
+        group_builder.specify "should take the key of this session's own temporary table" <|
+            connection = data.connection
+            other = create_connection_fn Nothing
+            Panic.with_finalizer other.close <|
+                name = Name_Generator.random_name "own-temporary"
+                connection.execute_update ('CREATE TABLE "'+name+'" ("K" int PRIMARY KEY, "V" int)') . should_succeed
+                Panic.with_finalizer (connection.execute_update ('DROP TABLE public."'+name+'"')) <|
+                    other.execute_update ('CREATE TEMPORARY TABLE "'+name+'" ("K" int, "V" int)') . should_succeed
+                    [["", Nothing], [' PRIMARY KEY', ["V"]]].each case_->
+                        connection.execute_update ('CREATE TEMPORARY TABLE "'+name+'" ("K" int, "V" int'+case_.first+')') . should_succeed
+                        Panic.with_finalizer (connection.execute_update ('DROP TABLE pg_temp."'+name+'"')) <|
+                            connection.fetch_primary_key name . should_equal case_.second
+                            connection.fetch_primary_key name "public" . should_equal ["K"]
+
         group_builder.specify "should take whole numbers into a smaller column that holds them" <|
             name = Name_Generator.random_name "narrow"
             data.connection.execute_update ('CREATE TABLE "'+data.schema+'"."'+name+'" ("k" int4 PRIMARY KEY, "s" int2, "i" int4)') . should_succeed
