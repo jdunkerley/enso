@@ -666,7 +666,7 @@
   `query (..Table_Name "orders" "sales")`. `update_rows` also takes whole
   numbers into smaller integer columns, and the server refuses a number that
   does not fit.][1323]
-- [SQLite tables can do more, with the results of memory][NNNN]: `aggregate` has
+- [SQLite tables can do more, with the results of memory][1334]: `aggregate` has
   `Median`, `Percentile`, `Mode`, `Product`, `Shortest` and `Longest`, and
   `First` and `Last` can leave out missing values; `upper`, `lower` and `proper`
   know accents and `ß`; `reverse` and `regex_match` work. A whole number that is
@@ -857,6 +857,7 @@
 [1323]: https://github.com/jdunkerley/enso/pull/1323
 [1317]: https://github.com/jdunkerley/enso/pull/1317
 [1246]: https://github.com/jdunkerley/enso/pull/1246
+[1334]: https://github.com/jdunkerley/enso/pull/1334
 [1314]: https://github.com/jdunkerley/enso/pull/1314
 [1211]: https://github.com/jdunkerley/enso/pull/1211
 [1201]: https://github.com/jdunkerley/enso/pull/1201
