@@ -13,6 +13,7 @@ polyglot java import org.enso.table.error.ColumnNameMismatchException
 polyglot java import org.enso.table.error.EmptyFileException
 polyglot java import org.enso.table.error.EmptySheetException
 polyglot java import org.enso.table.error.InvalidColumnNameException
+polyglot java import org.enso.table.geometry.CoordinateSystemMismatchException
 polyglot java import org.enso.table.read.NoColumnNamesFoundException
 
 type Missing_Input_Columns
@@ -563,6 +564,33 @@ type Column_Type_Mismatch
     to_display_text : Text
     to_display_text self =
         "The column ["+self.column_name+"] expects type "+self.expected_type.to_display_text+" but one of the provided tables had type "+self.got_type.to_display_text+" which is not compatible with it."
+
+## Indicates that geometries in two coordinate systems met, in one column, a
+   comparison or a join. Their coordinates have different meanings.
+
+   ## Arguments
+    - `left`: The EPSG number of one coordinate system.
+    - `right`: The EPSG number of the other one.
+type Coordinate_System_Mismatch
+    ## ---
+       private: true
+       ---
+    Error left:Integer right:Integer
+
+    ## ---
+       private: true
+       ---
+       Create a human-readable version of the error.
+    to_display_text self -> Text =
+        "Geometries in two coordinate systems (EPSG:"+self.left.to_text+" and EPSG:"+self.right.to_text+") cannot be used together. Bring them into the same one first, for example with `ST_Transform` in DuckDB."
+
+    ## ---
+       private: true
+       ---
+       Catches the Java `CoordinateSystemMismatchException`.
+    handle_java_exception ~action =
+        Panic.catch CoordinateSystemMismatchException action caught_panic->
+            Error.throw (Coordinate_System_Mismatch.Error caught_panic.payload.getLeft caught_panic.payload.getRight)
 
 type No_Common_Type
     ## ---

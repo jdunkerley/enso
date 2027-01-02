@@ -656,7 +656,7 @@ type In_Memory_Table_Implementation
         java_id = id_columns.map c->(c:In_Memory_Column).java_column
 
         unique.mark_used (id_columns.map .name)
-        java_table = Java_Problems.with_problem_aggregator on_problems java_problem_aggregator->
+        java_table = Coordinate_System_Mismatch.handle_java_exception <| Java_Problems.with_problem_aggregator on_problems java_problem_aggregator->
             Java_Table.transpose java_id java_data (unique.make_unique attribute_column_name) (unique.make_unique value_column_name) java_problem_aggregator
         result = from_java_table java_table
         problem_builder.report_unique_name_strategy unique

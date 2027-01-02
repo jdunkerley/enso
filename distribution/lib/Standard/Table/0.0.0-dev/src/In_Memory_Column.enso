@@ -12,7 +12,7 @@ import project.Internal.Type_Refinements.In_Memory_Column_Refinements
 import project.Internal.Value_Type_Helpers
 import project.Value_Type.Auto
 import project.Value_Type.Value_Type
-from project.Errors import Conversion_Failure, Invalid_Column_Names, Invalid_Value_Type
+from project.Errors import Conversion_Failure, Coordinate_System_Mismatch, Invalid_Column_Names, Invalid_Value_Type
 from project.Internal.Column_Type_Helpers import column_from_implementation
 from project.Internal.Storage import enso_to_java
 
@@ -125,6 +125,8 @@ type In_Memory_Column
             _                    -> True
         needs_enso_to_java_conversion = case value_type of
             Value_Type.Decimal _ _ -> True
+            Value_Type.Geometry _  -> True
+            Value_Type.Mixed       -> True
             Auto                   -> True
             _                      -> False
         enso_to_java_maybe items = if needs_enso_to_java_conversion.not then items else
@@ -139,7 +141,7 @@ type In_Memory_Column
         handle_invalid_value_type ~action = Panic.catch ValueTypeMismatchException action caught_panic->
             java_exception = caught_panic.payload
             raise_invalid_value_type_error java_exception.getValue
-        Invalid_Column_Names.handle_java_exception <| Polyglot_Helpers.handle_polyglot_dataflow_errors <| handle_invalid_value_type <|
+        Invalid_Column_Names.handle_java_exception <| Coordinate_System_Mismatch.handle_java_exception <| Polyglot_Helpers.handle_polyglot_dataflow_errors <| handle_invalid_value_type <|
             java_column = Java_Problems.with_problem_aggregator Problem_Behavior.Report_Warning java_problem_aggregator->
                 case needs_polyglot_conversion of
                     True -> Java_Column.fromItems name (enso_to_java_maybe items) expected_storage_type java_problem_aggregator
@@ -156,7 +158,7 @@ type In_Memory_Column
        ---
     private from_repeated_item name:Text item:Any repeats:Integer =
         Invalid_Column_Names.handle_java_exception <| Illegal_Argument.handle_java_exception <|
-            java_column = Java_Column.fromRepeatedItem name item repeats
+            java_column = Java_Column.fromRepeatedItem name (enso_to_java item) repeats
             In_Memory_Column.from_java_column java_column
 
     ## ---

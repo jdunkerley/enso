@@ -17,6 +17,7 @@ import Standard.Database.Dialects.Feature.Feature
 from Standard.Database.Errors import Unsupported_Database_Operation
 import Standard.Database.Internal.DB_Column_Implementation.DB_Column_Implementation
 import Standard.Database.Internal.DB_Table_Implementation.DB_Table_Implementation
+import Standard.Database.Internal.SQL_Type_Reference.SQL_Type_Reference
 import Standard.Database.Postgres_Family.Postgres_Dialect
 
 import Standard.AWS.Database.Redshift.Internal.Redshift_Dialect
@@ -92,6 +93,13 @@ add_specs suite_builder =
             group_builder.specify "answers every feature: "+dialect.name <|
                 features.each feature-> Test.with_clue feature.to_text+": " <|
                     dialect.is_feature_supported feature . should_be_a Boolean
+
+            group_builder.specify "is asked for the type of a column to look for geometries only if it has them: "+dialect.name <|
+                column = (table_of dialect).at "i" : DB_Column
+                # To ask for this type is a panic.
+                untyped = DB_Column.Value "i" column.connection SQL_Type_Reference.Null column.expression column.context : Column & DB_Column
+                if dialect.is_feature_supported ..Spatial . not then untyped.holds_geometries . should_be_false else
+                    Test.expect_panic Any untyped.holds_geometries
 
             group_builder.specify "answers every flag: "+dialect.name <|
                 flags.each flag-> Test.with_clue flag.to_text+": " <|

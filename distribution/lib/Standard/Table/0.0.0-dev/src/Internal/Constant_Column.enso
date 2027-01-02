@@ -1,5 +1,7 @@
 from Standard.Base import all
 
+import project.Geometry.Geometry
+
 ## ---
    private: true
    ---
@@ -39,3 +41,9 @@ Constant_Column.from (that:Time_Of_Day) = Constant_Column.Value that
    ---
    Conversion method to a Table from a Boolean.
 Constant_Column.from (that:Boolean) = Constant_Column.Value that
+
+## ---
+   private: true
+   ---
+   Conversion method to a Table from a Geometry.
+Constant_Column.from (that:Geometry) = Constant_Column.Value that

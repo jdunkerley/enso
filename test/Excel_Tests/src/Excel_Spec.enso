@@ -12,7 +12,7 @@ from Standard.Table.Errors import Duplicate_Output_Column_Names, Invalid_Locatio
 from Standard.Table.Extensions.Column_Vector_Extensions import all
 
 from Standard.Excel import all
-from Standard.Excel.Errors import Range_Exceeded, Existing_Data
+from Standard.Excel.Errors import Existing_Data, Geometry_Too_Long, Range_Exceeded
 from Standard.Excel.Extensions.Excel_Extensions import all
 import Standard.Excel.Excel_Workbook.Return_As as Old_Return_As
 import Standard.Excel.Internal.Excel_Test_Helper
@@ -26,9 +26,21 @@ import Standard.Database_Test_Suite
 import Standard.Database_Test_Suite.Util
 from Standard.Database_Test_Suite.Common_Table_Operations.Util import within_table
 
+polyglot java import java.nio.ByteBuffer
+polyglot java import java.nio.ByteOrder
 polyglot java import org.enso.base_test_helpers.FileSystemHelper
 polyglot java import org.enso.base_test_helpers.GuestInterrupt
+polyglot java import org.enso.table.geometry.Geometry as Java_Geometry
 polyglot java import org.enso.table_test_helpers.RandomHelpers
+
+## A line of that many points.
+line points =
+    wkb = ByteBuffer.allocate 9+16*points . order ByteOrder.LITTLE_ENDIAN
+    wkb.put 1
+    wkb.putInt 2
+    wkb.putInt points
+    0.up_to 2*points . each i-> wkb.putDouble (i.div 2)*0.123456789
+    Java_Geometry.fromWkb wkb.array 4326
 
 ## Makes `file` writable or read-only.
 set_writable file writable =
@@ -261,6 +273,14 @@ spec_write suite_builder suffix test_sheet_name =
             written.sheet_names . should_equal ['EnsoSheet']
             written.read 'EnsoSheet' . should_equal data.table
             written.close
+
+        group_builder.specify 'writes a geometry that is too long for a cell as its kind and size, with a warning' <|
+            out = data.create_out
+            shapes = Table.new [["shape", [line 3000, line 3, Nothing]], ["id", [1, 2, 3]]]
+            written = shapes.write out
+            Problems.expect_only_warning Geometry_Too_Long written
+            out.read . read 'EnsoSheet' . at "shape" . to_vector . should_equal ["LINESTRING (3000 points)", "LINESTRING (0 0, 0.123456789 0.123456789, 0.246913578 0.246913578)", Nothing]
+            shapes.write out on_existing_file=..Overwrite on_problems=..Report_Error . should_fail_with Geometry_Too_Long
 
         group_builder.specify 'should be able to round trip all the data types' <|
             alltypes = enso_project.data / "transient" / ("alltypes."+suffix)

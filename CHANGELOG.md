@@ -711,6 +711,12 @@
   no network: the spatial extension is downloaded when it is first needed.
   `..GeoJSON` writes one collection, and with `feature_collection=False` one
   feature on each line.][1308]
+- [A column can hold geometries: points, lines and polygons, of the type
+  `Value_Type.Geometry` with its coordinate system. Geometries read from DuckDB
+  or a Parquet file can be seen in the table and on the map, compared, grouped
+  and joined, written to CSV as text, and loaded into DuckDB again.
+  `Geometry.point` makes one. Two coordinate systems in one column or join are
+  an error.][1337]
 - [DuckDB is version 2.0. It opens database files made before, but DuckDB 1.5
   and older cannot open files it creates. SQL you write yourself may need a
   change: a lambda is now `lambda x: x + 1`, `~` finds a part of a text, and `%`
@@ -889,6 +895,7 @@
 [1272]: https://github.com/jdunkerley/enso/pull/1272
 [1319]: https://github.com/jdunkerley/enso/pull/1319
 [1308]: https://github.com/jdunkerley/enso/pull/1308
+[1337]: https://github.com/jdunkerley/enso/pull/1337
 [997]: https://github.com/jdunkerley/enso/pull/997
 [977]: https://github.com/jdunkerley/enso/pull/977
 [1305]: https://github.com/jdunkerley/enso/pull/1305

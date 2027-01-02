@@ -1,0 +1,198 @@
+from Standard.Base import all
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
+
+from Standard.Table import all
+from Standard.Table.Errors import Coordinate_System_Mismatch, Invalid_Value_Type
+
+import Standard.Visualization.Geo_Map
+import Standard.Visualization.Table.Visualization as Table_Visualization
+
+from Standard.Test import all
+
+london = Geometry.point -0.1167 51.5103
+paris = Geometry.point 2.3522 48.8566
+# London on the British National Grid.
+london_in_metres = Geometry.point 530000 180000 27700
+
+add_specs suite_builder =
+    suite_builder.group "Geometry" group_builder->
+        group_builder.specify "a point" <|
+            london.geometry_type . should_equal "POINT"
+            london.longitude . should_equal -0.1167
+            london.latitude . should_equal 51.5103
+            london.coordinate_system . should_equal 4326
+            london.is_empty . should_be_false
+            london.point_count . should_equal 1
+            london.to_wkt . should_equal "POINT (-0.1167 51.5103)"
+            london.to_text . should_equal "POINT (-0.1167 51.5103)"
+            london.to_display_text . should_equal "POINT (-0.1167 51.5103)"
+            london.to_geojson . should_equal '{"type":"Point","coordinates":[-0.1167,51.5103]}'
+            london.to_json . should_equal london.to_geojson
+            [london].to_json . should_equal ("[" + london.to_geojson + "]")
+            Geometry.point Number.nan 1 . should_fail_with Illegal_Argument
+            [[51.5103, -100.1], [530000, 180000]].each pair->
+                swapped = Geometry.point pair.first pair.second
+                swapped.should_fail_with Illegal_Argument
+                swapped.catch.to_display_text . should_contain "The longitude comes first"
+
+        group_builder.specify "is equal to one with the same points and coordinate system" <|
+            (london == Geometry.point -0.1167 51.5103) . should_be_true
+            (london == paris) . should_be_false
+            (london == Geometry.point -0.1167 51.5103 27700) . should_be_false
+            (london == "POINT (-0.1167 51.5103)") . should_be_false
+            [london, paris, Geometry.point -0.1167 51.5103].distinct . should_equal [london, paris]
+            Dictionary.from_vector [[london, 1]] . get (Geometry.point -0.1167 51.5103) . should_equal 1
+
+    suite_builder.group "Columns of geometries" group_builder->
+        column = Column.from_vector "place" [london, Nothing, paris, london]
+        table = Table.new [["id", [1, 2, 3, 4]], column]
+
+        group_builder.specify "have a type of their own" <|
+            column.value_type . should_equal (Value_Type.Geometry 4326)
+            column.value_type.to_display_text . should_equal "Geometry"
+            column.value_type.is_geometry . should_be_true
+            column.inferred_precise_value_type . should_equal (Value_Type.Geometry 4326)
+            column.at 0 . should_equal london
+            column.at 0 . latitude . should_equal 51.5103
+            column.at 1 . should_equal Nothing
+            column.to_vector . should_equal [london, Nothing, paris, london]
+            table.rows.at 2 . at "place" . should_equal paris
+            Column.from_vector "x" [london_in_metres] . value_type . should_equal (Value_Type.Geometry 27700)
+            (Value_Type.Geometry 27700).to_display_text . should_equal "Geometry (EPSG:27700)"
+            Column.from_vector "x" [Nothing] (Value_Type.Geometry) . value_type . should_equal Value_Type.Geometry
+            table.select_columns [..By_Type ..Geometry] . column_names . should_equal ["place"]
+            Column.from_vector "x" [1] (Value_Type.Geometry) . should_fail_with Invalid_Value_Type
+
+        group_builder.specify "with other values are mixed, and keep their geometries" <|
+            [Auto, Value_Type.Mixed].each type-> Test.with_clue (type.to_text+" ") <|
+                mixed = Column.from_vector "x" [london, "text", 3] type
+                mixed.value_type . should_equal Value_Type.Mixed
+                mixed.to_vector . should_equal [london, "text", 3]
+            only_geometries = Column.from_vector "x" [london, paris] Value_Type.Mixed
+            only_geometries.inferred_precise_value_type . should_equal Value_Type.Geometry
+            (only_geometries == london) . to_vector . should_equal [True, False]
+            only_geometries.cast Value_Type.Geometry . value_type . should_equal Value_Type.Geometry
+
+        group_builder.specify "are in one coordinate system" <|
+            r = Column.from_vector "x" [london, london_in_metres]
+            r.should_fail_with Coordinate_System_Mismatch
+            r.catch.to_display_text . should_contain "EPSG:4326 and EPSG:27700"
+            metres = Column.from_vector "place" [london_in_metres]
+            other = Table.new [metres]
+            one = Table.new [["place", [london]]]
+            one.union other . should_fail_with Coordinate_System_Mismatch
+            one.join other on="place" . should_fail_with Coordinate_System_Mismatch
+            (one.at "place" == metres) . should_fail_with Coordinate_System_Mismatch
+            (one.at "place" == london_in_metres) . should_fail_with Coordinate_System_Mismatch
+            (one.at "place" != london_in_metres) . should_fail_with Coordinate_System_Mismatch
+            one.at "place" . is_in [london_in_metres] . should_fail_with Coordinate_System_Mismatch
+            one.at "place" . map (_-> london_in_metres) . value_type . should_equal (Value_Type.Geometry 27700)
+            Column.from_vector "i" [1, 2] . map (i-> if i == 1 then london else london_in_metres) . should_fail_with Coordinate_System_Mismatch
+            one.merge (Table.new [metres, ["x", [1]]]) key_columns=["place"] add_new_columns=True . should_fail_with Coordinate_System_Mismatch
+            Table.new [["id", [1]], ["a", [london]], ["b", [london_in_metres]]] . transpose "id" . should_fail_with Coordinate_System_Mismatch
+            Table.new [["v", [[london, london_in_metres]]]] . expand_to_rows "v" . should_fail_with Coordinate_System_Mismatch
+            Table.new [["o", [Dictionary.from_vector [["g", london]], Dictionary.from_vector [["g", london_in_metres]]]]] . expand_column "o" . should_fail_with Coordinate_System_Mismatch
+            one.zip other . at "Right place" . value_type . should_equal (Value_Type.Geometry 27700)
+            one.at "place" . fill_nothing london_in_metres . should_fail_with Coordinate_System_Mismatch
+            one.at "place" . cast (Value_Type.Geometry 27700) . should_fail_with Coordinate_System_Mismatch
+            (Column.from_vector "b" [True]).iif london london_in_metres . should_fail_with Coordinate_System_Mismatch
+            one.filter "place" (..Equal london_in_metres) . should_fail_with Coordinate_System_Mismatch
+
+        group_builder.specify "can be compared for equality" <|
+            (column == london) . to_vector . should_equal [True, Nothing, False, True]
+            (column != london) . to_vector . should_equal [False, Nothing, True, False]
+            (column == column) . to_vector . should_equal [True, Nothing, True, True]
+            (column == "x") . to_vector . should_equal [False, Nothing, False, False]
+            column.is_in [paris] . to_vector . should_equal [False, Nothing, True, False]
+            column.is_nothing . to_vector . should_equal [False, True, False, False]
+            table.filter "place" (..Equal london) . at "id" . to_vector . should_equal [1, 4]
+            table.filter "place" (..Is_In [paris]) . at "id" . to_vector . should_equal [3]
+            table.filter "place" ..Is_Nothing . at "id" . to_vector . should_equal [2]
+
+        group_builder.specify "have no order" <|
+            table.order_by "place" . should_fail_with Invalid_Value_Type
+            table.order_by "place" . catch . to_display_text . should_equal "Type Geometry does not support comparisons."
+            table.aggregate [] [..Maximum "place"] . should_fail_with Invalid_Value_Type
+            table.aggregate [] [..Minimum "place"] . should_fail_with Invalid_Value_Type
+            table.aggregate [] [..First "id" order_by="place"] . should_fail_with Invalid_Value_Type
+            table.add_row_number order_by="place" . should_fail_with Invalid_Value_Type
+            (column < london) . should_fail_with Invalid_Value_Type
+            column.between london paris . should_fail_with Invalid_Value_Type
+            column.max paris . should_fail_with Invalid_Value_Type
+            column.sort . should_fail_with Invalid_Value_Type
+            column.compute ..Maximum . should_fail_with Any
+            table.running ..Sum "place" . should_fail_with Invalid_Value_Type
+            table.filter "place" (..Greater london) . should_fail_with Invalid_Value_Type
+            (column + column) . should_fail_with Invalid_Value_Type
+
+        group_builder.specify "can be grouped, made distinct, joined and united" <|
+            grouped = table.aggregate ["place"] [..Count, ..Last "id"]
+            grouped.at "place" . value_type . should_equal Value_Type.Geometry
+            grouped.at "place" . to_vector . should_equal [london, Nothing, paris]
+            grouped.at "Count" . to_vector . should_equal [2, 1, 1]
+            table.distinct ["place"] . at "id" . to_vector . should_equal [1, 2, 3]
+            facts = table.aggregate [] [..First "place" "first", ..Last "place" "last", ..Count_Distinct "place" "distinct", ..Count_Not_Nothing "place" "count", ..Mode "place" "mode"]
+            facts.at "first" . to_vector . should_equal [london]
+            facts.at "last" . to_vector . should_equal [london]
+            facts.at "distinct" . to_vector . should_equal [3]
+            facts.at "count" . to_vector . should_equal [3]
+            facts.at "mode" . to_vector . should_equal [london]
+            names = Table.new [["place", [paris, london, Nothing]], ["name", ["Paris", "London", "?"]]]
+            joined = table.join names on="place"
+            joined.at "id" . to_vector . should_equal [1, 2, 3, 4]
+            joined.at "name" . to_vector . should_equal ["London", Nothing, "Paris", "London"]
+            both = table.union (Table.new [["id", [9]], ["place", [paris]]])
+            both.at "place" . value_type . should_equal Value_Type.Geometry
+            both.at "place" . to_vector . should_equal [london, Nothing, paris, london, paris]
+            table.union (Table.new [["id", [9]]]) . at "place" . to_vector . should_equal [london, Nothing, paris, london, Nothing]
+            table.join (Table.new [["text", ["x"]]]) on=(..Equals "place" "text") . should_fail_with Invalid_Value_Type
+
+        group_builder.specify "go through other changes of a table" <|
+            table.take (..Last 2) . at "place" . to_vector . should_equal [paris, london]
+            column.reverse_rows . to_vector . should_equal [london, paris, Nothing, london]
+            column.fill_nothing paris . to_vector . should_equal [london, paris, paris, london]
+            column.fill_nothing Previous_Value . to_vector . should_equal [london, london, paris, london]
+            table.at "id" . is_in [1] . iif column paris . to_vector . should_equal [london, paris, paris, paris]
+            column.map .latitude . to_vector . should_equal [51.5103, Nothing, 48.8566, 51.5103]
+            column.map (x-> x) . value_type . should_equal Value_Type.Geometry
+            table.set london as="same" . at "same" . to_vector . should_equal [london, london, london, london]
+            table.filter "place" ..Not_Nothing . cross_tab [] "place" (..First "id") . column_names . should_equal ["POINT (-0.1167 51.5103)", "POINT (2.3522 48.8566)"]
+            table.transpose "id" . at "Value" . to_vector . should_equal [london, Nothing, paris, london]
+            Table.new [["v", [[london, paris], [paris]]]] . expand_to_rows "v" . at "v" . to_vector . should_equal [london, paris, paris]
+            table.merge (Table.new [["place", [paris]], ["name", ["Paris"]]]) key_columns=["place"] add_new_columns=True . at "name" . to_vector . should_equal [Nothing, Nothing, "Paris", Nothing]
+            table.expand_column "place" . at "place" . to_vector . should_equal column.to_vector
+            table.offset ["place"] 1 . column_count . should_equal 3
+            table.fill_nothing "place" paris . at "place" . to_vector . should_equal [london, paris, paris, london]
+
+        group_builder.specify "can be written as text and GeoJSON" <|
+            texts = column.cast Value_Type.Char
+            texts.to_vector . should_equal ["POINT (-0.1167 51.5103)", Nothing, "POINT (2.3522 48.8566)", "POINT (-0.1167 51.5103)"]
+            texts.cast Value_Type.Geometry . should_fail_with Illegal_Argument
+            column.cast Value_Type.Integer . should_fail_with Illegal_Argument
+            column.format "0.0" . should_fail_with Illegal_Argument
+            json = column.to_table.to_json . parse_json
+            json.get 0 . get "place" . get "type" . should_equal "Point"
+            column.to_json . parse_json . get "data" . get 0 . get "type" . should_equal "Point"
+            file = File.create_temporary_file "geometry" ".csv"
+            table.write file on_existing_file=..Overwrite . should_succeed
+            file.read_text . should_equal 'id,place\n1,POINT (-0.1167 51.5103)\n2,\n3,POINT (2.3522 48.8566)\n4,POINT (-0.1167 51.5103)\n'
+            file.delete
+
+        group_builder.specify "are shown in the table view" <|
+            view = Table_Visualization.prepare_visualization table . parse_json
+            view.to_text . should_contain "POINT (-0.1167 51.5103)"
+            view.to_text . should_contain '"constructor":"Geometry"'
+
+        group_builder.specify "are shown on the map" <|
+            layers = Geo_Map.process_to_json_text table . parse_json . get "layers"
+            layers.length . should_equal 1
+            layers.first.get "layerName" . should_equal "place"
+            layers.first.get "data" . to_vector . map (_.get "coordinates") . map .to_vector . should_equal [[-0.1167, 51.5103], [2.3522, 48.8566], [-0.1167, 51.5103]]
+            r = Geo_Map.process_to_json_text (Table.new [["place", [london_in_metres]]])
+            r.should_fail_with Illegal_Argument
+            r.catch.to_display_text . should_contain "EPSG:27700, and the map needs longitude and latitude"
+
+main filter=Nothing =
+    suite = Test.build suite_builder->
+        add_specs suite_builder
+    suite.run_with_filter filter

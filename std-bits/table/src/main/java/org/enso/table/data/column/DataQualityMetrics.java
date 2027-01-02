@@ -24,6 +24,7 @@ import org.enso.table.data.column.storage.type.BigIntegerType;
 import org.enso.table.data.column.storage.type.DateTimeType;
 import org.enso.table.data.column.storage.type.DateType;
 import org.enso.table.data.column.storage.type.FloatType;
+import org.enso.table.data.column.storage.type.GeometryType;
 import org.enso.table.data.column.storage.type.IntegerType;
 import org.enso.table.data.column.storage.type.NullType;
 import org.enso.table.data.column.storage.type.StorageType;
@@ -158,6 +159,7 @@ public abstract class DataQualityMetrics {
       case DateTimeType dateTimeType ->
           new MinMaxQualityMetrics<>(
               dateTimeType.asTypedStorage(resolvedStorage), ZonedDateTime::compareTo);
+      case GeometryType _ -> new GeometryQualityMetrics(resolvedStorage);
       case AnyObjectType anyObjectType ->
           new AnyObjectQualityMetric(anyObjectType.asTypedStorage(resolvedStorage));
       default -> new BaseQualityMetrics(resolvedStorage);
@@ -264,6 +266,21 @@ public abstract class DataQualityMetrics {
         current.put(IS_INCOMPLETE_TEXT, IS_INCOMPLETE_TEXT_VALUE);
       }
 
+      return current;
+    }
+  }
+
+  /** Two geometries can look the same in a cell, so the grid cannot offer a list to filter by. */
+  private static final class GeometryQualityMetrics extends BaseQualityMetrics {
+    GeometryQualityMetrics(ColumnStorage<?> storage) {
+      super(storage);
+    }
+
+    @Override
+    public Map<String, Object> getMetrics() {
+      var current = super.getMetrics();
+      current.remove(USE_MULTI_FILTER);
+      current.remove(DISTINCT_JSON);
       return current;
     }
   }

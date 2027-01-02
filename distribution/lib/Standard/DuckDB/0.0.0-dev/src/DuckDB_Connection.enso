@@ -17,6 +17,7 @@ import Standard.Table.In_Memory_Table.In_Memory_Table
 import Standard.Table.Internal.In_Memory_Helpers
 import Standard.Table.Rows_To_Read.Rows_To_Read
 from Standard.Table import Table, Value_Type
+from Standard.Table.Errors import Coordinate_System_Mismatch
 from Standard.Table.Internal.Storage import from_value_type
 
 import Standard.Database.Bulk_Load_Exists.Bulk_Load_Exists
@@ -629,7 +630,7 @@ type DuckDB_Connection
                             _ -> from_value_type c.value_type ..Ignore
                         column_storages = In_Memory_Helpers.get_java_column_storages in_memory
                         self.jdbc_connection.with_connection connection->
-                            Illegal_Argument.handle_java_exception <| Panic.catch ArithmeticException handler=(err-> Error.throw (Illegal_Argument.Error err.payload.getMessage)) <|
+                            Illegal_Argument.handle_java_exception <| Coordinate_System_Mismatch.handle_java_exception <| Panic.catch ArithmeticException handler=(err-> Error.throw (Illegal_Argument.Error err.payload.getMessage)) <|
                                 DuckDBUtils.append connection column_storages table_name java_column_types
                                 created_table
 

@@ -32,7 +32,8 @@ public final class EnsoObjectWrapper implements Comparable<EnsoObjectWrapper> {
 
     if (value instanceof LocalDate
         || value instanceof LocalTime
-        || value instanceof ZonedDateTime) {
+        || value instanceof ZonedDateTime
+        || value instanceof ValueWithEquality) {
       return value;
     }
 

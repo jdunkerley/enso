@@ -9,6 +9,7 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZonedDateTime;
 import org.enso.base.polyglot.NumericConverter;
+import org.enso.table.geometry.Geometry;
 import org.graalvm.polyglot.Value;
 
 /**
@@ -56,5 +57,11 @@ public class JDBCValueSetter {
   public void setBigDecimal(PreparedStatement stmt, int columnIndex, BigDecimal value)
       throws SQLException {
     stmt.setBigDecimal(columnIndex, value);
+  }
+
+  /** Sets a Geometry in a PreparedStatement, if the database has geometries. */
+  public void setGeometry(PreparedStatement stmt, int columnIndex, Geometry geometry)
+      throws SQLException {
+    throw new SQLException("Geometries are not supported in this database");
   }
 }

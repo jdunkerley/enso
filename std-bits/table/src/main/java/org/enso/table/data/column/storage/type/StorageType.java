@@ -11,6 +11,7 @@ import org.enso.base.polyglot.NumericConverter;
 import org.enso.table.data.column.builder.BuilderForType;
 import org.enso.table.data.column.storage.ColumnStorage;
 import org.enso.table.data.column.storage.PreciseTypeOptions;
+import org.enso.table.geometry.Geometry;
 import org.enso.table.problems.ProblemAggregator;
 import org.graalvm.polyglot.Value;
 
@@ -26,6 +27,7 @@ public sealed interface StorageType<T>
         DateTimeType,
         DateType,
         FloatType,
+        GeometryType,
         IntegerType,
         NullType,
         TextType,
@@ -67,6 +69,7 @@ public sealed interface StorageType<T>
       case LocalTime t -> TimeOfDayType.INSTANCE;
       case LocalDateTime d -> DateTimeType.INSTANCE;
       case ZonedDateTime d -> DateTimeType.INSTANCE;
+      case Geometry g -> new GeometryType(g.getCrs());
       default -> AnyObjectType.INSTANCE;
     };
   }
@@ -170,6 +173,7 @@ public sealed interface StorageType<T>
         }
         yield FloatType.FLOAT_64;
       }
+      case 'G' -> new GeometryType(Math.toIntExact(size));
       case 'I' ->
           switch ((int) size) {
             case 8 -> IntegerType.INT_8;
@@ -196,7 +200,7 @@ public sealed interface StorageType<T>
 
   /**
    * @return the maximum length of the type if applicable, or -1 if not applicable (e.g. for
-   *     variable-length)
+   *     variable-length). For geometries it is the number of their coordinate system.
    */
   default long size() {
     return -1;

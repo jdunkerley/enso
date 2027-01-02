@@ -1,0 +1,167 @@
+from Standard.Base import all
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
+
+polyglot java import org.enso.table.geometry.Geometry as Java_Geometry
+
+## A place or a shape on a map: a point, a line, a polygon, or several of them,
+   in a coordinate system.
+
+   ## Remarks
+
+   ### Equality
+   Two geometries are equal if they have the same points in the same order, and
+   the same coordinate system. Two drawings of one shape that start at different
+   corners are not equal. No geometry is before or after another.
+type Geometry
+    ## ---
+       private: true
+       ---
+    private Value java_geometry
+
+    ## ---
+       icon: spatial
+       ---
+       Creates a point from its longitude and latitude.
+
+       ## Arguments
+        - `longitude`: The longitude in degrees, or the first coordinate (`x`) in
+          another coordinate system.
+        - `latitude`: The latitude in degrees, or the second coordinate (`y`).
+        - `coordinate_system`: The EPSG number of the coordinate system. The
+          default is longitude and latitude (WGS 84), as GPS gives them.
+
+       ## Examples
+       ### The Houses of Parliament
+
+       ```
+             Geometry.point -0.1246 51.4994
+       ```
+
+       Returns a Geometry
+
+             POINT (-0.1246 51.4994)
+    point longitude:Float=(Missing_Argument.throw "longitude") latitude:Float=(Missing_Argument.throw "latitude") coordinate_system:Integer=4326 -> Geometry =
+        if longitude.is_finite.not || latitude.is_finite.not then Error.throw (Illegal_Argument.Error "The coordinates of a point must be finite numbers.")
+        if coordinate_system <= 0 then Error.throw (Illegal_Argument.Error "The `coordinate_system` is an EPSG number, such as 4326.")
+        if coordinate_system == 4326 && (longitude.abs > 180 || latitude.abs > 90) then Error.throw <| Illegal_Argument.Error <|
+            "There is no longitude "+longitude.to_text+" with latitude "+latitude.to_text+". The longitude comes first. If these are coordinates of another system, such as a national grid, set `coordinate_system`."
+        Geometry.Value (Java_Geometry.point longitude latitude coordinate_system)
+
+    ## ---
+       group: Standard.Base.Metadata
+       icon: metadata
+       ---
+       The kind of the geometry, as in WKT: `POINT`, `LINESTRING`, `POLYGON`,
+       `MULTIPOINT`, `MULTILINESTRING`, `MULTIPOLYGON` or `GEOMETRYCOLLECTION`.
+    geometry_type self -> Text = self.java_geometry.getKind
+
+    ## ---
+       group: Standard.Base.Metadata
+       icon: metadata
+       ---
+       The EPSG number of the coordinate system. It is 4326 for longitude and
+       latitude.
+    coordinate_system self -> Integer = self.java_geometry.getCrs
+
+    ## ---
+       group: Standard.Base.Metadata
+       icon: metadata
+       ---
+       Whether the geometry has no points at all.
+    is_empty self -> Boolean = self.java_geometry.isEmpty
+
+    ## ---
+       group: Standard.Base.Metadata
+       icon: metadata
+       ---
+       The number of points that the geometry is made of.
+    point_count self -> Integer = self.java_geometry.countPoints
+
+    ## ---
+       group: Standard.Base.Metadata
+       icon: metadata
+       ---
+       The longitude of a point, or its first coordinate (`x`) in another
+       coordinate system. It is `Nothing` for any other kind of geometry.
+    longitude self -> Float | Nothing = self.java_geometry.getX
+
+    ## ---
+       group: Standard.Base.Metadata
+       icon: metadata
+       ---
+       The latitude of a point, or its second coordinate (`y`) in another
+       coordinate system. It is `Nothing` for any other kind of geometry.
+    latitude self -> Float | Nothing = self.java_geometry.getY
+
+    ## ---
+       group: Standard.Base.Conversions
+       icon: convert
+       ---
+       The whole geometry as WKT (well-known text), such as
+       `POINT (-0.1246 51.4994)`.
+    to_wkt self -> Text = self.java_geometry.toWkt
+
+    ## ---
+       group: Standard.Base.Conversions
+       icon: convert
+       ---
+       The geometry as GeoJSON.
+
+       ## Remarks
+
+       ### Coordinate Systems
+       GeoJSON is in longitude and latitude. A geometry in another system keeps
+       its coordinates, and says its system in the member `crs`, which not every
+       reader looks at.
+
+       ### Coordinates that are no number
+       JSON has no `NaN` and no infinity. A geometry with such a longitude or
+       latitude is `null`, and such a height is left out.
+    to_geojson self -> Text = self.java_geometry.toGeoJson
+
+    ## ---
+       private: true
+       ---
+    to_text self -> Text = self.to_wkt
+
+    ## ---
+       private: true
+       ---
+       A point in full, and the kind and the size of anything else.
+    to_display_text self -> Text = self.java_geometry.toDisplayText
+
+    ## ---
+       private: true
+       ---
+    pretty self -> Text = self.to_display_text
+
+    ## ---
+       private: true
+       ---
+    to_js_object self -> JS_Object | Nothing = Json.parse self.to_geojson
+
+    ## ---
+       private: true
+       ---
+    to_json self -> Text = self.to_geojson
+
+## ---
+   private: true
+   ---
+type Geometry_Comparator
+    ## ---
+       private: true
+       ---
+       Two geometries are equal or not, but neither is less.
+    compare x:Geometry y:Geometry =
+        if x.java_geometry.equals y.java_geometry then Ordering.Equal else Nothing
+
+    ## ---
+       private: true
+       ---
+    hash x:Geometry = x.java_geometry.hashCode
+
+## ---
+   private: true
+   ---
+Comparable.from (that : Geometry) = Comparable.new that Geometry_Comparator

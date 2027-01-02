@@ -3,6 +3,7 @@ import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 import Standard.Base.Runtime.Context
 
 from Standard.Table import all
+from Standard.Table.Errors import Coordinate_System_Mismatch, Invalid_Value_Type
 import Standard.Table.Spatial_Table.Spatial_Table
 import Standard.Table.Spatial_Table.Spatial_Join_Condition
 
@@ -238,6 +239,170 @@ add_specs suite_builder =
             with_index.execute_update "DELETE FROM t WHERE id = 3" . should_equal 1
             with_index.close
             file.delete
+
+
+    suite_builder.group "DuckDB geometries in memory" group_builder->
+        london = Geometry.point -0.1167 51.5103
+        paris = Geometry.point 2.3522 48.8566
+        in_metres = Geometry.point 530000 180000 27700
+        shapes = ["POINT (1 2)", "POINT EMPTY", "LINESTRING (0 0, 1 1)", "POLYGON ((0 0, 1 0, 1 1, 0 0))", "MULTIPOINT ((1 2), (3 4))", "MULTILINESTRING ((0 0, 1 1))", "MULTIPOLYGON (((0 0, 1 0, 1 1, 0 0)))", "GEOMETRYCOLLECTION (POINT (1 2), LINESTRING EMPTY)", "POINT Z (1 2 3)"]
+        all_shapes connection =
+            rows = shapes.map (wkt-> "('" + wkt + "'::GEOMETRY)") . join ", "
+            connection.query (..Raw_SQL "SELECT * FROM (VALUES "+rows+", (NULL)) AS t(g)")
+
+        group_builder.specify "every kind is read, and goes back the same" <|
+            connection = go_offline (Database.connect DuckDB.In_Memory)
+            read = all_shapes connection . read
+            read.at "g" . value_type . should_equal Value_Type.Geometry
+            read.at "g" . to_vector . map (g-> if g.is_nothing then Nothing else g.to_wkt) . should_equal shapes+[Nothing]
+            [connection.bulk_load read "loaded", read.select_into_database_table connection "inserted" primary_key=[]].each copy->
+                copy.should_succeed
+                copy.at "g" . value_type . should_equal Value_Type.Geometry
+                copy.read . at "g" . to_vector . should_equal (read.at "g" . to_vector)
+            connection.query (..Raw_SQL 'SELECT count(*) AS n FROM "loaded" JOIN "inserted" ON ST_AsWKB("loaded"."g") = ST_AsWKB("inserted"."g")') . read . at "n" . to_vector . should_equal [9]
+            is_loaded connection . should_be_false
+
+        group_builder.specify "the coordinate system is kept" <|
+            connection = Database.connect DuckDB.In_Memory
+            [connection.bulk_load (Table.new [["g", [in_metres]]]) "loaded", (Table.new [["g", [in_metres]]]).select_into_database_table connection "inserted" primary_key=[]].each table->
+                table.should_succeed
+                table.at "g" . value_type . should_equal (Value_Type.Geometry 27700)
+                table.read . at "g" . to_vector . should_equal [in_metres]
+                connection.query (..Raw_SQL ("SELECT ST_CRS(g) AS crs FROM " + '"' + table.name + '"')) . read . at "crs" . to_vector . should_equal ["EPSG:27700"]
+            wrong = connection.bulk_load (Table.new [["g", [london]]]) "loaded" if_exists=..Append_To_Table
+            wrong.should_fail_with Coordinate_System_Mismatch
+            transformed = connection.query (..Raw_SQL ("SELECT ST_Transform(g, 'EPSG:4326') AS g FROM " + '"loaded"'))
+            transformed.at "g" . value_type . should_equal Value_Type.Geometry
+            transformed.read . at "g" . at 0 . latitude . should_equal 51.504 epsilon=0.01
+            unknown = connection.query (..Raw_SQL "SELECT ST_Point(1, 2)::GEOMETRY('OGC:CRS27') AS g")
+            unknown.read . should_fail_with SQL_Error
+            unknown.read . catch . to_display_text . should_contain "without an EPSG number"
+
+        group_builder.specify "can be compared with values, grouped and joined" <|
+            connection = go_offline (Database.connect DuckDB.In_Memory)
+            table = connection.bulk_load (Table.new [["id", [1, 2, 3, 4]], ["g", [london, Nothing, paris, london]]]) "places"
+            table.filter "g" (..Equal london) . at "id" . to_vector . should_equal [1, 4]
+            table.filter "g" (..Is_In [paris]) . at "id" . to_vector . should_equal [3]
+            (table.at "g" != london) . to_vector . should_equal [False, Nothing, True, False]
+            table.aggregate ["g"] [..Count] . row_count . should_equal 3
+            table.distinct ["g"] . row_count . should_equal 3
+            table.aggregate [] [..First "g" "f" order_by="id", ..Last "g" "l" order_by="id", ..Count_Distinct "g" "n"] . read . rows . first . to_vector . should_equal [london, london, 3]
+            table.join table on="g" . row_count . should_equal 6
+            table.union table . at "g" . value_type . should_equal Value_Type.Geometry
+            table.union table . read . at "g" . to_vector . length . should_equal 8
+            filled = table.fill_nothing "g" paris . at "g"
+            filled.value_type . should_equal Value_Type.Geometry
+            filled.to_vector . should_equal [london, paris, paris, london]
+            chosen = (table.at "id" == 1).iif (table.at "g") paris
+            chosen.value_type . should_equal Value_Type.Geometry
+            chosen.to_vector . should_equal [london, paris, paris, paris]
+            constant = table.set paris as="p" . at "p"
+            constant.value_type . should_equal Value_Type.Geometry
+            constant.to_vector . should_equal [paris, paris, paris, paris]
+            table.at "g" . cast Value_Type.Char . to_vector . first . should_equal "POINT (-0.1167 51.5103)"
+
+        group_builder.specify "a column that says longitude and latitude meets one that does not say it" <|
+            connection = Database.connect DuckDB.In_Memory
+            plain = connection.bulk_load (Table.new [["id", [1, 2]], ["g", [london, paris]]]) "plain"
+            connection.execute_update ("CREATE TABLE labelled AS SELECT id, g::GEOMETRY('EPSG:4326') AS g FROM plain")
+            labelled = connection.query "labelled"
+            labelled.at "g" . value_type . should_equal Value_Type.Geometry
+            [labelled.join plain on="g", plain.join labelled on="g"].each joined->
+                joined.row_count . should_equal 2
+                joined.at "Right id" . to_vector . should_equal [1, 2]
+            [labelled.union plain, plain.union labelled].each both->
+                both.at "g" . value_type . should_equal Value_Type.Geometry
+                both.read . at "g" . to_vector . sort on=(_.longitude) . should_equal [london, london, paris, paris]
+            labelled.filter "g" (..Equal london) . at "id" . to_vector . should_equal [1]
+            labelled.fill_nothing "g" paris . at "g" . to_vector . should_equal [london, paris]
+            connection.bulk_load (Table.new [["id", [3]], ["g", [paris]]]) "labelled" if_exists=..Append_To_Table . at "g" . to_vector . should_equal [london, paris, paris]
+
+        group_builder.specify "are shown on the map without the extension" <|
+            connection = go_offline (Database.connect DuckDB.In_Memory)
+            table = connection.bulk_load (Table.new [["g", [london, Nothing]]]) "places"
+            layer = map_layers table . first
+            layer.get "layerName" . should_equal "g"
+            layer.get "data" . to_vector . map (_.get "type") . should_equal ["Point"]
+            map_layers (all_shapes connection) . first . get "data" . length . should_equal shapes.length-1
+
+        group_builder.specify "coordinates that are no number keep the map and GeoJSON whole" <|
+            connection = go_offline (Database.connect DuckDB.In_Memory)
+            odd = connection.query (..Raw_SQL "SELECT * FROM (VALUES ('POINT (nan 1)'::GEOMETRY), ('POINT (1 inf)'::GEOMETRY), ('POINT Z (1 2 nan)'::GEOMETRY), ('POINT (3 4)'::GEOMETRY)) AS t(g)")
+            read = odd.read
+            [odd, read].each table->
+                layer = map_layers table . first
+                layer.get "data" . to_vector . map (_.get "coordinates") . map .to_vector . should_equal [[1, 2], [3, 4]]
+            read.at "g" . to_vector . map .to_js_object . take 2 . should_equal [Nothing, Nothing]
+            back = [connection.bulk_load read "odd_loaded", read.select_into_database_table connection "odd_inserted" primary_key=[]]
+            back.each table->
+                table.should_succeed
+                table.read . at "g" . to_vector . map .to_wkt . should_equal (read.at "g" . to_vector . map .to_wkt)
+
+        group_builder.specify "a coordinate system without an EPSG number is not shown on the map" <|
+            connection = Database.connect DuckDB.In_Memory
+            r = Geo_Map.process_to_json_text (connection.query (..Raw_SQL "SELECT ST_Point(1, 2)::GEOMETRY('OGC:CRS27') AS g"))
+            r.should_fail_with Illegal_Argument
+            r.catch.to_display_text . should_contain "OGC:CRS27, and the map needs longitude and latitude"
+
+        group_builder.specify "a stored box can still be used when its file is opened again" <|
+            file = temporary ".duckdb"
+            file.delete
+            first = Database.connect (DuckDB.From_File file)
+            first.execute_update "CREATE TABLE boxes AS SELECT ST_Extent(ST_MakeLine(ST_Point(1, 2), ST_Point(3, 4))) AS b"
+            first.close
+            again = Database.connect (DuckDB.From_File file)
+            (again.query "boxes" : Spatial_Table).st_to_wkt "b" "w" . at "w" . to_vector . first . should_contain "3 4"
+            again.close
+            file.delete
+
+        group_builder.specify "rows are updated by a key that says its coordinate system or does not" <|
+            connection = Database.connect DuckDB.In_Memory
+            connection.bulk_load (Table.new [["g", [london, paris]], ["name", ["a", "b"]]]) "plain"
+            connection.execute_update "CREATE TABLE labelled AS SELECT g::GEOMETRY('EPSG:4326') AS g, name FROM plain"
+            source = Table.new [["g", [paris]], ["name", ["Paris"]]]
+            ["plain", "labelled"].each name->
+                updated = connection.query name . update_rows source update_action=..Update key_columns=["g"]
+                updated.should_succeed
+                updated.read . order_by "name" . at "name" . to_vector . should_equal ["Paris", "a"]
+            # And from the one to the other.
+            connection.query "labelled" . update_rows (connection.query "plain") update_action=..Update key_columns=["g"] . should_succeed
+            connection.query "plain" . update_rows (connection.query "labelled") update_action=..Update key_columns=["g"] . should_succeed
+            metres = Table.new [["g", [in_metres]], ["name", ["x"]]]
+            connection.query "plain" . update_rows metres update_action=..Update key_columns=["g"] . is_error . should_be_true
+
+        group_builder.specify "have no order, and no meeting of coordinate systems" <|
+            connection = Database.connect DuckDB.In_Memory
+            table = connection.bulk_load (Table.new [["g", [london]]]) "places"
+            metres = connection.bulk_load (Table.new [["g", [in_metres]]]) "metres"
+            table.order_by "g" . should_fail_with Invalid_Value_Type
+            table.aggregate [] [..Maximum "g"] . should_fail_with Invalid_Value_Type
+            (table.at "g" > london) . should_fail_with Invalid_Value_Type
+            (table.at "g" == in_metres) . should_fail_with Coordinate_System_Mismatch
+            table.at "g" . is_in [in_metres] . should_fail_with Coordinate_System_Mismatch
+            table.join metres on="g" . should_fail_with Coordinate_System_Mismatch
+            table.merge metres key_columns=["g"] . should_fail_with Coordinate_System_Mismatch
+            table.union metres . should_fail_with Coordinate_System_Mismatch
+            table.at "g" . cast (Value_Type.Geometry 27700) . should_fail_with Coordinate_System_Mismatch
+
+        group_builder.specify "keep their shapes in a Parquet file, without the extension" <|
+            connection = go_offline (Database.connect DuckDB.In_Memory)
+            read = all_shapes connection . read
+            file = temporary ".parquet"
+            connection.bulk_load read "shapes"
+            connection.write_file "shapes" file on_existing_file=..Overwrite . should_succeed
+            file.read . at "g" . value_type . should_equal Value_Type.Geometry
+            file.read . at "g" . to_vector . should_equal (read.at "g" . to_vector)
+            file.delete
+            read.write file on_existing_file=..Overwrite . should_succeed
+            file.read . at "g" . to_vector . should_equal (read.at "g" . to_vector)
+            file.delete
+
+        group_builder.specify "an extent is a geometry in the same coordinate system" <|
+            connection = Database.connect DuckDB.In_Memory
+            line = connection.query (..Raw_SQL "SELECT 'LINESTRING (0 0, 2 1)'::GEOMETRY AS g")
+            extent = (line:Spatial_Table).st_extent "g" "e" . at "e"
+            extent.value_type . should_equal Value_Type.Geometry
+            extent.to_vector . first . point_count . should_equal 5
 
 main filter=Nothing =
     suite = Test.build suite_builder->

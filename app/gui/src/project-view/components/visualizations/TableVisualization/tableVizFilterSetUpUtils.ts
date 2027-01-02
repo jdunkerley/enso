@@ -26,7 +26,7 @@ export const getFilterType = (valueType: string, usingMultiFilter: boolean) => {
     return 'agNumberColumnFilter'
   } else if (valueType === 'Char') {
     return usingMultiFilter ? CommunitySetFilter : 'agTextColumnFilter'
-  } else if (valueType === 'Date_Time' || valueType === 'Time_Of_Day' || valueType === 'Mixed') {
+  } else if (['Date_Time', 'Time_Of_Day', 'Mixed', 'Geometry'].includes(valueType)) {
     return null
   } else {
     return CommunitySetFilter

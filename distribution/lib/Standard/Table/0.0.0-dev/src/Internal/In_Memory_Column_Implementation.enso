@@ -38,7 +38,7 @@ import project.Rows_To_Read.Rows_To_Read
 import project.Table.Table
 import project.Value_Type.Auto
 import project.Value_Type.Value_Type
-from project.Errors import Invalid_Value_Type
+from project.Errors import Coordinate_System_Mismatch, Invalid_Value_Type
 from project.In_Memory_Table import from_java_table
 from project.Internal.Column_Format import all
 from project.Internal.Column_Type_Helpers import get_underlying_from_column
@@ -102,7 +102,7 @@ type In_Memory_Column_Implementation
             if (a.is_a Float) || (b.is_a Float) then
                 problem_builder.reportFloatingPointEquality -1
             a == b
-        _call_comparator this_column other new_name (Comparators.eq this_column.java_column (_java_other other)) fallback
+        Coordinate_System_Mismatch.handle_java_exception <| _call_comparator this_column other new_name (Comparators.eq this_column.java_column (_java_other other)) fallback
 
     equals_ignore_case (this_column : Column & In_Memory_Column) (other : Column | Any) locale:Locale =
         ## TODO currently this always runs the fallback which is slow due to the
@@ -123,7 +123,7 @@ type In_Memory_Column_Implementation
             if (a.is_a Float) || (b.is_a Float) then
                 problem_builder.reportFloatingPointEquality -1
             a != b
-        _call_comparator this_column other new_name (Comparators.notEq this_column.java_column (_java_other other)) fallback
+        Coordinate_System_Mismatch.handle_java_exception <| _call_comparator this_column other new_name (Comparators.notEq this_column.java_column (_java_other other)) fallback
 
     greater_than_eq (this_column : Column & In_Memory_Column) (other : Column | Any) =
         Value_Type_Checks.are_comparable this_column other
@@ -610,7 +610,7 @@ type In_Memory_Column_Implementation
         case IsInOperation.isSupported java_column of
             True ->
                 mapped_vector = as_vector.map enso_to_java
-                java_result = Illegal_State.handle_java_exception <|
+                java_result = Coordinate_System_Mismatch.handle_java_exception <| Illegal_State.handle_java_exception <|
                     with_map_operation_problem_aggregator new_name Problem_Behavior.Report_Warning java_problem_aggregator->
                         IsInOperation.apply java_column new_name mapped_vector java_problem_aggregator
                 In_Memory_Column.from_java_column java_result
@@ -655,7 +655,8 @@ type In_Memory_Column_Implementation
         Cast_Helpers.check_cast_compatibility this_column.value_type value_type
         target_storage_type = Storage.from_value_type value_type on_problems
         Java_Problems.with_problem_aggregator on_problems java_problem_aggregator->
-            new_column = CastOperation.apply this_column.java_column target_storage_type java_problem_aggregator
+            new_column = Coordinate_System_Mismatch.handle_java_exception <|
+                CastOperation.apply this_column.java_column target_storage_type java_problem_aggregator
             In_Memory_Column.from_java_column new_column
 
     auto_cast (this_column : Column & In_Memory_Column) shrink_types:Boolean =
@@ -715,14 +716,13 @@ type In_Memory_Column_Implementation
         storage_type = CastOperation.inferPreciseType (this_column:In_Memory_Column).java_column
         Storage.to_value_type storage_type
 
+    holds_geometries (this_column : Column & In_Memory_Column) = this_column.value_type.is_geometry
+
     should_be_selected_by_type (this_column : Column & In_Memory_Column) (value_type : Value_Type) =
         this_column.value_type.is_same_type value_type
 
     to_js_object_implementation (this_column : Column & In_Memory_Column) =
-        name = this_column.name
-        column_list = (this_column:In_Memory_Column).java_column.asList
-        storage_json = Vector.from_polyglot_array column_list
-        JS_Object.from_pairs [["name", name], ["data", storage_json]]
+        JS_Object.from_pairs [["name", this_column.name], ["data", this_column.to_vector]]
 
     to_table (this_column : Column & In_Memory_Column) =
         java_table = Java_Table.new this_column.java_column
@@ -732,6 +732,7 @@ type In_Memory_Column_Implementation
 
     sort (this_column : Column & In_Memory_Column) order:Sort_Direction missing_last:Boolean (by : (Any -> Any -> Ordering) | Nothing) = case by of
         Nothing ->
+            if this_column.holds_geometries then Error.throw (Invalid_Value_Type.Not_Ordered this_column.value_type)
             order_bool = case order of
                 Sort_Direction.Ascending -> True
                 Sort_Direction.Descending -> False

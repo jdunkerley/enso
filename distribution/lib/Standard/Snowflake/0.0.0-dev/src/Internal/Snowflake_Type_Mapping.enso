@@ -67,6 +67,7 @@ type Snowflake_Type_Mapping
                 case is_unbounded of
                     True  -> SQL_Type.Value Types.BINARY "binary"
                     False -> SQL_Type.Value Types.BINARY "binary" size
+            Value_Type.Geometry _ -> Error.throw (Unsupported_Database_Type.Error "Geometry" "Snowflake")
             Value_Type.Mixed -> Error.throw (Unsupported_Database_Type.Error "Mixed" "Snowflake")
             Value_Type.Null -> Error.throw (Unsupported_Database_Type.Error "Null" "Snowflake")
             Value_Type.Unsupported_Data_Type type_name underlying_type ->

@@ -61,6 +61,7 @@ type SQLite_Type_Mapping
             Value_Type.Date -> unsupported_date_time
             Value_Type.Date_Time _ -> unsupported_date_time
             Value_Type.Binary _ _ -> SQLite_Types.blob
+            Value_Type.Geometry _ -> Error.throw (Unsupported_Database_Type.Error "Geometry" "SQLite")
             Value_Type.Null -> SQLite_Types.null
             Value_Type.Mixed ->
                 ## The best we could do would be to store mixed values and

@@ -1,5 +1,7 @@
 from Standard.Base import all
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 
+import Standard.Visualization.Geo_Map
 import Standard.Visualization.Internal.View_Json
 from Standard.Visualization.Internal.View_Json import View_Column, View_Link
 import Standard.Visualization.Viz_Action.Viz_Action
@@ -7,6 +9,7 @@ import Standard.Visualization.Viz_Actions.Viz_Actions
 import Standard.Visualization.Viz_Cell.Viz_Cell
 from Standard.Visualization.Viz_Column_Kind import Viz_Column_Kind
 
+import project.Geometry.Geometry
 import project.Internal.Column_Kinds
 import project.Value_Type.Value_Type
 
@@ -24,6 +27,71 @@ column_kind (value_type : Value_Type) -> Viz_Column_Kind =
    ---
 column_kinds table -> Vector Viz_Column_Kind =
     table.columns.map (c-> column_kind c.value_type)
+
+## ---
+   private: true
+   ---
+   How many rows of a table with geometries the map shows.
+spatial_rows = 5000
+
+## ---
+   private: true
+   ---
+   Whether the numbers of a coordinate system are degrees of longitude and
+   latitude on (nearly) the same ellipsoid as those of GPS: WGS 84, NAD83 and
+   ETRS89.
+is_longitude_latitude (coordinate_system : Integer) -> Boolean =
+    [4326, 4269, 4258].contains coordinate_system
+
+## ---
+   private: true
+   ---
+   The map takes every coordinate for a degree: in another coordinate system,
+   it would show a wrong place and not an error.
+check_longitude_latitude (columns : Vector) =
+    ## A system without an EPSG number is only in the name of the type:
+       `GEOMETRY('ESRI:54030')`.
+    system column = case column.value_type of
+        Value_Type.Geometry number -> if is_longitude_latitude number then "" else "EPSG:"+number.to_text
+        Value_Type.Unsupported_Data_Type name _ ->
+            if (name.if_nothing "").starts_with "GEOMETRY(" . not then "" else
+                name.drop 9 . take (..First 60) . trim what="()'"
+        _ -> ""
+    others = columns.filter column-> system column != ""
+    if others.not_empty then Error.throw <| Illegal_Argument.Error <|
+        "Column "+others.first.name+" is in the coordinate system "+(system others.first)+", and the map needs longitude and latitude. Convert the column first, for example with `ST_Transform` in DuckDB."
+    Nothing
+
+## ---
+   private: true
+   ---
+   The layers of the map: one of points if the table has columns for longitude
+   and latitude, and one for each column of geometries.
+
+   ## Arguments
+    - `table`: The rows, in memory.
+    - `names`: The names of the columns with geometries, or their GeoJSON.
+spatial_layers_json table (names : Vector Text) -> Text =
+    with_known = table.set "X" as="X"
+    pairs = Geo_Map.name_sets.fold [["X","X"]] current->set->
+        chosen = with_known.select_columns ["X"]+set reorder=True case_sensitivity=..Insensitive error_on_missing_columns=False on_problems=..Ignore
+        if chosen.column_count == 1 then current else current + [[set.first, chosen.at 1 . name]]
+    selected_columns = with_known.select_columns (pairs.map .second) reorder=True . rename_columns (pairs.map .first)
+    base_layer = if (Nothing == (selected_columns.get "latitude") || Nothing == (selected_columns.get "longitude")) then [] else
+        with_out_x = selected_columns.remove_columns ["X"]
+        [with_out_x.rows.map .to_json . join "," '{"type": "Scatterplot_Layer", "layerName": "_points_", "data": [' "]}"]
+    # Nothing of an empty geometry can be shown.
+    has_place value = case value of
+        Nothing -> False
+        geometry : Geometry -> geometry.is_empty.not && geometry.java_geometry.isPlaced
+        _ -> True
+    geojson value = case value of
+        geometry : Geometry -> geometry.to_geojson
+        _ -> value
+    layers = base_layer + names.map name->
+        shapes = table.at name . to_vector . filter has_place . map geojson
+        '{"type": "GeoJsonLayer", "layerName": ' + name.to_json + ',"data":[' + (shapes.join ",") + ']}'
+    '{"layers":[' + layers.join "," + ']}'
 
 ## ---
    private: true

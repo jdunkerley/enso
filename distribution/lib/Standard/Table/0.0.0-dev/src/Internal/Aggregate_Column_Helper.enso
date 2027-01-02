@@ -13,7 +13,7 @@ import project.Internal.Table_Helpers
 import project.Internal.Value_Type_Checks
 import project.Table.Table
 import project.Value_Type.Value_Type
-from project.Errors import Invalid_Aggregation, No_Output_Columns
+from project.Errors import Invalid_Aggregation, Invalid_Value_Type, No_Output_Columns
 
 polyglot java import org.enso.table.aggregations.Aggregator
 polyglot java import org.enso.table.aggregations.Concatenate as ConcatenateAggregator
@@ -200,6 +200,11 @@ resolve_aggregate table problem_builder aggregate_column:Aggregate_Column =
         Value_Type_Checks.is_text col
         internal_column
 
+    resolve_ordered c =
+        internal_column = resolve c
+        column = columns_helper.make_column internal_column
+        if column.holds_geometries then Error.throw (Invalid_Value_Type.Not_Ordered column.value_type) else internal_column
+
     result = case aggregate_column:Aggregate_Column of
         Aggregate_Column.Group_By c as -> Aggregate_Column.Group_By (resolve c) as
         Aggregate_Column.Count as -> Aggregate_Column.Count as
@@ -221,8 +226,8 @@ resolve_aggregate table problem_builder aggregate_column:Aggregate_Column =
         Aggregate_Column.Concatenate c as separator prefix suffix quote_char -> Aggregate_Column.Concatenate (resolve_text c) as separator prefix suffix quote_char
         Aggregate_Column.First c as ignore_nothing order_by -> Aggregate_Column.First (resolve c) as ignore_nothing (resolve_order_by order_by)
         Aggregate_Column.Last c as ignore_nothing order_by -> Aggregate_Column.Last (resolve c) as ignore_nothing (resolve_order_by order_by)
-        Aggregate_Column.Maximum c as -> Aggregate_Column.Maximum (resolve c) as
-        Aggregate_Column.Minimum c as -> Aggregate_Column.Minimum (resolve c) as
+        Aggregate_Column.Maximum c as -> Aggregate_Column.Maximum (resolve_ordered c) as
+        Aggregate_Column.Minimum c as -> Aggregate_Column.Minimum (resolve_ordered c) as
         Aggregate_Column.Shortest c as -> Aggregate_Column.Shortest (resolve_text c) as
         Aggregate_Column.Longest c as -> Aggregate_Column.Longest (resolve_text c) as
         Aggregate_Column.SQL fn c as -> Aggregate_Column.SQL fn (if c==[] then [] else resolve_selector_to_vector c) as
