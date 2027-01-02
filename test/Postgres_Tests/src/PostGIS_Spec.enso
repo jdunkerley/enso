@@ -1,5 +1,6 @@
 from Standard.Base import all
 import Standard.Base.Errors.Illegal_State.Illegal_State
+import Standard.Base.Runtime.Context
 
 from Standard.Table import all
 import Standard.Table.Spatial_Table.Spatial_Table
@@ -105,6 +106,17 @@ add_postgis_specs suite_builder details pending =
             r = table.aggregate [] [..ST_Intersection "g" "i"]
             r.should_fail_with Any
             r.catch.to_display_text . should_contain "st_intersection"
+
+        # The coordinate system is asked of the data, which runs the query.
+        group_builder.specify "keeps nothing that a raw query writes while writing is disabled" <|
+            other = Database.connect details
+            other.execute_update "CREATE TEMPORARY TABLE spatial_log (x INTEGER)"
+            other.execute_update "CREATE FUNCTION pg_temp.spatial_write() RETURNS geometry LANGUAGE sql AS 'INSERT INTO spatial_log VALUES (1); SELECT ST_SetSRID(ST_MakePoint(1, 2), 27700)'"
+            Context.Output.with_disabled <|
+                table = other.query (..Raw_SQL "SELECT pg_temp.spatial_write() AS g")
+                table.at "g" . value_type . should_equal (Value_Type.Geometry 27700)
+            other.read (..Raw_SQL "SELECT count(*) AS n FROM spatial_log") . at "n" . to_vector . should_equal [0]
+            other.close
 
         group_builder.specify "says how to have PostGIS searched for" <|
             other = Database.connect details
