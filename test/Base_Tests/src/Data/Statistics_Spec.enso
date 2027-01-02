@@ -68,6 +68,42 @@ add_specs suite_builder =
             fitted.to_display_text . should_equal "2.0 * X + 0.0"
             fitted.to_text . should_equal "Fitted_Model(2.0 * X + 0.0)"
 
+    suite_builder.group "Statistics of large numbers that lie close together" group_builder->
+        small = [0, 1, 2, 7]
+        ## Near a Unix timestamp and near 1.7e15, as Integers and as Floats.
+        offsets = [1767225600, 1700000000.0, 1700000000000000, 1700000000000000.0]
+        shift offset data = data.map x-> x + offset
+        statistics = [Statistic.Variance, Statistic.Variance True, Statistic.Standard_Deviation, Statistic.Standard_Deviation True, Statistic.Skew, Statistic.Skew True, Statistic.Kurtosis]
+
+        group_builder.specify "should have the spread and shape of the small numbers they differ by" <|
+            offsets.each offset->
+                data = shift offset small
+                statistics.each statistic->
+                    data.compute statistic . should_equal (small.compute statistic) epsilon=0.000001
+                    data.running statistic . last . should_equal (small.compute statistic) epsilon=0.000001
+
+        group_builder.specify "should covary, correlate and regress as the small numbers do" <|
+            doubled = small.map (* 2)
+            offsets.each offset->
+                xs = shift offset small
+                ys = shift offset doubled
+                xs.compute (Statistic.Covariance ys) . should_equal (small.compute (Statistic.Covariance doubled)) epsilon=0.000001
+                xs.compute (Statistic.Pearson ys) . should_equal 1 epsilon=0.000000001
+                xs.compute (Statistic.R_Squared ys) . should_equal 1 epsilon=0.000000001
+                Regression.fit_least_squares xs ys . slope . should_equal 2 epsilon=0.000000001
+
+        group_builder.specify "should skip missing values and NaN" <|
+            data = [1767225600, Nothing, 1767225601, Number.nan, 1767225602, 1767225603]
+            data.compute Statistic.Standard_Deviation . should_equal 1.290994448735806 epsilon=0.000000001
+
+        group_builder.specify "should keep the digits of decimals" <|
+            data = ["1767225600.5", "1767225601.5", "1767225602.5", "1767225603.5"].map t-> Decimal.new t
+            data.compute Statistic.Standard_Deviation . should_equal 1.290994448735806 epsilon=0.000000001
+
+        group_builder.specify "should have no spread, or none to speak of, for one value" <|
+            [1767225600].compute (Statistic.Variance True) . should_equal 0
+            [1767225600].compute Statistic.Variance . is_nan . should_be_true
+
     suite_builder.group "Statistics" group_builder->
         simple_set = [1, 2, 3, 4, 5]
         number_set = [0.4, -18.56, -16.99, -16.43, -45.84, 13.44, -6.85, 9.68, -8.55, 10.87, 10.38, 33.85, -41.02, 1.87, -26.52, -13.87, -39.06, 25.92, -16.01, 42.01]

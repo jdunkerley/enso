@@ -246,14 +246,23 @@ public class AddGroupNumber {
 
   private record StdDevResult(double mean, double stddev) {}
 
+  /**
+   * The sums are of the deviations from the first value: of the values themselves, large numbers
+   * that lie close together would have no digits left for the difference between them.
+   */
   private static class StdDevAccumulator {
     public long count = 0;
+    private double origin = 0.0;
     public double sumValues = 0.0;
     public double sumSquares = 0.0;
 
     public void addValue(double value) {
-      sumValues += value;
-      sumSquares += value * value;
+      if (count == 0) {
+        origin = value;
+      }
+      double deviation = value - origin;
+      sumValues += deviation;
+      sumSquares += deviation * deviation;
       count++;
     }
   }
@@ -311,10 +320,10 @@ public class AddGroupNumber {
 
     long denominator = population ? count : count - 1;
     if (denominator == 0) {
-      return new StdDevResult(mean, 0.0);
+      return new StdDevResult(accumulator.origin + mean, 0.0);
     }
     double standardDeviation = Math.sqrt(sumSquaredDiffs / denominator);
-    return new StdDevResult(mean, standardDeviation);
+    return new StdDevResult(accumulator.origin + mean, standardDeviation);
   }
 
   private static String calculateGroup(double value, double mean, double stddev) {

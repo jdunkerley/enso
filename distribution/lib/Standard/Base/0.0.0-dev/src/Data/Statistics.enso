@@ -3,6 +3,7 @@ import project.Data.Decimal.Decimal
 import project.Data.Numbers.Float
 import project.Data.Numbers.Integer
 import project.Data.Numbers.Number
+import project.Data.Pair.Pair
 import project.Data.Ordering.Ordering
 import project.Data.Text.Text
 import project.Data.Vector.No_Wrap
@@ -232,20 +233,24 @@ type Statistic
         has_min_max = resolved_stats.any (s-> s == Statistic.Minimum || s == Statistic.Maximum)
         has_product = resolved_stats.any (s-> s == Statistic.Product)
         max_moment_order = moment_order.filter (v-> v != Nothing) . fold 0 .max
-        counter = data.fold (Accumulator.new has_min_max max_moment_order has_product) current-> value-> compute_fold current value
+        # See Note [Spread Is Of Deviations].
+        has_spread = max_moment_order > 1
+        counter = if has_spread && (resolved_stats.all is_spread) then Nothing else
+            data.fold (Accumulator.new has_min_max (if has_spread then 1 else max_moment_order) has_product) current-> value-> compute_fold current value
+        spread = if has_spread.not then Nothing else fold_deviations data max_moment_order
 
         report_error stats =
             first = 0.up_to stats.length . find i-> (moment_order.at i . is_nothing . not)
             stat = stats.at first
             Error.throw (Illegal_Argument.Error ("Can only compute " + stat.to_text + " on numerical data sets."))
 
-        if max_moment_order > 0 && counter.moments.is_nothing then report_error resolved_stats else
+        if max_moment_order > 0 && (if has_spread then spread else counter).moments.is_nothing then report_error resolved_stats else
             resolved_stats.map on_problems=No_Wrap.Value statistic-> case statistic of
                 Statistic.Covariance series -> check_if_empty counter.count <| calculate_correlation_statistics data series . covariance
                 Statistic.Pearson series -> check_if_empty counter.count <| calculate_correlation_statistics data series . pearsonCorrelation
                 Statistic.R_Squared series -> check_if_empty counter.count <| calculate_correlation_statistics data series . rSquared
                 Statistic.Spearman series -> check_if_empty counter.count <| calculate_spearman_rank data series
-                _ -> counter.compute statistic
+                _ -> (if is_spread statistic then spread else counter).compute statistic
 
     ## ---
        private: true
@@ -278,20 +283,38 @@ type Statistic
             has_product = resolved_stats.any (s-> s == Statistic.Product)
             max_moment_order = moment_order.filter (v-> v != Nothing) . fold 0 .max
 
+            # See Note [Spread Is Of Deviations].
+            has_spread = max_moment_order > 1
+            origin = if has_spread then first_number data else 0
+
             Panic.handle_wrapped_dataflow_error <|
                 Vector.build initial_capacity=data.length builder->
-
-                    counter = Accumulator.new has_min_max max_moment_order has_product
-                    data.fold counter current->value->
-                        result = compute_fold current value
-
+                    add_row plain spread =
                         row = Panic.rethrow_wrapped_if_error <| resolved_stats.map on_problems=No_Wrap.Value s-> case s of
-                            Statistic.Maximum -> if result.count == 0 then Nothing else result.maximum
-                            Statistic.Minimum -> if result.count == 0 then Nothing else result.minimum
-                            _ -> result.compute s
+                            Statistic.Maximum -> if plain.count == 0 then Nothing else plain.maximum
+                            Statistic.Minimum -> if plain.count == 0 then Nothing else plain.minimum
+                            _ -> (if is_spread s then spread else plain).compute s
                         builder.append row
 
-                        result
+                    counter = Accumulator.new has_min_max (if has_spread then 1 else max_moment_order) has_product
+                    deviations = Accumulator.new False max_moment_order False
+                    if has_spread.not then
+                        data.fold counter current->value->
+                            result = compute_fold current value
+                            add_row result result
+                            result
+                    else
+                        if resolved_stats.all is_spread then
+                            data.fold deviations current->value->
+                                result = if is_valid value then current.increment (deviation_from origin value) else current
+                                add_row result result
+                                result
+                        else
+                            data.fold (Pair.new counter deviations) current->value->
+                                plain = compute_fold current.first value
+                                spread = if is_valid value then current.second.increment (deviation_from origin value) else current.second
+                                add_row plain spread
+                                Pair.new plain spread
 
     ## ---
        icon: math
@@ -422,6 +445,49 @@ calculate_correlation_statistics_matrix data =
    private: true
    ---
 compute_fold current value = if is_valid value then current.increment value else current
+
+## Note [Spread Is Of Deviations]
+   The variance, skew and kurtosis are differences of sums of powers. Of the
+   values themselves, the sums of large numbers that lie close together have no
+   digits left for the difference. So these statistics come from an
+   `Accumulator` of the deviations from the first number: they do not depend on
+   where the numbers lie, and a value is within the spread of the data from the
+   first. The other statistics come from an `Accumulator` of the values.
+
+## ---
+   private: true
+   ---
+is_spread statistic = case statistic.order of
+    Nothing -> False
+    order -> order > 1
+
+## ---
+   private: true
+   ---
+first_number data = data.find (v-> is_valid v && is_numeric v) if_missing=0
+
+## ---
+   private: true
+   ---
+   The `Accumulator` of the deviations of the values from the first number.
+fold_deviations data order =
+    origin = first_number data
+    data.fold (Accumulator.new False order False) current-> value->
+        if is_valid value then current.increment (deviation_from origin value) else current
+
+## ---
+   private: true
+   ---
+   How far the number `value` is from `origin`: exact between two integers
+   and between two decimals. A value that is no number is left as it is, for the
+   `Accumulator` to refuse.
+deviation_from origin value = if (is_numeric value).not then value else case value of
+    _ : Decimal -> case origin of
+        _ : Decimal -> (value - origin).to_float
+        _ -> value.to_float - origin
+    _ -> case origin of
+        _ : Decimal -> value - origin.to_float
+        _ -> value - origin
 
 ## ---
    private: true
