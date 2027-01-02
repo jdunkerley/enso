@@ -85,6 +85,8 @@ add_specs suite_builder =
             t1 = Table.new [["x", ["-1", "(1,5)", "(2,5)", "3.5"]]]
             t2 = t1.parse type=Value_Type.Float
             t2.at "x" . to_vector . should_equal [-1, Nothing, Nothing, 3.5]
+            t3 = Table.new [["x", ['−1', "(1,5)", "(2,5)", "3.5"]]]
+            t3.parse type=Value_Type.Float . at "x" . to_vector . should_equal [-1, Nothing, Nothing, 3.5]
 
         group_builder.specify "should parse leading zeros in numbers" <|
             t1 = Table.new [["ints", ["0", "+00", "-00", "+01", "-01", "01", "000", "0010", "12345", Nothing]]]
