@@ -12,7 +12,7 @@ public final class LogbackObservingImpl extends ObservedMessage.Service {
   @Override
   protected AutoCloseable observe(Logger logger, Consumer<ObservedMessage> observer) {
     if (logger instanceof ch.qos.logback.classic.Logger log) {
-      var collector = new PassToConsumer(observer);
+      var collector = new PassToConsumer(log, observer);
       collector.setContext(log.getLoggerContext());
       log.addAppender(collector);
       return collector;
@@ -23,9 +23,11 @@ public final class LogbackObservingImpl extends ObservedMessage.Service {
 
   private final class PassToConsumer extends AppenderBase<ILoggingEvent> implements AutoCloseable {
 
+    private final ch.qos.logback.classic.Logger log;
     private final Consumer<ObservedMessage> observer;
 
-    PassToConsumer(Consumer<ObservedMessage> observer) {
+    PassToConsumer(ch.qos.logback.classic.Logger log, Consumer<ObservedMessage> observer) {
+      this.log = log;
       this.observer = observer;
       this.start();
     }
@@ -58,6 +60,8 @@ public final class LogbackObservingImpl extends ObservedMessage.Service {
 
     @Override
     public void close() throws Exception {
+      // the logger keeps its appenders, and the observer what it reports to
+      log.detachAppender(this);
       stop();
     }
   }
