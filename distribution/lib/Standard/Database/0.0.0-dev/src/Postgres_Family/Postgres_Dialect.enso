@@ -342,7 +342,6 @@ type Postgres_Dialect
        Checks if a feature is supported by the dialect.
     is_feature_supported self feature:Feature -> Boolean =
         case feature of
-            Feature.Generate_Rows -> False
             Feature.Spatial -> False
             _ -> True
 
@@ -495,7 +494,7 @@ make_dialect_operations =
     stats = [agg_median, agg_mode, agg_percentile, stddev_pop, stddev_samp]
     date_ops = [make_extract_as_int "year", make_extract_as_int "quarter", make_extract_as_int "month", make_extract_as_int "week", make_extract_as_int "day", make_extract_as_int "day_of_week" "isodow", make_extract_as_int "day_of_year" "doy", make_extract_as_int "hour", make_extract_as_int "minute", make_extract_fractional_as_int "second", make_extract_fractional_as_int "millisecond" modulus=1000, make_extract_fractional_as_int "microsecond" modulus=1000, ["date_add", make_date_add], ["date_diff", make_date_diff], ["date_trunc_to_day", make_date_trunc_to_day], ["first_of_month", make_first_of_month], ["end_of_month", make_end_of_month]]
     special_overrides = [is_null, is_empty]
-    other = [["RUNTIME_ERROR", make_runtime_error_op]]
+    other = [["RUNTIME_ERROR", make_runtime_error_op], items_numbers]
     my_mappings = text + counts + stats + first_last_aggregators + arith_extensions + bool + date_ops + special_overrides + other
     Base_Generator.base_dialect_operations . extend_with my_mappings
 
@@ -1204,3 +1203,11 @@ make_runtime_error_op arguments =
    private: true
    ---
 postgres_dialect_name = "PostgreSQL"
+
+## ---
+   private: true
+   ---
+   The items of a row that are the numbers from 0 on, as many as the argument.
+   See `Row_Items`.
+items_numbers = Base_Generator.lift_unary_op "NUMBERS" count->
+    SQL_Builder.code 'CROSS JOIN LATERAL (SELECT i AS "key" FROM generate_series(0::bigint, (' ++ count ++ ')::bigint - 1) AS numbers(i))'

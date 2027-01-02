@@ -1,0 +1,134 @@
+## The SQL of `generate_rows`, for every dialect with `Feature.Generate_Rows`.
+private
+
+from Standard.Base import all
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
+
+import Standard.Table.Internal.Add_Row_Number
+from Standard.Table import Column, Generate_Rows_Range, Table, Value_Type
+
+import project.DB_Column.DB_Column
+import project.DB_Table.DB_Table
+import project.Internal.Common.Row_Items
+import project.Internal.Common.Row_Items.Source_Of_Items
+import project.Internal.Helpers
+import project.Internal.IR.Internal_Column.Internal_Column
+from project.Errors import Integrity_Error
+
+## ---
+   private: true
+   ---
+   Implementation of `generate_rows`. Each row is joined with the numbers from 0
+   to one less than the number of values of its range, which is calculated from
+   the ends:
+
+   ```
+       SELECT t.*, t.low + n.key * 2 FROM t
+       CROSS JOIN LATERAL generate_series(0, CEIL((t.high - t.low) / 2) - 1) AS n(key)
+   ```
+
+   A value is counted from the start of the range, and not from the value before
+   it: 31 January and a step of a month give 29 February and 31 March.
+generate_rows (table : Table & DB_Table) over:Generate_Rows_Range as:Text on_problems:Problem_Behavior =
+    new_name = if as.is_empty then "Generated Row" else as
+    rebuild_table columns = table.updated_columns (columns.map column-> Internal_Column.from column)
+    renamed = Add_Row_Number.rename_columns_if_needed table new_name on_problems rebuild_table
+    series = _series table over on_problems
+    renamed.if_not_error <| series.if_not_error <|
+        # The ends of the ranges are columns of the source, so that they are calculated once.
+        naming = (renamed : Table).column_naming_helper.create_unique_name_strategy
+        naming.mark_used (renamed : Table).column_names
+        ends = series.ends.map end-> Internal_Column.from end . rename (naming.make_unique "range")
+        rows = Source_Of_Items.prepare (renamed.updated_columns renamed.internal_columns+ends)
+        source = rows.source
+        source_ends = ends.map end-> source.table.make_column (source.column end)
+
+        items = Row_Items.join source "NUMBERS" [series.count source_ends]
+        with_key = items.table
+        in_items column = with_key.make_column (with_key.internal_columns.find (c-> c.name == (column:Column).name))
+        value = series.value (source_ends.map in_items) (with_key.make_column items.key)
+        value.if_not_error <|
+            context = case series.condition (source_ends.map in_items) value of
+                Nothing -> with_key.context
+                condition -> with_key.context.add_where_filters [(condition:DB_Column).expression]
+            kept = renamed.internal_columns.map source.column
+            rows.result items context kept+[Internal_Column.from value . rename new_name]
+
+## ---
+   private: true
+   ---
+   The values to generate for each row.
+
+   ## Arguments
+    - `ends`: The columns that the ranges go from and to, as far as they are
+      needed. The functions get them, in the context they are called in.
+    - `count`: Gives the number of values.
+    - `value`: Gives the value for its number, which counts from 0.
+    - `condition`: Gives the condition on a value that `count` counts too many of,
+      or `Nothing`.
+type Series
+    private Value (ends : Vector) (count : Vector -> Any) (value : Vector -> Column -> Column) (condition : Vector -> Column -> Any)
+
+private _series table over on_problems -> Series = case over of
+    Generate_Rows_Range.Integer_Range from to include_end step -> _check_step (0.up_to 1 step=step) <|
+        ends = _ends table from to Value_Type.Integer on_problems
+        ends.if_not_error <|
+            count ends =
+                difference = ends.second - ends.first
+                _whole_steps (if include_end then difference + 1 else difference) step
+            Series.Value ends count (ends-> key-> ends.first + key*step) (_-> _-> Nothing)
+    Generate_Rows_Range.Date_Range from to include_end step ->
+        period = if step.is_a Date_Period then step.to_period else step
+        any_day = Date.new 2000
+        _check_step (any_day.up_to any_day step=step) <|
+            ends = _ends table from to Value_Type.Date on_problems
+            ends.if_not_error <|
+                # The day that ends the range and is not in it.
+                exclusive ends = if include_end then ends.second.date_add 1 ..Day else ends.second
+                condition = if period.total_months == 0 || period.days == 0 then (_-> _-> Nothing) else
+                    ends-> value-> value < exclusive ends
+                Series.Value ends (ends-> _count_dates ends.first (exclusive ends) period) (ends-> key-> _add_periods ends.first key period 1) condition
+    Generate_Rows_Range.Integer_Column column ->
+        checked = if Helpers.check_integrity table column then column else Error.throw (Integrity_Error.Error "Column "+column.name)
+        checked.if_not_error <|
+            Series.Value [_check_type checked Value_Type.Integer "over"] .first (_-> key-> key) (_-> _-> Nothing)
+    Generate_Rows_Range.Range range ->
+        value = case range of
+            _ : Range -> _-> key-> key*range.step + range.start
+            _ : Date_Range ->
+                sign = if range.increasing then 1 else -1
+                ends-> key-> _add_periods ends.first key range.step sign
+        # The start as a column has the type of a date.
+        ends = if range.is_a Date_Range then [table.make_constant_column range.start] else []
+        Series.Value ends (_-> range.length) value (_-> _-> Nothing)
+
+private _check_step range ~action = range.if_not_error action
+
+private _ends table from to value_type on_problems =
+    resolve value argument_name = Generate_Rows_Range.resolve_end value value_type argument_name table on_problems
+    [resolve from "from", resolve to "to"]
+
+private _check_type column value_type argument_name =
+    Generate_Rows_Range.check_end_type column value_type argument_name
+
+## The number of steps that begin before `difference`, or a number below 1 if
+   there is none.
+private _whole_steps difference step:Integer =
+    if step == 1 then difference else ((difference + (step - 1)) / step).floor.cast Value_Type.Integer
+
+## How many dates there are from `start` on, before `end`, `period` apart.
+private _count_dates start end period:Period =
+    days = start.date_diff end ..Day
+    if period.total_months == 0 then _whole_steps days period.days else
+        # Each step is this long at least, so this is one of them too many at most for each that is longer.
+        if period.days != 0 then _whole_steps days (period.total_months*28 + period.days) else
+            months = (end.year - start.year)*12 + (end.month - start.month)
+            steps = _whole_steps months period.total_months
+            # In the month of `end`, the date is before it if its day is.
+            is_in_last_month = (months % period.total_months == 0) && (start.day < end.day)
+            (months < 0).iif 0 (is_in_last_month.iif (steps + 1) steps)
+
+## As `Date_Range` does, the months first and then the days.
+private _add_periods start key period:Period sign:Integer =
+    with_months = if period.total_months == 0 then start else start.date_add key*(sign*period.total_months) ..Month
+    if period.days == 0 then with_months else with_months.date_add key*(sign*period.days) ..Day

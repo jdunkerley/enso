@@ -62,6 +62,7 @@ import project.Dialects.Feature.Feature
 import project.Internal.Aggregate_Helper
 import project.Internal.Base_Generator
 import project.Internal.Common.Database_Join_Helper
+import project.Internal.Common.Generate_Rows_Helpers
 import project.Internal.Common.Group_Number_Helpers
 import project.Internal.Common.Lookup_Query_Helper
 import project.Internal.Common.Offset_Helpers
@@ -919,8 +920,7 @@ type DB_Table_Implementation
                 (updated_table:DB_Table).as_ordered_subquery
 
     generate_rows (this_table : Table & DB_Table) over:Generate_Rows_Range as:Text on_problems:Problem_Behavior =
-        _ = [this_table, over, as, on_problems]
-        Error.throw (Unsupported_Database_Operation.Error "generate_rows")
+        Feature.Generate_Rows.if_supported_else_throw this_table.connection.dialect "generate_rows" (Generate_Rows_Helpers.generate_rows this_table over as on_problems)
 
     spatial_columns (this_table : Table & DB_Table) = if this_table.connection.dialect.is_feature_supported ..Spatial . not then [] else
         this_table.columns.filter c-> is_spatial_column c this_table.connection.dialect

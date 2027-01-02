@@ -139,11 +139,11 @@ has_columns_from_data (context : SQL_IR_Source) -> Boolean =
 type Reshape_Source
     private Value (table : DB_Table) (row_order : Internal_Column | Nothing)
 
-    prepare (table : Table & DB_Table) (keep_order : Boolean = False) -> Reshape_Source =
+    prepare (table : Table & DB_Table) (keep_order : Boolean = False) (number_rows : Boolean = True) -> Reshape_Source =
         orders = table.default_ordering
         naming = table.column_naming_helper.create_unique_name_strategy
         naming.mark_used table.column_names
-        row_order = if orders.is_nothing then [] else
+        row_order = if orders.is_nothing || number_rows.not then [] else
             integer_type = table.connection.type_mapping.value_type_to_sql Value_Type.Integer Problem_Behavior.Ignore
             [Internal_Column.Value (naming.make_unique "row_order") (SQL_Type_Reference.from_constant integer_type) (Row_Number_Helpers.make_row_number 1 1 orders [])]
         ## The order says which rows a limited table has, also where it is that of

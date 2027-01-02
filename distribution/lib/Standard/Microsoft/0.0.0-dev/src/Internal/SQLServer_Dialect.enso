@@ -338,6 +338,7 @@ type SQLServer_Dialect
             Feature.Merge -> True
             Feature.Cross_Join -> True
             Feature.Reshape -> True
+            Feature.Generate_Rows -> True
             Feature.Column_Operations -> True
             Feature.Distinct -> True
             # Off: it replaces by regular expression, and SQL Server 2022 has no `REGEXP_REPLACE`.
@@ -670,7 +671,7 @@ make_dialect_operations =
     stats = [stddev_pop, stddev_samp]
     date_ops = [["year", Base_Generator.make_function "year"], make_datepart "quarter", ["month", Base_Generator.make_function "month"], make_datepart "week" "iso_week", ["day", Base_Generator.make_function "day"], make_datepart "hour", make_datepart "minute", make_datepart "day_of_year" "dayofyear", make_day_of_week, make_datepart "second", make_datepart "millisecond", make_extract_microsecond, ["date_add", make_date_add], ["date_diff", make_date_diff], ["date_trunc_to_day", make_date_trunc_to_day], ["first_of_month", make_first_of_month], ["end_of_month", make_end_of_month]]
     special_overrides = [is_empty, ["IIF", _make_iif], ["IS_IN", _make_is_in], length]
-    other = [["RUNTIME_ERROR", make_runtime_error_op], ["ROW_NUMBER_IN_GROUP", _make_row_number_in_group]]
+    other = [["RUNTIME_ERROR", make_runtime_error_op], items_numbers, ["ROW_NUMBER_IN_GROUP", _make_row_number_in_group]]
     windows = [["LEAD", _make_lead_lag "LEAD"], ["LAG", _make_lead_lag "LAG"], ["LEAD_CLOSEST", _make_lead_lag_closest_value "LEAD"], ["LAG_CLOSEST", _make_lead_lag_closest_value "LAG"], ["GROUP_NUMBER_STANDARD_DEVIATION_POPULATION", make_group_number_standard_deviation "STDEVP"], ["GROUP_NUMBER_STANDARD_DEVIATION_SAMPLE", make_group_number_standard_deviation "STDEV"]]
     my_mappings = text + counts + arith_extensions + numbers + bool + stats + date_ops + special_overrides + other + windows
     Base_Generator.base_dialect_operations . extend_with my_mappings
@@ -1321,3 +1322,12 @@ make_runtime_error_op arguments =
    private: true
    ---
 sqlserver_dialect_name = "SQL Server"
+
+## ---
+   private: true
+   ---
+   The items of a row that are the numbers from 0 on. See `Row_Items`. Without the
+   step, `GENERATE_SERIES` would count down from 0 to -1.
+items_numbers = Base_Generator.lift_unary_op "NUMBERS" count->
+    bigint number = SQL_Builder.code "CAST(" ++ number ++ " AS BIGINT)"
+    SQL_Builder.code 'CROSS APPLY (SELECT value AS "key" FROM GENERATE_SERIES(' ++ bigint "0" ++ ", " ++ bigint count ++ " - 1, " ++ bigint "1" ++ "))"

@@ -102,6 +102,21 @@ type SQL_IR_From_Part
     ## ---
        private: true
        ---
+       A query source that has each row of another one once for every item that
+       belongs to it. See `Row_Items`.
+
+       ## Arguments
+        - `source`: the source of the rows.
+        - `operation`: the operation of the dialect that gives the items of a
+          row. Its SQL is a join, without an alias, that may refer to `source`.
+        - `arguments`: the arguments of the operation.
+        - `alias`: the name by which the items, with the columns "key" and
+          "value", can be referred to in other parts of the query.
+    Row_Items (source : SQL_IR_From_Part) (operation : Text) (arguments : Vector SQL_IR_Expression) (alias : Text)
+
+    ## ---
+       private: true
+       ---
        A bottom-up, depth-first traversal of this IR node and its children. Each
        node is passed to the provided function, and the return value of the
        function replaces this node in the tree.
@@ -120,6 +135,8 @@ type SQL_IR_From_Part
                 SQL_IR_From_Part.Union (queries.map rec) alias
             SQL_IR_From_Part.Sub_Query columns context alias ->
                 SQL_IR_From_Part.Sub_Query (do_name_exps columns) (rec context) alias
+            SQL_IR_From_Part.Row_Items source operation arguments alias ->
+                SQL_IR_From_Part.Row_Items (rec source) operation (arguments.map rec) alias
         f new_from_spec
 
 ## ---
@@ -156,6 +173,10 @@ type SQL_IR_From_Part_Comparator
                 SQL_IR_From_Part.Sub_Query other_columns other_context other_alias ->
                     alias==other_alias && columns==other_columns && context==other_context
                 _ -> False
+            SQL_IR_From_Part.Row_Items source operation arguments alias -> case y of
+                SQL_IR_From_Part.Row_Items other_source other_operation other_arguments other_alias ->
+                    operation==other_operation && alias==other_alias && arguments==other_arguments && source==other_source
+                _ -> False
             SQL_IR_From_Part.Literal_Values _ _ _ -> False
         if equal then Ordering.Equal else Nothing
 
@@ -169,6 +190,7 @@ type SQL_IR_From_Part_Comparator
         SQL_IR_From_Part.Join _ _ _ _ -> Ordering.hash "join"
         SQL_IR_From_Part.Union _ alias -> Ordering.hash alias
         SQL_IR_From_Part.Sub_Query _ _ alias -> Ordering.hash alias
+        SQL_IR_From_Part.Row_Items _ _ _ alias -> Ordering.hash alias
         SQL_IR_From_Part.Literal_Values _ _ alias -> Ordering.hash alias
 
 ## ---

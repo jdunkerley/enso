@@ -32,22 +32,12 @@ type Generate_Rows_Range
        ---
        Gets the column of ranges to use for generating rows
     get_range_column self table on_problems -> Column =
-        resolve_to_from value col_type arg_name -> Column =
-            col = case value of
-                _ : Integer -> table.make_constant_column value
-                _ : Date -> table.make_constant_column value
-                _ : Column_Ref -> (table:Table_Ref).resolve value
-                _ : Expression -> table.evaluate_expression value on_problems
-            is_correct_type = case col_type of
-                Value_Type.Integer _ -> col.value_type.is_integer
-                Value_Type.Date -> col.value_type.is_date
-            if is_correct_type.not then Error.throw (Illegal_Argument.Error "Expected an "+col_type.to_display_text+" column for argument `"+arg_name+"` but got a "+col.value_type.to_display_text+"") else
-                col
-
         resolve_from_to_range from to include_end step col_type -> Column =
-            from_column = resolve_to_from from col_type "from"
-            to_column = resolve_to_from to col_type "to"
-            from_column.to Vector . zip (to_column.to Vector) f->t->(f.up_to t include_end step)
+            from_column = Generate_Rows_Range.resolve_end from col_type "from" table on_problems
+            to_column = Generate_Rows_Range.resolve_end to col_type "to" table on_problems
+            from_column.to Vector . zip (to_column.to Vector) f->t->
+                # A range without an end has no values.
+                if f.is_nothing || t.is_nothing then 0.up_to 0 else f.up_to t include_end step
 
         if table.row_count == 0 then
             ## If the table is empty, we won't have any values to generate ranges from, but we still want to return an empty column of the correct type
@@ -61,7 +51,31 @@ type Generate_Rows_Range
                 Generate_Rows_Range.Range value ->
                     table.make_constant_column_from_vector value
                 Generate_Rows_Range.Integer_Column column ->
-                    column.map t->(0.up_to t)
+                    # As for a range, a missing number gives no rows.
+                    column.map skip_nothing=False t-> if t.is_nothing then 0.up_to 0 else 0.up_to t
+
+    ## ---
+       private: true
+       ---
+       The column of one end of the ranges, `from` or `to`.
+    resolve_end value value_type:Value_Type argument_name:Text table on_problems -> Column =
+        column = case value of
+            _ : Integer -> table.make_constant_column value
+            _ : Date -> table.make_constant_column value
+            _ : Column_Ref -> (table:Table_Ref).resolve value
+            _ : Expression -> table.evaluate_expression value on_problems
+        Generate_Rows_Range.check_end_type column value_type argument_name
+
+    ## ---
+       private: true
+       ---
+       Fails if the column is not of the type that the ranges are of.
+    check_end_type column value_type:Value_Type argument_name:Text -> Column =
+        is_correct_type = case value_type of
+            Value_Type.Integer _ -> column.value_type.is_integer
+            Value_Type.Date -> column.value_type.is_date
+        if is_correct_type then column else
+            Error.throw (Illegal_Argument.Error "Expected an "+value_type.to_display_text+" column for argument `"+argument_name+"` but got a "+column.value_type.to_display_text+"")
 
     private _make_empty_column_of_correct_type self -> Column =
         case self of

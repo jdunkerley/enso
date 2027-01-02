@@ -86,6 +86,17 @@ raw = conn.query (..Raw_SQL "SELECT id, name FROM users WHERE active = true")
     keeps its `ORDER BY` there, or each query could take other rows.
   - Inner columns have neutral names: SQLite cannot read a column named `True`
     or `False` from a subquery.
+- `src/Internal/Common/Row_Items.enso` — joins each row with its items, through
+  one operation of the dialect per kind of item, whose SQL is a join with the
+  columns `key` (from 0) and `value` (`SQL_IR_From_Part.Row_Items`).
+  `src/Internal/Common/Generate_Rows_Helpers.enso` uses it with `NUMBERS`:
+  `generate_rows` for every dialect that answers yes to `Feature.Generate_Rows`.
+  - The number of values of a range is calculated from its ends, and each value
+    from the start and its key. So nothing is counted one after the other, and
+    no query runs first.
+  - A missing or negative number of items has to give no row. SQL Server's
+    `GENERATE_SERIES` counts down instead, unless it is given the step 1. It
+    needs a database of compatibility level 160 (SQL Server 2022).
 - **Reads while writing is disabled** may run SQL that writes: a user's raw SQL,
   which some backends also run to learn its columns, or a function or condition
   given as SQL. The SQL built from them is marked

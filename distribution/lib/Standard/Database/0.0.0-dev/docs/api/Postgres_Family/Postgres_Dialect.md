@@ -59,6 +59,7 @@
 - is_inf -> Standard.Base.Any.Any
 - is_nan -> Standard.Base.Any.Any
 - is_null -> Standard.Base.Any.Any
+- items_numbers -> Standard.Base.Any.Any
 - last_index_of -> Standard.Base.Any.Any
 - left -> Standard.Base.Any.Any
 - ln -> Standard.Base.Any.Any

@@ -159,6 +159,9 @@ type SQL_Generator
         SQL_IR_From_Part.Sub_Query columns context as_name ->
             sub = self.generate_sub_query dialect (SQL_IR_Statement.Select columns context)
             sub.paren ++ alias dialect as_name
+        SQL_IR_From_Part.Row_Items source operation arguments as_name ->
+            items = dialect.dialect_operations.operations_dict.get operation (Error.throw <| Unsupported_Database_Operation.Error operation)
+            self.generate_from_part dialect source ++ " " ++ items (arguments.map (self.generate_expression dialect)) ++ alias dialect as_name
 
     ## ---
        private: true
@@ -823,6 +826,7 @@ collect_table_names (query : SQL_IR_Statement) -> Vector Text =
         SQL_IR_From_Part.Literal_Values _ _ alias -> [alias]
         SQL_IR_From_Part.Union _ alias -> [alias]
         SQL_IR_From_Part.Sub_Query _ _ alias -> [alias]
+        SQL_IR_From_Part.Row_Items _ _ _ alias -> [alias]
         _ -> Nothing
     Traversal_Helpers.traverse_and_accumulate table_name_collector query
 

@@ -1,0 +1,96 @@
+## Joins each row of a table with the items that belong to it, such as numbers, or
+   the parts of a text: the base of every operation that makes rows out of one.
+private
+
+from Standard.Base import all
+
+from Standard.Table import Column, Table, Value_Type
+
+import project.DB_Column.DB_Column
+import project.DB_Table.DB_Table
+import project.Internal.Common.Reshape_Helpers.Reshape_Source
+import project.Internal.IR.Internal_Column.Internal_Column
+import project.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
+import project.Internal.IR.SQL_IR_From_Part.SQL_IR_From_Part
+import project.Internal.IR.SQL_IR_Source.SQL_IR_Source
+import project.Internal.SQL_Type_Reference.SQL_Type_Reference
+
+## ---
+   private: true
+   ---
+   The rows that get items.
+
+   ## Arguments
+    - `source`: The rows, in a subquery.
+    - `orders`: Columns of the source that its rows are in the order of: no two
+      rows have the same values in them. Empty if the rows have no order.
+type Source_Of_Items
+    Value (source : Reshape_Source) (orders : Vector Internal_Column)
+
+    ## Takes the rows of a table.
+
+       The rows of a table that was not sorted are in the order of its primary
+       key, and ordered by its columns. So a database can give the first rows
+       without numbering all of them, which the order of a `sort` takes, as rows
+       can be equal in it.
+    prepare (table : Table & DB_Table) -> Source_Of_Items =
+        is_sorted = table.context.orders.not_empty || table.context.limit.is_nothing.not
+        keys = if is_sorted then [] else table.default_ordering.if_nothing []
+        if keys.is_empty then _numbered table else
+            naming = (table : Table).column_naming_helper.create_unique_name_strategy
+            naming.mark_used (table : Table).column_names
+            key_columns = keys.map key->
+                Internal_Column.Value (naming.make_unique "row_order") SQL_Type_Reference.null key.expression
+            source = Reshape_Source.prepare (table.updated_columns table.internal_columns+key_columns) number_rows=False
+            Source_Of_Items.Value source (key_columns.map source.column)
+
+    ## The table that selects `columns` of the items, in the order of the rows and
+       then of the items.
+    result self (items : Items_Of_Rows) (context : SQL_IR_Source) (columns : Vector Internal_Column) =
+        orders = if self.orders.is_empty then [] else self.orders+[items.key]
+        self.source.result context columns orders
+
+private _numbered table =
+    source = Reshape_Source.prepare table
+    Source_Of_Items.Value source (if source.row_order.is_nothing then [] else [source.row_order])
+
+## ---
+   private: true
+   ---
+   A table in which each row of a source is there once for each of its items.
+
+   ## Arguments
+    - `table`: The columns of the source, followed by `key`.
+    - `key`: The position of the item, from 0. It has a name that no column has.
+    - `value`: The item, for an operation that gives one.
+type Items_Of_Rows
+    Value (table : DB_Table) (key : Internal_Column) (value : Internal_Column)
+
+## ---
+   private: true
+   ---
+   Joins the rows of the source with their items.
+
+   ## Arguments
+    - `source`: The rows.
+    - `operation`: What the items are: an operation of the dialect, whose SQL is a
+      join of the table before it with the items, as columns "key" and "value".
+    - `arguments`: The arguments of the operation: columns of the source, or
+      constants.
+join source:Reshape_Source operation:Text arguments:Vector -> Items_Of_Rows =
+    connection = source.connection
+    expressions = arguments.map argument-> case argument of
+        column : Column -> (column:DB_Column).expression
+        expression : SQL_IR_Expression -> expression
+        constant -> SQL_IR_Expression.Constant constant
+    table_naming = connection.base_connection.table_naming_helper.create_unique_name_strategy
+    table_naming.mark_used source.table.name
+    alias = table_naming.make_unique "items"
+    context = SQL_IR_Source.for_subquery (SQL_IR_From_Part.Row_Items source.table.context.from_spec operation expressions alias)
+
+    type_of value_type = SQL_Type_Reference.from_constant <|
+        connection.type_mapping.value_type_to_sql value_type Problem_Behavior.Ignore
+    naming = source.inner_names (source.table.internal_columns.map .name)
+    key = Internal_Column.Value (naming.make_unique "key") (type_of Value_Type.Integer) (SQL_IR_Expression.Column alias "key")
+    value = Internal_Column.Value (naming.make_unique "value") (type_of Value_Type.Char) (SQL_IR_Expression.Column alias "value")
+    Items_Of_Rows.Value (DB_Table.new source.table.name connection source.table.internal_columns+[key] context) key value

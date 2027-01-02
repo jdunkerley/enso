@@ -252,6 +252,10 @@ operations_dict =
     handle_runtime_error _ =
         Panic.throw (Illegal_State.Error "RUNTIME_ERROR should not be part of direct type inference, so this code should never be reached. This is a bug in the Database library.")
 
+    # A join with the items of a row (`SQL_IR_From_Part.Row_Items`) is no value.
+    handle_join _ =
+        Panic.throw (Illegal_State.Error "A join has no type. This is a bug in the Database library.")
+
     always_boolean_ops = ["==", "!=", "EQUALS_IGNORE_CASE", ">=", "<=", "<", ">", "BETWEEN", "AND", "OR", "NOT", "IS_NULL", "IS_EMPTY", "LIKE", "IS_IN", "IS_IN_COLUMN", "STARTS_WITH", "ENDS_WITH", "CONTAINS", "BOOL_OR", "REGEX_MATCH", "IS_INF", "IS_FINITE"]
     always_floating_ops = ["/", "^", "MOD", "DECIMAL_DIV", "DECIMAL_MOD", "AVG", "WEIGHTED_AVERAGE", "STDDEV_POP", "STDDEV_SAMP", "MEDIAN", "PERCENTILE", "ROUND", "SIN", "ASIN", "COS", "ACOS", "TAN", "ATAN", "SINH", "COSH", "TANH", "EXP", "LN", "LOG10", "SQRT"]
     always_text_ops = ["ADD_TEXT", "CONCAT", "CONCAT_QUOTE_IF_NEEDED", "MAKE_CASE_SENSITIVE", "FOLD_CASE", "TRIM", "LTRIM", "RTRIM", "REPLACE", "LEFT", "RIGHT", "PAD_LEFT", "PAD_RIGHT", "SUBSTR", "UPPER", "LOWER", "PROPER", "REVERSE", "SHORTEST", "LONGEST", "GROUP_NUMBER_STANDARD_DEVIATION_POPULATION", "GROUP_NUMBER_STANDARD_DEVIATION_SAMPLE"]
@@ -260,6 +264,7 @@ operations_dict =
     arithmetic_ops = ["ADD_NUMBER", "-", "*", "%", "SUM", "PRODUCT"]
     merge_input_types_ops = ["ROW_MAX", "ROW_MIN", "MAX", "MIN", "FILL_NULL", "COALESCE", "LEAD", "LAG", "LEAD_CLOSEST", "LAG_CLOSEST"]
     others = [["IIF", handle_iif], ["CAST", handle_cast], ["CASE", handle_case], ["RUNTIME_ERROR", handle_runtime_error], ["CUSTOM_SQL", handle_custom_sql]]
+    joins = ["NUMBERS"]
     Dictionary.from_vector <|
         v1 = always_boolean_ops.map [_, const SQLite_Types.boolean]
         v2 = always_floating_ops.map [_, const SQLite_Types.real]
@@ -268,7 +273,8 @@ operations_dict =
         v5 = arithmetic_ops.map [_, find_a_common_type]
         v6 = merge_input_types_ops.map [_, find_a_common_type]
         v7 = same_as_first.map [_, same_as_first_argument]
-        v1 + v2 + v3 + v4 + v5 + v6 + v7 + others
+        v8 = joins.map [_, handle_join]
+        v1 + v2 + v3 + v4 + v5 + v6 + v7 + v8 + others
 
 ## ---
    private: true

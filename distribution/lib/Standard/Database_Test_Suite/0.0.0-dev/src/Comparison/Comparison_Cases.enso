@@ -21,7 +21,7 @@ from project.Comparison.Standard_Data import all
    ---
 all_groups -> Vector Case_Group =
     columns = [arithmetic, division_by_zero, mathematics, decimal_numbers, conditions, missing_values, without_numbers, text_functions, text_comparisons, conversions, date_functions, time_functions, clock_functions]
-    tables = [filters, text_filters, sorting, text_sorting, distinct_rows, row_numbers, group_numbers, offsets, samples, generated_rows, column_selections, cleansing, constant_tables]
+    tables = [filters, text_filters, sorting, text_sorting, distinct_rows, row_numbers, group_numbers, offsets, samples, generated_rows, generated_dates, column_selections, cleansing, constant_tables]
     combining = [joins, range_joins, cross_joins, unions, merges, replacements]
     reshaping = [pivots, pivots_by_text, pivots_by_date, pivots_by_number, pivots_by_time, unpivots, unpivots_of_texts, unpivots_of_dates]
     columns + tables + aggregates + combining + reshaping
@@ -310,7 +310,18 @@ samples = Case_Group.build "parts of a table" groups Feature.Sample cases->
     cases.table "the number of rows" (t-> t.row_count)
 
 generated_rows = Case_Group.build "generated rows" groups Feature.Generate_Rows cases->
-    cases.table "generate_rows" (t-> t.generate_rows (..Integer_Range 0 2))
+    cases.table "generate_rows" (t-> t.sort "id" . generate_rows (..Integer_Range 0 2)) ordered=True
+    cases.table "generate_rows, up to a column" (t-> t.sort "id" . generate_rows (..Integer_Range (..Name "h") (..Name "i"))) ordered=True
+    cases.table "generate_rows, by threes up to an expression" (t-> t.sort "id" . generate_rows (..Integer_Range -2 (expr "[i] * 2") include_end=True step=3) "n") ordered=True
+    cases.table "generate_rows, for each number of a column" (t-> t.sort "id" . select_columns ["id", "i"] . generate_rows (..Integer_Range 0 (..Name "i"))) ordered=True
+    cases.table "generate_rows, counting down" (t-> t.sort "id" . generate_rows (3.down_to -2 step=2)) ordered=True
+    cases.table "generate_rows, a name that is taken" (t-> t.generate_rows 2 "g")
+
+generated_dates = Case_Group.build "generated dates" dates Feature.Generate_Rows cases->
+    cases.table "generate_rows, days" (t-> t.sort "id" . filter "id" (..Less 2) . generate_rows (..Date_Range (..Name "d") (..Name "e"))) ordered=True
+    cases.table "generate_rows, years" (t-> t.sort "id" . generate_rows (..Date_Range (..Name "d") (Date.new 2025 3 31) include_end=True step=..Year)) ordered=True
+    cases.table "generate_rows, every second month" (t-> t.sort "id" . filter "id" (..Less 4) . generate_rows (..Date_Range (..Name "d") (..Name "e") step=(Period.new months=2))) ordered=True
+    cases.table "generate_rows, months and days" (t-> t.sort "id" . filter "id" (..Less 4) . generate_rows (..Date_Range (..Name "d") (..Name "e") step=(Period.new months=1 days=1))) ordered=True
 
 column_selections = Case_Group.build "columns" groups Feature.Select_Columns cases->
     cases.table "select_columns" (t-> t.select_columns ["t", "id"] reorder=True)

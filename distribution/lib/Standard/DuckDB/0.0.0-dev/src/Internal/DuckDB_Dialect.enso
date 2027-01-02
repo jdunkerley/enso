@@ -257,7 +257,6 @@ type DuckDB_Dialect
        Checks if a feature is supported by the dialect.
     is_feature_supported self feature:Feature -> Boolean =
         case feature of
-            Feature.Generate_Rows -> False
             _ -> True
 
     ## ---
@@ -470,7 +469,7 @@ private duckdb_overrides =
     scalars = [["ROUND_FLOAT", Base_Generator.make_function "ROUND"], mod_op, decimal_div, decimal_mod, ["ROUND_BANKERS", Base_Generator.make_function "ROUND_EVEN"], ["GROUP_NUMBER_EQUAL_COUNT", make_group_number_equal_count], modulus]
     date_ops = [["quarter", make_quarter],["date_diff", make_date_diff], ["date_add", make_date_add]]
     aggs = [make_first_aggr, make_first_aggr not_null=True, make_last_aggr, make_last_aggr not_null=True, agg_shortest, agg_longest, agg_median, agg_stddev, agg_stddev_pop, agg_mode, agg_unary_function "ST_UNION_AGG", agg_unary_function "ST_INTERSECTION_AGG", agg_unary_function "ST_EXTENT_AGG", agg_array_agg "ARRAY_AGG", agg_array_agg "ARRAY_AGG_NOT_NULL"]
-    other = [["RUNTIME_ERROR", make_runtime_error_op], ["CHECKED_TEXT", checked_text], make_st_to_geojson, make_st_distance_spheroid, ["PRODUCT", Base_Generator.make_function "product"]]
+    other = [["RUNTIME_ERROR", make_runtime_error_op], ["CHECKED_TEXT", checked_text], items_numbers, make_st_to_geojson, make_st_distance_spheroid, ["PRODUCT", Base_Generator.make_function "product"]]
     text_ops + scalars + date_ops + aggs + other
 
 ## ---
@@ -874,3 +873,10 @@ make_runtime_error_op arguments =
     variable_to_defer = arguments.at 1
 
     SQL_Builder.code "ERROR('[ENSO INVARIANT VIOLATED: '||" ++ error_message ++ "||'] '||COALESCE(" ++ variable_to_defer ++ "::TEXT,'NULL'))"
+
+## ---
+   private: true
+   ---
+   The items of a row that are the numbers from 0 on. See `Row_Items`.
+items_numbers = Base_Generator.lift_unary_op "NUMBERS" count->
+    SQL_Builder.code 'CROSS JOIN LATERAL (SELECT unnest(range(CAST(' ++ count ++ ' AS BIGINT))) AS "key")'

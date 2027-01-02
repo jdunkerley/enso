@@ -4154,34 +4154,106 @@ type Table
        group: Standard.Base.Values
        icon: row_add
        ---
-       Generates additional rows of data by repeating existing rows based on a
-       provided range.
+       Repeats each row for every value of a range, and adds a column with the
+       values.
 
        ## Arguments
-        - `over`: The range of values to use for the generation. This can be:
-          ..Integer_Range or ..Date_Range - from: The starting value for the
-          range. (Constant, existing column or expression) - to: The ending value
-          for the range. (Constant, existing column or expression) - include_end:
-          Whether to include the end value in the range. (Defaults to False) -
-          step: The column with the step value for the range. (Defaults to 1 or
-          ..Day)
-        - `as`: Optional new name for the expanded range column.
-        - `on_problems`: Missing columns are always an error. Other warnings like
-          grouping on floating point numbers can be ignored or made an error with
-          this argument.
+        - `over`: The range of values to generate for each row. It can be:
+            - `..Integer_Range`: whole numbers `from` a start `to` an end, `step`
+              apart (1 by default).
+            - `..Date_Range`: dates `from` a start `to` an end, `step` apart
+              (`..Day` by default).
+            - A whole number `n`, for the numbers from 0 to `n - 1`.
+            - A `Range` or a `Date_Range`, the same for each row.
+
+          The start and the end can each be a constant, a column
+          (`..Name "Start"`) or an expression. The end is not one of the values,
+          unless `include_end` is `True`.
+        - `as`: The name of the new column, `Generated Row` by default.
+        - `on_problems`: Specifies how to handle problems if they occur,
+          reporting them as warnings by default.
 
        ## Returns
-       - A Table of records with each incoming record duplicated by the number of
-         times specified in the range.
+       - A Table with a row for each row and each value of its range. A row whose
+         range has no values, or a missing start or end, is left out.
+
+       ## Examples
+       ### Two copies of each row.
+
+       ```
+             table = Table.new [["Input", ["Hello", "World"]]]
+             table.generate_rows 2
+       ```
+
+       Returns a Table
+
+             | Input | Generated Row |
+             |-------|---------------|
+             | Hello | 0             |
+             | Hello | 1             |
+             | World | 0             |
+             | World | 1             |
+
+       ### A row for each night of a stay.
+
+       ```
+             stays = Table.new [["Guest", ["Ann", "Bob"]], ["Arrival", [Date.new 2024 2 28, Date.new 2024 3 1]], ["Departure", [Date.new 2024 3 1, Date.new 2024 3 2]]]
+             stays.generate_rows (..Date_Range (..Name "Arrival") (..Name "Departure")) as="Night"
+       ```
+
+       Returns a Table
+
+             | Guest | Arrival    | Departure  | Night      |
+             |-------|------------|------------|------------|
+             | Ann   | 2024-02-28 | 2024-03-01 | 2024-02-28 |
+             | Ann   | 2024-02-28 | 2024-03-01 | 2024-02-29 |
+             | Bob   | 2024-03-01 | 2024-03-02 | 2024-03-01 |
+
+       ### The first day of each month of a contract, in a database.
+
+       ```
+             from Standard.Database import all
+             from Standard.DuckDB import all
+
+             connection = Database.connect DuckDB.In_Memory
+             contracts = Table.new [["Contract", ["A", "B"]], ["Start", [Date.new 2024 1 1, Date.new 2024 3 1]], ["End", [Date.new 2024 3 31, Date.new 2024 3 31]]]
+             in_database = contracts.select_into_database_table connection "contracts"
+             in_database.sort "Contract" . generate_rows (..Date_Range (..Name "Start") (..Name "End") step=..Month) as="Month" . select_columns ["Contract", "Month"]
+       ```
+
+       Returns a Table
+
+             | Contract | Month      |
+             |----------|------------|
+             | A        | 2024-01-01 |
+             | A        | 2024-02-01 |
+             | A        | 2024-03-01 |
+             | B        | 2024-03-01 |
+
+       ## Remarks
+
+       ### Steps of months
+       Each date is counted from the start of the range, so the end of a month is
+       not lost: 31 January and a step of a month give 29 February and 31 March.
+
+       ### In a Database
+       PostgreSQL, DuckDB, SQLite and SQL Server make the rows without reading the
+       table, with the same result as in memory. SQLite has no dates, so there it
+       works for numbers. SQL Server has to be 2022 or later, and the database of
+       compatibility level 160.
+
+       The rows follow the last `sort` of the table, or its primary key, and the
+       values of each row go in the order of its range. Without either they come
+       in no order.
 
        ## Errors
-        - If the columns specified in `from` or `to` are not present in the
-          table, a `No_Such_Column` error is raised.  > Example Generate 2 copies
-          of each incoming row  table = Table.new [["Input"], ["Hello"],
-          ["World"]] generated = table.generate_rows (..Integer_Range 0 2)  ##
-          Returns a Table | Input | Generated Row | |-------|---------------| |
-          Hello | 0             | | Hello | 1             | | World | 0
-          | | World | 1             |
+        - If a column that is given as the start or the end is not in the table, a
+          `No_Such_Column` error is raised.
+        - If the start or the end is not of the type of the range, or the step is
+          not positive, an `Illegal_Argument` error is raised.
+        - If the table has a column with the name of the new one already, that one
+          is renamed, and a `Duplicate_Output_Column_Names` is reported according
+          to the `on_problems` setting.
     generate_rows self over:Generate_Rows_Range=(Missing_Argument.throw "over") as:Text="" on_problems:Problem_Behavior=..Report_Warning = _profile_time_execution "Table.generate_rows" <|
         self.implementation.generate_rows self.underlying over as on_problems
 

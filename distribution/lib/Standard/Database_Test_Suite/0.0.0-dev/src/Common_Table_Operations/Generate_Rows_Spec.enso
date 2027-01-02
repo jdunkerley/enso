@@ -2,10 +2,11 @@ from Standard.Base import all
 from Standard.Test import all
 from Standard.Table import all
 
-from Standard.Database.Errors import Unsupported_Database_Operation
+from Standard.Database.Errors import Integrity_Error, Unsupported_Database_Operation
 import Standard.Database.Dialects.Feature.Feature
 from Standard.Table.Errors import No_Such_Column, Duplicate_Output_Column_Names
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
+import Standard.Base.Errors.Illegal_State.Illegal_State
 
 from project.Common_Table_Operations.Util import run_default_backend
 import project.Common_Table_Operations.Util
@@ -25,6 +26,7 @@ add_specs suite_builder setup =
 add_generate_rows_specs suite_builder setup =
     prefix = setup.prefix
     build_sorted_table = Util.build_sorted_table setup
+    pending_dates = if setup.flagged ..Date_Time then Nothing else "Dates are not supported by this backend."
     suite_builder.group prefix+"Table.generate_rows from an Integer Range" group_builder->
         t1 = build_sorted_table [["Text Values", ["A", "B", "C"]]]
         t2 = build_sorted_table [["Text Values", ["A", "B", "C"]], ["NumRows", [1, 0, 2]]]
@@ -69,6 +71,32 @@ add_generate_rows_specs suite_builder setup =
             t3.generate_rows (..Integer_Range (..Name 'Start') (expr '[Stop]+1')) . should_equal
                 Table.new [["Text Values", ["A", "A", "A", "B", "C", "C"]], ["Start", [1, 1, 1, 0, 2, 2]], ["Stop", [3, 3, 3, 0, 3, 3]], ["Generated Row", [1, 2, 3, 0, 2, 3]]]
 
+        group_builder.specify "Missing ends and ends before the start give no rows" <|
+            t5 = build_sorted_table [["Start", [1, Nothing, 2, 5]], ["Stop", [3, 3, Nothing, 1]]]
+            t5.generate_rows (..Integer_Range (..Name 'Start') (..Name 'Stop')) . should_equal
+                Table.new [["Start", [1, 1]], ["Stop", [3, 3]], ["Generated Row", [1, 2]]]
+        group_builder.specify "Gives as many numbers as there are before the end" <|
+            starts = [0, 0, 0, -3, 7, 5]
+            ends = [7, 6, 1, 4, 7, 2]
+            t5 = build_sorted_table [["S", starts], ["E", ends]]
+            [1, 2, 3, 7, 10].each step-> [False, True].each include_end-> Test.with_clue "(step="+step.to_text+", include_end="+include_end.to_text+") " <|
+                expected = starts.zip ends s-> e-> (s.up_to e include_end step).to_vector
+                t5.generate_rows (..Integer_Range (..Name "S") (..Name "E") include_end step) . at "Generated Row" . to_vector . should_equal expected.flatten
+        group_builder.specify "Fails for a step that is not positive" <|
+            t1.generate_rows (..Integer_Range 0 4 step=0) . should_fail_with Illegal_State
+            t1.generate_rows (..Integer_Range 0 4 step=-1) . should_fail_with Illegal_Argument
+        if setup.is_database then group_builder.specify "A column of it can be set on one that is built alike" <|
+            first = t2.generate_rows 2
+            again = t2.generate_rows 2
+            result = first.set (again.at "Generated Row") "R"
+            # The two may name their parts differently, but the comparison of them has to end.
+            if result.is_error then result.should_fail_with Integrity_Error else
+                result.at "R" . to_vector . should_equal [0, 1, 0, 1, 0, 1]
+        group_builder.specify "Can be filtered and grouped" <|
+            t2.generate_rows (..Integer_Range 0 (..Name 'NumRows') include_end=True) . filter "Generated Row" (..Greater 0) . should_equal
+                Table.new [["Text Values", ["A", "C", "C"]], ["NumRows", [1, 2, 2]], ["Generated Row", [1, 1, 2]]]
+            t2.generate_rows 3 . aggregate ["Text Values"] [..Sum "Generated Row" "s"] . at "s" . to_vector . should_equal [3, 3, 3]
+
         group_builder.specify "Can rename generated id colummn" <|
             t3.generate_rows (..Integer_Range (..Name 'Start') (expr '[Stop]+1')) "MyColumnName" . should_equal
                 Table.new [["Text Values", ["A", "A", "A", "B", "C", "C"]], ["Start", [1, 1, 1, 0, 2, 2]], ["Stop", [3, 3, 3, 0, 3, 3]], ["MyColumnName", [1, 2, 3, 0, 2, 3]]]
@@ -90,16 +118,27 @@ add_generate_rows_specs suite_builder setup =
                 range = (0.up_to 2 include_end=True)
                 t1.take 0 . generate_rows range . should_equal
                     Table.new [["Text Values", [], Value_Type.Char], ["Generated Row", [], Value_Type.Integer]]
-            group_builder.specify "Can use an existing integer column" <|
+            # A database has no column of another table.
+            if setup.is_database.not then group_builder.specify "Can use an existing integer column" <|
                 t2 = build_sorted_table [["Counts", [1, 0, 2]]]
                 col = t2.at 0
                 t1.generate_rows col . should_equal
                     Table.new [["Text Values", ["A", "C", "C"]], ["Generated Row", [0, 0, 1]]]
-            group_builder.specify "Can use an existing integer column with empty table" <|
+            if setup.is_database.not then group_builder.specify "Can use an existing integer column with empty table" <|
                 t2 = build_sorted_table [["Counts", [1, 0, 2]]]
                 col = t2.at 0
                 t1.take 0 . generate_rows col . should_equal
                     Table.new [["Text Values", [], Value_Type.Char], ["Generated Row", [], Value_Type.Integer]]
+            group_builder.specify "Can use a column of the table, and a missing number gives no rows" <|
+                t2 = build_sorted_table [["Text Values", ["A", "B", "C"]], ["Counts", [1, Nothing, 2]]]
+                t2.generate_rows (t2.at "Counts") . should_equal
+                    Table.new [["Text Values", ["A", "C", "C"]], ["Counts", [1, 2, 2]], ["Generated Row", [0, 0, 1]]]
+            group_builder.specify "Can count down" <|
+                t1.take 1 . generate_rows (5.down_to 0 step=2) . should_equal
+                    Table.new [["Text Values", ["A", "A", "A"]], ["Generated Row", [5, 3, 1]]]
+
+        suite_builder.group prefix+"Table.generate_rows from an existing date range" pending=pending_dates group_builder->
+            t1 = build_sorted_table [["Text Values", ["A", "B", "C"]]]
             group_builder.specify "Can use an existing date range" <|
                 range = ((Date.new 2021 3 3).up_to (Date.new 2021 3 4) include_end=True)
                 t1.generate_rows range . should_equal
@@ -108,8 +147,11 @@ add_generate_rows_specs suite_builder setup =
                 range = ((Date.new 2021 3 3).up_to (Date.new 2021 3 4) include_end=True)
                 t1.take 0 . generate_rows range . should_equal
                     Table.new [["Text Values", [], Value_Type.Char], ["Generated Row", [], Value_Type.Date]]
-             
-        suite_builder.group prefix+"Table.generate_rows from an Date Range" group_builder->
+            group_builder.specify "Can count down by months, from the end of one" <|
+                range = (Date.new 2024 3 31).down_to (Date.new 2023 12 31) step=..Month
+                t1.take 1 . generate_rows range . at "Generated Row" . to_vector . should_equal [Date.new 2024 3 31, Date.new 2024 2 29, Date.new 2024 1 31]
+
+        suite_builder.group prefix+"Table.generate_rows from an Date Range" pending=pending_dates group_builder->
             t1 = build_sorted_table [["Text Values", ["A", "B", "C"]]]
             group_builder.specify "Works with Date constant values and default step (1 day)" <|
                 t1.generate_rows (..Date_Range (Date.new 2025 3 6) (Date.new 2025 3 8)) . should_equal
@@ -139,6 +181,24 @@ add_generate_rows_specs suite_builder setup =
                 t2 = build_sorted_table [["Text Values", ["A", "B"]], ["JoinDate", [Date.new 2025 1 1, Date.new 2025 1 1]], ["LeaveDate", [Date.new 2027 1 1, Date.new 2029 1 1]]]
                 t2.generate_rows (..Date_Range (..Name 'JoinDate') (..Name 'LeaveDate') step=(Period.new years=2)) . should_equal
                     Table.new [["Text Values", ["A", "B", "B"]], ["JoinDate", [Date.new 2025 1 1, Date.new 2025 1 1, Date.new 2025 1 1]], ["LeaveDate", [Date.new 2027 1 1, Date.new 2029 1 1, Date.new 2029 1 1]], ["Generated Row", [Date.new 2025 1 1, Date.new 2025 1 1, Date.new 2027 1 1]]]
+            group_builder.specify "Steps of months count from the start, and do not lose the end of a month" <|
+                t1.take 1 . generate_rows (..Date_Range (Date.new 2024 1 31) (Date.new 2024 6 1) step=..Month) . at "Generated Row" . to_vector . should_equal [Date.new 2024 1 31, Date.new 2024 2 29, Date.new 2024 3 31, Date.new 2024 4 30, Date.new 2024 5 31]
+            group_builder.specify "Gives as many dates as there are before the end" <|
+                starts = [Date.new 2024 1 31, Date.new 2023 1 31, Date.new 2024 2 29, Date.new 2023 12 15, Date.new 2024 5 1, Date.new 2024 1 30]
+                ends = [Date.new 2024 2 29, Date.new 2023 3 1, Date.new 2024 2 29, Date.new 2024 2 16, Date.new 2024 1 1, Date.new 2025 3 30]
+                steps = [Date_Period.Day, Date_Period.Week, Date_Period.Month, Date_Period.Quarter, Date_Period.Year, Period.new days=10, Period.new months=2, (Period.new months=1 days=3), (Period.new years=1 months=1 days=1)]
+                t2 = build_sorted_table [["S", starts], ["E", ends]]
+                steps.each step-> [False, True].each include_end-> Test.with_clue "(step="+step.to_text+", include_end="+include_end.to_text+") " <|
+                    expected = starts.zip ends s-> e-> (s.up_to e include_end step).to_vector
+                    t2.generate_rows (..Date_Range (..Name "S") (..Name "E") include_end step) . at "Generated Row" . to_vector . should_equal expected.flatten
+            group_builder.specify "A missing date gives no rows" <|
+                t2 = build_sorted_table [["S", [Date.new 2024, Nothing, Date.new 2024]], ["E", [Date.new 2024 1 2, Date.new 2024 1 2, Nothing]]]
+                t2.generate_rows (..Date_Range (..Name "S") (..Name "E")) . at "Generated Row" . to_vector . should_equal [Date.new 2024]
+            group_builder.specify "Works as a calendar: a row for each day of each month" <|
+                t2 = build_sorted_table [["Month", [Date.new 2024 2 1, Date.new 2024 4 1]]]
+                days = t2.generate_rows (..Date_Range (..Name "Month") (expr "end_of_month([Month])") include_end=True) "Day"
+                days.row_count . should_equal 29+30
+                days.aggregate ["Month"] [..Count "n", ..Maximum "Day" "last"] . sort "Month" . at "last" . to_vector . should_equal [Date.new 2024 2 29, Date.new 2024 4 30]
             group_builder.specify "Empty table adds empty column of correct type" <|
                 t2 = build_sorted_table [["Text Values", ["A", "B"]], ["JoinDate", [Date.new 2025 1 1, Date.new 2025 1 1]], ["LeaveDate", [Date.new 2027 1 1, Date.new 2029 1 1]]]
                 t2.take 0 . generate_rows (..Date_Range (..Name 'JoinDate') (..Name 'LeaveDate') step=(Period.new years=2)) . should_equal

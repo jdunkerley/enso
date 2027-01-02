@@ -15,6 +15,7 @@
 - distinct_rows -> Standard.Base.Any.Any
 - division_by_zero -> Standard.Base.Any.Any
 - filters -> Standard.Base.Any.Any
+- generated_dates -> Standard.Base.Any.Any
 - generated_rows -> Standard.Base.Any.Any
 - group_numbers -> Standard.Base.Any.Any
 - joins -> Standard.Base.Any.Any
