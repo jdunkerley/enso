@@ -17,6 +17,81 @@ add_specs suite_builder =
             t2 = t1.parse type=Value_Type.Integer
             t2.at "ints" . to_vector . should_equal [0, 0, 0, 1, -1, 1, 0, 10, 12345, Nothing]
 
+        group_builder.specify "should read the negative numbers of each column by themselves" <|
+            t1 = Table.new [["minus", ["-7", "2"]], ["brackets", ["(5)", "3"]]]
+            check t2 =
+                Problems.assume_no_problems t2
+                t2.at "minus" . to_vector . should_equal [-7, 2]
+                t2.at "brackets" . to_vector . should_equal [-5, 3]
+            check (t1.parse type=Value_Type.Integer)
+            check (t1.parse type=Value_Type.Float)
+            check t1.parse
+
+        group_builder.specify "should read the smallest 64-bit Integer" <|
+            smallest = -9223372036854775808
+            t1 = Table.new [["x", ["-9223372036854775808", "-9,223,372,036,854,775,808", "9223372036854775807", "9223372036854775808", "-9223372036854775809"]]]
+            t2 = t1.parse type=Value_Type.Integer
+            t2.at "x" . to_vector . should_equal [smallest, smallest, 9223372036854775807, Nothing, Nothing]
+            Problems.expect_warning (Invalid_Format.Error "x" Value_Type.Integer 2 ['9223372036854775808', '-9223372036854775809']) t2
+
+            # In a column of its own: a column writes its negative numbers in one way.
+            brackets = Table.new [["x", ["(9223372036854775808)"]]]
+            brackets.parse type=Value_Type.Integer . at "x" . to_vector . should_equal [smallest]
+            exact = brackets.parse type=Value_Type.Float
+            Problems.assume_no_problems exact
+            exact.at "x" . to_vector . should_equal [smallest]
+
+            t3 = Table.new [["x", ["-9223372036854775808", "1"]]] . parse
+            t3.at "x" . to_vector . should_equal [smallest, 1]
+
+        group_builder.specify "should read a whole number beyond 64 bits as a Float" <|
+            t1 = Table.new [["x", ["99999999999999999999", "-9223372036854775809", "18,446,744,073,709,551,616", "$100000000000000000000", "1"]]]
+            t2 = t1.parse type=Value_Type.Float
+            Problems.expect_only_warning Loss_Of_Integer_Precision t2
+            t2.at "x" . value_type . should_equal Value_Type.Float
+            t2.at "x" . to_vector . should_equal [10^20, -(2^63), 2^64, 10^20, 1]
+
+            # `Auto` leaves them as text: digits that long are more often identifiers than amounts.
+            t3 = Table.new [["x", ["99999999999999999999", "1"]]] . parse
+            t3.at "x" . to_vector . should_equal ["99999999999999999999", "1"]
+
+        group_builder.specify "should not read a whole number too large for any Float" <|
+            huge = "1" + "0".repeat 309
+            t1 = Table.new [["x", [huge, "-"+huge, "1"]]]
+            t2 = t1.parse type=Value_Type.Float
+            t2.at "x" . to_vector . should_equal [Nothing, Nothing, 1]
+            Problems.expect_only_warning Invalid_Format t2
+            t1.parse type=Value_Type.Float on_problems=..Ignore . at "x" . to_vector . should_equal [Nothing, Nothing, 1]
+            Data_Formatter.Value.parse huge Value_Type.Float on_problems=..Ignore . should_equal Nothing
+
+        group_builder.specify "should not count a number it refuses when choosing the separators" <|
+            huge = "1" + ",000".repeat 103
+            t = Table.new [["x", [huge, "1,5"]]] . parse type=Value_Type.Float
+            t.at "x" . to_vector . should_equal [Nothing, 1.5]
+            Problems.expect_only_warning Invalid_Format t
+
+        group_builder.specify "should warn of lost precision exactly when no Float is the number" <|
+            parse text = Table.new [["x", [text]]] . parse type=Value_Type.Float
+            check text value lossy =
+                t = parse text
+                t.at "x" . to_vector . should_equal [value]
+                if lossy then Problems.expect_only_warning Loss_Of_Integer_Precision t else Problems.assume_no_problems t
+            check "-9223372036854775808" -(2^63) False
+            check "9223372036854775807" 2^63 True
+            check "9223372036854775808" 2^63 False
+            check "9223372036854776000" 2^63 True
+            check "18446744073709551616" 2^64 False
+            check "18446744073709551617" 2^64 True
+
+        group_builder.specify "should read the typographic minus sign as a minus" <|
+            t1 = Table.new [["x", ['\u{2212}5', '\u{2212}1,234', '2']]]
+            check t2 =
+                Problems.assume_no_problems t2
+                t2.at "x" . to_vector . should_equal [-5, -1234, 2]
+            check (t1.parse type=Value_Type.Integer)
+            check (t1.parse type=Value_Type.Float)
+            check t1.parse
+
         group_builder.specify "should correctly parse decimals" <|
             t1 = Table.new [["ints", ["0", "+0", "-0", "+1", "-1", "1", "12345", Nothing]]]
             t2 = t1.parse type=Value_Type.Float
@@ -38,6 +113,8 @@ add_specs suite_builder =
             t1 = Table.new [["x", ["-1", "(1,5)", "(2,5)", "3.5"]]]
             t2 = t1.parse type=Value_Type.Float
             t2.at "x" . to_vector . should_equal [-1, Nothing, Nothing, 3.5]
+            t3 = Table.new [["x", ['\u{2212}1', "(1,5)", "(2,5)", "3.5"]]]
+            t3.parse type=Value_Type.Float . at "x" . to_vector . should_equal [-1, Nothing, Nothing, 3.5]
 
         group_builder.specify "should parse leading zeros in numbers" <|
             t1 = Table.new [["ints", ["0", "+00", "-00", "+01", "-01", "01", "000", "0010", "12345", Nothing]]]

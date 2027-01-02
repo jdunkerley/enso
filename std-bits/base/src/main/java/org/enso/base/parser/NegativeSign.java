@@ -19,15 +19,20 @@ public enum NegativeSign {
   public Optional<NegativeSign> checkValid(char c) {
     var result =
         switch (this) {
-          case UNKNOWN -> c == '-' || c == '+' ? MINUS : c == '(' ? BRACKET_OPEN : null;
+          case UNKNOWN -> isMinus(c) || c == '+' ? MINUS : c == '(' ? BRACKET_OPEN : null;
           case MINUS -> c == '(' ? null : this;
           case BRACKET_OPEN -> c != '(' ? null : this;
         };
     return Optional.ofNullable(result);
   }
 
+  /** The hyphen-minus, or the typographic minus sign. */
+  static boolean isMinus(char c) {
+    return c == '-' || c == '\u2212';
+  }
+
   static boolean isOpenSign(char c) {
-    return c == '-' || c == '+' || c == '(';
+    return isMinus(c) || c == '+' || c == '(';
   }
 
   static boolean isCloseSign(char c) {

@@ -52,6 +52,8 @@ public class NumberParser extends IncrementalDatatypeParser {
    * @param decimalPoint the decimal point set for the current format (if null then will be
    *     inferred)
    * @param thousandSeparator the thousand separator to use (if null then will be inferred)
+   * @param readLargeWholeNumbers whether a whole number that 64 bits cannot hold is read as a
+   *     decimal one
    */
   public static NumberParser createDecimalParser(
       boolean allowSymbol,
@@ -59,15 +61,16 @@ public class NumberParser extends IncrementalDatatypeParser {
       boolean trimValues,
       boolean allowExponentialNotation,
       String decimalPoint,
-      String thousandSeparator) {
+      String thousandSeparator,
+      boolean readLargeWholeNumbers) {
     return new NumberParser(
         null,
         allowSymbol,
         allowLeadingZeroes,
         trimValues,
         allowExponentialNotation,
-        decimalPoint,
-        thousandSeparator);
+        NumberWithSeparators.fromSeparators(thousandSeparator, decimalPoint),
+        readLargeWholeNumbers);
   }
 
   private final IntegerType integerTargetType;
@@ -75,6 +78,7 @@ public class NumberParser extends IncrementalDatatypeParser {
   private final boolean allowLeadingZeroes;
   private final boolean allowLeadingTrailingWhitespace;
   private final boolean allowExponentialNotation;
+  private final boolean readLargeWholeNumbers;
 
   /** The separators as given: some may be unsettled. */
   private final NumberWithSeparators separators;
@@ -95,7 +99,8 @@ public class NumberParser extends IncrementalDatatypeParser {
         allowLeadingZeroes,
         allowLeadingTrailingWhitespace,
         allowExponentialNotation,
-        NumberWithSeparators.fromSeparators(thousandSeparator, decimalPoint));
+        NumberWithSeparators.fromSeparators(thousandSeparator, decimalPoint),
+        false);
   }
 
   private NumberParser(
@@ -104,7 +109,9 @@ public class NumberParser extends IncrementalDatatypeParser {
       boolean allowLeadingZeroes,
       boolean allowLeadingTrailingWhitespace,
       boolean allowExponentialNotation,
-      NumberWithSeparators separators) {
+      NumberWithSeparators separators,
+      boolean readLargeWholeNumbers) {
+    this.readLargeWholeNumbers = readLargeWholeNumbers;
     this.integerTargetType = integerTargetType;
     this.allowSymbol = allowSymbol;
     this.allowLeadingZeroes = allowLeadingZeroes;
@@ -182,7 +189,8 @@ public class NumberParser extends IncrementalDatatypeParser {
         allowLeadingZeroes,
         allowLeadingTrailingWhitespace,
         allowExponentialNotation,
-        chosen);
+        chosen,
+        readLargeWholeNumbers);
   }
 
   private static boolean anyHasSeparator(ColumnStorage<String> column) {
@@ -201,7 +209,7 @@ public class NumberParser extends IncrementalDatatypeParser {
   private static boolean hasSign(String text) {
     for (int i = 0; i < text.length(); i++) {
       switch (text.charAt(i)) {
-        case '-', '+', '(' -> {
+        case '-', '\u2212', '+', '(' -> {
           return true;
         }
         default -> {}
@@ -223,8 +231,18 @@ public class NumberParser extends IncrementalDatatypeParser {
   }
 
   private boolean reads(FormatDetectingNumberParser candidate, String text) {
-    return !(candidate.parse(text, isInteger())
-        instanceof FormatDetectingNumberParser.NumberParseFailure);
+    return isValue(candidate.parse(text, isInteger()));
+  }
+
+  /** Whether what the text was parsed to is a value of the column. */
+  private boolean isValue(FormatDetectingNumberParser.NumberParseResult result) {
+    return switch (result) {
+      case FormatDetectingNumberParser.NumberParseFailure _ -> false;
+      // A whole number beyond 64 bits is a Float only where asked for, and where one can hold it.
+      case FormatDetectingNumberParser.NumberParseLargeWhole large ->
+          readLargeWholeNumbers && Double.isFinite(large.number().doubleValue());
+      default -> true;
+    };
   }
 
   @Override
@@ -281,7 +299,7 @@ public class NumberParser extends IncrementalDatatypeParser {
     var result = parser.parse(text, isInteger());
 
     // TODO: Capture the message into the problem aggregator.
-    if (result instanceof FormatDetectingNumberParser.NumberParseFailure) {
+    if (!isValue(result)) {
       problemAggregator.reportInvalidFormat(text);
       return null;
     }
@@ -289,6 +307,8 @@ public class NumberParser extends IncrementalDatatypeParser {
     return switch (result) {
       case FormatDetectingNumberParser.NumberParseDouble doubleResult -> doubleResult.number();
       case FormatDetectingNumberParser.NumberParseLong longResult -> longResult.number();
+      // Only a decimal parser meets one; the column builder says what of it is lost.
+      case FormatDetectingNumberParser.NumberParseLargeWhole large -> large.number();
       default -> throw new IllegalStateException("Unexpected result type: " + result.getClass());
     };
   }

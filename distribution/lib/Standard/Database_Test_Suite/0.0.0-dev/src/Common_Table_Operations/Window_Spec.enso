@@ -9,7 +9,7 @@ from Standard.Database import all
 
 import Standard.Database.Dialects.Dialect_Flag.Dialect_Flag
 import Standard.Database.Dialects.Feature.Feature
-from Standard.Database.Errors import Unsupported_Database_Operation
+from Standard.Database.Errors import SQL_Error, Unsupported_Database_Operation
 
 from Standard.Test import all
 
@@ -287,6 +287,11 @@ private add_once_wrong_specs suite_builder setup =
         group_builder.specify "a long sum of integers is exact in a column" <|
             rows = both [["ix", [1, 2]], ["v", [9007199254740993, 1]]]
             same rows (t-> t.set (t.at "v" . running ..Sum) "r")
+
+        if setup.is_database then group_builder.specify "a running sum of integers beyond 64 bits fails, and is not nothing" <|
+            rows = both [["ix", [1, 2]], ["v", [9223372036854775807, 1]]]
+            total = rows.first.at "v" . running ..Sum
+            rows.first.set total "r" . read . should_fail_with SQL_Error
 
         if setup.is_database && setup.flagged Dialect_Flag.Supports_Decimal_Type then group_builder.specify "sums and means of decimals are not cut to the type of the column" <|
             narrow = Value_Type.Decimal 4 2

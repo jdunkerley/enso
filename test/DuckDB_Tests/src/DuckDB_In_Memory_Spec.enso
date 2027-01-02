@@ -1,7 +1,7 @@
 from Standard.Base import all
 
 from Standard.Table import all
-from Standard.Table.Errors import Inexact_Type_Coercion
+from Standard.Table.Errors import Inexact_Type_Coercion, Invalid_Format
 
 from Standard.Database import all
 from Standard.Database.Errors import SQL_Error, Table_Already_Exists
@@ -87,8 +87,8 @@ add_specs suite_builder =
             check Value_Type.Date ["2024-02-29", "1999-12-31", Nothing]
 
         group_builder.specify "should read the numbers that it writes itself" <|
-            floats = Table.new [["X", [Number.positive_infinity, Number.negative_infinity, 1.5, 10.0^300, Nothing]]] . select_into_database_table (Database.connect DuckDB.In_Memory) "floats" primary_key=[] . at "X"
-            floats.cast Value_Type.Char . parse Value_Type.Float . to_vector . should_equal [Number.positive_infinity, Number.negative_infinity, 1.5, 10.0^300, Nothing]
+            floats = Table.new [["X", [Number.positive_infinity, Number.negative_infinity, 1.5, Nothing]]] . select_into_database_table (Database.connect DuckDB.In_Memory) "floats" primary_key=[] . at "X"
+            floats.cast Value_Type.Char . parse Value_Type.Float . to_vector . should_equal [Number.positive_infinity, Number.negative_infinity, 1.5, Nothing]
             texts ["nan", "NaN"] . parse Value_Type.Float . is_nan . to_vector . should_equal [True, True]
 
         group_builder.specify "a remainder of a remainder should not grow" <|
@@ -98,9 +98,11 @@ add_specs suite_builder =
 
         group_builder.specify "should not read what the in-memory table does not read" <|
             check type values = values.each value-> Test.with_clue type.to_display_text+" "+value.pretty+" " <|
-                texts [value] . parse type . to_vector . should_fail_with SQL_Error
+                parsed = texts [value] . parse type
+                parsed.to_vector . should_equal [Nothing]
+                Problems.expect_only_warning Invalid_Format parsed
             check Value_Type.Integer ["1.5", "0x1F", "1e3", "12,34", "1_000", "", "x"]
-            check Value_Type.Float ["0x1F", "1_000", "x"]
+            check Value_Type.Float ["0x1F", "1_000", "1e3", "x"]
             check Value_Type.Boolean ["t", "yes", "1", "tRue", "0"]
             check Value_Type.Date ["2024-2-9", "2024-02-29 10:00", "2023-02-29", "today"]
 

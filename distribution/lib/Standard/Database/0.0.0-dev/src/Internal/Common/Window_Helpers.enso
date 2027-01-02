@@ -202,6 +202,16 @@ _inferred_column source (name : Text) (expression : SQL_IR_Expression) =
     type_reference = SQL_Type_Reference.new source.connection source.context expression
     DB_Column.new name source.connection type_reference expression source.context
 
+## The cast of the dialect, which fails on a value that does not fit. That of
+   `Column.cast` gives nothing for it, and counts such values with a query.
+_plain_cast column value_type =
+    connection = column.connection
+    mapping = connection.type_mapping
+    sql_type = mapping.value_type_to_sql value_type Problem_Behavior.Ignore
+    infer expression = SQL_Type_Reference.new connection column.context expression
+    cast = connection.dialect.make_cast (Internal_Column.from column) mapping sql_type infer
+    DB_Column.new column.name connection cast.sql_type_reference cast.expression column.context
+
 _call (function : Text) (arguments : Vector) -> SQL_IR_Expression =
     SQL_IR_Expression.Operation "WINDOW_CALL" [SQL_IR_Expression.Literal function]+arguments
 
@@ -234,7 +244,7 @@ _running of statistic:Statistic (name : Text) (partition : Vector) (orders : Vec
         checked.if_not_error <|
             ## Integers are summed as floats, so that a long sum cannot
                overflow. Decimals stay decimals.
-            as_number = if of.value_type.is_decimal then of else of.cast Value_Type.Float
+            as_number = if of.value_type.is_decimal then of else _plain_cast of Value_Type.Float
             over source function = window (_call function [_without_nan source]) partition orders
             nan = SQL_IR_Expression.Constant Number.nan
             ## Before its first value, a column in memory has a sum of 0, and a
@@ -244,7 +254,7 @@ _running of statistic:Statistic (name : Text) (partition : Vector) (orders : Vec
                     _if (_operation "==" [counted source, _literal 0]) nan expression
             spread operation sample =
                 Feature.Window_Variance.if_supported_else_throw of.connection.dialect "running "+statistic.to_text <|
-                    floats = of.cast Value_Type.Float
+                    floats = _plain_cast of Value_Type.Float
                     result = window (_operation operation [_without_nan floats]) partition orders
                     ## Of one value, memory's sample variance is NaN; SQL's is empty.
                     of_one = if (sample && has_nan) . not then result else
@@ -258,9 +268,10 @@ _running of statistic:Statistic (name : Text) (partition : Vector) (orders : Vec
                     if of_column.not then numbers (over as_number "SUM") else
                         if of.value_type.is_integer.not then numbers (_operation "FILL_NULL" [over as_number "SUM", _literal 0]) else
                             ## A column in memory sums integers exactly, which a float does not.
-                            whole = of.cast Value_Type.Integer
+                            whole = _plain_cast of Value_Type.Integer
                             sum = _column_like whole name (_operation "FILL_NULL" [over whole "SUM", _literal 0])
-                            sum.cast Value_Type.Integer on_problems=Problem_Behavior.Ignore
+                            ## A sum beyond 64 bits is an error, and not nothing.
+                            _plain_cast sum Value_Type.Integer
                 Statistic.Mean -> numbers (nan_before_first as_number (over as_number "AVG"))
                 Statistic.Minimum -> _column_like of name (over of "MIN")
                 Statistic.Maximum -> _column_like of name (over of "MAX")
@@ -388,7 +399,7 @@ _offset_expression column (n : Integer) (partition : Vector) (orders : Vector Or
                 ## `LEAD` and `LAG` of PostgreSQL take no `bigint` offset.
                 as_offset expression =
                     number = _integer_column column "shift" expression
-                    number.cast (Value_Type.Integer Bits.Bits_32) on_problems=Problem_Behavior.Ignore . expression
+                    _plain_cast number (Value_Type.Integer Bits.Bits_32) . expression
                 shift = as_offset modulo
                 ahead = window (_call "LEAD" [column.expression, shift]) partition orders False
                 behind = window (_call "LAG" [column.expression, as_offset (_operation "-" [size, shift])]) partition orders False

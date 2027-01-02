@@ -20,6 +20,7 @@
     - Reads_Rows_In_Insertion_Order
     - Removes_Trailing_Whitespace_Casting_From_Char_To_Varchar
     - Reports_Aggregation_Problems
+    - Rolls_Back_Reads_In_Design_Mode
     - Row_Min_Max_Ignores_Nothing
     - Supports_8bit_Integer
     - Supports_Case_Insensitive_Ordering
@@ -36,6 +37,7 @@
     - Supports_Proper_Casing
     - Supports_Range_Full_Join
     - Supports_Regex_Match
+    - Supports_Safe_Conversions
     - Supports_Separate_NaN
     - Supports_Sort_Digits_As_Numbers
     - Supports_Time_Duration

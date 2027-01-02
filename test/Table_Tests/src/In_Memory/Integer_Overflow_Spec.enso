@@ -201,6 +201,13 @@ add_specs suite_builder =
 
             (x%2).value_type . should_equal (Value_Type.Integer Bits.Bits_64)
 
+    suite_builder.group "[In-Memory] Casting a Float to an Integer" group_builder->
+        group_builder.specify "gives no value for a Float of 2^63, one past the largest Integer" <|
+            c = Column.from_vector "X" [9223372036854775808.0, -9223372036854775808.0, 1.5]
+            r = c.cast Value_Type.Integer
+            r.to_vector . should_equal [Nothing, Java_Long.MIN_VALUE, 1]
+            Problems.expect_only_warning Conversion_Failure r
+
     suite_builder.group "[In-Memory] Handling of Big Integer values" group_builder->
         group_builder.specify "will create a BigInteger column if some values do not fit in long" <|
             c0 = Column.from_vector "X" [Java_Long.MAX_VALUE, 0, 1]
@@ -251,27 +258,24 @@ add_specs suite_builder =
             c1.value_type . should_equal Value_Type.Mixed
 
         group_builder.specify "should allow to create a Float column from a big integer, but warn about Loss_Of_Integer_Precision if relevant" <|
-            # 2^70 is not exactly representable as a Float.
-            (2^70 + 0.0).truncate . should_not_equal (2^70)
-
-            c1 = Column.from_vector "X" [1, 2^70, 1.5]
+            # 2^70+1 is not exactly representable as a Float, unlike 2^70.
+            c1 = Column.from_vector "X" [1, 2^70+1, 1.5]
             Problems.expect_only_warning Loss_Of_Integer_Precision c1
             c1.value_type . should_equal Value_Type.Float
 
-            # A number around ~2^100 that _can_ be exactly represented as float.
-            x = (2^100 + 0.0).truncate
+            # A large power of 2 is exact.
+            x = 2^100
             c2 = Column.from_vector "X" [x, 1.5]
             # So there is no warning, as no real precision loss here.
             Problems.assume_no_problems c2
             c2.value_type . should_equal Value_Type.Float
-            # This will be an inexact equality, based on float rounding.
             c2.to_vector . map .to_float . should_equal [x . to_float, 1.5]
 
-            c3 = Column.from_vector "X" [2^70, 1]
+            c3 = Column.from_vector "X" [2^70+1, 1]
             Problems.assume_no_problems c3
             c3.value_type . should_be_a (Value_Type.Decimal ...)
             c4 = c3.remove_warnings.cast Value_Type.Float
-            c4.to_vector . should_equal [2^70, 1]
+            c4.to_vector . map .to_float . should_equal [(2^70).to_float, 1]
             Problems.expect_only_warning Loss_Of_Integer_Precision c4
 
         group_builder.specify "should use Decimal type if a mapping operation yields a numeric column with big integers" <|
@@ -390,8 +394,7 @@ add_specs suite_builder =
 
             r3 = x.fill_nothing 1.5
             r3.value_type . should_equal Value_Type.Float
-            # 2^70 is not exactly representable as a Float.
-            (2^70 + 0.0).truncate . should_not_equal (2^70)
+            # 10^30 is not exactly representable as a Float.
             Problems.expect_only_warning Loss_Of_Integer_Precision r3
             r3.to_vector . should_equal [10^30 . to_float, 2^70 . to_float, 1.5, 3]
 

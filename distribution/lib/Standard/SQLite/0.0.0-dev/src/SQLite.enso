@@ -18,6 +18,13 @@ type SQLite
 
        ## Remarks
 
+       ### Functions of Enso's own
+       `upper`, `lower`, `proper`, `reverse`, `regex_match`, and the aggregates
+       `Median`, `Percentile`, `Mode`, `Product`, `Shortest` and `Longest` use
+       functions that only Enso has: a query with them runs only through Enso,
+       not in another tool or a view. An index on `upper(name)` or
+       `lower(name)` is not used.
+
        ### Regular expressions in SQL
        In your own SQL, `name REGEXP '^A'` is true if the regular expression
        matches any part of the text. Other programs may not have `REGEXP`, so do

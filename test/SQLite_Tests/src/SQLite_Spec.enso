@@ -8,7 +8,7 @@ import Standard.Base.Enso_Cloud.Enso_Secret.Enso_Secret_Error
 import Standard.Test.Test_Environment
 
 from Standard.Table import Table, Value_Type
-from Standard.Table.Errors import Invalid_Column_Names, Duplicate_Output_Column_Names
+from Standard.Table.Errors import Duplicate_Output_Column_Names, Invalid_Column_Names, Invalid_Format
 
 from Standard.Database import all
 from Standard.SQLite import all
@@ -163,6 +163,15 @@ sqlite_specific_spec suite_builder prefix create_connection_func setup =
 
         group_builder.teardown <|
             data.teardown
+
+        group_builder.specify "should parse a column of texts that has binary data, too" <|
+            data.connection.execute_update 'CREATE TEMPORARY TABLE "blobs" ("o" INTEGER, "t" TEXT)'
+            data.connection.execute_update "INSERT INTO blobs VALUES (1, '1'), (2, x'00ff'), (3, 'x'), (4, 3)"
+            parsed = data.connection.query (SQL_Query.Table_Name "blobs") . sort "o" . at "t" . parse Value_Type.Integer
+            parsed.to_vector . should_equal [1, Nothing, Nothing, 3]
+            problem = Problems.expect_warning Invalid_Format parsed
+            problem.count . should_equal 2
+            problem.to_display_text . should_contain "(x, binary data)"
 
         group_builder.specify "should wrap errors" <|
             data.connection.read (SQL_Query.Raw_SQL "foobar") . should_fail_with SQL_Error

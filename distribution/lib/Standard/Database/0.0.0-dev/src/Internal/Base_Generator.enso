@@ -140,7 +140,7 @@ type SQL_Generator
                     SQL_Builder.from_fragments prepared_statement.fragments
                 raw_code : Text ->
                     SQL_Builder.code raw_code
-            subquery.paren ++ alias dialect as_name
+            subquery.marked_as_user_sql.paren ++ alias dialect as_name
         SQL_IR_From_Part.Literal_Values vecs column_names as_name ->
             Runtime.assert (vecs.length == column_names.length) "Vectors and column names must have the same length"
             dialect.make_table_literal vecs column_names as_name
@@ -596,7 +596,8 @@ make_custom_sql : Vector SQL_Builder -> SQL_Builder
 make_custom_sql arguments =
     function = arguments.at 0
     list = arguments.drop 1
-    (function ++ "(" ++ (SQL_Builder.join ", " list) ++ ")")
+    # The function is SQL that a user wrote, or a function that Enso names.
+    (function ++ "(" ++ (SQL_Builder.join ", " list) ++ ")").marked_as_user_sql
 
 ## ---
    private: true

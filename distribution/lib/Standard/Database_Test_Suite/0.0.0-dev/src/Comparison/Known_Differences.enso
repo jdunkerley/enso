@@ -60,6 +60,9 @@ type Known_Differences
         list.append (Known_Difference.Value "fill_nothing([f], 0.0)" ["SQL Server"] nan "2 | NaN; 3 | Infinity; 4 | -Infinity" "2 | 0; 3 | 0; 4 | 0")
         list.append (Known_Difference.Value "f sorted" ["SQL Server"] nan "4 | -Infinity; 3 | Infinity; 2 | NaN" "2 | Nothing; 3 | Nothing; 4 | Nothing")
         list.append (Known_Difference.Value "f sorted, largest first" ["SQL Server"] nan "2 | NaN; 3 | Infinity; 4 | -Infinity" "2 | Nothing; 3 | Nothing; 4 | Nothing")
+        list.append (Known_Difference.Value "texts with NaN and infinity" ["SQLite"] nan "1 | NaN; 2 | NaN" "1 | Nothing; 2 | Nothing")
+        list.append (Known_Difference.Value "texts with NaN and infinity" ["SQL Server"] nan "1 | NaN; 2 | NaN; 3 | Infinity; 4 | -Infinity; 5 | Infinity" "1 | Nothing; 2 | Nothing; 3 | Nothing; 4 | Nothing; 5 | Nothing")
+        list.append (Known_Difference.Value "NaN and infinity to an integer" ["SQL Server"] nan "warnings: Conversion_Failure" "warnings: none")
         list.append (Known_Difference.Value "f filtered, greater" ["SQL Server"] nan "3 | Infinity" "")
         list.append (Known_Difference.Value "sum, minimum and maximum of f" ["SQL Server"] nan "NaN | -Infinity | NaN" "-0.5 | -2 | 1.5")
         list.append (Known_Difference.Value "min([f], 1)" ["SQLite"] nan "2 | NaN" "2 | 1")
@@ -140,9 +143,6 @@ type Known_Differences
         clock_bug = "bug: when the clocks go back, a moment in the first of the two equal hours is taken for the one in the second."
         list.append (Known_Difference.Value "add seconds, in a change of clocks" ["DuckDB"] clock_bug "3 | 2024-10-27 00:31:30.0" "3 | 2024-10-27 01:31:30.0")
 
-        ms_midnight = "bug: midnight is that of UTC, not of the time zone of the computer."
-        list.append (Known_Difference.Value "a date with midnight, in summer time" ["SQL Server"] ms_midnight "2 | 1969-07-19 23:00:00.0" "2 | 1969-07-20 00:00:00.0")
-
         unique_order = "The numbers of groups follow no order."
         list.append (Known_Difference.Value "add_group_number, equal rows" ["DuckDB", "PostgreSQL"] unique_order "4 | Nothing | 1 | 1 | 1 | 'zzz' | 2; 7 | 'c' | 2 | Nothing | Nothing | Nothing | 3; 8 | 'c' | 2 | Nothing | Nothing | Nothing | 3; 9 | Nothing | 1 | 4 | 3 | 'w' | 2" "4 | Nothing | 1 | 1 | 1 | 'zzz' | 3; 7 | 'c' | 2 | Nothing | Nothing | Nothing | 2; 8 | 'c' | 2 | Nothing | Nothing | Nothing | 2; 9 | Nothing | 1 | 4 | 3 | 'w' | 3")
 
@@ -158,20 +158,25 @@ type Known_Differences
 
         cut = "The text is not cut: the database has no texts of a limited length. It warns of that."
         list.append (Known_Difference.Value "text to a shorter text" ["DuckDB", "SQLite"] cut "1 | '1.'; 2 | '-0'; warnings: none" "1 | '1.5'; 2 | '-0.25'; warnings: Inexact_Type_Coercion")
+        list.append (Known_Difference.Value "an integer to a shorter text" ["DuckDB", "SQLite"] cut "4 | '90'; 5 | '46'; warnings: Conversion_Failure" "4 | '9007199254740993'; 5 | '4611686018427387904'; warnings: Inexact_Type_Coercion")
+
+        one_size = "All whole numbers have 64 bits. The database warns of that."
+        list.append (Known_Difference.Value "an integer too large for 32 bits" ["SQLite"] one_size "4 | Nothing; 5 | Nothing; warnings: Conversion_Failure" "4 | 9007199254740993; 5 | 4611686018427387904; warnings: Inexact_Type_Coercion")
 
         not_yet = "Not built for this database."
-        list.append_vector_range (Known_Difference.refused ["is_nan([f])", "replace a pattern", "replace by a group of the pattern", "matches one of two patterns", "matches a pattern", "count distinct rows", "median", "percentile", "mode", "first", "first but Nothing", "last", "shortest and longest"] ["SQLite", "SQL Server"] not_yet)
-        list.append_vector_range (Known_Difference.refused ["replace a text, ignoring case", "replace by a column", "reverse([t])", "last_index_of([t], 'p')", "text_cleanse, spaces around", "text_cleanse, letters"] ["SQLite"] not_yet)
+        list.append_vector_range (Known_Difference.refused ["is_nan([f])", "replace a pattern", "replace by a group of the pattern", "count distinct rows"] ["SQLite", "SQL Server"] not_yet)
+        list.append_vector_range (Known_Difference.refused ["matches one of two patterns", "matches a pattern", "median", "percentile", "mode", "first", "first but Nothing", "last", "shortest and longest"] ["SQL Server"] not_yet)
+        list.append_vector_range (Known_Difference.refused ["replace a text, ignoring case", "replace by a column", "last_index_of([t], 'p')", "text_cleanse, spaces around", "text_cleanse, letters"] ["SQLite"] not_yet)
+        list.append_vector_range (Known_Difference.refused ["product"] ["PostgreSQL", "SQL Server"] not_yet)
         list.append_vector_range (Known_Difference.refused ["cross_tab, median", "cross_tab, longest", "cross_tab, first by a column", "cross_tab, first and last of the rows", "cross_tab, first Boolean"] ["SQLite", "SQL Server"] not_yet)
-        list.append_vector_range (Known_Difference.refused ["product"] ["PostgreSQL", "SQLite", "SQL Server"] not_yet)
 
         overflow = "A result that is too large stops the query."
         list.append (Known_Difference.Value "[i] * 4" ["DuckDB", "PostgreSQL", "SQL Server"] overflow "a result" "error: SQL_Error")
         list.append (Known_Difference.Value "a large sum" ["SQLite", "SQL Server"] overflow "a result" "error: SQL_Error")
         list.append (Known_Difference.Value "exp([i])" ["PostgreSQL"] overflow "a result" "error: SQL_Error")
 
-        overflow_cut = "bug: a result that is too large becomes the largest whole number."
-        list.append (Known_Difference.Value "[i] * 4" ["SQLite"] overflow_cut "5 | Nothing; warnings: Arithmetic_Overflow" "5 | 9223372036854775807; warnings: none")
+        overflow_read = "A result that is too large is empty too, but the warning comes only when the result is read."
+        list.append (Known_Difference.Value "[i] * 4" ["SQLite"] overflow_read "warnings: Arithmetic_Overflow" "warnings: none")
 
         domain = "A number that has no result stops the query."
         list.append (Known_Difference.Value "asin([g])" ["PostgreSQL"] domain "a result" "error: SQL_Error")
@@ -195,19 +200,12 @@ type Known_Differences
         other_type = "The database does not compare a number with a text."
         list.append (Known_Difference.Value "filter, one of another type" ["PostgreSQL"] other_type "a result" "error: SQL_Error")
 
-        ascii = "bug: only the letters A to Z change."
-        list.append (Known_Difference.Value "upper([t])" ["SQLite"] ascii "6 | 'CAFÉ'; 17 | 'STRASSE'" "6 | 'CAFé'; 17 | 'STRAßE'")
-        list.append (Known_Difference.Value "lower([t])" ["SQLite"] ascii "16 | 'été'" "16 | 'ÉtÉ'")
-
         eszett = "The letter ß stays, or becomes a capital one, where memory writes SS."
         list.append (Known_Difference.Value "upper([t])" ["DuckDB"] eszett "17 | 'STRASSE'" "17 | 'STRAẞE'")
         list.append (Known_Difference.Value "upper([t])" ["PostgreSQL", "SQL Server"] eszett "17 | 'STRASSE'" "17 | 'STRAßE'")
 
-        bad_zero = "bug: a text that is no whole number becomes 0, or what stands before the point."
-        list.append (Known_Difference.Value "text that is no integer" ["SQLite"] bad_zero "2 | Nothing; 3 | Nothing; warnings: Invalid_Format" "2 | 0; 3 | 3; warnings: none")
-
-        bad_stops = "A text that is no number stops the query."
-        list.append (Known_Difference.Value "text that is no integer" ["DuckDB", "PostgreSQL", "SQL Server"] bad_stops "a result" "error: SQL_Error")
+        own_infinity = "DuckDB writes infinity as `inf`, and reads it again."
+        list.append (Known_Difference.Value "texts with NaN and infinity" ["DuckDB"] own_infinity "6 | Nothing; warnings: Invalid_Format" "6 | Infinity; warnings: none")
 
         no_warning = "Memory warns of the empty values it leaves out; a database is not asked to count them."
         running_cases = ["running sum", "running sum of floats in groups", "running mean, in another order", "running minimum", "running maximum in groups", "a running column"]
@@ -231,5 +229,6 @@ type Known_Differences
         list.append (Known_Difference.Value "cross_tab, by texts in two cases" ["DuckDB", "SQLite"] two_cases "a result" "error: Clashing_Column_Name")
         ms_equal = "SQL Server takes texts for equal that differ only in case: they are one name, with the values of both."
         list.append (Known_Difference.Value "cross_tab, by texts in two cases" ["SQL Server"] ms_equal "APPLE: Integer; 1 | 2" "2")
+
 
         list.append (Known_Difference.claimed "Text_Cleanse" ["SQLite"])
