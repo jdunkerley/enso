@@ -6,7 +6,7 @@
 
 from Standard.Base import all
 
-from Standard.Table import Value_Type
+from Standard.Table import Bits, Value_Type
 from Standard.Table.Errors import Conversion_Failure, Invalid_Format
 
 import project.Dialects.Dialect_Flag.Dialect_Flag
@@ -69,7 +69,8 @@ convert connection (context : SQL_IR_Source) (column : Internal_Column) (target_
         text_type = mapping.value_type_to_sql Value_Type.Char Problem_Behavior.Ignore
         _shorten column target_value_type (plain_cast column text_type) (plain_cast _ target_type)
     else
-        if is_safe && _can_fail source_value_type target_value_type then _safe_cast column source_value_type target_value_type target_type mapping else
+        written_type = mapping.sql_type_to_text target_type
+        if is_safe && _can_fail source_value_type target_value_type written_type then _safe_cast column source_value_type target_value_type target_type mapping else
             Conversion.Value (plain_cast column target_type) Nothing (_-> _-> Nothing)
 
 ## ---
@@ -115,7 +116,11 @@ find_problems connection (context : SQL_IR_Source) (conversions : Vector Convers
    and RE2 (DuckDB) know, and no `?`, which looks like a parameter of the query.
    It is fast in PostgreSQL only if the match is not asked for, just whether
    there is one.
-text_pattern type:Value_Type -> Text =
+
+   ## Arguments
+    - `type`: The type to read the text as.
+    - `around`: A pattern for what may stand before and after the value.
+text_pattern type:Value_Type around:Text="" -> Text =
     digits = "[0-9]+(,[0-9]{3})*"
     signed number = "[+-]{0,1}(" + number + ")|[(](" + number + ")[)]"
     one_of_any_case word = word.characters.map (c-> "[" + c + c.to_case ..Upper + "]") . join
@@ -129,7 +134,35 @@ text_pattern type:Value_Type -> Text =
         Value_Type.Date -> _date_pattern
         Value_Type.Time -> time
         Value_Type.Date_Time _ -> "(" + _date_pattern + ")([ T]" + time + "(Z|[+-](0[0-9]|1[0-3]):[0-5][0-9]|[+-]14:00){0,1}){0,1}"
-    "^[[:space:]]*(" + shape + ")[[:space:]]*$"
+    "^" + around + "(" + shape + ")" + around + "$"
+
+## ---
+   private: true
+   ---
+   The characters around a value that `parse` ignores: those that Java takes for
+   white space. The databases disagree: `[[:space:]]` of PostgreSQL has most of
+   them, `trim` only the space. Each item is a range of characters, by their
+   hexadecimal codes.
+private white_space = [["0009", "000D"], ["001C", "0020"], ["1680", "1680"], ["2000", "2006"], ["2008", "200A"], ["2028", "2029"], ["205F", "205F"], ["3000", "3000"]]
+
+## ---
+   private: true
+   ---
+   The white space as a text of all its characters.
+white_space_text -> Text =
+    code_of hexadecimal = Integer.parse hexadecimal 16
+    Text.from_codepoints <| white_space.flat_map range->
+        (code_of range.first).up_to (code_of range.second) include_end=True . to_vector
+
+## ---
+   private: true
+   ---
+   The white space as a set of a regular expression.
+
+   ## Arguments
+    - `escape`: How the dialect writes the character with such a code.
+white_space_set (escape : Text -> Text) -> Text =
+    "[" + (white_space.map (range-> escape range.first + "-" + escape range.second) . join) + "]"
 
 private _decimal digits = digits + "([.][0-9]*){0,1}|[.][0-9]+"
 
@@ -146,20 +179,32 @@ private _safe_cast column:Internal_Column source:Value_Type target:Value_Type ta
     converted = SQL_IR_Expression.Operation "SAFE_CAST" [column.expression, type_name] (Safe_Cast_Metadata.Value source target)
     was_bad = SQL_IR_Expression.Operation "AND" [_not (_is_null column.expression), _is_null converted]
     make_problem count examples =
-        if source.is_text then Invalid_Format.Error column.name target count examples else
+        if source.is_text then Invalid_Format.Error column.name target count (examples.map _cell_text) else
             # As in memory, where a float is never called out of range.
             if source.is_floating_point then Conversion_Failure.Error target column.name count examples else
                 Conversion_Failure.Out_Of_Range target column.name count examples
     new_column = Internal_Column.Value column.name (SQL_Type_Reference.from_constant target_type) converted
     Conversion.Value new_column (_only_where was_bad column.expression) make_problem
 
-private _can_fail source:Value_Type target:Value_Type -> Boolean =
+## SQLite may keep binary data in a column of texts.
+private _cell_text value -> Text = case value of
+    text : Text -> text
+    number : Number -> number.to_text
+    _ -> "binary data"
+
+## `written_type` is how the type is written in SQL: a decimal without a size has
+   one in some databases.
+private _can_fail source:Value_Type target:Value_Type written_type:Text -> Boolean =
     if source.is_text then target.is_numeric || target.is_boolean || target.is_date_or_time else
         if source.is_numeric.not then False else
             case target of
-                Value_Type.Decimal precision _ -> precision.is_nothing.not
-                # Only a decimal of more than 308 digits cannot be one: that is not worth reading the table.
-                Value_Type.Float _ -> False
+                # No decimal is NaN or infinite.
+                Value_Type.Decimal _ _ -> source.is_floating_point || written_type.contains "("
+                Value_Type.Float Bits.Bits_32 -> source != (Value_Type.Float Bits.Bits_32)
+                # Only a decimal can have more than 308 digits.
+                Value_Type.Float _ -> case source of
+                    Value_Type.Decimal precision _ -> precision.is_nothing || precision > 308
+                    _ -> False
                 Value_Type.Byte -> source != Value_Type.Byte
                 Value_Type.Integer bits -> case source of
                     Value_Type.Byte -> False

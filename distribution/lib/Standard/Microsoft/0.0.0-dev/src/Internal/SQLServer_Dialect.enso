@@ -17,6 +17,7 @@ import Standard.Database.Dialects.Dialect.Temp_Table_Style
 import Standard.Database.Dialects.Dialect_Flag.Dialect_Flag
 import Standard.Database.Dialects.Feature.Feature
 import Standard.Database.Internal.Base_Generator
+import Standard.Database.Internal.Common.Conversion_Helpers
 import Standard.Database.Internal.Common.Database_Distinct_Helper
 import Standard.Database.Internal.Common.Database_Join_Helper
 import Standard.Database.Internal.Internals_Access
@@ -560,7 +561,8 @@ private _generate_expression dialect base_gen expr expression_kind:Expression_Ki
             # The least and greatest pass over `NULL`s, so only the result can be one.
             "ROW_MIN" -> pair converted_expr [converted_expr]
             "ROW_MAX" -> pair converted_expr [converted_expr]
-            "SAFE_CAST" -> pair converted_expr [converted_expr]
+            # So can that of a conversion be.
+            "SAFE_CAST" -> pair converted_expr [expr_result]
             # Each result has checked itself, but an operation around the `CASE` has to check it.
             "CASE" -> pair converted_expr [_align_type expr_result has_kind Expression_Kind.Value]
             _ ->
@@ -665,7 +667,7 @@ make_dialect_operations =
     stats = [stddev_pop, stddev_samp]
     date_ops = [["year", Base_Generator.make_function "year"], make_datepart "quarter", ["month", Base_Generator.make_function "month"], make_datepart "week" "iso_week", ["day", Base_Generator.make_function "day"], make_datepart "hour", make_datepart "minute", make_datepart "day_of_year" "dayofyear", make_day_of_week, make_datepart "second", make_datepart "millisecond", make_extract_microsecond, ["date_add", make_date_add], ["date_diff", make_date_diff], ["date_trunc_to_day", make_date_trunc_to_day], ["first_of_month", make_first_of_month], ["end_of_month", make_end_of_month]]
     special_overrides = [is_empty, ["IIF", _make_iif], ["IS_IN", _make_is_in], length]
-    other = [["RUNTIME_ERROR", make_runtime_error_op], ["SAFE_CAST", _safe_cast], ["FLOAT_TO_TEXT", _float_to_text], ["AT_LOCAL_TIME", arguments-> _at_local_time (SQL_Builder.code "CAST(" ++ arguments.first ++ " AS DATETIME2)")], ["ROW_NUMBER_IN_GROUP", _make_row_number_in_group]]
+    other = [["RUNTIME_ERROR", make_runtime_error_op], ["SAFE_CAST", _safe_cast], ["FLOAT_TO_TEXT", _float_to_text], ["AT_LOCAL_TIME", _make_at_local_time], ["ROW_NUMBER_IN_GROUP", _make_row_number_in_group]]
     windows = [["LEAD", _make_lead_lag "LEAD"], ["LAG", _make_lead_lag "LAG"], ["LEAD_CLOSEST", _make_lead_lag_closest_value "LEAD"], ["LAG_CLOSEST", _make_lead_lag_closest_value "LAG"], ["GROUP_NUMBER_STANDARD_DEVIATION_POPULATION", make_group_number_standard_deviation "STDEVP"], ["GROUP_NUMBER_STANDARD_DEVIATION_SAMPLE", make_group_number_standard_deviation "STDEV"]]
     my_mappings = text + counts + arith_extensions + numbers + bool + stats + date_ops + special_overrides + other + windows
     Base_Generator.base_dialect_operations . extend_with my_mappings
@@ -1325,9 +1327,8 @@ private _safe_cast arguments:Vector metadata:Safe_Cast_Metadata -> SQL_Builder =
     only_where conditions result = SQL_Builder.code "CASE WHEN " ++ SQL_Builder.join " AND " conditions ++ " THEN " ++ result ++ " END"
 
     if metadata.source.is_text.not then try_convert arguments.first else
-        whitespace = "NCHAR(9) + NCHAR(10) + NCHAR(11) + NCHAR(12) + NCHAR(13) + N' '"
-        text = SQL_Builder.code "TRIM("+whitespace+" FROM CAST(" ++ arguments.first ++ " AS NVARCHAR(4000)) COLLATE Latin1_General_100_BIN2)"
-        part start length = SQL_Builder.code "SUBSTRING(" ++ text ++ (", "+start.to_text+", "+length.to_text+")")
+        text = SQL_Builder.code "TRIM(N'"+Conversion_Helpers.white_space_text+"' FROM CAST(" ++ arguments.first ++ " AS NVARCHAR(4000)) COLLATE Latin1_General_100_BIN2)"
+        part start length of=text = SQL_Builder.code "SUBSTRING(" ++ of ++ (", "+start.to_text+", "+length.to_text+")")
         digits count = "[0-9]".repeat count
         date = digits 4 + "-" + digits 2 + "-" + digits 2
         minutes = digits 2 + ":" + digits 2
@@ -1339,20 +1340,35 @@ private _safe_cast arguments:Vector metadata:Safe_Cast_Metadata -> SQL_Builder =
             Value_Type.Time ->
                 # It has no place for more than 7 digits of a second.
                 only_where [text ++ (" LIKE '"+minutes+"%'"), part 6 30 ++ (" NOT LIKE '%[^0-9:.]%'"), SQL_Builder.code "LEN(" ++ text ++ ") <= 18"] (try_convert (part 1 16))
-            Value_Type.Date_Time _ ->
-                shortened = [9, 8].fold (part 1 50) shorter-> places->
-                    SQL_Builder.code "CASE WHEN " ++ part 20 places+1 ++ (" LIKE '."+(digits places)+"' THEN STUFF(") ++ text ++ (", 28, "+(places-7).to_text+", '') ELSE ") ++ shorter ++ " END"
-                with_time = [text ++ (" LIKE '"+date+"[T ]"+minutes+"%'"), part 12 50 ++ " NOT LIKE '%[^-0-9:.Z+]%'"]
-                # The `T` stands between spaces, as it needs seconds after it.
-                moment = SQL_Builder.code "STUFF(" ++ shortened ++ " + ' ', 11, 1, ' ')"
-                converted = if target == (Value_Type.Date_Time False) then try_convert moment else
-                    has_zone = SQL_Builder.code "(" ++ text ++ " LIKE '%Z' OR " ++ text ++ (" LIKE '%[-+]"+minutes+"')")
-                    local_time = _at_local_time (SQL_Builder.code "TRY_CONVERT(DATETIME2, " ++ moment ++ ")")
-                    SQL_Builder.code "CASE WHEN " ++ has_zone ++ " THEN " ++ try_convert moment ++ " ELSE " ++ local_time ++ " END"
-                only_where [SQL_Builder.code "(" ++ text ++ (" LIKE '"+date+"' OR (") ++ SQL_Builder.join " AND " with_time ++ "))"] converted
+            Value_Type.Date_Time with_timezone ->
+                moment = SQL_Builder.code "REPLACE(" ++ text ++ ", 'Z', '+00:00')"
+                # It has no place for the eighth and the ninth digit of a second.
+                more_digits = SQL_Builder.code "CASE WHEN " ++ part 20 8 moment ++ (" LIKE '."+(digits 7)+"' THEN PATINDEX('%[^0-9]%', ") ++ part 28 2 moment ++ " + 'x') - 1 ELSE 0 END"
+                # The `T` stands between spaces, as it needs seconds after it. `STUFF` needs the text to be long enough.
+                readable = SQL_Builder.code "STUFF(STUFF(" ++ moment ++ " + SPACE(30), 28, " ++ more_digits ++ ", ''), 11, 1, ' ')"
+                is_moment = [SQL_Builder.code "(" ++ moment ++ (" + ' 00:00') LIKE '"+date+"[T ]"+minutes+"%'"), part 12 50 moment ++ " NOT LIKE '%[^-0-9:.+]%'"]
+                only_where is_moment <| if with_timezone.not then try_convert readable else
+                    # Without a zone, it is in UTC: see Note [The First And The Last Day Are In UTC].
+                    is_ready = moment ++ (" LIKE '%[-+]"+minutes+"' OR ") ++ part 1 10 moment ++ (" IN ("+first_and_last_day+")")
+                    local_time = _at_local_time (SQL_Builder.code "TRY_CONVERT(DATETIME2, " ++ readable ++ ")")
+                    SQL_Builder.code "CASE WHEN " ++ is_ready ++ " THEN " ++ try_convert readable ++ " ELSE " ++ local_time ++ " END"
             _ ->
                 has_places = target.is_integer.not && target != Value_Type.Byte
                 _if_number text has_places (try_convert (SQL_Builder.code "REPLACE(REPLACE(REPLACE(" ++ text ++ ", ',', ''), '(', '-'), ')', '')"))
+
+## Note [The First And The Last Day Are In UTC]
+   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   SQL Server has no time before the year 1 in UTC, and none after 9999. So the
+   last hours of 31 December 9999 are an error west of Greenwich, and the first
+   of 1 January 1 east of it. Both are common: a temporal table writes
+   `9999-12-31 23:59:59.9999999` for a row that is valid now. On these two days a
+   time without a zone is taken for UTC, and so keeps its date and its clock
+   time.
+private first_and_last_day = "'0001-01-01', '9999-12-31'"
+
+private _make_at_local_time arguments:Vector -> SQL_Builder =
+    value = arguments.first
+    SQL_Builder.code "CASE WHEN CAST(" ++ value ++ (" AS DATE) IN ("+first_and_last_day+") THEN CAST(") ++ value ++ " AS DATETIMEOFFSET) ELSE " ++ _at_local_time (SQL_Builder.code "CAST(" ++ value ++ " AS DATETIME2)") ++ " END"
 
 ## A time without a zone is one of this computer, as in memory, and as the other
    databases take it. SQL Server itself takes it for UTC.

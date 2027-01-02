@@ -1,8 +1,8 @@
 from Standard.Base import all
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 
-from Standard.Table import Value_Type, Bits
-from Standard.Table.Errors import Conversion_Failure, Invalid_Format, Loss_Of_Decimal_Precision, Loss_Of_Integer_Precision, Missing_Input_Columns
+from Standard.Table import Bits, Column, Value_Type
+from Standard.Table.Errors import Conversion_Failure, Invalid_Format, Invalid_Value_Type, Loss_Of_Decimal_Precision, Loss_Of_Integer_Precision, Missing_Input_Columns
 
 from Standard.Database.Errors import Unsupported_Database_Operation, Unsupported_Database_Type
 
@@ -719,6 +719,56 @@ add_conversion_specs suite_builder setup =
             counts.filter "X" ..Is_Nothing . at "Count" . to_vector . should_equal [4]
             twice = x.at "X" . cast Value_Type.Char . parse Value_Type.Float
             twice.to_vector . should_equal [1.0, Nothing, 3.0, Nothing, Nothing, Nothing]
+
+        group_builder.specify "should allow any operation on a parsed Boolean" <|
+            flag = table_builder [["F", ["True", "false", "x", Nothing]]] . at "F" . parse Value_Type.Boolean
+            flag.to_vector . should_equal [True, False, Nothing, Nothing]
+            flag.not . to_vector . should_equal [False, True, Nothing, Nothing]
+            flag.iif 1 2 . to_vector . should_equal [1, 2, Nothing, Nothing]
+            flag.cast Value_Type.Char . to_vector . should_equal ["True", "False", Nothing, Nothing]
+            flag.fill_nothing False . to_vector . should_equal [True, False, False, False]
+            (flag || True) . to_vector . should_equal [True, True, True, True]
+
+        group_builder.specify "should ignore the white space that the in-memory table ignores" <|
+            check type texts = Test.with_clue type.to_display_text+" " <|
+                in_memory = Column.from_vector "W" texts . parse type . to_vector
+                table_builder [["W", texts]] . at "W" . parse type . to_vector . should_equal in_memory
+            check Value_Type.Integer ['\u300012', '12\u3000', '\u200312', '12\r\n', '\u202812', '\u001c12', '\u205f12\t']
+            # A space that does not break is none for a Boolean. (For a number, memory takes it for a currency.)
+            check Value_Type.Boolean ['\u3000True', 'true\r\n', '\u00a0True']
+            if supports_dates then
+                check Value_Type.Date ['\u30002024-02-29', '2024-02-29\u2003']
+
+        group_builder.specify "should not fail for a number that is too large or too small for the type" <|
+            texts = table_builder [["T", ["1.5", "1"*40, "0."+("0"*50)+"1", "1"*400]]] . at "T"
+            single = texts.parse (Value_Type.Float Bits.Bits_32) . to_vector
+            single.first . should_equal 1.5
+            single.at 1 . should_equal Nothing
+            (single.at 2 < 0.000001) . should_be_true
+            single.at 3 . should_equal Nothing
+            double = texts.parse Value_Type.Float . to_vector
+            double.first . should_equal 1.5
+            double.at 3 . should_equal Nothing
+            # A decimal without a size has one in some databases.
+            texts.parse Value_Type.Decimal . to_vector . first . to_float . should_equal 1.5
+            floats = table_builder [["F", [1.5, 10.0^39, Nothing, Number.positive_infinity]]] . at "F" . cast Value_Type.Decimal . to_vector
+            floats.first . to_float . should_equal 1.5
+            floats.at 2 . should_equal Nothing
+
+        group_builder.specify "should report a wrong column as the error of that column" <|
+            t = table_builder [["X", ["1", "2"]], ["I", [1, 2]]]
+            t.parse ["X", "I"] Value_Type.Boolean . catch Any . should_be_a Invalid_Value_Type
+            t.cast ["I", "X"] Value_Type.Boolean . catch Any . should_be_a Illegal_Argument
+
+        if supports_dates then
+            group_builder.specify "should keep the last moment of the year 9999, and the first of the year 1" <|
+                t = table_builder [["O", [1, 2, 3, 4]], ["T", ["9999-12-31 23:59:59.9999999", "9999-12-31", "0001-01-01 00:00:00", "0001-01-01"]]] . sort "O"
+                moments = t.at "T" . parse Value_Type.Date_Time
+                Problems.assume_no_problems moments
+                moments.is_nothing.to_vector . should_equal [False, False, False, False]
+                (moments < (Date_Time.new 9999 12 30)) . to_vector . should_equal [False, False, True, True]
+                days = table_builder [["O", [1, 2]], ["D", [Date.new 9999 12 31, Date.new 1 1 1]]] . sort "O"
+                days.at "D" . cast Value_Type.Date_Time . is_nothing . to_vector . should_equal [False, False]
 
     if setup.is_database then suite_builder.group prefix+"(Conversion_Spec) Table/Column auto value type" group_builder->
         group_builder.specify "should report unsupported" <|

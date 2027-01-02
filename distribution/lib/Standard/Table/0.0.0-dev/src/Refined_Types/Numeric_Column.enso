@@ -81,7 +81,7 @@ type Numeric_Column
        ---
        Computes the radians value of each element in the column.
     radians self -> Column & Numeric_Column =
-        float_column = if (self:Column).value_type.is_decimal.not then (self:Column) else (self:Column).cast ..Float
+        float_column = if (self:Column).value_type.is_decimal.not then (self:Column) else (self:Column).cast ..Float on_problems=..Ignore
         float_column / _radians_to_degrees
 
     ## ---
@@ -90,7 +90,7 @@ type Numeric_Column
        ---
        Computes the degrees value of each element in the column.
     degrees self -> Column & Numeric_Column =
-        float_column = if (self:Column).value_type.is_decimal.not then (self:Column) else (self:Column).cast ..Float
+        float_column = if (self:Column).value_type.is_decimal.not then (self:Column) else (self:Column).cast ..Float on_problems=..Ignore
         float_column * _radians_to_degrees
 
     ## ---

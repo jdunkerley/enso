@@ -1677,8 +1677,9 @@ type Table
 
        ### In Database Support
        In a database the type has to be given, and a format cannot be. Numbers
-       are read as `1,234.5`, whatever the other values look like, and a
-       currency symbol is not read.
+       are read as `1,234.5`, whatever the other values look like. A currency
+       symbol is not read, nor an exponent, as in `1e-05`, which a number that
+       was cast to text can have.
        One more query for all columns counts the values that are not of the
        type, and gives the smallest and the largest as examples. It reads the
        whole table; set `on_problems` to `..Ignore` to leave it out. In Snowflake

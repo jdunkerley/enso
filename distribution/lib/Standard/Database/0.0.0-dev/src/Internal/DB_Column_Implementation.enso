@@ -2,6 +2,7 @@ private
 
 from Standard.Base import all
 import Standard.Base.Data.Read.Many_Files_List.Many_Files_List
+import Standard.Base.Data.Vector.No_Wrap
 import Standard.Base.Errors.Common.Floating_Point_Equality
 import Standard.Base.Errors.Common.Index_Out_Of_Bounds
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
@@ -562,6 +563,17 @@ type DB_Column_Implementation
     cast (this_column : Column & DB_Column) value_type:Value_Type on_problems:Problem_Behavior =
         convert_columns this_column.context [this_column] (prepare_cast _ value_type on_problems) on_problems (_.first)
 
+    cast_unchecked (this_column : Column & DB_Column) value_type:Value_Type =
+        connection = this_column.connection
+        sql_type = connection.type_mapping.value_type_to_sql value_type Problem_Behavior.Report_Error
+        infer_from_database new_expression =
+            SQL_Type_Reference.new connection this_column.context new_expression
+        new_column = connection.dialect.make_cast (Internal_Column.from this_column) connection.type_mapping sql_type infer_from_database
+        DB_Column.new new_column.name connection new_column.sql_type_reference new_column.expression this_column.context
+
+    bind (this_column : Column & DB_Column) name:Text callback =
+        (this_column:DB_Column).let name callback
+
     auto_cast (this_column : Column & DB_Column) shrink_types:Boolean =
         _ = [this_column, shrink_types]
         Error.throw <| Unsupported_Database_Operation.Error "auto_cast"
@@ -721,15 +733,6 @@ private _prepare_conversion (this_column : Column & DB_Column) value_type:Value_
     target_sql_type.if_not_error <|
         Conversion_Helpers.convert this_column.connection this_column.context (Internal_Column.from this_column) target_sql_type
 
-## A cast that the library makes, of values that it knows can all be converted.
-private _plain_cast (this_column : Column & DB_Column) value_type:Value_Type -> Column =
-    connection = this_column.connection
-    sql_type = connection.type_mapping.value_type_to_sql value_type Problem_Behavior.Report_Error
-    infer_from_database new_expression =
-        SQL_Type_Reference.new connection this_column.context new_expression
-    new_column = connection.dialect.make_cast (Internal_Column.from this_column) connection.type_mapping sql_type infer_from_database
-    DB_Column.new new_column.name connection new_column.sql_type_reference new_column.expression this_column.context
-
 ## ---
    private: true
    ---
@@ -742,7 +745,7 @@ private _plain_cast (this_column : Column & DB_Column) value_type:Value_Type -> 
     - `prepare`: The conversion of a column: `prepare_parse` or `prepare_cast`.
     - `make_result`: Makes the result from the vector of the new columns.
 convert_columns context:SQL_IR_Source (columns : Vector) prepare on_problems:Problem_Behavior make_result =
-    prepared = columns.map prepare
+    prepared = columns.map on_problems=No_Wrap.Value prepare
     prepared.if_not_error <|
         new_columns = columns.zip prepared column-> conversion-> case conversion of
             _ : Conversion -> DB_Column.new conversion.column.name column.connection conversion.column.sql_type_reference conversion.column.expression context
@@ -840,7 +843,7 @@ round_integer this_column decimal_places rounding_mode =
         remainder = this_column % scale
         (remainder:DB_Column).let "remainer" remainder->
             # It is smaller than the integer it is made of, so it always is one: there is nothing to check.
-            scaled_down = _plain_cast (this_column / scale).truncate Value_Type.Integer
+            scaled_down = DB_Column_Implementation.cast_unchecked (this_column / scale).truncate Value_Type.Integer
             (scaled_down:DB_Column).let "scaled_down" scaled_down->
                 result_unnudged = (scaled_down:Column) * scale
                 (result_unnudged:DB_Column).let "result_unnudged" result_unnudged->

@@ -855,9 +855,15 @@ private safe_cast arguments:Vector metadata:Safe_Cast_Metadata -> SQL_Builder =
     try_cast converted = SQL_Builder.code "TRY_CAST(" ++ converted ++ " AS " ++ arguments.second ++ ")"
     if metadata.source.is_text then
         # A text with another shape gives an empty one, which is no value of any type.
-        matching = SQL_Builder.code "regexp_extract(" ++ value ++ (", '"+(Conversion_Helpers.text_pattern metadata.target)+"', 1)")
+        space = Conversion_Helpers.white_space_set (code-> "\x{"+code+"}")
+        matching = SQL_Builder.code "regexp_extract(" ++ value ++ (", '"+(Conversion_Helpers.text_pattern metadata.target space+"*")+"', 1)")
         # `(5)` is -5.
-        try_cast (if metadata.target.is_numeric then SQL_Builder.code "translate(" ++ matching ++ ", '(,)', '-')" else matching)
+        digits = SQL_Builder.code "translate(" ++ matching ++ ", '(,)', '-')"
+        case metadata.target of
+            ## It makes infinity of a text with a number that is too large, but not of such a double.
+               A text that is not longer than this is no number too large for a double.
+            Value_Type.Float _ -> SQL_Builder.code "CASE WHEN length(" ++ value ++ ") <= 300 THEN " ++ try_cast (SQL_Builder.code "TRY_CAST(" ++ digits ++ " AS DOUBLE)") ++ " END"
+            _ -> try_cast (if metadata.target.is_numeric then digits else matching)
     else
         is_cut_off = metadata.target.is_integer && metadata.source.is_integer.not
         try_cast (if is_cut_off then SQL_Builder.code "trunc(" ++ value ++ ")" else value)
