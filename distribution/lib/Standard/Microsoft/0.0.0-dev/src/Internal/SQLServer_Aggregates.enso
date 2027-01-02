@@ -196,7 +196,6 @@ private _with_mode_columns (table : DB_Table) row_order key_columns resolved_agg
         columns = modes.map p-> case p.second of
             Aggregate_Column.Mode column _ -> column
         inputs = columns.distinct .name
-        partitions = key_columns.map .expression
         connection = Internals_Access.get_connection table
         columns_of_table = Internals_Access.internal_columns table
         renamer = connection.base_connection.column_naming_helper.create_unique_name_strategy
