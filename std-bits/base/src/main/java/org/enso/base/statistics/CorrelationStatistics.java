@@ -11,10 +11,32 @@ public class CorrelationStatistics {
   private double totalYY = 0.0;
   private double totalXY = 0.0;
 
+  // The same sums, of the deviations from the first pair: of the values themselves, large numbers
+  // that lie close together would have no digits left for the differences between them.
+  private double originX = 0.0;
+  private double originY = 0.0;
+  private double devX = 0.0;
+  private double devXX = 0.0;
+  private double devY = 0.0;
+  private double devYY = 0.0;
+  private double devXY = 0.0;
+
   private void append(Double x, Double y) {
     if (x == null || x.isNaN() || y == null || y.isNaN()) {
       return;
     }
+
+    if (count == 0) {
+      originX = x;
+      originY = y;
+    }
+    double dx = x - originX;
+    double dy = y - originY;
+    devX += dx;
+    devXX += dx * dx;
+    devY += dy;
+    devYY += dy * dy;
+    devXY += dx * dy;
 
     count++;
     totalX += x;
@@ -66,6 +88,16 @@ public class CorrelationStatistics {
     return totalYY;
   }
 
+  /** The sum of the squares of the distances of the X values from their mean. */
+  double sumOfSquaresX() {
+    return devXX - devX * devX / count;
+  }
+
+  /** The sum of the products of the distances of the X and Y values from their means. */
+  double sumOfProducts() {
+    return devXY - devX * devY / count;
+  }
+
   /*
    * Compute the covariance of X and Y.
    */
@@ -74,7 +106,7 @@ public class CorrelationStatistics {
       return Double.NaN;
     }
 
-    return (totalXY - totalX * totalY / count) / count;
+    return sumOfProducts() / count;
   }
 
   /*
@@ -85,9 +117,9 @@ public class CorrelationStatistics {
       return Double.NaN;
     }
 
-    double n_stdev_x = Math.sqrt(count * totalXX - totalX * totalX);
-    double n_stdev_y = Math.sqrt(count * totalYY - totalY * totalY);
-    return (count * totalXY - totalX * totalY) / (n_stdev_x * n_stdev_y);
+    double n_stdev_x = Math.sqrt(count * devXX - devX * devX);
+    double n_stdev_y = Math.sqrt(count * devYY - devY * devY);
+    return (count * devXY - devX * devY) / (n_stdev_x * n_stdev_y);
   }
 
   /*
