@@ -4,6 +4,11 @@
  * The rules are those of `docs/superpowers/specs/2026-12-30-pushed-nodes-are-derived-design.md`
  * ("The function"). The result depends on the homes, sizes and contacts given and on nothing else, so
  * it is computed wherever it is needed and never saved.
+ *
+ * Besides what is open, a node that is merely taller than a row pushes too, and less
+ * ({@link PushNode.covers}): the design has no such rule, because it had to leave projects as they were
+ * saved. It moves a node only if that node would be hidden under it. A node it moved also takes along
+ * one below it that it would pass, though that is not hidden: the order of the homes stays.
  */
 
 export interface Point {
@@ -13,10 +18,14 @@ export interface Point {
 
 /** The gap a push keeps, unless the two nodes were closer to each other. */
 export const PUSH_GAP = 32
+/** The gap under a node that is tall with nothing open on it, to one that it covered. */
+export const COVER_GAP = 8
 /** A node that starts this far below the top of another is below it, however tall the other is. */
 const ROW = 32
 /** Pushes smaller than this are rounding errors. */
 const EPS = 1e-6
+/** Nodes that overlap by less than this do not cover one another: sizes are not whole pixels. */
+const COVERED = 1
 
 /** Where the user put a node relative to another one: it can only make that one push it less. */
 export interface Contact {
@@ -35,6 +44,12 @@ export interface PushNode {
   /** The size with what is open on it (a visualization, a frame); `bare` when nothing is. */
   size: Point
   open: boolean
+  /**
+   * Taller than a row with nothing open on it (a table being typed in, a text of several lines): it
+   * moves a node only if that node is under it, to {@link COVER_GAP} below. So does a node that was
+   * moved this way.
+   */
+  covers?: boolean | undefined
   /** Never pushed (an input node). */
   fixed?: boolean | undefined
   contacts?: readonly Contact[] | undefined
@@ -48,6 +63,16 @@ export interface Push {
   of: string
   dir: PushDirection
   need: number
+  /** The push only clears what was covered: see {@link PushNode.covers}. */
+  covering?: true | undefined
+}
+
+/** In which of the two ways a node pushes others. */
+export interface Pushing {
+  /** As one that is open, or was pushed by such a one: it keeps its gap. */
+  fully: boolean
+  /** Only what it covers. */
+  covering: boolean
 }
 
 /** What differs between the two directions of a push. */
@@ -100,24 +125,49 @@ function pushAlong(
   const axis = ALONG[dir]
   const offsets = new Map<string, number>()
   const pushes: Push[] = []
-  /** The nodes reached so far that can push (open ones, and those pushed), while they reach on. */
-  let pushers: { node: PushNode; end: number }[] = []
+  /** The nodes reached so far that can push (open, covering and pushed ones), while they reach on. */
+  let pushers: (Pushing & { node: PushNode; end: number })[] = []
   for (const node of inOrder(nodes, axis)) {
     // The next nodes are no nearer: a pusher that does not reach this one reaches none of them.
     pushers = pushers.filter(({ end }) => end + PUSH_GAP - node.home[axis] > EPS)
     let offset = 0
-    if (!node.fixed)
-      for (const { node: by, end } of pushers) {
-        const need = pushNeed(dir, by, end, node)
+    let fully = node.open
+    let covering = dir === 'down' && node.covers === true
+    if (!node.fixed) {
+      for (const { node: by, end, fully: isFull } of pushers) {
+        const need = isFull ? pushNeed(dir, by, end, node) : 0
         if (need === 0 || isExempt(by, node)) continue
         pushes.push({ by: by.id, of: node.id, dir, need })
         offset = Math.max(offset, need)
+        fully = true
       }
+      // Then what is still covered, where the other pushes leave it.
+      const pushedBy = offset
+      for (const { node: by, end, covering: isCovering } of pushers) {
+        const need = isCovering ? coverNeed(by, end, node, pushedBy) : 0
+        if (need === 0) continue
+        pushes.push({ by: by.id, of: node.id, dir, need, covering: true })
+        offset = Math.max(offset, need)
+        covering = true
+      }
+    }
     if (offset > 0) offsets.set(node.id, offset)
-    if (offset > 0 || node.open)
-      pushers.push({ node, end: node.home[axis] + offset + node.size[axis] })
+    if (fully || covering)
+      pushers.push({ node, end: node.home[axis] + offset + node.size[axis], fully, covering })
   }
   return { offsets, pushes }
+}
+
+/**
+ * How far `by`, which is drawn to end at `end`, moves `of` from its home to get it out from under:
+ * 0, when `of`, drawn `offset` below its home, is not covered. Only what starts a row below the top of
+ * `by` counts: what was put on its first line stays there.
+ */
+function coverNeed(by: PushNode, end: number, of: PushNode, offset: number): number {
+  const { y } = of.home
+  if (y < by.home.y + ROW || y + offset > end - COVERED || !isInLine('down', by, of)) return 0
+  const contact = of.contacts?.find((contact) => contact.id === by.id)
+  return contact?.gap === null ? 0 : end + Math.min(COVER_GAP, usableGap(contact?.gap)) - y
 }
 
 /** How far `by`, which is drawn to end at `end`, pushes `of` from its home; 0: it does not. */
@@ -129,11 +179,17 @@ function pushNeed(dir: PushDirection, by: PushNode, end: number, of: PushNode): 
 }
 
 /** How far `by`, drawn at `place`, pushes `of` from its home in this direction. */
-export function pushFrom(dir: PushDirection, by: PushNode, place: Point, of: PushNode): number {
-  const axis = ALONG[dir]
-  const isPusher = by.open || place[axis] > by.home[axis]
-  if (!isPusher || of.fixed || !isUsable(by) || !isUsable(of)) return 0
-  return pushNeed(dir, by, place[axis] + by.size[axis], of)
+export function pushFrom(
+  dir: PushDirection,
+  by: PushNode,
+  place: Point,
+  of: PushNode,
+  { fully, covering }: Pushing,
+): number {
+  if (of.fixed || !isUsable(by) || !isUsable(of)) return 0
+  const end = place[ALONG[dir]] + by.size[ALONG[dir]]
+  const full = fully ? pushNeed(dir, by, end, of) : 0
+  return dir === 'down' && covering ? Math.max(full, coverNeed(by, end, of, full)) : full
 }
 
 /** By their homes; of two at the same place the id decides, so that the pushes too come in one order. */

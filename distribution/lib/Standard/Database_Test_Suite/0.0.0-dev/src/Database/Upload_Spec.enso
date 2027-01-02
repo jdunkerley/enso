@@ -1259,7 +1259,11 @@ test_table_append setup group_builder (data : Data) source_table_builder target_
             False -> Nothing # Skip the test
             True ->
                 result = dest.update_rows src update_action=Update_Action.Insert key_columns=[]
-                result.should_fail_with Column_Type_Mismatch
+                # A database that takes whole numbers into a smaller column
+                # leaves it to the server to refuse what does not fit: here the
+                # texts, as the numbers fit.
+                narrows = data.connection.type_mapping.is_implicit_conversion Value_Type.Integer (Value_Type.Integer Bits.Bits_16)
+                if narrows then result.should_fail_with SQL_Error else result.should_fail_with Column_Type_Mismatch
 
     group_builder.specify "should not leave behind any garbage temporary tables if the upload fails" <|
         dest_name = Name_Generator.random_name "dest-table"

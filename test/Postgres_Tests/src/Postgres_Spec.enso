@@ -24,6 +24,7 @@ import Standard.Database_Test_Suite.Database.Helpers.Name_Generator
 import Standard.Database_Test_Suite.Database.JSON_Table_Data.JSON_Table_Data
 from Standard.Database_Test_Suite.Common_Table_Operations.Util import all
 
+import project.Postgres_Schema_Spec
 import project.Postgres_Type_Mapping_Spec
 import project.Postgres_Upload_Spec
 from project.Postgres_Type_Mapping_Spec import default_text
@@ -840,6 +841,7 @@ add_table_specs suite_builder =
             add_postgres_specs suite_builder connection_builder db_name
             Postgres_Type_Mapping_Spec.add_specs suite_builder connection_builder
             Postgres_Upload_Spec.add_specs suite_builder connection_builder
+            Postgres_Schema_Spec.add_specs suite_builder connection_builder
 
             suite_builder.group "[PostgreSQL] Secrets in connection settings" group_builder->
                 # The secrets are local ones (a temporary store with a fixture

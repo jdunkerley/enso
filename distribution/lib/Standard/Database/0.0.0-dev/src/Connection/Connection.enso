@@ -213,12 +213,13 @@ type Connection
     table_exists self table_name =
         marked_temporary = self.dialect.temp_table_style == Temp_Table_Style.Hash_Prefix && table_name.starts_with "#"
         if marked_temporary then _temporary_table_exists self table_name else
-            # We fetch tables whose name is like the requested `table_name`.
-            tables = self.get_tables_advanced name_like=table_name database=self.database schema=Nothing types=Nothing all_fields=False include_hidden=True
-            ## If the name contains special patterns, this may match more than the
-               desired table so instead of an `not_empty` check, we check if the
-               exact name is contained.
-            tables.at "Name" . to_vector . contains table_name
+            if self.dialect.flagged ..Table_Names_Follow_Search_Path then _name_is_on_search_path self table_name else
+                # We fetch tables whose name is like the requested `table_name`.
+                tables = self.get_tables_advanced name_like=table_name database=self.database schema=Nothing types=Nothing all_fields=False include_hidden=True
+                ## If the name contains special patterns, this may match more than the
+                   desired table so instead of an `not_empty` check, we check if the
+                   exact name is contained.
+                tables.at "Name" . to_vector . contains table_name
 
     ## ---
        aliases: [import, load, open, read, sql]
@@ -749,3 +750,14 @@ get_tables_advanced jdbc_connection name_like:Text|Nothing database:Text|Nothing
 private _temporary_table_exists connection table_name =
     query = SQL_Builder.code "SELECT OBJECT_ID('tempdb..' + QUOTENAME(" ++ SQL_Builder.interpolation table_name ++ ")) AS object_id"
     connection.read_statement query.build . at 0 . at 0 . is_nothing . not
+
+## ---
+   private: true
+   ---
+   Whether the bare name already means a relation to the connection: a temporary
+   one, or one in a schema on its search path. Asking does not fail, so it can be
+   asked within a transaction.
+private _name_is_on_search_path connection table_name =
+    quoted = connection.dialect.wrap_identifier table_name . build . unsafe_to_raw_sql
+    query = SQL_Builder.code "SELECT to_regclass(CAST(" ++ SQL_Builder.interpolation quoted ++ " AS text)) IS NOT NULL AS found"
+    connection.read_statement query.build . at 0 . at 0

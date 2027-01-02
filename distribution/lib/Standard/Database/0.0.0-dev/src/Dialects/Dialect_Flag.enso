@@ -263,3 +263,11 @@ type Dialect_Flag
        Specifies if, while writing is disabled, the backend reads in a
        transaction that is rolled back, so that what a query writes is not kept.
     Rolls_Back_Reads_In_Design_Mode
+
+    ## ---
+       private: true
+       ---
+       Specifies if a name is taken, for creating a table, when it already means
+       a relation on the connection's search path or a temporary one. If `False`,
+       it is taken when a table of that name is in any schema.
+    Table_Names_Follow_Search_Path

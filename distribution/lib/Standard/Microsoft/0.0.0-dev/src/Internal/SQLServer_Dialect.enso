@@ -394,6 +394,7 @@ type SQLServer_Dialect
             Dialect_Flag.Reads_Rows_In_Insertion_Order -> True
             Dialect_Flag.Enforces_Primary_Key_Uniqueness -> True
             Dialect_Flag.Rolls_Back_Reads_In_Design_Mode -> True
+            Dialect_Flag.Table_Names_Follow_Search_Path -> False
 
     ## ---
        private: true
@@ -552,6 +553,9 @@ private _generate_expression dialect base_gen expr expression_kind:Expression_Ki
             # The least and greatest pass over `NULL`s, so only the result can be one.
             "ROW_MIN" -> pair converted_expr [converted_expr]
             "ROW_MAX" -> pair converted_expr [converted_expr]
+            ## The user's own function decides what a `NULL` gives. It may be an
+               aggregate, which a check of its columns next to it would break.
+            "CUSTOM_SQL" -> pair converted_expr [converted_expr]
             # Each result has checked itself, but an operation around the `CASE` has to check it.
             "CASE" -> pair converted_expr [_align_type expr_result has_kind Expression_Kind.Value]
             _ ->
@@ -638,7 +642,7 @@ private _is_window_function op -> Boolean =
     ["ROW_NUMBER", "ROW_NUMBER_IN_GROUP", "GROUP_NUMBER", "GROUP_NUMBER_EQUAL_COUNT", "GROUP_NUMBER_EQUAL_SUM", "GROUP_NUMBER_STANDARD_DEVIATION_POPULATION", "GROUP_NUMBER_STANDARD_DEVIATION_SAMPLE", "LEAD", "LAG", "LEAD_CLOSEST", "LAG_CLOSEST"].contains op
 
 private _op_needs_to_materialize_null_checks op -> Boolean =
-    ["FILL_NULL", "COALESCE", "COUNT_IS_NULL", "COUNT_EMPTY", "COUNT_NOT_EMPTY", "COUNT", "SUM", "AVG", "WEIGHTED_AVERAGE", "LONGEST", "SHORTEST", "COUNT_DISTINCT", "COUNT_DISTINCT_INCLUDE_NULL", "STDDEV_POP", "STDDEV_SAMP", "CONCAT", "CONCAT_QUOTE_IF_NEEDED", "MIN", "MAX", "RUNTIME_ERROR", "IS_NULL", "ROW_MIN", "ROW_MAX", "IS_IN", "IS_IN_COLUMN"].contains op
+    ["FILL_NULL", "COALESCE", "COUNT_IS_NULL", "COUNT_EMPTY", "COUNT_NOT_EMPTY", "COUNT", "SUM", "AVG", "WEIGHTED_AVERAGE", "LONGEST", "SHORTEST", "COUNT_DISTINCT", "COUNT_DISTINCT_INCLUDE_NULL", "STDDEV_POP", "STDDEV_SAMP", "CONCAT", "CONCAT_QUOTE_IF_NEEDED", "MIN", "MAX", "RUNTIME_ERROR", "IS_NULL", "ROW_MIN", "ROW_MAX", "IS_IN", "IS_IN_COLUMN", "CUSTOM_SQL"].contains op
 
 ## ---
    private: true
