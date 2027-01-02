@@ -12,6 +12,8 @@ from Standard.Database.Errors import SQL_Error
 
 from Standard.DuckDB import all
 
+import Standard.Base.Metadata.Widget
+import Standard.Table.Internal.Widget_Helpers
 import Standard.Visualization.Geo_Map
 
 from Standard.Test import all
@@ -239,6 +241,33 @@ add_specs suite_builder =
             with_index.close
             file.delete
 
+
+    suite_builder.group "DuckDB spatial pickers" group_builder->
+        group_builder.specify "join offers a spatial group in a database with geometries (#954)" <|
+            spatial = (Database.connect DuckDB.In_Memory).bulk_load (Table.new [["A", [1]]]) "widgets"
+            labels widget = widget.item_editor.values.map .label
+            ## `right` not chosen yet, or spatial as well: the group is offered.
+            labels (Widget_Helpers.make_join_condition_selector spatial) . should_contain "Spatial"
+            labels (Widget_Helpers.make_join_condition_selector spatial right=spatial) . should_contain "Spatial"
+            widget = Widget_Helpers.make_join_condition_selector spatial right=spatial
+            ## Its pickers still name the subject and the `right` table.
+            spatial_option = widget.item_editor.values.find o-> o.label == "Spatial"
+            spatial_option.value.map .label . should_equal ["Intersect", "Contains", "Contains_Properly", "Within", "Overlaps", "Touches", "Crosses", "Covers", "Covered_By"]
+            spatial_option.value.first.parameters . should_equal [["left", Widget.Column_Name], ["right", Widget.Column_Name from="right"]]
+            widget.item_default . should_equal "(..Equals 'A')"
+
+        group_builder.specify "aggregate offers the spatial aggregations in a database with geometries (#959)" <|
+            spatial = (Database.connect DuckDB.In_Memory).bulk_load (Table.new [["A", [1]]]) "widgets"
+            labels widget = widget.values.map .label
+            spatial_labels = ["..ST_Union", "..ST_Intersection", "..ST_Extent"]
+            on_spatial = labels (Widget_Helpers.make_aggregate_column_selector spatial)
+            spatial_labels.each l-> on_spatial . should_contain l
+            ## The list editor passes the Spatial_Table through as one.
+            in_vector = labels (Widget_Helpers.make_aggregate_column_vector_selector spatial).item_editor
+            spatial_labels.each l-> in_vector . should_contain l
+            ## Their pickers still name the subject.
+            st_union = (Widget_Helpers.make_aggregate_column_selector spatial).values.find o-> o.label == "..ST_Union"
+            st_union.parameters . should_equal [["column", Widget.Column_Name expression=True]]
 
     suite_builder.group "DuckDB geometries in memory" group_builder->
         london = Geometry.point -0.1167 51.5103

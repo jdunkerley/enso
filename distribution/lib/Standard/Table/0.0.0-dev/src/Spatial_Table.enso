@@ -1,5 +1,6 @@
 from Standard.Base import all
 import Standard.Base.Errors.Common.Type_Error
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 import Standard.Base.Metadata.Column_Kind.Column_Kind
 import Standard.Base.Metadata.Widget
 import Standard.Base.Runtime.Ref.Ref
@@ -253,6 +254,12 @@ type Spatial_Table
 
        ## Returns
        A new table with the existing columns and a new column containing the centroid points.
+
+       ## Remarks
+
+       ### Shapes that are wider than half the earth
+       The middle and the box of a shape are those on a flat map. For a shape that
+       is split at the 180th meridian they can be on the other side of the earth.
     @column _spatial_widget single_choice=True
     st_centroid self (column : Column | Expression | Text | Integer = _default_if_single self) as:Text="" =
         resolved = _resolve_column column self.parent
@@ -271,6 +278,12 @@ type Spatial_Table
 
        ## Returns
        A new table with the existing columns and a new column containing the bounding boxes.
+
+       ## Remarks
+
+       ### Shapes that are wider than half the earth
+       The middle and the box of a shape are those on a flat map. For a shape that
+       is split at the 180th meridian they can be on the other side of the earth.
     @column _spatial_widget single_choice=True
     st_extent self (column : Column | Expression | Text | Integer = _default_if_single self) as:Text="" =
         resolved = _resolve_column column self.parent
@@ -292,6 +305,13 @@ type Spatial_Table
 
        ## Returns
        A new table with the existing columns and a new column containing the perimeter.
+
+       ## Remarks
+
+       ### Edges that go around the earth
+       An edge is the shortest line between its ends. One that spans 180 degrees
+       of longitude or more, as in a box around the world, goes the other way
+       around the earth. Add points along it, or split the shape.
     @column _spatial_widget single_choice=True
     st_perimeter self (column : Column | Expression | Text | Integer = _default_if_single self) as:Text="" unit:Distance_Units=..Meters =
         resolved = _resolve_column column self.parent
@@ -313,6 +333,13 @@ type Spatial_Table
 
        ## Returns
        A new table with the existing columns and a new column containing the area.
+
+       ## Remarks
+
+       ### Edges that go around the earth
+       An edge is the shortest line between its ends. One that spans 180 degrees
+       of longitude or more, as in a box around the world, goes the other way
+       around the earth. Add points along it, or split the shape.
     @column _spatial_widget single_choice=True
     st_area self (column : Column | Expression | Text | Integer = _default_if_single self) as:Text="" unit:Area_Units=..Square_Meters =
         resolved = _resolve_column column self.parent
@@ -358,8 +385,18 @@ type Spatial_Table
 
        ## Returns
        A new table with the existing columns and a new column containing the length.
+
+       ## Remarks
+
+       ### Edges that go around the earth
+       An edge is the shortest line between its ends. One that spans 180 degrees
+       of longitude or more, as in a box around the world, goes the other way
+       around the earth. Add points along it, or split the shape.
     @column _spatial_widget single_choice=True
     st_length self (column : Column | Expression | Text | Integer = _default_if_single self) as:Text="" unit:Distance_Units=..Meters =
+        # It had two columns of points once: the second one is the new name now, and would be replaced.
+        if self.spatial_columns.any (c-> c.name == as) then Error.throw <| Illegal_Argument.Error <|
+            "`st_length` measures the lines in one column, and would replace the geometries in '"+as+"'. For the distance between two points use `st_distance`, or give the new column another name."
         resolved = _resolve_column column self.parent
         (self:Table).implementation.spatial_length self.parent.underlying resolved as unit
 

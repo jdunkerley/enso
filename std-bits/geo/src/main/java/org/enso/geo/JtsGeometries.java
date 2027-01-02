@@ -2,6 +2,9 @@ package org.enso.geo;
 
 import java.util.function.Consumer;
 import org.enso.table.geometry.Geometry;
+import org.enso.table.geometry.Places;
+import org.locationtech.jts.geom.CoordinateFilter;
+import org.locationtech.jts.geom.CoordinateSequence;
 import org.locationtech.jts.geom.GeometryFactory;
 import org.locationtech.jts.geom.LineString;
 import org.locationtech.jts.geom.Polygon;
@@ -29,18 +32,56 @@ final class JtsGeometries {
     }
   }
 
+  /** It has heights if any of its points has one. Those of the other points are NaN then. */
   static Geometry fromJts(org.locationtech.jts.geom.Geometry geometry, int crs) {
+    boolean hasZ = false;
+    boolean hasM = false;
+    for (var point : geometry.getCoordinates()) {
+      hasZ |= !Double.isNaN(point.getZ());
+      hasM |= !Double.isNaN(point.getM());
+    }
     var ordinates = Ordinate.createXY();
-    var first = geometry.getCoordinate();
-    if (first != null && !Double.isNaN(first.getZ())) {
+    if (hasZ) {
       ordinates.add(Ordinate.Z);
     }
-    if (first != null && !Double.isNaN(first.getM())) {
+    if (hasM) {
       ordinates.add(Ordinate.M);
     }
     var writer = new WKBWriter(ordinates.size(), ByteOrderValues.LITTLE_ENDIAN);
     writer.setOutputOrdinates(ordinates);
     return Geometry.fromWkb(writer.write(geometry), crs);
+  }
+
+  /** Takes back what rounding put over the limits of longitude and latitude. */
+  static void snap(org.locationtech.jts.geom.Geometry geometry, int crs) {
+    CoordinateFilter filter =
+        point -> {
+          point.setX(Places.snapX(point.getX(), crs));
+          point.setY(Places.snapY(point.getY(), crs));
+        };
+    geometry.apply(filter);
+    geometry.geometryChanged();
+  }
+
+  /** The most degrees of longitude between two points that an edge connects. */
+  static double maximumEdgeWidth(org.locationtech.jts.geom.Geometry geometry) {
+    var maximum = new double[1];
+    Consumer<CoordinateSequence> measure =
+        points -> {
+          for (int i = 1; i < points.size(); i++) {
+            maximum[0] = Math.max(maximum[0], Math.abs(points.getX(i) - points.getX(i - 1)));
+          }
+        };
+    forEachLine(geometry, line -> measure.accept(line.getCoordinateSequence()));
+    forEachPolygon(
+        geometry,
+        polygon -> {
+          measure.accept(polygon.getExteriorRing().getCoordinateSequence());
+          for (int i = 0; i < polygon.getNumInteriorRing(); i++) {
+            measure.accept(polygon.getInteriorRingN(i).getCoordinateSequence());
+          }
+        });
+    return maximum[0];
   }
 
   static void forEachPolygon(

@@ -7,6 +7,7 @@ import org.enso.table.data.column.storage.type.FloatType;
 import org.enso.table.data.column.storage.type.GeometryType;
 import org.enso.table.data.table.Column;
 import org.enso.table.problems.BlackholeProblemAggregator;
+import org.graalvm.polyglot.Context;
 
 /** Points made from two columns of numbers, which are not copied. */
 public final class PointStorage implements ColumnStorage<Geometry> {
@@ -39,29 +40,15 @@ public final class PointStorage implements ColumnStorage<Geometry> {
   }
 
   private void checkPlaces() {
+    var context = Context.getCurrent();
     for (long i = 0; i < getSize(); i++) {
       if (!isNothing(i)) {
-        checkPlace(i, x.getItemAsDouble(i), y.getItemAsDouble(i), type.crs());
+        var problem = Places.findProblem(x.getItemAsDouble(i), y.getItemAsDouble(i), type.crs());
+        if (problem != null) {
+          throw new GeometryRowException(i, problem);
+        }
       }
-    }
-  }
-
-  /**
-   * Checks that the numbers can be a place in their coordinate system. Another system has limits
-   * too, but those we do not know.
-   */
-  public static void checkPlace(long row, double x, double y, int crs) {
-    if (!Double.isFinite(x) || !Double.isFinite(y)) {
-      throw new GeometryRowException(row, x + ", " + y + " is not a place.");
-    }
-    if (crs == Geometry.LONGITUDE_LATITUDE && (Math.abs(x) > 180 || Math.abs(y) > 90)) {
-      boolean isSwapped = Math.abs(y) <= 180 && Math.abs(x) <= 90;
-      var hint =
-          isSwapped
-              ? "Longitude and latitude look swapped: the longitude comes first."
-              : "If this is a national grid or another system, set `coordinate_system`.";
-      throw new GeometryRowException(
-          row, "there is no longitude " + x + " with latitude " + y + ". " + hint);
+      context.safepoint();
     }
   }
 
@@ -92,8 +79,13 @@ public final class PointStorage implements ColumnStorage<Geometry> {
 
   @Override
   public Geometry getItemBoxed(long index) {
-    return isNothing(index)
-        ? null
-        : Geometry.point(x.getItemAsDouble(index), y.getItemAsDouble(index), type.crs());
+    if (isNothing(index)) {
+      return null;
+    }
+    int crs = type.crs();
+    return Geometry.point(
+        Places.snapX(x.getItemAsDouble(index), crs),
+        Places.snapY(y.getItemAsDouble(index), crs),
+        crs);
   }
 }

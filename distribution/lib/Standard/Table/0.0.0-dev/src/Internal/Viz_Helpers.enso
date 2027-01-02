@@ -13,6 +13,7 @@ import project.Geometry.Geometry
 import project.Internal.Column_Kinds
 import project.Value_Type.Value_Type
 
+polyglot java import org.enso.table.geometry.Places
 polyglot java import org.enso.table.util.TableValueCache
 
 ## ---
@@ -41,7 +42,7 @@ spatial_rows = 5000
    latitude on (nearly) the same ellipsoid as those of GPS: WGS 84, NAD83 and
    ETRS89.
 is_longitude_latitude (coordinate_system : Integer) -> Boolean =
-    [4326, 4269, 4258].contains coordinate_system
+    Places.isLongitudeLatitude coordinate_system
 
 ## ---
    private: true

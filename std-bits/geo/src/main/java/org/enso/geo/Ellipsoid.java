@@ -3,8 +3,8 @@ package org.enso.geo;
 import net.sf.geographiclib.Geodesic;
 import net.sf.geographiclib.GeodesicMask;
 import net.sf.geographiclib.PolygonArea;
-import org.enso.table.geometry.Geometry;
 import org.locationtech.jts.geom.CoordinateSequence;
+import org.locationtech.jts.geom.Geometry;
 
 /**
  * Measures on the ellipsoid of WGS 84, in meters, for geometries in longitude and latitude. DuckDB
@@ -22,8 +22,7 @@ final class Ellipsoid {
   /** The length of the lines; a polygon has none. */
   static double length(Geometry geometry) {
     var sum = new double[1];
-    JtsGeometries.forEachLine(
-        JtsGeometries.toJts(geometry), line -> sum[0] += length(line.getCoordinateSequence()));
+    JtsGeometries.forEachLine(geometry, line -> sum[0] += length(line.getCoordinateSequence()));
     return sum[0];
   }
 
@@ -39,7 +38,7 @@ final class Ellipsoid {
   static double perimeter(Geometry geometry) {
     var sum = new double[1];
     JtsGeometries.forEachPolygon(
-        JtsGeometries.toJts(geometry),
+        geometry,
         polygon -> {
           sum[0] += length(polygon.getExteriorRing().getCoordinateSequence());
           for (int i = 0; i < polygon.getNumInteriorRing(); i++) {
@@ -53,7 +52,7 @@ final class Ellipsoid {
   static double area(Geometry geometry) {
     var sum = new double[1];
     JtsGeometries.forEachPolygon(
-        JtsGeometries.toJts(geometry),
+        geometry,
         polygon -> {
           sum[0] += area(polygon.getExteriorRing().getCoordinateSequence());
           for (int i = 0; i < polygon.getNumInteriorRing(); i++) {

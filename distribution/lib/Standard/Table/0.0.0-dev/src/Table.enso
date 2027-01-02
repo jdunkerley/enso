@@ -74,6 +74,7 @@ import project.Simple_Expression.Simple_Expression
 import project.Sort_Column.Sort_Column
 import project.Spatial_Table.Spatial_Join_Condition
 import project.Spatial_Table.Spatial_Table
+from project.Spatial_Engine import spatial_not_in_memory
 import project.SQL_Function.SQL_Function
 import project.Table_Selector.Table_Selector
 import project.Value_Type.Auto
@@ -3079,7 +3080,7 @@ type Table
         ## Resolve Spatial Join Conditions
         resolved = Spatial_Join_Condition.resolve on
         resolved_on = if resolved.first.not then on else
-            if self.is_a Spatial_Table && right.is_a Spatial_Table then resolved.second else
+            if self.underlying.is_a In_Memory_Table then spatial_not_in_memory "join on a spatial condition" else if self.is_a Spatial_Table && right.is_a Spatial_Table then resolved.second else
                 Error.throw (Illegal_Argument.Error "Joining with a spatial table requires both tables to be spatial.")
 
         self.implementation.join self.underlying right join_kind resolved_on right_prefix on_problems

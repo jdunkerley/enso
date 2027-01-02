@@ -565,6 +565,39 @@ type Column_Type_Mismatch
     to_display_text self =
         "The column ["+self.column_name+"] expects type "+self.expected_type.to_display_text+" but one of the provided tables had type "+self.got_type.to_display_text+" which is not compatible with it."
 
+## A warning that some geometries are so wide that a result may not be what was
+   meant. On the globe there are two ways from one longitude to another.
+
+   ## Arguments
+    - `column`: The name of the column.
+    - `rows`: The number of rows with such a geometry.
+    - `first_row`: The number of the first of them.
+type Wide_Geometry
+    ## ---
+       private: true
+       ---
+       An edge spans 180 degrees of longitude or more, and was measured.
+    Edge column:Text rows:Integer first_row:Integer
+
+    ## ---
+       private: true
+       ---
+       A whole geometry is wider than 180 degrees of longitude, and its middle or
+       its box was calculated.
+    Shape column:Text rows:Integer first_row:Integer
+
+    ## ---
+       private: true
+       ---
+       Create a human-readable version of the warning.
+    to_display_text self -> Text =
+        count = self.rows.to_text+(if self.rows == 1 then " row" else " rows")+" of '"+self.column+"' (first: row "+self.first_row.to_text+")"
+        case self of
+            Wide_Geometry.Edge _ _ _ ->
+                "In "+count+", an edge spans 180 degrees of longitude or more. An edge is the shortest line between its ends, so it goes the other way around the earth. Add points along such an edge, or split the shape."
+            Wide_Geometry.Shape _ _ _ ->
+                "In "+count+", the geometry is wider than 180 degrees of longitude, for example because it is split at the 180th meridian. Its middle and its box are those on a flat map, and can be on the other side of the earth."
+
 ## A warning that the names of two columns say that the longitude and the
    latitude of a point are the wrong way around.
 

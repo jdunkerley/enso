@@ -33,7 +33,7 @@ add_specs suite_builder =
             [[51.5103, -100.1], [530000, 180000]].each pair->
                 swapped = Geometry.point pair.first pair.second
                 swapped.should_fail_with Illegal_Argument
-                swapped.catch.to_display_text . should_contain "The longitude comes first"
+                swapped.catch.to_display_text . should_contain "There is no longitude "
 
         group_builder.specify "is equal to one with the same points and coordinate system" <|
             (london == Geometry.point -0.1167 51.5103) . should_be_true

@@ -23,6 +23,7 @@ import Standard.Base.Errors.Deprecated.Deprecated
 import Standard.Base.Errors.File_Error.File_Error
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 import Standard.Base.Errors.Unimplemented.Unimplemented
+import Standard.Base.Runtime.Ref.Ref
 import Standard.Base.Runtime.Context
 import Standard.Base.System.File.Generic.File_Like.File_Like
 import Standard.Base.System.File.Generic.Writable_File.Writable_File
@@ -96,6 +97,7 @@ from project.Internal.Add_Row_Number import rename_columns_if_needed
 from project.Internal.Filter_Condition_Helpers import make_filter_column
 from project.Internal.Lookup_Helpers import make_java_lookup_column_description
 from project.Internal.Storage import java_to_enso
+from project.Spatial_Engine import spatial_not_in_memory
 
 polyglot java import org.enso.base.ObjectComparator
 polyglot java import org.enso.table.geometry.GeometryColumns
@@ -839,7 +841,7 @@ type In_Memory_Table_Implementation
     spatial_longitude (this_table : Table & In_Memory_Table) (column : Column) (value : Lat_Long_Type) (as : Text) =
         _check_geometries [column] in_degrees=False <|
             java_column = (column:In_Memory_Column).java_column
-            _calculate_spatial this_table "st_longitude" [column] as engine-> case value of
+            _calculate_shapes this_table "st_longitude" [column] as Wide_Geometry.Shape engine-> case value of
                 Lat_Long_Type.Default -> engine.longitude java_column
                 Lat_Long_Type.Minimum -> engine.minimumLongitude java_column
                 Lat_Long_Type.Maximum -> engine.maximumLongitude java_column
@@ -847,58 +849,55 @@ type In_Memory_Table_Implementation
     spatial_latitude (this_table : Table & In_Memory_Table) (column : Column) (value : Lat_Long_Type) (as : Text) =
         _check_geometries [column] in_degrees=False <|
             java_column = (column:In_Memory_Column).java_column
-            _calculate_spatial this_table "st_latitude" [column] as engine-> case value of
+            _calculate_shapes this_table "st_latitude" [column] as Wide_Geometry.Shape engine-> case value of
                 Lat_Long_Type.Default -> engine.latitude java_column
                 Lat_Long_Type.Minimum -> engine.minimumLatitude java_column
                 Lat_Long_Type.Maximum -> engine.maximumLatitude java_column
 
     spatial_centroid (this_table : Table & In_Memory_Table) (column : Column) (as : Text) =
         _check_geometries [column] in_degrees=False <|
-            _calculate_spatial this_table "st_centroid" [column] as engine-> engine.centroid (column:In_Memory_Column).java_column
+            _calculate_shapes this_table "st_centroid" [column] as Wide_Geometry.Shape engine-> engine.centroid (column:In_Memory_Column).java_column
 
     spatial_extent (this_table : Table & In_Memory_Table) (column : Column) (as : Text) =
         _check_geometries [column] in_degrees=False <|
-            _calculate_spatial this_table "st_extent" [column] as engine-> engine.extent (column:In_Memory_Column).java_column
+            _calculate_shapes this_table "st_extent" [column] as Wide_Geometry.Shape engine-> engine.extent (column:In_Memory_Column).java_column
 
     spatial_perimeter (this_table : Table & In_Memory_Table) (column : Column) (as : Text) (unit : Distance_Units) =
         _check_geometries [column] in_degrees=True <|
-            _calculate_spatial this_table "st_perimeter" [column] as engine-> engine.perimeter (column:In_Memory_Column).java_column unit.in_meters
+            _calculate_shapes this_table "st_perimeter" [column] as Wide_Geometry.Edge engine-> engine.perimeter (column:In_Memory_Column).java_column unit.in_meters
 
     spatial_area (this_table : Table & In_Memory_Table) (column : Column) (as : Text) (unit : Area_Units) =
         _check_geometries [column] in_degrees=True <|
-            _calculate_spatial this_table "st_area" [column] as engine-> engine.area (column:In_Memory_Column).java_column unit.in_square_meters
+            _calculate_shapes this_table "st_area" [column] as Wide_Geometry.Edge engine-> engine.area (column:In_Memory_Column).java_column unit.in_square_meters
 
     spatial_length (this_table : Table & In_Memory_Table) (column : Column) (as : Text) (unit : Distance_Units) =
         _check_geometries [column] in_degrees=True <|
-            _calculate_spatial this_table "st_length" [column] as engine-> engine.length (column:In_Memory_Column).java_column unit.in_meters
+            _calculate_shapes this_table "st_length" [column] as Wide_Geometry.Edge engine-> engine.length (column:In_Memory_Column).java_column unit.in_meters
 
     spatial_distance (this_table : Table & In_Memory_Table) (from_column : Column) (to_column : Column) (as : Text) (unit : Distance_Units) =
         _check_geometries [from_column, to_column] in_degrees=True <|
-            _calculate_spatial this_table "st_distance" [from_column, to_column] as engine->
+            _calculate_shapes this_table "st_distance" [from_column, to_column] as Wide_Geometry.Edge engine->
                 engine.distance (from_column:In_Memory_Column).java_column (to_column:In_Memory_Column).java_column unit.in_meters
 
     spatial_shape function:Text (this_table : Table & In_Memory_Table) (column : Column) (as : Text) (group_by : Vector (Text | Integer | Regex) | Text | Integer | Regex) (order_by : Vector (Text | Sort_Column) | Text) =
         _ = [this_table, column, as, group_by, order_by]
-        _not_in_memory function
+        spatial_not_in_memory function
 
     spatial_intersection (this_table : Table & In_Memory_Table) (columns : Vector Column) (as : Text) =
         _ = [this_table, columns, as]
-        _not_in_memory "st_intersection"
+        spatial_not_in_memory "st_intersection"
 
     spatial_union (this_table : Table & In_Memory_Table) (columns : Vector Column) (as : Text) =
         _ = [this_table, columns, as]
-        _not_in_memory "st_union"
+        spatial_not_in_memory "st_union"
 
     spatial_convex_hull (this_table : Table & In_Memory_Table) (column : Column) (as : Text) =
         _ = [this_table, column, as]
-        _not_in_memory "st_convex_hull"
+        spatial_not_in_memory "st_convex_hull"
 
     spatial_concave_hull (this_table : Table & In_Memory_Table) (column : Column) (as : Text) (ratio : Float) (allow_holes : Boolean) =
         _ = [this_table, column, as, ratio, allow_holes]
-        _not_in_memory "st_concave_hull"
-
-private _not_in_memory function:Text =
-    Error.throw (Illegal_Argument.Error "`"+function+"` does not work on a table in memory yet. Load the table into DuckDB with `bulk_load`, and call it there.")
+        spatial_not_in_memory "st_concave_hull"
 
 private _holds_geometries column:Column -> Boolean =
     (Value_Type_Helpers.find_argument_type column).is_geometry
@@ -917,13 +916,29 @@ private _check_geometries (columns : Vector Column) (in_degrees : Boolean) ~acti
 ## Adds the column that the library with the spatial calculations gives.
 private _calculate_spatial (this_table : Table & In_Memory_Table) function:Text (columns : Vector Column) as:Text calculate =
     engine = Spatial_Engine_SPI.find
+    engine.if_not_error <| _set_spatial this_table function columns as (calculate engine)
+
+## The same for a function that works on shapes. Some are so wide that the result
+   may surprise: `warning` makes a warning from their number and their first row.
+private _calculate_shapes (this_table : Table & In_Memory_Table) function:Text (columns : Vector Column) as:Text warning calculate =
+    engine = Spatial_Engine_SPI.find
     engine.if_not_error <|
-        _set_spatial this_table function columns as (calculate engine)
+        found = Ref.new Nothing
+        table = _set_spatial this_table function columns as <|
+            result = calculate engine
+            found.put result
+            result.storage
+        table.if_not_error <|
+            if found.get.wideRows == 0 then table else
+                Warning.attach (warning columns.first.name found.get.wideRows found.get.firstWideRow) table
 
 private _set_spatial (this_table : Table & In_Memory_Table) function:Text (columns : Vector Column) as:Text ~storage =
-    name = if as != "" then as else this_table.column_naming_helper.function_name function columns
-    result = Illegal_Argument.handle_java_exception <| Coordinate_System_Mismatch.handle_java_exception storage
-    this_table.set (In_Memory_Column.from_storage name result) as=name
+    # A column of another table would be paired by the numbers of the rows.
+    other = columns.find if_missing=Nothing column-> column.row_count != this_table.row_count
+    if Nothing != other then Error.throw (Row_Count_Mismatch.Error this_table.row_count other.row_count) else
+        name = if as != "" then as else this_table.column_naming_helper.function_name function columns
+        result = Illegal_Argument.handle_java_exception <| Coordinate_System_Mismatch.handle_java_exception storage
+        this_table.set (In_Memory_Column.from_storage name result) as=name
 
 ## ---
    private: true

@@ -5297,6 +5297,7 @@ lazy val `std-database-test-suite` = project
       IO.delete(`database-test-suite-polyglot-root`)
     }.value
   )
+  .dependsOn(`std-base` % "provided")
   .dependsOn(`std-table` % "provided")
 
 lazy val `std-google` = project
