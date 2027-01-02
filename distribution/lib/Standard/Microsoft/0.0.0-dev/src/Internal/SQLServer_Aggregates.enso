@@ -9,6 +9,7 @@ import Standard.Database.DB_Table.DB_Table
 import Standard.Database.Internal.Aggregate_Helper
 import Standard.Database.Internal.Aggregate_Helper.Aggregate_With_Helper_Expressions
 import Standard.Database.Internal.Common.Row_Number_Helpers
+import Standard.Database.Internal.Internals_Access
 import Standard.Database.Internal.IR.Internal_Column.Internal_Column
 import Standard.Database.Internal.IR.Nulls_Order.Nulls_Order
 import Standard.Database.Internal.IR.Order_Descriptor.Order_Descriptor
@@ -61,8 +62,10 @@ build dialect base_table key_columns resolved_aggregates problem_builder =
                 [Pair.new "distinct-number" (Row_Number_Helpers.make_row_number 1 1 any_order partitions+(columns.map .expression))]
             _ -> []
 
-    make_aggregate aggregate as helper_columns source infer_return_type problem_builder =
-        default _ = Aggregate_Helper.make_aggregate_column source aggregate as dialect infer_return_type problem_builder
+    ## The helper framework passes the dialect where its own signature has the
+       table, when there are helper columns, so the table is taken from above.
+    make_aggregate aggregate as helper_columns _ infer_return_type problem_builder =
+        default _ = Aggregate_Helper.make_aggregate_column table aggregate as dialect infer_return_type problem_builder
         of_type column expression = Internal_Column.Value as column.sql_type_reference expression
         computed op_kind columns expression =
             Internal_Column.Value as (infer_return_type op_kind columns expression) expression
@@ -154,7 +157,7 @@ private _count_of_first_rows columns row_number ignore_nothing =
    subquery, which leaves its order behind: the subquery is built again here,
    with the expressions of the ordering among its columns.
 private _with_table_order (table : DB_Table) =
-    context = table.context
+    context = Internals_Access.get_context table
     case context.from_spec of
         SQL_IR_From_Part.Sub_Query columns inner alias -> if inner.orders.is_empty then _own_order table else
             orders = inner.orders.flat_map on_problems=No_Wrap.Value _without_nulls_order
@@ -162,8 +165,8 @@ private _with_table_order (table : DB_Table) =
             helpers = names.zip orders name-> order-> [name, order.expression]
             # A limit picks its rows by the ordering, so that stays with it.
             ordered_inner = if inner.limit.is_nothing then inner.set_orders [] else inner
-            from = SQL_IR_From_Part.Sub_Query columns+helpers ordered_inner alias
-            new_context = SQL_IR_Source.Value from context.where_filters context.orders context.groups context.limit context.extensions
+            new_from = SQL_IR_From_Part.Sub_Query columns+helpers ordered_inner alias
+            new_context = SQL_IR_Source.Value new_from context.where_filters context.orders context.groups context.limit context.extensions
             outer = orders.zip names order-> name->
                 Order_Descriptor.Value (SQL_IR_Expression.Column alias name) order.direction collation=order.collation
             Pair.new (table.updated_context new_context) outer
@@ -194,8 +197,10 @@ private _with_mode_columns (table : DB_Table) row_order key_columns resolved_agg
             Aggregate_Column.Mode column _ -> column
         inputs = columns.distinct .name
         partitions = key_columns.map .expression
-        renamer = table.connection.base_connection.column_naming_helper.create_unique_name_strategy
-        renamer.mark_used (table.internal_columns.map .name)
+        connection = Internals_Access.get_connection table
+        columns_of_table = Internals_Access.internal_columns table
+        renamer = connection.base_connection.column_naming_helper.create_unique_name_strategy
+        renamer.mark_used (columns_of_table.map .name)
         helper name expression = Internal_Column.Value (renamer.make_unique name) SQL_Type_Reference.null expression
 
         ## Without an ordering of the table, the smallest value wins a tie.
@@ -203,7 +208,7 @@ private _with_mode_columns (table : DB_Table) row_order key_columns resolved_agg
             order = if row_order.is_empty then [_ascending column.expression] else row_order
             helper "__enso_mode_position" (Row_Number_Helpers.make_row_number 1 1 order [])
         order_columns = row_order.map order-> helper "__enso_mode_order" order.expression
-        below = table.context.as_subquery table.name [table.internal_columns, positions, order_columns]
+        below = (Internals_Access.get_context table).as_subquery table.name [columns_of_table, positions, order_columns]
         lower_columns = below.new_columns.first
         lower_positions = below.new_columns.second
         lower_keys = key_columns.map below.remap_column
