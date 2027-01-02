@@ -149,6 +149,8 @@ function onPointerDownCapture(event: PointerEvent) {
 
 defineExpose({
   focusAndSelect,
+  /** What holds the whole text, also where only a part of it shows. */
+  contentElement: editorView.contentDOM,
 })
 </script>
 

@@ -200,6 +200,11 @@
   into.][789]
 - [External agent apps (Claude Code, Codex, GitHub Copilot) can connect to the
   IDE over MCP and read the open project. Turn it on in Settings → AI.][782]
+- [The pop-up of a long list scrolls through the whole list, without a button
+  for the next 200 items, and a list of thousands of items opens quickly. The
+  arrow keys, Page Up and Page Down go through it too.][1328] [A collapsed
+  component with a long text can be made wider by dragging its right edge, and
+  shows more of the text; drag it back for the width it had.][1328]
 - [The help panel shows each argument's type, default, widget and description in
   a tooltip on the component's node, and can expand the node to list them.
   Examples have a Copy button that pastes them into the graph as
@@ -952,6 +957,7 @@
 [817]: https://github.com/jdunkerley/enso/pull/817
 [809]: https://github.com/jdunkerley/enso/pull/809
 [827]: https://github.com/jdunkerley/enso/pull/827
+[1328]: https://github.com/jdunkerley/enso/pull/1328
 [905]: https://github.com/jdunkerley/enso/pull/905
 [904]: https://github.com/jdunkerley/enso/pull/904
 [902]: https://github.com/jdunkerley/enso/pull/902

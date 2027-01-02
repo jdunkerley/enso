@@ -11,7 +11,8 @@ export function widthsOfList(
 ): ListWidths | undefined {
   if (!list || list.classList.contains('animate')) return undefined
   let [separator, buttons] = [0, 0]
-  const items = [...list.querySelectorAll<HTMLElement>(':scope > .item')].map((item) => {
+  const elements = [...list.querySelectorAll<HTMLElement>(':scope > .item')]
+  const items = elements.map((item) => {
     const content = item.querySelector<HTMLElement>(':scope > .draggableContent')
     const width = content?.offsetWidth ?? item.offsetWidth
     separator = Math.max(separator, item.offsetWidth - width)
@@ -23,5 +24,14 @@ export function widthsOfList(
     buttons += ownButtons
     return width - ownButtons
   })
-  return { items, separator, buttons, count: count?.isConnected ? count.offsetWidth : undefined }
+  return {
+    items,
+    separator,
+    buttons,
+    count: count?.isConnected ? count.offsetWidth : undefined,
+    withoutText: (element, width) => {
+      const index = element ? elements.findIndex((item) => item.contains(element)) : -1
+      if (index >= 0) items[index]! -= width
+    },
+  }
 }

@@ -49,7 +49,6 @@ const removeIn = (list: Locator) => list.getByRole('button', { name: 'Remove ite
 const numbersOf = (list: Locator) => list.locator('.number')
 const textsOf = (list: Locator) =>
   list.getByTestId('list-item-content').getByTestId('widget-text-content')
-const scrollerOf = (popup: Locator) => popup.locator('.DraggableList')
 
 async function box(locator: Locator) {
   const box = await locator.boundingBox()
@@ -621,30 +620,6 @@ test.describe('A long list in the pop-up', () => {
   )
   test.beforeEach(() => test.slow())
 
-  test('draws 200 items at most, wherever it is', async ({ page, editorPage }) => {
-    await answer(page, 'line', 'rows')
-    const node = nodeAt(editorPage, 'line')
-    await arrowOf(node).click()
-    const popup = popupOf(page)
-    await expect(rowsOf(popup)).toHaveCount(200)
-    await popup.getByTestId('add-list-item').click()
-    await expect(popup).toContainText('1001 items')
-    await expect(numbersOf(popup).last()).toHaveText('1001')
-    expect(await rowsOf(popup).count()).toBeLessThanOrEqual(200)
-    await expect(rowsOf(popup).last()).toBeInViewport()
-    // The numbers are those of the list, and so is what the controls act on.
-    await removeIn(popup).last().click()
-    await expect(numbersOf(popup).last()).toHaveText('1000')
-    await scrollerOf(popup).evaluate((list) => (list.scrollTop = 0))
-    const first = Number(await numbersOf(popup).first().textContent())
-    expect(first).toBeGreaterThan(200)
-    await removeIn(popup).first().click()
-    await expect(popup).toContainText('999 items')
-    await page.keyboard.press('Escape')
-    await expect(popup).toHaveCount(0)
-    expect(await lineOf(page, 'line')).not.toContain(` ${first},`)
-  })
-
   test('stays at the item being edited when another client adds one', async ({
     page,
     editorPage,
@@ -665,21 +640,6 @@ test.describe('A long list in the pop-up', () => {
     await page.keyboard.press('Escape')
     await expect(popup).toHaveCount(0)
     expect(await lineOf(page, 'line')).toContain('[1, 2, 3, 4, 5, 66, 7,')
-  })
-
-  test('goes to the items before and after', async ({ page, editorPage }) => {
-    await answer(page, 'line', 'rows')
-    await arrowOf(nodeAt(editorPage, 'line')).click()
-    const popup = popupOf(page)
-    await expect(popup.getByRole('button', { name: 'before' })).toHaveCount(0)
-    await popup.getByRole('button', { name: 'Show 200 more' }).click()
-    await expect(numbersOf(popup).first()).toHaveText('201')
-    await expect(rowsOf(popup)).toHaveCount(200)
-    await expect(rowsOf(popup).first()).toBeInViewport()
-    await popup.getByRole('button', { name: 'Show 200 before' }).click()
-    await expect(numbersOf(popup).first()).toHaveText('1')
-    await expect(rowsOf(popup)).toHaveCount(200)
-    await expect(rowsOf(popup).last()).toBeInViewport()
   })
 
   test('stays where the list is, in the window, when the count goes', async ({

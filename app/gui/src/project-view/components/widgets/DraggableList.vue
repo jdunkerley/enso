@@ -62,9 +62,13 @@ const props = defineProps<{
   /** Nothing is dragged from or to here: the same items are drawn in another list, which is used. */
   noDragging?: boolean
   /** Attributes of the element that holds all of an item: its handle, its content and its button. */
-  itemAttributes?: (item: T) => Record<string, string | undefined>
-  /** The number of the first item, where `items` are only some of a list. */
-  firstNumber?: number
+  itemAttributes?: (item: T, index: number) => Record<string, string | undefined>
+  /** The number of an item, where `items` are only some of a list. */
+  numberOf?: (index: number) => number
+  /** In a vertical list, the room to leave free for what is not in `items`: before the item of an index. */
+  spaceBefore?: ((index: number) => number) | undefined
+  /** The same after the last item. */
+  spaceAfter?: number | undefined
   /** Whether a click is not for the list's buttons, but for what the list is on. */
   ignoresClick?: (event: MouseEvent) => boolean
 }>()
@@ -451,6 +455,12 @@ function pressRemove(index: number) {
   })
 }
 
+/**
+ * An item is dragged in or over the list: the others make room, with a transition. (Not in a part of a
+ * list: what scrolls out of it would stay until its transition ends.)
+ */
+const isDraggedOver = computed(() => dropInfo.value != null || draggedKey.value != null)
+
 const handlesDrawn = computed(() => props.showHandles || (props.keepHandlesRoom ?? false))
 
 /** When their place changes, the buttons come and go without a transition. */
@@ -473,14 +483,14 @@ const placeholderSizeProp = computed(() => `--placeholder-${props.axis}` as cons
     name="list"
     class="DraggableList"
     :class="{
-      animate: dropInfo != null || draggedKey != null,
+      animate: isDraggedOver,
       [`axis-${axis}`]: true,
       horizontalScroll,
       keepsHandlesRoom: props.keepHandlesRoom,
       handlesHidden: props.keepHandlesRoom && !props.showHandles,
       handlesOver: props.handlesOver,
     }"
-    :css="dropInfo != null || draggedKey != null"
+    :css="isDraggedOver && !props.spaceBefore"
     @pointerdown="
       !props.ignoresClick?.($event) &&
       !$event.shiftKey &&
@@ -489,14 +499,20 @@ const placeholderSizeProp = computed(() => `--placeholder-${props.axis}` as cons
       $event.stopImmediatePropagation()
     "
   >
-    <!-- Before the first item; what is in it needs a `key`, as in `after`. -->
-    <slot name="first" />
     <template v-for="entry in displayedChildren" :key="entry.key">
       <template v-if="entry.type === 'item'">
         <li
+          v-if="props.spaceBefore?.(entry.index)"
+          :key="`space-${entry.key}`"
+          class="space"
+          aria-hidden="true"
+          :style="{ height: `${props.spaceBefore(entry.index)}px` }"
+        />
+        <li
+          :key="entry.key"
           :ref="patchBoundingClientRectScaling"
           class="item"
-          v-bind="props.itemAttributes?.(entry.item)"
+          v-bind="props.itemAttributes?.(entry.item, entry.index)"
         >
           <div :ref="(el) => setItemRef(el, entry.index)" class="draggableContent">
             <SizeTransition width :disabled="props.handlesOver || isPlaceChanging">
@@ -526,7 +542,7 @@ const placeholderSizeProp = computed(() => `--placeholder-${props.axis}` as cons
                 <SvgButton
                   class="item-button"
                   name="close"
-                  :title="`Remove item ${(props.firstNumber ?? 1) + entry.index}`"
+                  :title="`Remove item ${props.numberOf?.(entry.index) ?? entry.index + 1}`"
                   :ignoresClick="props.ignoresClick"
                   @activate="pressRemove(entry.index)"
                   @pointerenter="entry.hintDeletable.value = true"
@@ -547,6 +563,13 @@ const placeholderSizeProp = computed(() => `--placeholder-${props.axis}` as cons
         ></li>
       </template>
     </template>
+    <li
+      v-if="props.spaceAfter"
+      key="space-after"
+      class="space"
+      aria-hidden="true"
+      :style="{ height: `${props.spaceAfter}px` }"
+    />
     <!-- After the last item; what is in it needs a `key`. -->
     <slot name="after" />
     <SizeTransition key="add-icon" :width="axis === 'x'" :height="axis === 'y'">
@@ -591,6 +614,9 @@ const placeholderSizeProp = computed(() => `--placeholder-${props.axis}` as cons
 }
 
 .DraggableList.animate {
+  /* A list that scrolls would follow the items that make room. */
+  overflow-anchor: none;
+
   .placeholder {
     display: flex;
     width: var(--placeholder-x);
@@ -631,6 +657,14 @@ const placeholderSizeProp = computed(() => `--placeholder-${props.axis}` as cons
 
 div {
   display: inline-block;
+}
+
+/* The gap after it is that of the last of the items it stands for. */
+.space {
+  flex: none;
+  /* What stays in place when it changes are the items. */
+  overflow-anchor: none;
+  margin-bottom: calc(0px - var(--list-gap, 0px));
 }
 
 .item {

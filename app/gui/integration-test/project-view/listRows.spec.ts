@@ -556,7 +556,7 @@ test.describe('Paste', () => {
     await expect(textsOf(popup).last()).toHaveText('v1000')
     await expect(popup.locator('.number').last()).toHaveText('1006')
     await expect(rowsOf(popup).last()).toBeInViewport()
-    expect(await rowsOf(popup).count()).toBeLessThanOrEqual(200)
+    expect(await rowsOf(popup).count()).toBeLessThan(50)
     await page.keyboard.press('ControlOrMeta+Z')
     await expect(popup).toContainText('path: 6 items')
     await expect(rowsOf(popup)).toHaveCount(6)
@@ -742,7 +742,7 @@ main =
     ['many'],
   )
 
-  test('has 16 rows; the last line opens the pop-up at the others, 200 at a time', async ({
+  test('has 16 rows; the last line opens the pop-up at the others', async ({
     page,
     editorPage,
   }) => {
@@ -764,18 +764,11 @@ main =
     await more.click()
     const popup = popupOf(page)
     const numbers = popup.locator('.number')
-    await expect(rowsOf(popup)).toHaveCount(200)
     // At the first that is not in the node, and with the few before it in reach.
-    await expect(numbers.first()).toHaveText('1')
-    await expect(rowsOf(popup).nth(16)).toBeInViewport()
-    await expect(rowsOf(popup).nth(14)).not.toBeInViewport()
-    await popup.getByRole('button', { name: 'Show 200 more' }).click()
-    await expect(numbers.first()).toHaveText('201')
-    await expect(rowsOf(popup).first()).toBeInViewport()
-    await popup.getByRole('button', { name: 'Show 50 more' }).click()
-    await expect(rowsOf(popup)).toHaveCount(50)
-    await expect(numbers.last()).toHaveText('450')
-    await expect(popup.getByRole('button', { name: /more/ })).toHaveCount(0)
+    expect(await rowsOf(popup).count()).toBeLessThan(50)
+    const ofNumber = (number: number) => numbers.getByText(`${number}`, { exact: true })
+    await expect(ofNumber(17)).toBeInViewport()
+    await expect(ofNumber(15)).not.toBeInViewport()
     await expect(rowsOf(list)).toHaveCount(16)
   })
 })
