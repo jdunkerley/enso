@@ -131,15 +131,33 @@ type SQL_IR_From_Part_Comparator
        ---
        Special handling to ignore the alias and internal temporary keep alive
        reference when comparing two `SQL_IR_From_Part.Table` values.
-    compare x y = case x of
-        SQL_IR_From_Part.Table table_name schema_name _ _ -> case y of
-            SQL_IR_From_Part.Table other_table_name other_schema _ _ ->
-                if table_name==other_table_name && schema_name==other_schema then Ordering.Equal else Nothing
-            _ -> Nothing
-        SQL_IR_From_Part.Literal_Values _ _ _ -> case y of
-            SQL_IR_From_Part.Literal_Values _ _ _ ->
-                Nothing 
-        _ -> Ordering.compare x y
+
+       Each kind compares its own fields: `Ordering.compare x y` would come back
+       here, and never end.
+    compare x y =
+        equal = case x of
+            SQL_IR_From_Part.Table table_name schema_name _ _ -> case y of
+                SQL_IR_From_Part.Table other_table_name other_schema _ _ ->
+                    table_name==other_table_name && schema_name==other_schema
+                _ -> False
+            SQL_IR_From_Part.Query raw_sql alias -> case y of
+                SQL_IR_From_Part.Query other_sql other_alias ->
+                    raw_sql==other_sql && alias==other_alias
+                _ -> False
+            SQL_IR_From_Part.Join kind left right on -> case y of
+                SQL_IR_From_Part.Join other_kind other_left other_right other_on ->
+                    kind==other_kind && left==other_left && right==other_right && on==other_on
+                _ -> False
+            SQL_IR_From_Part.Union queries alias -> case y of
+                SQL_IR_From_Part.Union other_queries other_alias ->
+                    queries==other_queries && alias==other_alias
+                _ -> False
+            SQL_IR_From_Part.Sub_Query columns context alias -> case y of
+                SQL_IR_From_Part.Sub_Query other_columns other_context other_alias ->
+                    alias==other_alias && columns==other_columns && context==other_context
+                _ -> False
+            SQL_IR_From_Part.Literal_Values _ _ _ -> False
+        if equal then Ordering.Equal else Nothing
 
     ## ---
        private: true
@@ -147,7 +165,11 @@ type SQL_IR_From_Part_Comparator
     hash x = case x of
         SQL_IR_From_Part.Table table_name schema_name _ _ ->
             Ordering.hash (schema_name + "." + table_name)
-        _ -> Ordering.hash x
+        SQL_IR_From_Part.Query _ alias -> Ordering.hash alias
+        SQL_IR_From_Part.Join _ _ _ _ -> Ordering.hash "join"
+        SQL_IR_From_Part.Union _ alias -> Ordering.hash alias
+        SQL_IR_From_Part.Sub_Query _ _ alias -> Ordering.hash alias
+        SQL_IR_From_Part.Literal_Values _ _ alias -> Ordering.hash alias
 
 ## ---
    private: true

@@ -14,7 +14,10 @@ type Grouping_Method
          order_by: always
        ---
        Create the specified number of groups with the same number of rows in each
-       group (except possibly the last one).
+       group, as near as the number of rows allows: the sizes differ by at most
+       one, and the larger groups come first, as with `NTILE` in SQL. 9 rows in
+       4 groups make groups of 3, 2, 2 and 2 rows. With fewer rows than groups,
+       each row is a group of its own.
 
        ## Arguments
        - `group_count`: The number of groups to divide the table into.

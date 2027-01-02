@@ -186,13 +186,13 @@ type SQL_IR_Source
     as_subquery self alias column_lists =
         rewrite_internal_column : Internal_Column -> Internal_Column
         rewrite_internal_column column =
-            Internal_Column.Value column.name (column:Internal_Column).sql_type_reference (SQL_IR_Expression.Column alias column.name)
+            Internal_Column.Value column.name (column:Internal_Column).sql_type_reference (SQL_IR_Expression.Column alias (name_in_subquery column.name))
 
         new_columns = column_lists.map on_problems=No_Wrap.Value columns->
             columns.map on_problems=No_Wrap.Value rewrite_internal_column
 
         encapsulated_columns = column_lists.flat_map columns->
-            columns.map column-> [column.name, (column:Internal_Column).expression]
+            columns.map column-> [name_in_subquery column.name, (column:Internal_Column).expression]
         new_from = SQL_IR_From_Part.Sub_Query encapsulated_columns self alias
 
         Subquery_Setup.Value new_from new_columns rewrite_internal_column
@@ -210,6 +210,17 @@ type SQL_IR_Source
             SQL_IR_Source.Value from_spec where_filters orders groups limit extensions ->
                 SQL_IR_Source.Value (from_spec.traverse f) (where_filters.map rec) (orders.map rec) (groups.map rec) limit (extensions.map rec)
         f new_context
+
+## ---
+   private: true
+   ---
+   The name that a column has inside of a subquery, a union or a literal table.
+   SQLite takes `"s"."True"` for the value true, unless `s` is a table, and then
+   finds no such column. So a column called `True` or `False`, in any case, has
+   another name there. The user does not see it: the outermost query names its
+   columns itself.
+name_in_subquery (name : Text) -> Text =
+    if (name.equals_ignore_case "true") || (name.equals_ignore_case "false") then "__enso_" + name else name
 
 ## ---
    private: true

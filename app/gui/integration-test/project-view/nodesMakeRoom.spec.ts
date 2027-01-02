@@ -1,4 +1,5 @@
 import { expect, test, type Page } from 'integration-test/base'
+import { mockMethodCallInfo } from './expressionUpdates'
 import * as locate from './locate'
 
 const BINDINGS = ['five', 'ten', 'twenty', 'sum', 'prod', 'final', 'list', 'text']
@@ -183,4 +184,47 @@ test('A previewed visualization leaves the edges alone; a pinned one reroutes th
   await toggleVisualization(page, OPENED)
   await expect(locate.anyVisualization(page)).toBeVisible()
   await expect.poll(() => edgePathsFrom(page, OPENED)).not.toEqual(before)
+})
+
+test('A table made over a node moves it just below, and one undo takes both back', async ({
+  editorPage,
+  page,
+}) => {
+  await editorPage
+  const before = await settledPositions(page)
+  // The lowest node: the new table goes just above it, and covers it.
+  const lowest = BINDINGS.reduce((a, b) => (before[b]!.y > before[a]!.y ? b : a))
+  const under = locate.graphNodeByBinding(page, lowest)
+  const target = (await under.boundingBox())!
+  await page.mouse.move(target.x, target.y - 50)
+  await page.keyboard.press('Enter')
+  await expect(locate.componentBrowserInput(page)).toBeFocused()
+  const code = 'Table.input [["B", ["4"]]]'
+  await page.keyboard.type(code)
+  await page.keyboard.press('ControlOrMeta+Enter')
+  const table = locate.graphNodeByBinding(page, 'node1')
+  await expect(table).toBeVisible()
+  await mockMethodCallInfo(
+    page,
+    { binding: 'node1', expr: code },
+    {
+      methodPointer: {
+        module: 'Standard.Table.Table',
+        definedOnType: 'Standard.Table.Table.Table',
+        name: 'input',
+      },
+      notAppliedArguments: [],
+    },
+  )
+  await expect(table.locator('.ag-cell').first()).toBeVisible()
+  await expect
+    .poll(async () => {
+      const [above, below] = [(await table.boundingBox())!, (await under.boundingBox())!]
+      return Math.round(below.y - above.y - above.height)
+    })
+    .toBe(8)
+
+  await page.getByTestId('action:graph.undo').click()
+  await expect(table).toHaveCount(0)
+  await expect.poll(() => positions(page)).toEqual(before)
 })
