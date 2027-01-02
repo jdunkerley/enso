@@ -94,8 +94,7 @@ find_problems connection (context : SQL_IR_Source) (conversions : Vector Convers
             [column.name + "_" + statistic, SQL_IR_Expression.Operation statistic [column.expression]]
         ## A database may convert the value again for each statistic. So they look only at the rows
            where there is a bad value, which are few.
-        is_bad = setup.new_columns.first.map (column-> _not (_is_null column.expression)) . reduce a-> b->
-            SQL_IR_Expression.Operation "OR" [a, b]
+        is_bad = _any_of (setup.new_columns.first.map (column-> _not (_is_null column.expression)))
         source = SQL_IR_Source.for_subquery setup.subquery . add_where_filters [is_bad]
         query = SQL_IR_Statement.Select expressions source
         result = connection.base_connection.read_statement (connection.dialect.generate_sql query) . catch SQL_Error sql_error->
@@ -224,6 +223,13 @@ private _shorten column:Internal_Column target:Value_Type as_text:Internal_Colum
         count-> examples-> Conversion_Failure.Text_Too_Long target column.name count examples
 
 private _is_null expression = SQL_IR_Expression.Operation "IS_NULL" [expression]
+
+## Joined in halves: one after the other, those of 250 columns would be nested so
+   deep that writing the query runs out of stack.
+private _any_of (conditions : Vector) =
+    half = conditions.length.div 2
+    if half == 0 then conditions.first else
+        SQL_IR_Expression.Operation "OR" [_any_of (conditions.take half), _any_of (conditions.drop half)]
 
 private _not expression = SQL_IR_Expression.Operation "NOT" [expression]
 

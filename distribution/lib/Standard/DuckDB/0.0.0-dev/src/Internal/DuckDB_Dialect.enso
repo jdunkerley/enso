@@ -19,6 +19,8 @@ import Standard.Database.Dialects.Feature.Feature
 import Standard.Database.Errors.Unsupported_Database_Operation
 import Standard.Database.Internal.Base_Generator
 import Standard.Database.Internal.Common.Conversion_Helpers
+import Standard.Database.Internal.Common.Format_SQL
+import Standard.Database.Internal.Common.Format_SQL.Format_Syntax
 import Standard.Database.Internal.Common.Regex_Translation
 import Standard.Database.Internal.IR.Internal_Column.Internal_Column
 import Standard.Database.Internal.IR.Nulls_Order.Nulls_Order
@@ -316,6 +318,8 @@ type DuckDB_Dialect
             Dialect_Flag.Rolls_Back_Reads_In_Design_Mode -> True
             Dialect_Flag.Table_Names_Follow_Search_Path -> False
             Dialect_Flag.Supports_Safe_Conversions -> True
+            Dialect_Flag.Supports_Date_Formats -> True
+            Dialect_Flag.Supports_Number_Formats -> True
 
     ## ---
        private: true
@@ -445,7 +449,7 @@ private duckdb_overrides =
     date_ops = [["quarter", make_quarter],["date_diff", make_date_diff], ["date_add", make_date_add]]
     aggs = [make_first_aggr, make_first_aggr not_null=True, make_last_aggr, make_last_aggr not_null=True, agg_shortest, agg_longest, agg_median, agg_stddev, agg_stddev_pop, agg_mode, agg_unary_function "ST_UNION_AGG", agg_unary_function "ST_INTERSECTION_AGG", agg_unary_function "ST_EXTENT_AGG", agg_array_agg "ARRAY_AGG", agg_array_agg "ARRAY_AGG_NOT_NULL"]
     other = [["RUNTIME_ERROR", make_runtime_error_op], ["SAFE_CAST", safe_cast], make_st_to_geojson, make_st_distance_spheroid, ["PRODUCT", Base_Generator.make_function "product"]]
-    text_ops + scalars + date_ops + aggs + other
+    text_ops + scalars + date_ops + aggs + other + Format_SQL.operations format_syntax
 
 ## ---
    private: true
@@ -870,3 +874,66 @@ private safe_cast arguments:Vector metadata:Safe_Cast_Metadata -> SQL_Builder =
     else
         is_cut_off = metadata.target.is_integer && metadata.source.is_integer.not
         try_cast (if is_cut_off then SQL_Builder.code "trunc(" ++ value ++ ")" else value)
+
+## See Note [Formats Are Built From Parts].
+private format_syntax -> Format_Syntax =
+    sql = SQL_Builder.code
+    pad text width = sql "LPAD(" ++ text ++ (", "+width.to_text+", '0')")
+    pad_at_least text width = sql "LPAD(" ++ text ++ (", CAST(GREATEST("+width.to_text+", LENGTH(") ++ text ++ ")) AS INTEGER), '0')"
+    drop_last_zeros text count may_lose_point =
+        # All of them may go, and then the point protects the zeros before it.
+        shortened = sql "REGEXP_REPLACE(" ++ text ++ (", '0{1,"+count.to_text+"}$', '')")
+        if may_lose_point then sql "RTRIM(RTRIM(" ++ text ++ ", '0'), '.')" else shortened
+    drop_first_zero text = sql "LTRIM(" ++ text ++ ", '0')"
+    date_part field value =
+        name = if field == "day_of_week" then "ISODOW" else field
+        sql "EXTRACT("+name+" FROM " ++ value ++ ")"
+    fraction value = sql "LPAD(CAST(EXTRACT(MICROSECONDS FROM " ++ value ++ ") % 1000000 AS VARCHAR), 6, '0')"
+    is_negative_zero value = sql "SIGNBIT(" ++ value ++ ")"
+    is_nan value = sql "ISNAN(" ++ value ++ ")"
+    has_shape text shape = sql "REGEXP_FULL_MATCH(" ++ text ++ (", '"+(shape.replace "'" "''")+"')")
+    trimmed text = sql "TRIM(" ++ text ++ (", '"+Conversion_Helpers.white_space_text+"')")
+    with_value value result = result value
+    read_moment text _ _ type = sql "TRY_CAST(" ++ text ++ " AS " ++ type ++ ")"
+    Format_Syntax.Value "" "||" "SUBSTR" "LENGTH" "VARCHAR" ..With_Zero pad pad_at_least drop_last_zeros drop_first_zero date_part fraction 6 _format_digits is_negative_zero is_nan False has_shape trimmed with_value read_moment
+
+## The `digits` of a `Format_Syntax`.
+private _format_digits value:SQL_Builder source:Value_Type places:Integer shift:Integer is_grouped:Boolean -> SQL_Builder =
+    sql = SQL_Builder.code
+    factor = if shift == 0 then "" else " * " + (10^shift).to_text
+    grouped text = if is_grouped.not then text else
+        part number = if places == 0 then text else sql "SPLIT_PART(" ++ text ++ (", '.', "+number.to_text+")")
+        # There are no look-aheads here, so the groups are marked from the right.
+        groups = sql "LTRIM(REVERSE(REGEXP_REPLACE(REVERSE(" ++ part 1 ++ "), '([0-9]{3})', '\1,', 'g')), ',')"
+        if places == 0 then groups else sql "(" ++ groups ++ " || '.' || " ++ part 2 ++ ")"
+
+    case source of
+        Value_Type.Float _ ->
+            ## `FORMAT` rounds the exact value, and a half to the even digit, as memory
+               does. For a number of more digits see Note [Rounding As In Memory].
+            number = sql "ABS(" ++ value ++ factor ++ ")"
+            rounded = sql "FORMAT('{:"+(if is_grouped then "," else "")+"."+places.to_text+"f}', " ++ number ++ ")"
+            shortest = sql "CAST(CAST(" ++ number ++ (" AS VARCHAR) AS DECIMAL(38, "+places.to_text+"))")
+            limits = "1e"+(15-places).to_text+" AND 9e15"
+            sql "CASE WHEN CASE WHEN " ++ number ++ (" BETWEEN "+limits+" THEN CAST(") ++ shortest ++ " AS DOUBLE) = " ++ number ++ " END THEN " ++ grouped (sql "CAST(" ++ shortest ++ " AS VARCHAR)") ++ " ELSE " ++ rounded ++ " END"
+        Value_Type.Decimal precision scale ->
+            old_places = scale.if_nothing 0
+            new_places = places + shift
+            whole = (precision.if_nothing 38) - old_places
+            positive = sql "ABS(" ++ value ++ ")"
+            # No cast here: there may be no room for more places.
+            zeros = Format_SQL.point_and_zeros new_places . drop (if old_places == 0 then 0 else old_places+1)
+            rounded = if old_places <= new_places then sql "(CAST(" ++ positive ++ (" AS VARCHAR) || '"+zeros+"')") else
+                cast = sql "CAST(" ++ positive ++ (" AS DECIMAL("+(whole+new_places+1).to_text+", "+new_places.to_text+"))")
+                unit = if new_places == 0 then "1" else "0."+("0".repeat new_places-1)+"1"
+                sql "CAST(" ++ cast ++ " - CASE WHEN REGEXP_MATCHES(CAST(" ++ positive ++ (" AS VARCHAR), '"+(Format_SQL.half_to_even_pattern new_places)+"') THEN "+unit+" ELSE 0 END AS VARCHAR)")
+            moved = if shift == 0 then rounded else
+                further = sql "REGEXP_REPLACE(" ++ rounded ++ (", '[.]([0-9]{"+shift.to_text+"})', '\1.')")
+                without_point = if places > 0 then further else sql "RTRIM(" ++ further ++ ", '.')"
+                sql "REGEXP_REPLACE(" ++ without_point ++ ", '^0+([0-9])', '\1')"
+            grouped moved
+        _ ->
+            positive = sql "ABS(CAST(" ++ value ++ " AS HUGEINT)" ++ factor ++ ")"
+            text = if is_grouped then sql "FORMAT('{:,}', " ++ positive ++ ")" else
+                if shift == 0 then sql "LTRIM(CAST(" ++ value ++ " AS VARCHAR), '-')" else sql "CAST(" ++ positive ++ " AS VARCHAR)"
+            if places == 0 then text else sql "(" ++ text ++ (" || '"+(Format_SQL.point_and_zeros places)+"')")

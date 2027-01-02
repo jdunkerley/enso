@@ -8,7 +8,7 @@
 
 from Standard.Base import all
 
-from Standard.Table import expr
+from Standard.Table import Data_Formatter, expr
 
 from Standard.Database import all
 import Standard.Database.Dialects.Feature.Feature
@@ -20,7 +20,7 @@ from project.Comparison.Standard_Data import all
    private: true
    ---
 all_groups -> Vector Case_Group =
-    columns = [arithmetic, division_by_zero, mathematics, decimal_numbers, conditions, missing_values, without_numbers, text_functions, text_comparisons, conversions, number_texts, date_texts, number_sizes, empty_numbers, date_functions, time_functions, clock_functions]
+    columns = [arithmetic, division_by_zero, mathematics, decimal_numbers, conditions, missing_values, without_numbers, text_functions, text_comparisons, conversions, number_texts, date_texts, number_sizes, empty_numbers, date_functions, time_functions, clock_functions, date_formats, date_format_texts, number_formats, decimal_formats, special_number_formats, large_number_formats]
     tables = [filters, text_filters, sorting, text_sorting, distinct_rows, row_numbers, group_numbers, offsets, samples, generated_rows, column_selections, cleansing, constant_tables]
     combining = [joins, range_joins, cross_joins, unions, merges, replacements]
     columns + tables + aggregates + combining
@@ -258,6 +258,73 @@ clock_functions = Case_Group.build "when the clocks change" clock_changes Featur
     cases.column "days between, over a change of clocks" (t-> t.at "dt" . date_diff (t.at "eu") ..Day)
     cases.column "a date with midnight, in summer time" (t-> t.at "d" . cast (..Date_Time True))
     cases.column "a text with a moment in summer time" (t-> t.at "text" . parse ..Date_Time)
+
+date_formats = Case_Group.build "dates in a format" dates_to_format Feature.Column_Operations cases->
+    cases.column "a date as dd/MM/yyyy" (t-> t.at "d" . format "dd/MM/yyyy")
+    cases.column "a date as d/M/yy" (t-> t.at "d" . format "d/M/yy")
+    cases.column "a date as MMMM d, yyyy" (t-> t.at "d" . format "MMMM d, yyyy")
+    cases.column "a date as ddd d MMM y" (t-> t.at "d" . format "ddd d MMM y")
+    cases.column "a date in quarters" (t-> t.at "d" . format "yyyy 'Q'Q (QQ)")
+    cases.column "a date in French" (t-> t.at "d" . format "dddd d MMMM yyyy" Locale.france)
+    cases.column "a date in Russian" (t-> t.at "d" . format "d MMMM yyyy, ddd" (Locale.from_language_tag "ru-RU"))
+    cases.column "a date in Polish" (t-> t.at "d" . format "d MMMM yyyy, MMM" Locale.poland)
+    cases.column "a date in Japanese" (t-> t.at "d" . format "yyyy'年'MMMMd'日' dddd" Locale.japan)
+    cases.column "text in a pattern" (t-> t.at "d" . format "'day' d 'of' ''MMM'' 'it''s a ? and a \\ %'")
+    cases.column "only text in a pattern" (t-> t.at "d" . format "'day'")
+    cases.column "a date without a section for the time" (t-> t.at "d" . format "yyyy-MM-dd[ HH:mm]")
+    cases.column "a date in the format of ISO" (t-> t.at "d" . format Date_Time_Formatter.iso_date)
+    cases.column "a moment with its time" (t-> t.at "dt" . format "dd/MM/yyyy HH:mm:ss.fff")
+    cases.column "a moment with 12 hours" (t-> t.at "dt" . format "d MMM yyyy h:mm a")
+    cases.column "a moment in Korean" (t-> t.at "dt" . format "a hh:mm" (Locale.from_language_tag "ko-KR"))
+    cases.column "a time" (t-> t.at "time" . format "HH:mm[:ss]")
+    cases.column "a time with 12 hours" (t-> t.at "time" . format "h:mm[:ss.f] a")
+    cases.column "a time with tenths" (t-> t.at "time" . format "H.m.s ff")
+    cases.table "two columns in a format" (t-> t.format ["d", "dt"] "yyyy-MM")
+    cases.table "filter by a format" (t-> t.filter (t.at "d" . format "MMMM") (..Equal "March"))
+    cases.table "count by a format" (t-> t.set (t.at "d" . format "MMM") as="month" . aggregate ["month"] [..Count, ..Maximum "id"])
+
+date_format_texts = Case_Group.build "texts in a format to dates" formatted_texts Feature.Column_Operations cases->
+    cases.column "read dd/MM/yyyy" (t-> t.at "day" . parse ..Date "dd/MM/yyyy")
+    cases.column "read d/M/yyyy" (t-> t.at "short" . parse ..Date "d/M/yyyy")
+    cases.column "read ddMMyy" (t-> t.at "century" . parse ..Date "ddMMyy")
+    cases.column "read ddMMyy until 2000" (t-> t.at "century" . parse ..Date "ddMMyy{2000}")
+    cases.column "read d MMMM yyyy" (t-> t.at "named" . parse ..Date "d MMMM yyyy")
+    cases.column "read d MMM yyyy" (t-> t.at "named" . parse ..Date "d MMM yyyy")
+    cases.column "read Russian" (t-> t.at "russian" . parse ..Date (_date_formatter "d MMMM yyyy" "ru-RU"))
+    cases.column "read a month" (t-> t.at "day" . text_right 7 . parse ..Date "MM/yyyy")
+    cases.column "read a day without a year" (t-> t.at "day" . text_left 5 . parse ..Date "dd/MM")
+    cases.column "read h:mm a" (t-> t.at "clock" . parse ..Time "h:mm a")
+    cases.column "read HH:mm[:ss[.f]]" (t-> t.at "time" . parse ..Time "HH:mm[:ss[.f]]")
+    cases.column "read a moment" (t-> t.at "moment" . parse ..Date_Time "dd/MM/yyyy HH:mm")
+    cases.column "read a moment without a time" (t-> t.at "century" . parse ..Date_Time "ddMMyy")
+    cases.column "read a date with a time" (t-> t.at "moment" . parse ..Date "dd/MM/yyyy HH:mm")
+    cases.column "read the first of two formats" (t-> t.at "day" . parse ..Date (Data_Formatter.Value date_formats=["dd/MM/yyyy", "dd-MM-yyyy", Date_Time_Formatter.iso_date]))
+    cases.column "read Yes and No" (t-> t.at "truth" . parse ..Boolean "Yes|No")
+    cases.table "read two columns" (t-> t.parse ["day", "short"] ..Date "d/M/yyyy")
+    cases.column "read and write another format" (t-> t.at "short" . parse ..Date "d/M/yyyy" . format "yyyy-MM-dd yy")
+
+private _date_formatter pattern language =
+    Data_Formatter.Value date_formats=[Date_Time_Formatter.from_simple_pattern pattern (Locale.from_language_tag language)]
+
+number_formats = Case_Group.build "numbers in a format" numbers_to_format Feature.Column_Operations cases->
+    ["0", "0.00", "#,##0", "#,##0.00", "#,##0.00;(#,##0.00)", "0%", "#,##0.0%", "0.####", "#,##0.00##", "#.##", "#", "#.00", "000000.0", "0.", "$#,##0.00 'net'"].each pattern->
+        cases.column "a float as "+pattern (t-> t.at "f" . format pattern)
+        cases.column "an integer as "+pattern (t-> t.at "i" . format pattern)
+    cases.column "a float per mille" (t-> t.at "f" . format "0.0‰")
+    ["de-DE", "fr-FR", "de-CH", "sv-SE", "ar-EG", "hi-IN"].each language->
+        cases.column "a float in "+language (t-> t.at "f" . format "#,##0.00" (Locale.from_language_tag language))
+    cases.column "an expression in a format" (t-> (t.at "f" * 2) . format "0.0")
+    cases.table "a float and an integer in a format" (t-> t.format ["f", "i"] "#,##0.0")
+
+decimal_formats = Case_Group.build "decimals in a format" decimals Feature.Column_Operations cases->
+    ["0", "0.0", "#,##0.00", "0.000000000", "0.0%", "#,##0%"].each pattern->
+        cases.column "a decimal as "+pattern (t-> t.at "x" . format pattern)
+
+special_number_formats = Case_Group.build "no numbers in a format" not_numbers Feature.Column_Operations cases->
+    cases.column "no number as 0.0" (t-> t.at "f" . format "0.0 'x'")
+
+large_number_formats = Case_Group.build "large numbers in a format" extreme_numbers Feature.Column_Operations cases->
+    cases.column "a large float as #,##0" (t-> t.at "f" . format "#,##0")
 
 filters = Case_Group.build "filters" numbers Feature.Filter cases->
     cases.table "filter, equal" (t-> t.filter "i" (..Equal 2))

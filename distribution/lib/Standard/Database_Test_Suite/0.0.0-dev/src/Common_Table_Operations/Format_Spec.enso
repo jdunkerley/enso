@@ -1,0 +1,128 @@
+from Standard.Base import all
+import Standard.Base.Data.Time.Errors.Date_Time_Format_Parse_Error
+import Standard.Base.Data.Time.Errors.Suspicious_Date_Time_Format
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
+import Standard.Base.Errors.Time_Error.Time_Error
+
+from Standard.Table import all
+from Standard.Table.Errors import Invalid_Format
+
+import Standard.Database.Dialects.Dialect_Flag.Dialect_Flag
+import Standard.Database.Dialects.Feature.Feature
+from Standard.Database.Errors import Unsupported_Database_Operation
+
+from Standard.Test import all
+
+from project.Common_Table_Operations.Util import build_sorted_table, run_default_backend
+
+type Lazy_Ref
+    Value ~get
+
+main filter=Nothing = run_default_backend add_specs filter
+
+## What a format gives is compared with memory, in `Comparison_Cases`. Here is what
+   is no such case: errors, what is refused, and the query.
+add_specs suite_builder setup = if setup.is_feature_supported Feature.Column_Operations then
+    prefix = setup.prefix
+    is_database = setup.is_database
+    has_dates = setup.flagged Dialect_Flag.Supports_Date_Formats
+    dates = Lazy_Ref.Value (build_sorted_table setup [["d", [Date.new 2024 3 5, Nothing]], ["time", [Time_Of_Day.new 13 5, Nothing]], ["s", ["5/3/2024", "x"]], ["b", [True, False]], ["i", [1234, Nothing]]])
+    numbers = Lazy_Ref.Value (build_sorted_table setup [["i", [1234, Nothing]], ["f", [0.5, Nothing]], ["s", ["1,234", "x"]]])
+    refused result part =
+        result.should_fail_with Unsupported_Database_Operation
+        result.catch.operation.should_contain part
+
+    if is_database.not || setup.flagged Dialect_Flag.Supports_Number_Formats then suite_builder.group prefix+"(Format_Spec) numbers" group_builder->
+        group_builder.specify "should keep the name of the column" <|
+            c = numbers.get.at "i" . format "#,##0.0"
+            c.name . should_equal "i"
+            c.value_type . is_text . should_be_true
+            c.to_vector . should_equal ["1,234.0", Nothing]
+
+        group_builder.specify "should fail for a pattern that is none" <|
+            numbers.get.at "f" . format "#.##0,00" . should_fail_with Illegal_Argument
+
+        group_builder.specify "should fail for a column of texts" <|
+            numbers.get.at "s" . format "0" . should_fail_with Illegal_Argument
+
+        group_builder.specify "should do nothing without a format" <|
+            numbers.get.at "i" . format . to_vector . should_equal ["1234", Nothing]
+            numbers.get.at "i" . format "" Locale.france . to_vector . should_equal ["1234", Nothing]
+
+        if is_database then group_builder.specify "should refuse what it cannot do, and name it" <|
+            f = numbers.get.at "f"
+            refused (f.format "0.00E0") "scientific notation"
+            refused (f.format "¤0.00") "currency sign"
+            refused (f.format "#,####") "other than three digits"
+            refused (f.format "0,000") "More than one `0`"
+            refused (f.format "0.0000000000000000") "14 decimal places"
+            refused (f.format f) "taken from a column"
+
+    if has_dates then suite_builder.group prefix+"(Format_Spec) dates and times" group_builder->
+        group_builder.specify "should fail for a part that the value has not" <|
+            dates.get.at "d" . format "yyyy HH" . should_fail_with Time_Error
+            dates.get.at "time" . format "HH:mm dd" . should_fail_with Time_Error
+
+        group_builder.specify "should fail for a pattern that is none" <|
+            dates.get.at "d" . format "jjj" . should_fail_with Date_Time_Format_Parse_Error
+            dates.get.at "s" . parse Value_Type.Date "jjj" . should_fail_with Date_Time_Format_Parse_Error
+            dates.get.at "b" . format "a|b|c" . should_fail_with Illegal_Argument
+
+        group_builder.specify "should take the language of the formatter, or another one" <|
+            d = dates.get.at "d"
+            french = Date_Time_Formatter.from_simple_pattern "d MMMM" Locale.france
+            d.format french . at 0 . should_equal "5 mars"
+            d.format french Locale.poland . at 0 . should_equal "5 marca"
+            d.format "d MMMM" . at 0 . should_equal "5 March"
+
+        group_builder.specify "should write Booleans" <|
+            b = dates.get.at "b" . format "Yes|No"
+            b.name . should_equal "b"
+            b.to_vector . should_equal ["Yes", "No"]
+
+        group_builder.specify "should read years of more than four digits, if the database has them" <|
+            read = build_sorted_table setup [["s", ["1/2/12024"]]] . at "s" . parse Value_Type.Date "d/M/yyyy"
+            year = read.at 0
+            if year.is_nothing.not then
+                year.should_equal (Date.new 12024 2 1)
+                read.format "dd MMM yyyy" . at 0 . should_equal "01 Feb 12024"
+
+        group_builder.specify "should count the texts that it cannot read" <|
+            read = dates.get.parse ["s"] Value_Type.Date "d/M/yyyy"
+            read.at "s" . to_vector . should_equal [Date.new 2024 3 5, Nothing]
+            problem = Problems.expect_warning Invalid_Format read
+            problem.column . should_equal "s"
+            problem.count . should_equal 1
+            problem.cells . should_equal ["x"]
+            dates.get.parse ["s"] Value_Type.Date "d/M/yyyy" on_problems=..Report_Error . should_fail_with Invalid_Format
+            Problems.assume_no_problems (dates.get.parse ["s"] Value_Type.Date "d/M/yyyy" on_problems=..Ignore)
+
+        group_builder.specify "should warn of a format that is not clear" <|
+            read = dates.get.parse ["s"] Value_Type.Date "d/M" on_problems=..Ignore
+            Problems.expect_warning Suspicious_Date_Time_Format read
+
+        group_builder.specify "should not read a number with a format" <|
+            dates.get.at "s" . parse Value_Type.Integer "0" . should_fail_with Illegal_Argument
+
+        if is_database then group_builder.specify "should refuse what it cannot do, and name it" <|
+            d = dates.get.at "d"
+            refused (d.format "yyyy TT") "time zone"
+            refused (d.format (Date_Time_Formatter.from_iso_week_date_pattern "YYYY-ww")) "week-based year"
+            refused (d.format (Date_Time_Formatter.from_java "yyyy")) "Java format"
+            refused (d.format Date_Time_Formatter.iso_zoned_date_time) "iso_zoned_date_time"
+            refused (d.format d) "taken from a column"
+            s = dates.get.at "s"
+            refused (s.parse Value_Type.Date "yyyy Q") "quarter"
+            refused (s.parse Value_Type.Date "ddd d/M/yyyy") "day of the week"
+            refused (s.parse Value_Type.Date "d/M/yyyy d") "twice"
+            refused (s.parse Value_Type.Date "[d][ M][ H][ m][ s] MM yyyy") "twice"
+            refused (s.parse Value_Type.Date_Time "d MMMM yyyy H:m:s.f") "shorter or longer"
+            refused (s.parse Value_Type.Integer (Data_Formatter.Value decimal_point=",")) "read numbers"
+            s.parse Value_Type.Date "yyyy" . should_fail_with Illegal_Argument
+            s.parse Value_Type.Time "mm:ss" . should_fail_with Illegal_Argument
+
+        if is_database then group_builder.specify "should send no parameters, so a wide table does not have too many" <|
+            d = dates.get.at "d" . format "dddd d MMMM 'of' yyyy"
+            d.to_sql.prepare.second.length . should_equal 0
+            s = dates.get.at "s" . parse Value_Type.Date "d MMMM yyyy" on_problems=..Ignore
+            s.to_sql.prepare.second.length . should_equal 0

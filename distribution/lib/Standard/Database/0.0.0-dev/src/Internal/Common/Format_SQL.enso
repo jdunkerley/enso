@@ -1,0 +1,486 @@
+## ---
+   private: true
+   ---
+   SQL that writes values in a format and reads them back, from the parts that
+   `Format_Helpers` makes of a pattern.
+
+from Standard.Base import all
+
+from Standard.Table import Bits, Value_Type
+
+import project.SQL.SQL_Builder
+
+## Note [Formats Are Built From Parts]
+   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   No database has the codes of Enso's patterns, and each has others: month names
+   in English only, `to_date` that takes 31 April for 1 May, a `FORMAT` in SQL
+   Server that is 17 times slower. So a pattern is not translated into theirs.
+   Enso's own parser takes it apart, and the text is put together from what every
+   database can do: a part of a date as a number, zeros before it, joining texts.
+   The names of months and days come from Java, as in memory, so every language
+   works, with its own forms (`5 марта`). A `Format_Syntax` has what differs
+   between the databases.
+
+   Reading uses the same parts. A part such as `d` has texts of several lengths,
+   so a pattern has one or more `variants`, in each of which every part has a
+   fixed place, counted from the start or the end of the text. Only one part, a
+   name, has any length: what the others leave. The first variant whose shape the
+   text has gives the date in the order of ISO, and the database reads that, or
+   gives `NULL` for a day that does not exist. (Groups of a regular expression would need no variants, but
+   PostgreSQL takes 14 µs for each text to find them, and SQL Server has none.)
+
+   What is written inline, and not sent as a parameter, is the text in a pattern
+   and the names: SQL Server takes 2,100 parameters, and the twelve months of a
+   few columns in a `GROUP BY` would be too many. See `_quoted`.
+
+## ---
+   private: true
+   ---
+   A part of a date, or a text, in a format.
+type Format_Part
+    ## ---
+       private: true
+       ---
+    Literal text:Text
+
+    ## ---
+       private: true
+       ---
+       A number with zeros before it up to `width`. The names of the fields are
+       those of the operations of a dialect, and `hour12`.
+    Number field:Text width:Integer
+
+    ## ---
+       private: true
+       ---
+    Year width:Integer
+
+    ## ---
+       private: true
+       ---
+       The last two digits of a year.
+
+       ## Arguments
+        - `max_year`: The last of the hundred years that two digits are read as.
+    Year_Of_Century max_year:Integer
+
+    ## ---
+       private: true
+       ---
+       A name of a month (`month`), of a day of the week (`day_of_week`), or of a
+       half of a day (`half_day`), which is counted from 1 too.
+    Name field:Text (names : Vector Text)
+
+    ## ---
+       private: true
+       ---
+       The digits after the point of a second, without the last zeros.
+    Fraction max_digits:Integer
+
+    ## ---
+       private: true
+       ---
+       A section that a text may leave out. Only for reading: writing leaves such
+       a section out, or puts its parts among the others.
+    Optional (parts : Vector Format_Part)
+
+## ---
+   private: true
+   ---
+   How `FORMAT_NUMBER` writes a number.
+type Number_Format
+    ## ---
+       private: true
+       ---
+       ## Arguments
+        - `source`: The type of the number.
+        - `shift`: 2 to write a percentage, 3 for a tenth of it, or 0.
+        - `min_integer`: The least number of digits before the point.
+        - `min_fraction`: The least number of digits after the point.
+        - `max_fraction`: The largest number of digits after the point.
+        - `is_grouped`: If there is a separator between each three digits.
+        - `ends_with_point`: If there is a point with no digit after it.
+        - `positive`: The texts before and after a number.
+        - `negative`: The texts before and after a negative number.
+        - `symbols`: The separator of groups, the point, and the ten digits.
+        - `infinity`: The text for infinity.
+        - `not_a_number`: The text for NaN.
+        - `pattern`: The pattern itself, for a database that has Java's own code.
+        - `language`: The tag of the language, for the same.
+    Value (source:Value_Type) (shift:Integer) (min_integer:Integer) (min_fraction:Integer) (max_fraction:Integer) (is_grouped:Boolean) (ends_with_point:Boolean) (positive:Pair) (negative:Pair) (symbols:Text) (infinity:Text) (not_a_number:Text) (pattern:Text) (language:Text)
+
+## ---
+   private: true
+   ---
+   How `PARSE_WITH_FORMAT` reads a text.
+type Parse_Format
+    ## ---
+       private: true
+       ---
+    Moment (target:Value_Type) (variants : Vector (Vector Format_Piece))
+
+    ## ---
+       private: true
+       ---
+       ## Arguments
+        - `true_shapes`: The shapes of the texts for `True`.
+        - `false_shapes`: The shapes of the texts for `False`.
+    Truth (true_shapes : Vector Text) (false_shapes : Vector Text)
+
+## ---
+   private: true
+   ---
+   A part of a text that is read, in a variant where it has a fixed length.
+type Format_Piece
+    ## ---
+       private: true
+       ---
+       ## Arguments
+        - `shape`: The pattern of the piece: a regular expression, or one of
+          `LIKE` in a database that has no regular expressions.
+        - `length`: How many characters the piece has, or `Nothing` if it has
+          those that the others leave. The last one of a text may have fewer.
+        - `part`: What is read from it, or `Nothing`.
+    Value (shape:Text) (length : Integer | Nothing) (part : Format_Part | Nothing)
+
+## ---
+   private: true
+   ---
+   What the databases write in different ways. Values are `SQL_Builder`s.
+type Format_Syntax
+    ## ---
+       private: true
+       ---
+       ## Arguments
+        - `text_prefix`: What stands before the quotes of a text.
+        - `join_operator`: The operator that joins texts.
+        - `substring_function`: The function that cuts a part out of a text.
+        - `length_function`: The function that counts the characters of a text.
+        - `text_type`: The type of a text, for a cast.
+        - `years`: The years that the database knows.
+        - `pad`: Puts zeros before a text, up to a length that it does not exceed.
+        - `pad_at_least`: The same for a text that may be longer.
+        - `drop_last_zeros`: Removes the zeros at the end, at most as many as
+          given, and if asked to, a point that is then the last character.
+        - `drop_first_zero`: Removes a zero before the point.
+        - `date_part`: The number of a part of a date, by the name of the field.
+        - `fraction`: The digits after the point of a second, always as many as
+          `fraction_digits`.
+        - `digits`: Writes a number without its sign: given the value, its type,
+          the number of decimal places, a number of places to move the point to
+          the right, and if there are commas between groups.
+        - `is_negative_zero`: If a floating-point number that equals zero has a
+          sign.
+        - `is_nan`: If a number is NaN, or `Nothing` if the database has no such
+          number.
+        - `checks_hours`: If an hour up to 12 has to be checked, as its shape says
+          too little.
+        - `has_shape`: If a text has a shape, as `Format_Piece` describes it.
+        - `trimmed`: The text without the white space around it.
+        - `with_value`: Calls a function with a short name for an expression, or
+          with the expression itself.
+        - `read_moment`: Reads a date, a time of day or both from a text in the
+          order of ISO. It is given that, the text as it was, the type, and the
+          SQL of the type.
+    Value (text_prefix:Text) (join_operator:Text) (substring_function:Text) (length_function:Text) (text_type:Text) (years:Known_Years) pad pad_at_least drop_last_zeros drop_first_zero date_part fraction (fraction_digits:Integer) digits is_negative_zero is_nan (checks_hours:Boolean) has_shape trimmed with_value read_moment
+
+## ---
+   private: true
+   ---
+   The years that a database knows.
+type Known_Years
+    ## ---
+       private: true
+       ---
+       The year before 1 is 0, as in memory.
+    With_Zero
+
+    ## ---
+       private: true
+       ---
+       The year before 1 is -1.
+    Without_Zero
+
+    ## ---
+       private: true
+       ---
+       From 1 to 9999.
+    Four_Digits
+
+## ---
+   private: true
+   ---
+   The operations of a dialect that reads and writes formats.
+operations (syntax : Format_Syntax) -> Vector =
+    [["FORMAT_DATE_TIME", format_date_time syntax], ["FORMAT_NUMBER", format_number syntax], ["PARSE_WITH_FORMAT", parse_with_format syntax]]
+
+## ---
+   private: true
+   ---
+   The operation `FORMAT_DATE_TIME`.
+format_date_time (syntax : Format_Syntax) (arguments : Vector) (parts : Vector Format_Part) -> SQL_Builder =
+    value = arguments.first
+    text = _joined syntax (parts.map (_write_part syntax value))
+    only_text = parts.all part-> case part of
+        Format_Part.Literal _ -> True
+        _ -> False
+    if only_text.not then text else
+        SQL_Builder.code "CASE WHEN " ++ value ++ " IS NOT NULL THEN " ++ text ++ " END"
+
+private _write_part syntax:Format_Syntax value:SQL_Builder part:Format_Part -> SQL_Builder =
+    number field = syntax.date_part field value
+    case part of
+        Format_Part.Literal text -> _quoted syntax text
+        Format_Part.Number "hour12" width ->
+            _padded_number syntax (SQL_Builder.code "((" ++ number "hour" ++ " + 11) % 12 + 1)") width
+        Format_Part.Number field width -> _padded_number syntax (number field) width
+        Format_Part.Year width -> _write_year syntax (number "year") width
+        Format_Part.Year_Of_Century _ ->
+            _padded_number syntax (SQL_Builder.code "(" ++ _year_without_sign syntax (number "year") ++ " % 100)") 2
+        Format_Part.Name "half_day" names ->
+            when condition name = SQL_Builder.code " WHEN " ++ number "hour" ++ condition ++ " THEN " ++ _quoted syntax name
+            SQL_Builder.code "CASE" ++ when " < 12" names.first ++ when " >= 12" names.second ++ " END"
+        Format_Part.Name field names ->
+            choices = names.map_with_index i-> name->
+                SQL_Builder.code " WHEN "+(i+1).to_text+" THEN " ++ _quoted syntax name
+            SQL_Builder.code "CASE " ++ number field ++ SQL_Builder.join "" choices ++ " END"
+        Format_Part.Fraction max_digits ->
+            digits = max_digits.min syntax.fraction_digits
+            first = _substring syntax (syntax.fraction value) 1 1
+            if digits == 1 then first else
+                ## As in memory, the last zeros go before the rest is cut off: 4
+                   milliseconds are `00` for `ff`, and none are `0`.
+                others = _substring syntax (syntax.fraction value) 2 syntax.fraction_digits-1
+                shortened = syntax.drop_last_zeros others syntax.fraction_digits-1 False
+                _joined syntax [first, if digits == syntax.fraction_digits then shortened else _substring syntax shortened 1 digits-1]
+
+private _padded_number syntax:Format_Syntax number:SQL_Builder width:Integer -> SQL_Builder =
+    text = _as_text syntax number
+    if width <= 1 then text else syntax.pad text width
+
+private _write_year syntax:Format_Syntax year:SQL_Builder width:Integer -> SQL_Builder =
+    text = _as_text syntax year
+    short = if width <= 1 then text else syntax.pad text width
+    if syntax.years == Known_Years.Four_Digits && (width <= 1 || width >= 4) then short else
+        # Most years take this way, and only the others are looked at again.
+        other = _as_text syntax (_year_without_sign syntax year)
+        sign = SQL_Builder.code "CASE WHEN " ++ year ++ " < " ++ (if syntax.years == Known_Years.Without_Zero then "-1" else "0") ++ " THEN " ++ _quoted syntax "-" ++ " ELSE " ++ _quoted syntax "" ++ " END"
+        limit = 10^(width.max 1) - 1
+        SQL_Builder.code "CASE WHEN " ++ year ++ (" BETWEEN 1 AND "+limit.to_text+" THEN ") ++ short ++ " ELSE " ++ _joined syntax [sign, syntax.pad_at_least other width] ++ " END"
+
+private _year_without_sign syntax:Format_Syntax year:SQL_Builder -> SQL_Builder = case syntax.years of
+    Known_Years.Four_Digits -> year
+    Known_Years.With_Zero -> SQL_Builder.code "ABS(" ++ year ++ ")"
+    Known_Years.Without_Zero -> SQL_Builder.code "(CASE WHEN " ++ year ++ " > 0 THEN " ++ year ++ " ELSE -1 - " ++ year ++ " END)"
+
+## Note [Rounding As In Memory]
+   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   Java's `DecimalFormat` rounds the exact value of a number, and a half to the
+   even digit: 0.125 is 0.12, and 1.115 is 1.11, as the floating-point number of
+   that name is a little less. The `digits` of a `Format_Syntax` have to do the
+   same. Databases that round a decimal number away from zero do it here too,
+   and a pattern on the text of the number finds the halves that go the other way.
+
+   A floating-point number has no more than 17 digits that mean something, and
+   Java writes zeros after them: 10113341352214.64 with three places is
+   `10113341352214.640`, though its exact value would be `.641`. So with 16
+   digits or more, the shortest text that gives the same number again is written
+   if it has no more places than asked for. Of whole numbers above 2^53 the last
+   digits may differ from Java's, which does not always find the shortest text,
+   and so may the 17th digit in SQL Server.
+
+## ---
+   private: true
+   ---
+   The operation `FORMAT_NUMBER`.
+format_number (syntax : Format_Syntax) (arguments : Vector) (format : Number_Format) -> SQL_Builder =
+    is_float = format.source.is_floating_point
+    syntax.with_value arguments.first value->
+        number = if format.source != (Value_Type.Float Bits.Bits_32) then value else
+            SQL_Builder.code "CAST(" ++ value ++ " AS DOUBLE PRECISION)"
+        is_negative = if is_float.not then number ++ " < 0" else
+            SQL_Builder.code "(" ++ number ++ " < 0 OR " ++ syntax.is_negative_zero number ++ ")"
+        with_sign body =
+            around select =
+                if select format.positive == select format.negative then _quoted syntax (select format.positive) else
+                    SQL_Builder.code "CASE WHEN " ++ is_negative ++ " THEN " ++ _quoted syntax (select format.negative) ++ " ELSE " ++ _quoted syntax (select format.positive) ++ " END"
+            has_text select = select format.positive != "" || select format.negative != ""
+            before = if has_text .first then [around .first] else []
+            after = if has_text .second then [around .second] else []
+            _joined syntax (before + [body] + after)
+        written = with_sign (_write_digits syntax number format)
+        nan = syntax.is_nan number
+        nan_case = if nan.is_nothing || (_is_whole format.source) then [] else
+            [SQL_Builder.code "WHEN " ++ nan ++ " THEN " ++ _quoted syntax format.not_a_number]
+        ## Java multiplies before it writes, and has infinity then. Some databases
+           would fail the query there.
+        infinity_case = if is_float.not || (nan.is_nothing && format.shift == 0) then [] else
+            limit = "1.7976931348623157e"+(308-format.shift).to_text
+            [SQL_Builder.code "WHEN ABS(" ++ number ++ (") > "+limit+" THEN ") ++ with_sign (_quoted syntax format.infinity)]
+        special = nan_case + infinity_case
+        if special.is_empty then written else
+            SQL_Builder.code "CASE " ++ SQL_Builder.join " " special ++ " ELSE " ++ written ++ " END"
+
+private _is_whole value_type:Value_Type -> Boolean = value_type.is_integer || value_type == Value_Type.Byte
+
+private _write_digits syntax:Format_Syntax number:SQL_Builder format:Number_Format -> SQL_Builder =
+    places = if _is_whole format.source then format.min_fraction else format.max_fraction
+    digits = syntax.digits number format.source places format.shift format.is_grouped
+    started = case format.min_integer of
+        0 -> syntax.drop_first_zero digits
+        1 -> digits
+        count -> syntax.pad_at_least digits (count + (if places > 0 then places + 1 else 0))
+    may_lose_point = format.min_fraction == 0 && format.ends_with_point.not
+    shortened = if places == format.min_fraction then started else
+        syntax.drop_last_zeros started (places - format.min_fraction) may_lose_point
+    ended = if format.ends_with_point && places == 0 then _joined syntax [shortened, _quoted syntax "."] else shortened
+    not_empty = if format.min_integer > 0 || format.min_fraction > 0 then ended else
+        SQL_Builder.code "CASE WHEN " ++ ended ++ " = " ++ _quoted syntax "" ++ " THEN " ++ _quoted syntax "0" ++ " ELSE " ++ ended ++ " END"
+    if format.symbols == usual_symbols then not_empty else
+        used = if format.symbols.drop 2 == usual_symbols.drop 2 then 2 else 12
+        SQL_Builder.code "TRANSLATE(" ++ not_empty ++ ", " ++ _quoted syntax (usual_symbols.take used) ++ ", " ++ _quoted syntax (format.symbols.take used) ++ ")"
+
+## ---
+   private: true
+   ---
+   The symbols of English numbers, which `digits` of a `Format_Syntax` write.
+usual_symbols = ",.0123456789"
+
+## ---
+   private: true
+   ---
+   The operation `PARSE_WITH_FORMAT`, of a text and the SQL of a type.
+parse_with_format (syntax : Format_Syntax) (arguments : Vector) (format : Parse_Format) -> SQL_Builder =
+    type_sql = arguments.second
+    syntax.with_value (syntax.trimmed arguments.first) text-> case format of
+        Parse_Format.Truth true_shapes false_shapes ->
+            when shapes result =
+                SQL_Builder.code "WHEN " ++ SQL_Builder.join " OR " (shapes.map (syntax.has_shape text)) ++ (" THEN CAST("+result+" AS ") ++ type_sql ++ ") "
+            SQL_Builder.code "CASE " ++ when true_shapes "1" ++ when false_shapes "0" ++ "END"
+        Parse_Format.Moment target variants ->
+            when pieces =
+                shape = pieces.map .shape . join
+                SQL_Builder.code "WHEN " ++ syntax.has_shape text shape ++ " THEN " ++ _iso_text syntax text pieces target
+            in_iso_order = SQL_Builder.code "CASE " ++ SQL_Builder.join " " (variants.map when) ++ " END"
+            syntax.read_moment in_iso_order text target type_sql
+
+## The date and the time of a text in the order of ISO, each only if the target has
+   one. A month, a day, an hour and so on have two digits in it.
+private _iso_text syntax:Format_Syntax text:SQL_Builder pieces:(Vector Format_Piece) target:Value_Type -> SQL_Builder =
+    length_of some = some.fold 0 sum-> piece-> sum + (piece.length.if_nothing 0)
+    place_from_end length = SQL_Builder.code syntax.length_function+"(" ++ text ++ (") - "+length.to_text)
+    text_of index =
+        piece = pieces.at index
+        from_start = pieces.take index . all (piece-> piece.length.is_nothing.not)
+        # Counted from 1.
+        start = if from_start then SQL_Builder.code (length_of (pieces.take index) + 1).to_text else
+            place_from_end (length_of (pieces.drop index) - 1)
+        length = if piece.length.is_nothing then place_from_end (length_of pieces) else SQL_Builder.code piece.length.to_text
+        SQL_Builder.code syntax.substring_function+"(" ++ text ++ ", " ++ start ++ ", " ++ length ++ ")"
+    ## Calls `write` with the part and the text of the piece that has what is looked
+       for, or gives the default.
+    read is_wanted default write =
+        index = pieces.index_of (piece-> piece.part.is_nothing.not && is_wanted piece.part)
+        if index.is_nothing then default else write (pieces.at index) (text_of index)
+    code text = _quoted syntax text
+    zeros_before piece value width =
+        if piece.length >= width then value else _joined syntax [code ("0".repeat width-piece.length), value]
+    is_number field part = case part of
+        Format_Part.Number name _ -> name == field
+        _ -> False
+    is_name field part = case part of
+        Format_Part.Name name _ -> name == field
+        _ -> False
+    two_digits field default = read (is_number field) (code default) piece-> value-> zeros_before piece value 2
+    choose value names results = _choose_by_name syntax value names results
+
+    is_year part = case part of
+        Format_Part.Year _ -> True
+        Format_Part.Year_Of_Century _ -> True
+        _ -> False
+    year = read is_year (code Date.today.year.to_text) piece-> value-> case piece.part of
+        Format_Part.Year _ -> zeros_before piece value 4
+        Format_Part.Year_Of_Century max_year ->
+            century = max_year.div 100
+            last = (max_year % 100).to_text.pad 2 "0" ..Left
+            _joined syntax [SQL_Builder.code "CASE WHEN " ++ value ++ " <= " ++ code last ++ " THEN " ++ code century.to_text ++ " ELSE " ++ code (century-1).to_text ++ " END", value]
+    month = read (is_name "month") (two_digits "month" "01") piece-> value->
+        numbers = 1.up_to 13 . map number-> code (number.to_text.pad 2 "0" ..Left)
+        choose value piece.part.names numbers
+    date = _joined syntax [year, code "-", month, code "-", two_digits "day" "01"]
+
+    hour = read (is_number "hour12") (two_digits "hour" "00") hour_piece-> value->
+        number = SQL_Builder.code "CAST(" ++ value ++ " AS INTEGER)"
+        checked = if syntax.checks_hours.not || hour_piece.length == 1 then number else
+            SQL_Builder.code "CASE WHEN " ++ value ++ " <= " ++ code "12" ++ " THEN " ++ number ++ " END"
+        after_noon = read (is_name "half_day") (SQL_Builder.code "0") name_piece-> name->
+            choose name name_piece.part.names [SQL_Builder.code "0", SQL_Builder.code "12"]
+        _padded_number syntax (SQL_Builder.code "(" ++ checked ++ " % 12 + " ++ after_noon ++ ")") 2
+    is_fraction part = case part of
+        Format_Part.Fraction _ -> True
+        _ -> False
+    fraction = read is_fraction [] piece-> value->
+        # No database has more than seven digits here, and PostgreSQL would round the rest.
+        max_digits = syntax.fraction_digits.min 7
+        is_short = piece.length <= max_digits || piece.length > 9
+        [code ".", if is_short then value else _substring syntax value 1 max_digits]
+    time = _joined syntax ([hour, code ":", two_digits "minute" "00", code ":", two_digits "second" "00"] + fraction)
+
+    case target of
+        Value_Type.Date -> date
+        Value_Type.Time -> time
+        _ -> _joined syntax [date, code " ", time]
+
+## `names` and the text are compared without upper case, as a pattern is read in
+   memory. Only the letters of the names are changed: `LOWER` knows the others
+   only if the database has the right language.
+private _choose_by_name syntax:Format_Syntax text:SQL_Builder names:(Vector Text) results:Vector -> SQL_Builder =
+    capitals = names.flat_map .characters . flat_map other_cases . filter (c-> _small c != c) . distinct
+    small_text = if capitals.is_empty then text else
+        SQL_Builder.code "TRANSLATE(" ++ text ++ ", " ++ _quoted syntax capitals.join ++ ", " ++ _quoted syntax (capitals.map _small . join) ++ ")"
+    choices = names.zip results name-> result->
+        SQL_Builder.code " WHEN " ++ _quoted syntax (name.characters.map _small . join) ++ " THEN " ++ result
+    SQL_Builder.code "CASE " ++ small_text ++ SQL_Builder.join "" choices ++ " END"
+
+private _small character:Text -> Text =
+    small = character.to_case ..Lower Locale.us
+    if small.codepoints.length == 1 then small else character
+
+## ---
+   private: true
+   ---
+   A character, and its upper and its lower case if they are one character too.
+other_cases character:Text -> Vector Text =
+    cases = [character, character.to_case ..Upper Locale.us, character.to_case ..Lower Locale.us]
+    cases.filter (text-> text.codepoints.length == 1) . distinct
+
+private _joined syntax:Format_Syntax texts:Vector -> SQL_Builder =
+    if texts.length == 1 then texts.first else
+        SQL_Builder.code "(" ++ SQL_Builder.join " "+syntax.join_operator+" " texts ++ ")"
+
+private _as_text syntax:Format_Syntax number:SQL_Builder -> SQL_Builder =
+    SQL_Builder.code "CAST(" ++ number ++ (" AS "+syntax.text_type+")")
+
+private _substring syntax:Format_Syntax text:SQL_Builder start:Integer length:Integer -> SQL_Builder =
+    SQL_Builder.code syntax.substring_function+"(" ++ text ++ (", "+start.to_text+", "+length.to_text+")")
+
+## A text of the pattern, or a name, as a literal.
+private _quoted syntax:Format_Syntax text:Text -> SQL_Builder =
+    SQL_Builder.code (syntax.text_prefix + "'" + (text.replace "'" "''") + "'")
+
+## ---
+   private: true
+   ---
+   The zeros after the point of a whole number.
+point_and_zeros places:Integer -> Text =
+    if places <= 0 then "" else "." + "0".repeat places
+
+## ---
+   private: true
+   ---
+   A half that goes down to an even digit, where rounding away from zero goes up:
+   see Note [Rounding As In Memory]. A regular expression for the text of a
+   decimal number without a sign.
+half_to_even_pattern places:Integer -> Text =
+    end = "[02468]" + (if places == 0 then "[.]" else "") + "50*$"
+    if places == 0 then end else "[.][0-9]{" + (places-1).to_text + "}" + end

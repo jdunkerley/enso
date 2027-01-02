@@ -279,3 +279,18 @@ type Dialect_Flag
        `Nothing`, with a warning, as in memory. The dialect then has the
        operation `SAFE_CAST`. If `False`, such a value fails the query.
     Supports_Safe_Conversions
+
+    ## ---
+       private: true
+       ---
+       Specifies if dates and times are written and read in a custom format. The
+       dialect then has the operations `FORMAT_DATE_TIME` and
+       `PARSE_WITH_FORMAT`.
+    Supports_Date_Formats
+
+    ## ---
+       private: true
+       ---
+       Specifies if numbers are written in a custom format. The dialect then has
+       the operation `FORMAT_NUMBER`.
+    Supports_Number_Formats

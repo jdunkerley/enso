@@ -18,6 +18,8 @@ import project.Errors.Unsupported_Database_Operation
 import project.Internal.Base_Generator
 import project.Internal.Base_Generator.Dialect_Operations
 import project.Internal.Common.Conversion_Helpers
+import project.Internal.Common.Format_SQL
+import project.Internal.Common.Format_SQL.Format_Syntax
 import project.Internal.Common.Database_Distinct_Helper
 import project.Internal.Common.Regex_Translation
 import project.Internal.Common.Database_Join_Helper
@@ -401,6 +403,8 @@ type Postgres_Dialect
             Dialect_Flag.Rolls_Back_Reads_In_Design_Mode -> True
             Dialect_Flag.Table_Names_Follow_Search_Path -> True
             Dialect_Flag.Supports_Safe_Conversions -> True
+            Dialect_Flag.Supports_Date_Formats -> True
+            Dialect_Flag.Supports_Number_Formats -> True
 
     ## ---
        private: true
@@ -498,7 +502,7 @@ make_dialect_operations =
     stats = [agg_median, agg_mode, agg_percentile, stddev_pop, stddev_samp]
     date_ops = [make_extract_as_int "year", make_extract_as_int "quarter", make_extract_as_int "month", make_extract_as_int "week", make_extract_as_int "day", make_extract_as_int "day_of_week" "isodow", make_extract_as_int "day_of_year" "doy", make_extract_as_int "hour", make_extract_as_int "minute", make_extract_fractional_as_int "second", make_extract_fractional_as_int "millisecond" modulus=1000, make_extract_fractional_as_int "microsecond" modulus=1000, ["date_add", make_date_add], ["date_diff", make_date_diff], ["date_trunc_to_day", make_date_trunc_to_day], ["first_of_month", make_first_of_month], ["end_of_month", make_end_of_month]]
     special_overrides = [is_null, is_empty]
-    other = [["RUNTIME_ERROR", make_runtime_error_op], ["SAFE_CAST", safe_cast]]
+    other = [["RUNTIME_ERROR", make_runtime_error_op], ["SAFE_CAST", safe_cast]] + Format_SQL.operations format_syntax
     my_mappings = text + counts + stats + first_last_aggregators + arith_extensions + bool + date_ops + special_overrides + other
     Base_Generator.base_dialect_operations . extend_with my_mappings
 
@@ -1254,3 +1258,91 @@ private safe_cast arguments:Vector metadata:Safe_Cast_Metadata -> SQL_Builder =
             Value_Type.Float Bits.Bits_32 -> only_where (matches ++ " AND " ++ is_short) (cast_number (number_as "FLOAT8") False True)
             Value_Type.Float _ -> only_where (matches ++ " AND " ++ is_short) (number_as "FLOAT8")
             _ -> only_where (matches ++ " AND " ++ is_short) (cast_number (number_as "NUMERIC") True False)
+
+## See Note [Formats Are Built From Parts].
+private format_syntax -> Format_Syntax =
+    sql = SQL_Builder.code
+    pad text width = sql "LPAD(" ++ text ++ (", "+width.to_text+", '0')")
+    pad_at_least text width = sql "LPAD(" ++ text ++ (", GREATEST("+width.to_text+", LENGTH(") ++ text ++ ")), '0')"
+    drop_last_zeros text count may_lose_point =
+        # All of them may go, and then the point protects the zeros before it.
+        shortened = sql "REGEXP_REPLACE(" ++ text ++ (", '0{1,"+count.to_text+"}$', '')")
+        if may_lose_point then sql "RTRIM(RTRIM(" ++ text ++ ", '0'), '.')" else shortened
+    drop_first_zero text = sql "LTRIM(" ++ text ++ ", '0')"
+    date_part field value = case field of
+        "day_of_week" -> sql "CAST(EXTRACT(ISODOW FROM " ++ value ++ ") AS INTEGER)"
+        "second" -> sql "CAST(TRUNC(EXTRACT(SECOND FROM " ++ value ++ ")) AS INTEGER)"
+        _ -> sql "CAST(EXTRACT("+field+" FROM " ++ value ++ ") AS INTEGER)"
+    fraction value = sql "LPAD(CAST(CAST(EXTRACT(MICROSECONDS FROM " ++ value ++ ") AS INTEGER) % 1000000 AS TEXT), 6, '0')"
+    is_negative_zero value = sql "(" ++ value ++ " = 0 AND CAST(" ++ value ++ " AS TEXT) = '-0')"
+    is_nan value = value ++ " = 'NaN'"
+    has_shape text shape = text ++ (" ~ '^"+(shape.replace "'" "''")+"$'")
+    trimmed text = sql "BTRIM(" ++ text ++ (", '"+Conversion_Helpers.white_space_text+"')")
+    Format_Syntax.Value "" "||" "SUBSTR" "LENGTH" "TEXT" ..Without_Zero pad pad_at_least drop_last_zeros drop_first_zero date_part fraction 6 _format_digits is_negative_zero is_nan False has_shape trimmed _with_short_name _read_moment
+
+## A subquery names an expression that is used many times, but for a column it
+   would only take time.
+private _with_short_name value:SQL_Builder result -> SQL_Builder =
+    fragments = value.build.fragments
+    is_column = fragments.length == 1 && case fragments.first of
+        SQL_Fragment.Code_Part code -> code.length <= 150 && code.contains "(" . not
+        _ -> False
+    if is_column then result value else
+        SQL_Builder.code "(SELECT " ++ result (SQL_Builder.code "v.x") ++ " FROM (SELECT " ++ value ++ " AS x OFFSET 0) AS v)"
+
+## The `digits` of a `Format_Syntax`.
+private _format_digits value:SQL_Builder source:Value_Type places:Integer shift:Integer is_grouped:Boolean -> SQL_Builder =
+    sql = SQL_Builder.code
+    factor = if shift == 0 then "" else " * " + (10^shift).to_text
+    ## `to_char` rounds a `double precision` as `printf` of C does, to the even
+       digit, but it writes no more than 15 digits of it.
+    to_char number whole =
+        digits = "9".repeat whole-1 + "0"
+        groups = if is_grouped.not then digits else
+            first = whole % 3
+            others = first.up_to whole . with_step 3 . map (start-> digits.drop start . take 3)
+            ([digits.take first] + others) . filter (!= "") . join ","
+        sql "TO_CHAR(" ++ number ++ (", 'FM"+groups+(Format_SQL.point_and_zeros places)+"')")
+    write_decimal number whole =
+        half = sql "CASE WHEN CAST(" ++ number ++ (" AS TEXT) ~ '"+(Format_SQL.half_to_even_pattern places)+"' THEN "+(if places == 0 then "1" else "0."+("0".repeat places-1)+"1")+" ELSE 0 END")
+        rounded = sql "(ROUND(" ++ number ++ (", "+places.to_text+") - ") ++ half ++ ")"
+        if is_grouped.not then sql "CAST(" ++ rounded ++ " AS TEXT)" else
+            if whole.is_nothing.not then to_char rounded whole else
+                # `chr(63)` is a question mark, which would look like a parameter.
+                before = if places == 0 then "$" else "[.]"
+                by_pattern = sql "REGEXP_REPLACE(CAST(" ++ rounded ++ (" AS TEXT), '([0-9])(' || CHR(63) || '=([0-9]{3})+"+before+")', '\1,', 'g')")
+                sql "CASE WHEN " ++ number ++ " < 1e38 THEN " ++ to_char rounded 39 ++ " ELSE " ++ by_pattern ++ " END"
+
+    case source of
+        Value_Type.Float _ ->
+            number = sql "ABS(" ++ value ++ factor ++ ")"
+            part_of text = sql "CAST(CAST(" ++ text ++ " AS TEXT) AS NUMERIC)"
+            ## For a number of 16 digits, both parts are exact: the whole part has no
+               more than that, and few bits are left for the other.
+            exact = sql "(" ++ part_of (sql "FLOOR(" ++ number ++ ")") ++ " + " ++ part_of (number ++ " - FLOOR(" ++ number ++ ")") ++ ")"
+            shortest = part_of number
+            long = sql "CASE WHEN " ++ shortest ++ " = ROUND(" ++ shortest ++ (", "+places.to_text+") THEN ") ++ shortest ++ " ELSE " ++ exact ++ " END"
+            limit = 10^(15 - places) - 1
+            sql "CASE WHEN " ++ number ++ (" < "+limit.to_text+" THEN ") ++ to_char number 15-places ++ " ELSE " ++ write_decimal long.paren Nothing ++ " END"
+        Value_Type.Decimal precision scale ->
+            whole = if precision.is_nothing || scale.is_nothing then Nothing else
+                size = precision - scale + shift + 1
+                if size <= 60 then size.max 1 else Nothing
+            write_decimal (sql "(ABS(" ++ value ++ ")" ++ factor ++ ")") whole
+        _ ->
+            number = if shift == 0 then value else sql "(CAST(" ++ value ++ " AS NUMERIC)" ++ factor ++ ")"
+            if is_grouped then to_char (sql "ABS(CAST(" ++ number ++ " AS NUMERIC))") 20+shift else
+                text = sql "LTRIM(CAST(" ++ number ++ " AS TEXT), '-')"
+                if places == 0 then text else sql "(" ++ text ++ (" || '"+(Format_SQL.point_and_zeros places)+"')")
+
+## `MAKE_DATE` fails for a day that does not exist. So the day is counted from
+   the first of the month, and may not get to the next one.
+private _read_moment text:SQL_Builder _ target:Value_Type type:SQL_Builder -> SQL_Builder =
+    sql = SQL_Builder.code
+    time of = sql "CAST(" ++ of ++ " AS TIME)"
+    if target == Value_Type.Time then time text else
+        number index = sql "CAST(SPLIT_PART(SPLIT_PART(i.x, ' ', 1), '-', "+index.to_text+") AS INTEGER)"
+        parts = sql "(SELECT " ++ number 1 ++ " AS y, " ++ number 2 ++ " AS m, " ++ number 3 ++ " AS d, SPLIT_PART(i.x, ' ', 2) AS t FROM (SELECT " ++ text ++ " AS x OFFSET 0) AS i OFFSET 0) AS p"
+        date = "(MAKE_DATE(NULLIF(p.y, 0), p.m, 1) + p.d - 1)"
+        moment = if target == Value_Type.Date then sql date else sql date+" + " ++ time (sql "p.t")
+        sql "(SELECT CASE WHEN EXTRACT(MONTH FROM "+date+") = p.m THEN CAST(" ++ moment ++ " AS " ++ type ++ ") END FROM " ++ parts ++ ")"

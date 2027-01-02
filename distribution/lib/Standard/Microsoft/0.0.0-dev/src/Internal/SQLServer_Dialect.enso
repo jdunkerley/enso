@@ -18,6 +18,8 @@ import Standard.Database.Dialects.Dialect_Flag.Dialect_Flag
 import Standard.Database.Dialects.Feature.Feature
 import Standard.Database.Internal.Base_Generator
 import Standard.Database.Internal.Common.Conversion_Helpers
+import Standard.Database.Internal.Common.Format_SQL
+import Standard.Database.Internal.Common.Format_SQL.Format_Syntax
 import Standard.Database.Internal.Common.Database_Distinct_Helper
 import Standard.Database.Internal.Common.Database_Join_Helper
 import Standard.Database.Internal.Internals_Access
@@ -404,6 +406,8 @@ type SQLServer_Dialect
             Dialect_Flag.Rolls_Back_Reads_In_Design_Mode -> True
             Dialect_Flag.Table_Names_Follow_Search_Path -> False
             Dialect_Flag.Supports_Safe_Conversions -> True
+            Dialect_Flag.Supports_Date_Formats -> True
+            Dialect_Flag.Supports_Number_Formats -> True
 
     ## ---
        private: true
@@ -677,7 +681,7 @@ make_dialect_operations =
     stats = [stddev_pop, stddev_samp]
     date_ops = [["year", Base_Generator.make_function "year"], make_datepart "quarter", ["month", Base_Generator.make_function "month"], make_datepart "week" "iso_week", ["day", Base_Generator.make_function "day"], make_datepart "hour", make_datepart "minute", make_datepart "day_of_year" "dayofyear", make_day_of_week, make_datepart "second", make_datepart "millisecond", make_extract_microsecond, ["date_add", make_date_add], ["date_diff", make_date_diff], ["date_trunc_to_day", make_date_trunc_to_day], ["first_of_month", make_first_of_month], ["end_of_month", make_end_of_month]]
     special_overrides = [is_empty, ["IIF", _make_iif], ["IS_IN", _make_is_in], length]
-    other = [["RUNTIME_ERROR", make_runtime_error_op], ["SAFE_CAST", _safe_cast], ["FLOAT_TO_TEXT", _float_to_text], ["AT_LOCAL_TIME", _make_at_local_time], ["ROW_NUMBER_IN_GROUP", _make_row_number_in_group]]
+    other = [["RUNTIME_ERROR", make_runtime_error_op], ["SAFE_CAST", _safe_cast], ["FLOAT_TO_TEXT", _float_to_text], ["AT_LOCAL_TIME", _make_at_local_time], ["ROW_NUMBER_IN_GROUP", _make_row_number_in_group]] + Format_SQL.operations format_syntax
     windows = [["LEAD", _make_lead_lag "LEAD"], ["LAG", _make_lead_lag "LAG"], ["LEAD_CLOSEST", _make_lead_lag_closest_value "LEAD"], ["LAG_CLOSEST", _make_lead_lag_closest_value "LAG"], ["GROUP_NUMBER_STANDARD_DEVIATION_POPULATION", make_group_number_standard_deviation "STDEVP"], ["GROUP_NUMBER_STANDARD_DEVIATION_SAMPLE", make_group_number_standard_deviation "STDEV"]]
     my_mappings = text + counts + arith_extensions + numbers + bool + stats + date_ops + special_overrides + other + windows
     Base_Generator.base_dialect_operations . extend_with my_mappings
@@ -1339,7 +1343,7 @@ private _safe_cast arguments:Vector metadata:Safe_Cast_Metadata -> SQL_Builder =
     only_where conditions result = SQL_Builder.code "CASE WHEN " ++ SQL_Builder.join " AND " conditions ++ " THEN " ++ result ++ " END"
 
     if metadata.source.is_text.not then try_convert arguments.first else
-        text = SQL_Builder.code "TRIM(N'"+Conversion_Helpers.white_space_text+"' FROM CAST(" ++ arguments.first ++ " AS NVARCHAR(4000)) COLLATE Latin1_General_100_BIN2)"
+        text = _trimmed_text arguments.first
         part start length of=text = SQL_Builder.code "SUBSTRING(" ++ of ++ (", "+start.to_text+", "+length.to_text+")")
         digits count = "[0-9]".repeat count
         date = digits 4 + "-" + digits 2 + "-" + digits 2
@@ -1367,6 +1371,9 @@ private _safe_cast arguments:Vector metadata:Safe_Cast_Metadata -> SQL_Builder =
             _ ->
                 has_places = target.is_integer.not && target != Value_Type.Byte
                 _if_number text has_places (try_convert (SQL_Builder.code "REPLACE(REPLACE(REPLACE(" ++ text ++ ", ',', ''), '(', '-'), ')', '')"))
+
+private _trimmed_text value:SQL_Builder -> SQL_Builder =
+    SQL_Builder.code "TRIM(N'"+Conversion_Helpers.white_space_text+"' FROM CAST(" ++ value ++ " AS NVARCHAR(4000)) COLLATE Latin1_General_100_BIN2)"
 
 ## Note [The First And The Last Day Are In UTC]
    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1414,3 +1421,100 @@ private _if_number text:SQL_Builder has_places:Boolean converted:SQL_Builder -> 
     first = if has_places then "[.0]" else "0"
     begins = SQL_Builder.code "(" ++ shape ++ (" LIKE '"+first+"%' OR ") ++ shape ++ (" LIKE '[-+(]"+first+"%')")
     SQL_Builder.code "CASE WHEN " ++ rest ++ (" IN ("+allowed+") AND ") ++ begins ++ " AND " ++ shape ++ " LIKE '%0%' AND " ++ shape ++ " NOT LIKE '%.%,%' THEN " ++ converted ++ " END"
+
+## See Note [Formats Are Built From Parts].
+private format_syntax -> Format_Syntax =
+    sql = SQL_Builder.code
+    pad text width = sql "RIGHT(N'"+("0".repeat width)+"' + " ++ text ++ (", "+width.to_text+")")
+    pad_at_least text width =
+        sql "RIGHT(N'"+("0".repeat width)+"' + " ++ text ++ ", CASE WHEN LEN(" ++ text ++ (") > "+width.to_text+" THEN LEN(") ++ text ++ (") ELSE "+width.to_text+" END)")
+    drop_last_zeros text count may_lose_point =
+        ## `RTRIM` takes spaces only, before SQL Server 2022. The bar marks the end,
+           as the point may only go there.
+        end = sql "REPLACE(RTRIM(REPLACE(RIGHT(" ++ text ++ (", "+count.to_text+"), N'0', N' ')), N' ', N'0')")
+        start = sql "LEFT(" ++ text ++ ", LEN(" ++ text ++ (") - "+count.to_text+")")
+        if may_lose_point.not then sql "(" ++ start ++ " + " ++ end ++ ")" else
+            sql "REPLACE(REPLACE(" ++ start ++ " + " ++ end ++ " + N'|', N'.|', N''), N'|', N'')"
+    drop_first_zero text = sql "CASE WHEN " ++ text ++ " LIKE N'0%' THEN STUFF(" ++ text ++ ", 1, 1, N'') ELSE " ++ text ++ " END"
+    date_part field value = case field of
+        "day_of_week" -> sql "((DATEPART(weekday, " ++ value ++ ") + @@DATEFIRST - 2) % 7 + 1)"
+        _ -> sql "DATEPART("+field+", " ++ value ++ ")"
+    fraction value = sql "RIGHT(N'00000000' + CAST(DATEPART(nanosecond, " ++ value ++ ") AS NVARCHAR(10)), 9)"
+    is_negative_zero value = sql "(" ++ value ++ " = 0 AND CAST(" ++ value ++ " AS NVARCHAR(40)) = N'-0')"
+    is_nan _ = Nothing
+    has_shape text shape = text ++ (" LIKE N'"+(shape.replace "'" "''")+"'")
+    trimmed text = _trimmed_text text
+    with_value value result = result value
+    Format_Syntax.Value "N" "+" "SUBSTRING" "LEN" "NVARCHAR(40)" ..Four_Digits pad pad_at_least drop_last_zeros drop_first_zero date_part fraction 9 _format_digits is_negative_zero is_nan True has_shape trimmed with_value _read_moment
+
+private _read_moment text:SQL_Builder source:SQL_Builder target:Value_Type type:SQL_Builder -> SQL_Builder =
+    sql = SQL_Builder.code
+    try_convert new_type = sql "TRY_CONVERT(" ++ new_type ++ ", " ++ text ++ ")"
+    case target of
+        ## See Note [The First And The Last Day Are In UTC]. The look at the source
+           comes first, as it is short.
+        Value_Type.Date_Time True ->
+            local_time = _at_local_time (try_convert (sql "DATETIME2"))
+            may_be_one = sql "(" ++ source ++ " LIKE N'%9999%' OR " ++ source ++ " LIKE N'%0001%')"
+            sql "CASE WHEN " ++ may_be_one ++ " AND LEFT(" ++ text ++ (", 10) IN ("+first_and_last_day+") THEN ") ++ try_convert type ++ " ELSE " ++ local_time ++ " END"
+        _ -> try_convert type
+
+## The `digits` of a `Format_Syntax`.
+private _format_digits value:SQL_Builder source:Value_Type places:Integer shift:Integer is_grouped:Boolean -> SQL_Builder =
+    sql = SQL_Builder.code
+    factor = if shift == 0 then "" else " * " + (10^shift).to_text
+    as_text number = sql "CAST(" ++ number ++ " AS NVARCHAR(45))"
+
+    ## The last argument of `ROUND` makes it cut a number off. The pattern finds the
+       halves that go down to an even digit.
+    round number old_places new_places =
+        half = "%[02468]" + (if new_places == 0 then "." else "") + "5" + ("0".repeat old_places-new_places-1)
+        cut_off = sql "CASE WHEN " ++ as_text number ++ (" LIKE N'"+half+"' THEN 1 ELSE 0 END")
+        as_text (sql "CAST(ROUND(" ++ number ++ (", "+new_places.to_text+", ") ++ cut_off ++ (") AS DECIMAL(38, "+new_places.to_text+"))"))
+
+    ## The groups are marked in a text of a fixed length, whose first characters are
+       spaces. So it needs the value only once.
+    grouped text whole = if is_grouped.not then text else
+        end = whole + 1
+        size = whole + (if places == 0 then 0 else places+1)
+        filled = sql "RIGHT(SPACE("+size.to_text+") + " ++ text ++ (", "+size.to_text+")")
+        positions = 1.up_to ((whole-1).div 3) include_end=True . map (group-> end - 3*group)
+        marked = positions.fold filled old-> position-> sql "STUFF(" ++ old ++ (", "+position.to_text+", 0, N',')")
+        sql "LTRIM(REPLACE(" ++ marked ++ ", N' ,', N''))"
+
+    case source of
+        Value_Type.Float _ ->
+            number = sql "ABS(" ++ value ++ factor ++ ")"
+            ## The cast of a `FLOAT` to a decimal number is exact, so this is enough to
+               see on which side of a half it is.
+            less_than digits = number ++ (" < "+(10^(digits - places) - 1).to_text)
+            short = round (sql "CAST(" ++ number ++ (" AS DECIMAL(38, "+(20+places).to_text+"))")) 20+places places
+            # See Note [Rounding As In Memory]: 15 or 16 digits if they are enough, or else 17.
+            decimal = sql "CAST(" ++ number ++ (" AS DECIMAL(38, "+places.to_text+"))")
+            with_digits count = sql "ROUND(" ++ decimal ++ (", "+count.to_text+" - LEN(CAST(FLOOR(") ++ decimal ++ ") AS NVARCHAR(45))))"
+            is_enough count = sql "CAST(" ++ with_digits count ++ " AS FLOAT) = " ++ number
+            cases = [[number ++ (" >= 1e"+(15-places).to_text+" AND ") ++ is_enough 15, as_text (with_digits 15)], [less_than 16 ++ " OR " ++ less_than 17 ++ " AND NOT " ++ is_enough 16, short], [is_enough 16, as_text (with_digits 16)]]
+            text = sql "CASE" ++ SQL_Builder.join "" (cases.map pair-> sql " WHEN " ++ pair.first ++ " THEN " ++ pair.second) ++ " ELSE " ++ as_text (with_digits 17) ++ " END"
+            # Only numbers of more than 38 digits come to `FORMAT`, as it is slow.
+            own_pattern = (if is_grouped then "#,##0" else "0") + Format_SQL.point_and_zeros places
+            sql "CASE WHEN " ++ number ++ (" < 1e"+(37-places).to_text+" THEN ") ++ grouped text 37-places ++ " ELSE FORMAT(" ++ number ++ (", N'"+own_pattern+"', N'en-US') END")
+        Value_Type.Decimal precision scale ->
+            old_places = scale.if_nothing 0
+            new_places = places + shift
+            whole = (precision.if_nothing 38) - old_places + 1
+            positive = sql "ABS(" ++ value ++ ")"
+            rounded = if old_places > new_places then round positive old_places new_places else
+                zeros = Format_SQL.point_and_zeros new_places . drop (if old_places == 0 then 0 else old_places+1)
+                if zeros == "" then as_text positive else sql "(" ++ as_text positive ++ (" + N'"+zeros+"')")
+            moved = if shift == 0 then rounded else
+                # The point goes further right, and the zeros before the first digit go.
+                size = whole + new_places
+                filled = sql "RIGHT(REPLICATE(N'0', "+size.to_text+") + REPLACE(" ++ rounded ++ (", N'.', N''), "+size.to_text+")")
+                start = sql "PATINDEX(N'%[^0]%', LEFT(" ++ filled ++ (", "+(size-places-1).to_text+") + N'1')")
+                digits = sql "SUBSTRING(LEFT(" ++ filled ++ (", "+(size-places).to_text+"), ") ++ start ++ (", "+size.to_text+")")
+                if places == 0 then digits else sql "(" ++ digits ++ " + N'.' + RIGHT(" ++ filled ++ (", "+places.to_text+"))")
+            grouped moved whole+shift
+        _ ->
+            number = if shift == 0 then value else sql "(CAST(" ++ value ++ " AS DECIMAL(22, 0))" ++ factor ++ ")"
+            text = sql "REPLACE(" ++ as_text number ++ ", N'-', N'')"
+            grouped (if places == 0 then text else sql "(" ++ text ++ (" + N'"+(Format_SQL.point_and_zeros places)+"')")) 19+shift

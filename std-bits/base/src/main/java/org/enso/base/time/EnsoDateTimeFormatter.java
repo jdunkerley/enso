@@ -16,6 +16,13 @@ import java.util.Locale;
 public interface EnsoDateTimeFormatter {
   public String describe();
 
+  /** The pattern, or the name of a constant. {@code null} if it was made from a Java formatter. */
+  public String getOriginalPattern();
+
+  public FormatterKind getFormatterKind();
+
+  public Locale getLocale();
+
   public LocalDate parseLocalDate(String dateString);
 
   public ZonedDateTime parseZonedDateTime(String dateString);

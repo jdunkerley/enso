@@ -29,6 +29,7 @@ import project.DB_Column.DB_Column
 import project.DB_Table.DB_Table
 import project.Internal.Common.Conversion_Helpers
 import project.Internal.Common.Conversion_Helpers.Conversion
+import project.Internal.Common.Format_Helpers
 import project.Internal.DB_Viz_Source.DB_Viz_Source
 import project.Internal.Helpers
 import project.Internal.IR.Internal_Column.Internal_Column
@@ -553,8 +554,22 @@ type DB_Column_Implementation
         convert_columns this_column.context [this_column] (prepare_parse _ type format on_problems) on_problems (_.first)
 
     format (this_column : Column & DB_Column) (format : Text | Date_Time_Formatter | Column) locale:Locale =
-        if format != "" || locale != Locale.default then Error.throw (Unsupported_Database_Operation.Error "Custom formatting")
-        DB_Column_Implementation.cast this_column Value_Type.Char on_problems=Problem_Behavior.Ignore
+        value_type = this_column.value_type
+        connection = this_column.connection
+        case format of
+            _ : Column -> Error.throw (Unsupported_Database_Operation.Error "A format taken from a column is")
+            # As in memory, the language does not matter without a format.
+            "" -> DB_Column_Implementation.cast this_column Value_Type.Char on_problems=Problem_Behavior.Ignore
+            _ -> case value_type of
+                Value_Type.Boolean ->
+                    values = Data_Formatter.Value.with_format value_type format
+                    values.if_not_error <|
+                        this_column.iif values.true_values.first values.false_values.first . rename this_column.name
+                _ ->
+                    new_expression = Format_Helpers.format connection this_column.expression value_type format locale
+                    new_expression.if_not_error <|
+                        text_type = connection.type_mapping.value_type_to_sql Value_Type.Char Problem_Behavior.Ignore
+                        DB_Column.new this_column.name connection (SQL_Type_Reference.from_constant text_type) new_expression this_column.context
 
     json_stringify (this_column : Column & DB_Column) =
         _ = [this_column]
@@ -715,10 +730,14 @@ make_unary_op this_column op_kind new_name=Nothing =
    is nothing to do.
 prepare_parse (this_column : Column & DB_Column) (type : Value_Type | Auto) (format : Text | Data_Formatter) on_problems:Problem_Behavior =
     if type == Auto then Error.throw (Unsupported_Database_Operation.Error "`Auto` parse type")
-    if format != "" then Error.throw (Unsupported_Database_Operation.Error "Custom formatting")
     if this_column.value_type.is_same_type type then this_column else
         Value_Type_Checks.is_text this_column
-        _prepare_conversion this_column type on_problems
+        if format == "" then _prepare_conversion this_column type on_problems else
+            formatter = case format of
+                _ : Text -> Data_Formatter.Value.with_format type format
+                _ -> format
+            formatter.if_not_error <|
+                _prepare_conversion this_column type on_problems (Format_Helpers.convert _ _ _ _ formatter)
 
 ## ---
    private: true
@@ -728,10 +747,10 @@ prepare_cast (this_column : Column & DB_Column) value_type:Value_Type on_problem
     check_cast_compatibility this_column.value_type value_type allow_unsupported=True
     _prepare_conversion this_column value_type on_problems
 
-private _prepare_conversion (this_column : Column & DB_Column) value_type:Value_Type on_problems:Problem_Behavior =
+private _prepare_conversion (this_column : Column & DB_Column) value_type:Value_Type on_problems:Problem_Behavior convert=Conversion_Helpers.convert =
     target_sql_type = this_column.connection.type_mapping.value_type_to_sql value_type on_problems
     target_sql_type.if_not_error <|
-        Conversion_Helpers.convert this_column.connection this_column.context (Internal_Column.from this_column) target_sql_type
+        convert this_column.connection this_column.context (Internal_Column.from this_column) target_sql_type
 
 ## ---
    private: true

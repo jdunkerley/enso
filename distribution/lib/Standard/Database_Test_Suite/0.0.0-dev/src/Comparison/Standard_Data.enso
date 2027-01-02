@@ -101,6 +101,47 @@ dates_in_texts -> Case_Data =
 ## ---
    private: true
    ---
+   Dates and times to write in a format: years with fewer than four digits, and
+   the hours at noon and midnight.
+dates_to_format -> Case_Data =
+    at year month day hour=0 minute=0 second=0 millisecond=0 = Date_Time.new year month day hour minute second millisecond zone=Time_Zone.utc
+    id = ["id", 1.up_to 9 . to_vector]
+    d = ["d", [Date.new 2024 3 5, Date.new 999 12 31, Date.new 44 1 9, Date.new 1949 5 1, Date.new 2000 10 20, Nothing, Date.new 9999 8 31, Date.new 2049 7 4]]
+    dt = ["dt", [at 2024 1 5 0 5 9, at 2024 2 6 12 0 0 120, at 2023 11 30 23 59 59 999, at 2024 12 31 9 30, at 1999 12 1 1 2 3 4, Nothing, at 2024 1 1, at 2024 1 2 13 45 50 500]]
+    time = ["time", [Time_Of_Day.new 0 5 9, Time_Of_Day.new 12 0 0 120, Time_Of_Day.new 23 59 59 999, Time_Of_Day.new 9 30, Time_Of_Day.new 1 2 3 4, Nothing, Time_Of_Day.new 0 0, Time_Of_Day.new 13 45 50 500]]
+    Case_Data.Value "dates_to_format" [id, d, dt, time] needs=Dialect_Flag.Supports_Date_Formats
+
+## ---
+   private: true
+   ---
+   Texts in formats that `parse` is given, and texts that are not quite in them.
+formatted_texts -> Case_Data =
+    id = ["id", 1.up_to 16 . to_vector]
+    day = ["day", ["29/02/2024", "29/02/2023", "31/04/2024", "1/2/2024", "01/12/1999x", "01/12/0999", "01/12/12024", " 05/03/2024 ", "05-03-2024", "2024-03-05", "00/01/2024", "01/13/2024", "01/12/24", "", Nothing]]
+    short = ["short", ["29/2/2024", "29/2/2023", "31/4/2024", "1/2/2024", "01/12/1999", "1/12/0999", "1/12/12024", "32/1/2024", "5/3/24", "5//2024", "0/1/2024", "1/0/2024", "1/2/2024 ", "a/b/2024", Nothing]]
+    century = ["century", ["010149", "010150", "310299", "311299", "290200", "290201", "0101", "010124x", "01 124", "311249", "311250", "000000", "010100", "", Nothing]]
+    named = ["named", ["5 March 2024", "5 MARCH 2024", "05 march 2024", "31 December 1999", "5 Mar 2024", "5 Marhc 2024", "5 Maerz 2024", "31 June 2024", "29 February 2024", "29 February 2023", "5  May 2024", "1 May 2024", "1 Mai 2024", "", Nothing]]
+    russian = ["russian", ["5 марта 2024", "5 МАРТА 2024", "5 март 2024", "1 мая 2024", "5 March 2024", "31 июня 2024", "30 июня 2024", "", "1", "2", "3", "4", "5", "6", Nothing]]
+    clock = ["clock", ["1:05 PM", "01:05 pm", "12:00 AM", "12:30 PM", "13:00 PM", "0:30 AM", "1:60 AM", "1:05", "1:05 XM", "11:59 PM", " 2:03 AM ", "1.05 PM", "1:5 PM", "", Nothing]]
+    time = ["time", ["10:11", "10:11:12", "10:11:12.5", "10:11:12.123456", "25:00", "10:60", "10:11:60", "10:11:", "1:02", "23:59:59", "00:00", "10-11", "10:11:12.", "", Nothing]]
+    moment = ["moment", ["05/03/2024 10:11", "05/03/2024 23:59", "05/03/2024 25:00", "05/03/2024", "31/04/2024 10:11", "05/03/2024T10:11", "05/03/2024 10:11:12", "2024-03-05", "2024-03-05 10:11", "5/3/2024 10:11", "05/03/1999 10:11", "x", "1", "", Nothing]]
+    truth = ["truth", ["Yes", "No", "yes", "NO", " Yes ", "Y", "True", "Yes No", "a", "b", "c", "d", "e", "", Nothing]]
+    Case_Data.Value "formatted_texts" [id, day, short, century, named, russian, clock, time, moment, truth] needs=Dialect_Flag.Supports_Date_Formats
+
+## ---
+   private: true
+   ---
+   Numbers to write in a format: halves of every kind, those whose floating-point
+   number is a little less or more than what is written here, and large ones.
+numbers_to_format -> Case_Data =
+    id = ["id", 1.up_to 18 . to_vector]
+    f = ["f", [0.5, 1.5, 2.5, -2.5, 0.125, 0.375, 1.115, 2.675, -0.001, 1234567.891, -1234.5, 0.0, 12345678901234.125, 0.145, 999999.995, Nothing, 1000.0]]
+    i = ["i", [0, 1, -1, 7, 999, 1000, -1000, 123456, 1234567, -9223372036854775808, 9223372036854775807, 12, 100, -5, 42, Nothing, 1000000000]]
+    Case_Data.Value "numbers_to_format" [id, f, i] needs=Dialect_Flag.Supports_Number_Formats
+
+## ---
+   private: true
+   ---
    Exact decimal numbers, with more digits than a floating-point number keeps.
 decimals -> Case_Data =
     id = ["id", [1, 2, 3, 4]]

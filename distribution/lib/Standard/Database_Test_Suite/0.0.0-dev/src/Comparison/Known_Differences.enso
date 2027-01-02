@@ -67,6 +67,8 @@ type Known_Differences
         list.append (Known_Difference.Value "min([f], 1)" ["SQLite"] nan "2 | NaN" "2 | 1")
         list.append (Known_Difference.Value "max([f], 1)" ["SQLite"] nan "2 | NaN" "2 | 1")
 
+        list.append (Known_Difference.Value "no number as 0.0" ["SQLite"] nan "2 | 'NaN'" "2 | Nothing")
+        list.append (Known_Difference.Value "no number as 0.0" ["SQL Server"] nan "2 | 'NaN'; 3 | '∞ x'; 4 | '-∞ x'" "2 | Nothing; 3 | Nothing; 4 | Nothing")
         nan_big = "bug: NaN counts as larger than every number."
         list.append (Known_Difference.Value "[f] > 1" ["DuckDB", "PostgreSQL"] nan_big "2 | False" "2 | True")
         list.append (Known_Difference.Value "f filtered, greater" ["DuckDB", "PostgreSQL"] nan_big "" "2 | NaN")
@@ -205,6 +207,13 @@ type Known_Differences
         own_infinity = "DuckDB writes infinity as `inf`, and reads it again."
         list.append (Known_Difference.Value "texts with NaN and infinity" ["DuckDB"] own_infinity "6 | Nothing; warnings: Invalid_Format" "6 | Infinity; warnings: none")
 
+        years = "SQL Server has no year after 9999."
+        ["read dd/MM/yyyy", "read d/M/yyyy", "read the first of two formats"].each name->
+            list.append (Known_Difference.Value name ["SQL Server"] years "7 | +12024-12-01" "7 | Nothing")
+        list.append (Known_Difference.Value "read two columns" ["SQL Server"] years "7 | +12024-12-01 | +12024-12-01 | '0101' | '5 Maerz 2024' | '30 июня 2024' | '1:60 AM' | '10:11:60' | '05/03/2024 10:11:12' | 'True'" "7 | Nothing | Nothing | '0101' | '5 Maerz 2024' | '30 июня 2024' | '1:60 AM' | '10:11:60' | '05/03/2024 10:11:12' | 'True'")
+        list.append (Known_Difference.Value "read and write another format" ["SQL Server"] years "7 | '12024-12-01 24'" "7 | Nothing")
+        digits = "A float has about 17 digits. After them DuckDB writes those of its exact value, and memory zeros."
+        list.append (Known_Difference.Value "a large float as #,##0" ["DuckDB"] digits "4 | '1,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000'" "4 | '1,000,000,000,000,000,052,532,413,974,404,335,021,972,656,250,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000,000'")
         wrap = "Not built for databases."
         list.append_vector_range (Known_Difference.refused ["the second row of each", "offset, around"] ["DuckDB", "PostgreSQL", "SQLite", "SQL Server"] wrap)
 

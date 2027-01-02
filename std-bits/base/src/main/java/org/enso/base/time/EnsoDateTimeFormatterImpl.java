@@ -81,12 +81,19 @@ final class EnsoDateTimeFormatterImpl implements EnsoDateTimeFormatter {
     return formatter;
   }
 
+  @Override
   public String getOriginalPattern() {
     return originalPattern;
   }
 
+  @Override
   public FormatterKind getFormatterKind() {
     return formatterKind;
+  }
+
+  @Override
+  public Locale getLocale() {
+    return formatter.getLocale();
   }
 
   private String normaliseInput(String dateString) {

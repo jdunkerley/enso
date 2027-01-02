@@ -734,7 +734,6 @@ type DB_Table_Implementation
         convert_columns this_table.context to_parse (prepare_parse _ type format on_problems) on_problems (_replace_columns this_table)
 
     format (this_table : Table & DB_Table) (columns : Vector (Text | Integer | Regex | By_Type) | Text | Integer | Regex | By_Type) (format : Text | Date_Time_Formatter | DB_Column) locale:Locale error_on_missing_columns:Boolean on_problems:Problem_Behavior =
-        if format != "" || locale != Locale.default then Error.throw (Unsupported_Database_Operation.Error "Custom formatting")
         selected = this_table.columns_helper.select_columns columns Case_Sensitivity.Default reorder=False error_on_missing_columns=error_on_missing_columns on_problems=on_problems error_on_empty=False . map this_table.make_column
         selected.fold this_table table-> column_to_format->
             new_column = column_to_format.format format locale

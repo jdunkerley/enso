@@ -1,0 +1,365 @@
+## ---
+   private: true
+   ---
+   Custom formats of dates, times, numbers and Booleans in a database: what a
+   pattern means, what is refused, and the expressions that write and read it.
+   See Note [Formats Are Built From Parts].
+
+from Standard.Base import all
+import Standard.Base.Data.Vector.No_Wrap
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
+import Standard.Base.Errors.Time_Error.Time_Error
+import Standard.Base.Internal.Time.Format.Parser
+import Standard.Base.Internal.Time.Format.Tokenizer.Tokenizer
+from Standard.Base.Internal.Time.Format.Parser import Common_Nodes, Numeric_Representation, Standard_Date_Patterns, Text_Representation, Time_Patterns, Two_Digit_Year_Representation
+
+from Standard.Table import Auto, Data_Formatter, Value_Type
+from Standard.Table.Errors import Invalid_Format
+from Standard.Table.Internal.Column_Format import handle_illegal_argument_exception
+
+import project.Dialects.Dialect_Flag.Dialect_Flag
+import project.Internal.Common.Conversion_Helpers
+import project.Internal.Common.Conversion_Helpers.Conversion
+import project.Internal.Common.Format_SQL
+import project.Internal.Common.Format_SQL.Format_Part
+import project.Internal.Common.Format_SQL.Format_Piece
+import project.Internal.Common.Format_SQL.Number_Format
+import project.Internal.Common.Format_SQL.Parse_Format
+import project.Internal.IR.Internal_Column.Internal_Column
+import project.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
+import project.Internal.IR.SQL_IR_Source.SQL_IR_Source
+import project.Internal.SQL_Type_Reference.SQL_Type_Reference
+import project.SQL.SQL_Type
+from project.Errors import Unsupported_Database_Operation
+
+polyglot java import java.text.DecimalFormat
+polyglot java import java.text.DecimalFormatSymbols
+polyglot java import org.enso.base.time.FormatterKind
+
+## ---
+   private: true
+   ---
+   The expression that writes a date, a time or a number as `Column.format` does
+   in memory.
+
+   ## Arguments
+    - `value`: The expression to write.
+    - `value_type`: Its type.
+    - `format`: The pattern, not an empty one.
+    - `locale`: The language, if it is not the default one.
+format connection (value : SQL_IR_Expression) (value_type : Value_Type) (format : Text | Date_Time_Formatter) locale:Locale -> SQL_IR_Expression =
+    dialect = connection.dialect
+    if value_type.is_date_or_time then
+        _if_supported dialect Dialect_Flag.Supports_Date_Formats <|
+            formatter = format : Date_Time_Formatter
+            # As in memory: the formatter keeps its language unless another one is asked for.
+            pattern = Moment_Pattern.read (if locale == Locale.default then formatter else formatter.with_locale locale)
+            parts = _written_parts pattern value_type
+            parts.if_not_error <|
+                SQL_IR_Expression.Operation "FORMAT_DATE_TIME" [value] parts
+    else
+        if value_type.is_numeric.not then Error.throw (Illegal_Argument.Error "Cannot format a Column of type "+value_type.to_text) else
+            _if_supported dialect Dialect_Flag.Supports_Number_Formats <|
+                number_format = _number_format (format : Text) value_type locale
+                number_format.if_not_error <|
+                    SQL_IR_Expression.Operation "FORMAT_NUMBER" [value] number_format
+
+## ---
+   private: true
+   ---
+   The conversion that `parse` makes of a column of texts with a formatter.
+
+   ## Arguments
+    - `connection`: The connection.
+    - `context`: The context of the table.
+    - `column`: The column of texts.
+    - `target_type`: The SQL type to read the texts as.
+    - `formatter`: The formats of every type.
+convert connection (context : SQL_IR_Source) (column : Internal_Column) (target_type : SQL_Type) (formatter : Data_Formatter) -> Conversion =
+    dialect = connection.dialect
+    mapping = connection.type_mapping
+    target = mapping.sql_type_to_value_type target_type
+    type_name = SQL_IR_Expression.Literal (mapping.sql_type_to_text target_type)
+    usual = Conversion_Helpers.convert connection context column target_type
+    read_with parse_format = SQL_IR_Expression.Operation "PARSE_WITH_FORMAT" [column.expression, type_name] parse_format
+    has_patterns = dialect.flagged Dialect_Flag.Supports_Regex_Match
+    ## As in memory, the first format that a text has reads it.
+    read_moments (texts_or_formats : Vector) usual_name =
+        formats = texts_or_formats.map on_problems=No_Wrap.Value (format-> (format : Date_Time_Formatter))
+        expressions = formats.if_not_error <| formats.map on_problems=No_Wrap.Value format->
+            pattern = Moment_Pattern.read format usual_name
+            pattern.if_not_error <| if pattern.is_nothing then usual.column.expression else
+                variants = _read_variants pattern target has_patterns
+                variants.if_not_error <| read_with (Parse_Format.Moment target variants)
+        expressions.if_not_error <|
+            # A formatter warns, for example, of an hour up to 12 without AM or PM.
+            warnings = formats.flat_map .deferred_parsing_warnings
+            Problem_Behavior.Report_Warning.attach_problems_after (_conversion column target target_type expressions) warnings
+
+    if formatter.trim_values.not then _refuse "A `Data_Formatter` that keeps the spaces around a text is" else
+        if target.is_numeric then
+            is_usual = formatter.decimal_point == Auto && formatter.thousand_separator == "" && formatter.allow_exponential_notation.not
+            if is_usual then usual else _refuse "A format to read numbers is"
+        else
+            _if_supported dialect Dialect_Flag.Supports_Date_Formats <| case target of
+                Value_Type.Date -> read_moments formatter.date_formats "iso_date"
+                Value_Type.Time -> read_moments formatter.time_formats "iso_time"
+                Value_Type.Date_Time _ -> read_moments formatter.datetime_formats+formatter.date_formats "default_enso_zoned_date_time"
+                Value_Type.Boolean ->
+                    shapes values = values.map (_exact_shape _ has_patterns)
+                    _conversion column target target_type [read_with (Parse_Format.Truth (shapes formatter.true_values) (shapes formatter.false_values))]
+                _ -> Error.throw (Illegal_Argument.Error "Unsupported value type: "+target.to_display_text)
+
+private _conversion column:Internal_Column target:Value_Type target_type:SQL_Type expressions:Vector -> Conversion =
+    operation = SQL_IR_Expression.Operation
+    converted = if expressions.length == 1 then expressions.first else operation "COALESCE" expressions
+    was_bad = operation "AND" [operation "NOT" [operation "IS_NULL" [column.expression]], operation "IS_NULL" [converted]]
+    bad_value = operation "CASE" [was_bad, column.expression, SQL_IR_Expression.Literal "NULL"]
+    new_column = Internal_Column.Value column.name (SQL_Type_Reference.from_constant target_type) converted
+    Conversion.Value new_column bad_value count-> examples->
+        Invalid_Format.Error column.name target count examples
+
+private _if_supported dialect flag:Dialect_Flag ~action =
+    if dialect.flagged flag then action else _refuse "Custom formatting"
+
+private _refuse what:Text = Error.throw (Unsupported_Database_Operation.Error what)
+
+## ---
+   private: true
+   ---
+   A pattern for a date or a time, as Enso's own parser takes it apart.
+type Moment_Pattern
+    ## ---
+       private: true
+       ---
+    private Value (pattern : Text) (locale : Locale) (nodes : Vector)
+
+    ## ---
+       private: true
+       ---
+       Gives `Nothing` for the constant formatter of the name `usual_name`, which is
+       how `parse` reads without a format.
+    read (formatter : Date_Time_Formatter) usual_name:Text="" -> Moment_Pattern | Nothing =
+        java_formatter = formatter.underlying
+        kind = java_formatter.getFormatterKind
+        name = java_formatter.getOriginalPattern
+        of_simple_pattern text =
+            nodes = Tokenizer.tokenize text |> Parser.parse_simple_date_pattern
+            Moment_Pattern.Value text (Locale.from_java java_formatter.getLocale) nodes
+        if kind == FormatterKind.SIMPLE then of_simple_pattern name else
+            if kind == FormatterKind.ISO_WEEK_DATE then _refuse "The week-based year in the format `"+name+"` is" else
+                if kind == FormatterKind.RAW_JAVA then _refuse "A Java format is" else
+                    if name == usual_name then Nothing else
+                        if name == "iso_date" then of_simple_pattern "yyyy-MM-dd" else
+                            _refuse "The format `Date_Time_Formatter."+name+"` is"
+
+    ## ---
+       private: true
+       ---
+       The names of the months, of the days of the week or of the halves of a day.
+    names self pattern:Text values:Vector -> Vector Text =
+        formatter = Date_Time_Formatter.from_simple_pattern pattern . with_locale self.locale
+        values.map (_.format formatter)
+
+    ## ---
+       private: true
+       ---
+       The part of a node that is no section.
+    to_part self node -> Format_Part =
+        month_names pattern = self.names pattern (1.up_to 13 . map (Date.new 2024 _ 1))
+        # The first of January 2024 was a Monday.
+        day_names pattern = self.names pattern (1.up_to 8 . map (Date.new 2024 1 _))
+        case node of
+            Common_Nodes.Literal text -> Format_Part.Literal text
+            Standard_Date_Patterns.Year representation -> case representation of
+                Two_Digit_Year_Representation.Value max_year -> Format_Part.Year_Of_Century max_year
+                Numeric_Representation.Value digits -> Format_Part.Year digits
+            Standard_Date_Patterns.Quarter representation -> Format_Part.Number "quarter" representation.digits
+            Standard_Date_Patterns.Month representation -> case representation of
+                Numeric_Representation.Value digits -> Format_Part.Number "month" digits
+                Text_Representation.Short_Form -> Format_Part.Name "month" (month_names "MMM")
+                Text_Representation.Long_Form -> Format_Part.Name "month" (month_names "MMMM")
+            Standard_Date_Patterns.Day_Of_Month representation -> Format_Part.Number "day" representation.digits
+            Standard_Date_Patterns.Day_Of_Week representation ->
+                Format_Part.Name "day_of_week" (day_names (if representation == Text_Representation.Short_Form then "ddd" else "dddd"))
+            Time_Patterns.Hour representation is_24h ->
+                Format_Part.Number (if is_24h then "hour" else "hour12") representation.digits
+            Time_Patterns.AM_PM -> Format_Part.Name "half_day" (self.names "a" [Time_Of_Day.new 1, Time_Of_Day.new 13])
+            Time_Patterns.Minute representation -> Format_Part.Number "minute" representation.digits
+            Time_Patterns.Second representation -> Format_Part.Number "second" representation.digits
+            # A single `f` stands for as many digits as there are.
+            Time_Patterns.Fraction_Of_Second representation ->
+                Format_Part.Fraction (if representation.digits == 1 then 9 else representation.digits)
+            _ -> _refuse "The time zone in the format `"+self.pattern+"` is"
+
+## A date has no hour, and a time of day no month.
+private _has_part value_type:Value_Type part:Format_Part -> Boolean =
+    is_of_time = case part of
+        Format_Part.Number field _ -> ["hour", "hour12", "minute", "second"].contains field
+        Format_Part.Name field _ -> field == "half_day"
+        Format_Part.Fraction _ -> True
+        _ -> False
+    is_literal = case part of
+        Format_Part.Literal _ -> True
+        _ -> False
+    is_literal || (if is_of_time then value_type != Value_Type.Date else value_type != Value_Type.Time)
+
+private _written_parts pattern:Moment_Pattern value_type:Value_Type -> Vector Format_Part =
+    parts_of nodes =
+        groups = nodes.map on_problems=No_Wrap.Value node-> case node of
+            # As in memory, a section is left out if the value has not all of it.
+            Common_Nodes.Optional_Section inner ->
+                inner_parts = parts_of inner
+                if inner_parts.all (_has_part value_type) then inner_parts else []
+            _ -> [pattern.to_part node]
+        groups.flatten
+    parts = parts_of pattern.nodes
+    parts.if_not_error <| if parts.all (_has_part value_type) then parts else
+        Error.throw (Time_Error.Error "The format `"+pattern.pattern+"` has a part that a "+value_type.to_display_text+" has not.")
+
+## The variants in which a text may have the pattern: see
+   Note [Formats Are Built From Parts].
+private _read_variants pattern:Moment_Pattern target:Value_Type has_patterns:Boolean -> Vector (Vector Format_Piece) =
+    parts_of nodes = nodes.map on_problems=No_Wrap.Value node-> case node of
+        Common_Nodes.Optional_Section inner ->
+            inner_parts = parts_of inner
+            inner_parts.if_not_error <| Format_Part.Optional inner_parts
+        _ -> pattern.to_part node
+    parts = parts_of pattern.nodes
+    parts.if_not_error <| _check_readable pattern.pattern parts target . if_not_error <|
+        ## SQL Server checks the hour when it reads the result, but a date has none.
+        checks_hour = has_patterns.not && target == Value_Type.Date
+        variants = _variants_of parts has_patterns checks_hour True
+        # Each makes the query longer, by all its parts.
+        if variants.length <= 32 then variants else
+            _refuse "The format `"+pattern.pattern+"`, in which many parts may be shorter or longer (as `d` instead of `dd`), is"
+
+private _check_readable pattern:Text parts:Vector target:Value_Type =
+    field_of part = case part of
+        Format_Part.Number field _ -> field
+        Format_Part.Name field _ -> field
+        Format_Part.Year _ -> "year"
+        Format_Part.Year_Of_Century _ -> "year"
+        Format_Part.Fraction _ -> "fraction"
+        _ -> ""
+    all_of some = some.flat_map part-> case part of
+        Format_Part.Optional inner -> all_of inner
+        _ -> [field_of part]
+    fields = all_of parts . filter (!= "")
+    required = parts.map field_of
+    has field = fields.contains field
+    hours = fields.filter (field-> field == "hour" || field == "hour12")
+    missing what = Error.throw (Illegal_Argument.Error "The format `"+pattern+"` has no "+what+", so no "+target.to_display_text+" can be read with it.")
+
+    if has "quarter" then _refuse "The quarter in the format `"+pattern+"`, to read a date, is" else
+        if has "day_of_week" then _refuse "The day of the week in the format `"+pattern+"`, to read a date, is" else
+            if fields.distinct.length != fields.length || hours.length > 1 then _refuse "The format `"+pattern+"`, which has a part twice, is" else
+                if has "hour" && has "half_day" then _refuse "The format `"+pattern+"`, which has AM or PM and an hour up to 23, is" else
+                    if (["minute", "second", "fraction", "half_day"].any has) && hours.is_empty then missing "hour" else
+                        if target == Value_Type.Time then (if required.contains "hour" || required.contains "hour12" then Nothing else missing "hour") else
+                            if required.contains "month" . not then missing "month" else
+                                if has "year" && required.contains "year" . not then missing "year that is always there" else
+                                    # Without a year, it is the current one, and without a day, the first.
+                                    if has "year" || required.contains "day" then Nothing else missing "day and no year"
+
+private _variants_of parts:Vector has_patterns:Boolean checks_hour:Boolean is_end:Boolean -> Vector (Vector Format_Piece) =
+    last = parts.length - 1
+    ## One name may have any length, but then the others need one. That is no name in
+       a section, which may not be there.
+    lengths_of part = case part of
+        Format_Part.Name _ names -> names.map .length . distinct . length
+        _ -> 1
+    any_length = if is_end.not then Nothing else parts.index_of (part-> lengths_of part > 1)
+    parts.fold_with_index [[]] variants-> i-> part->
+        # More than these are refused, so they are not all made.
+        if variants.length > 32 then variants else
+            choices = if i == any_length then [[_name_of_any_length part has_patterns]] else
+                _choices part has_patterns checks_hour (is_end && i == last && any_length.is_nothing)
+            variants.flat_map variant-> choices.map (variant + _)
+
+private _name_of_any_length part:Format_Part has_patterns:Boolean -> Format_Piece =
+    # Without patterns, only the names that are looked for show if it is one.
+    shape = if has_patterns.not then "%" else "(" + (part.names.map (_shape _ True) . join "|") + ")"
+    Format_Piece.Value shape Nothing part
+
+## The ways in which a part can be written.
+
+   ## Arguments
+    - `part`: The part.
+    - `has_patterns`: If the shapes are regular expressions, and not of `LIKE`.
+    - `checks_hour`: If a wrong hour has to be found here, without patterns.
+    - `is_last`: If nothing stands after the part. Its length is then not needed,
+      as it ends where the text does.
+private _choices part:Format_Part has_patterns:Boolean checks_hour:Boolean is_last:Boolean -> Vector (Vector Format_Piece) =
+    piece shape length = [Format_Piece.Value shape length part]
+    digits count = "[0-9]".repeat count
+    # SQL Server counts an emoji as two characters.
+    length_of text = text.codepoints.fold 0 count-> code-> count + (if code > 0xFFFF && has_patterns.not then 2 else 1)
+    case part of
+        Format_Part.Literal text -> [[Format_Piece.Value (_shape text has_patterns) (length_of text) Nothing]]
+        Format_Part.Optional inner -> _variants_of inner has_patterns checks_hour is_last + [[]]
+        Format_Part.Number field width ->
+            one = if field == "month" || field == "day" then "[1-9]" else "[0-9]"
+            # SQL Server does not read a wrong month, day or hour.
+            two = case field of
+                "month" -> if has_patterns then ["(0[1-9]|1[0-2])"] else ["[01][0-9]"]
+                "day" -> if has_patterns then ["(0[1-9]|[12][0-9]|3[01])"] else ["[0-3][0-9]"]
+                "hour" -> if has_patterns then ["([01][0-9]|2[0-3])"] else if checks_hour then ["[01][0-9]", "2[0-3]"] else ["[0-2][0-9]"]
+                "hour12" -> if has_patterns then ["(0[0-9]|1[0-2])"] else if checks_hour then ["0[0-9]", "1[0-2]"] else ["[01][0-9]"]
+                _ -> ["[0-5][0-9]"]
+            zeros = "0".repeat ((width - 2).max 0)
+            two_digits = two.map shape-> piece zeros+shape (width.max 2)
+            if width == 1 then two_digits + [piece one 1] else two_digits
+        Format_Part.Year_Of_Century _ -> [piece (digits 2) 2]
+        Format_Part.Year width ->
+            longest = if has_patterns then 6 else 4
+            if has_patterns && is_last && width == 4 then [piece "[0-9]{4,6}" 6] else
+                lengths = [4] + (5.up_to longest+1 . to_vector) + (width.up_to 4 . to_vector)
+                lengths.filter (>= width) . map length-> piece (digits length) length
+        Format_Part.Name _ names ->
+            names.map length_of . distinct . map length->
+                shape = if has_patterns.not then "_".repeat length else
+                    "(" + (names.filter (name-> length_of name == length) . map (_shape _ True) . join "|") + ")"
+                piece shape length
+        Format_Part.Fraction max_digits ->
+            exactly length = piece (digits length) length
+            if is_last.not || max_digits == 1 then 1.up_to max_digits+1 . map exactly else
+                if has_patterns then [piece "[0-9]{1,"+max_digits.to_text+"}" max_digits] else
+                    ## SQL Server reads up to seven digits, and nothing else after them: so
+                       the shape does not have to say that.
+                    (8.up_to max_digits+1 . map exactly) + [piece "[0-9]%" 20]
+
+## The shape of a text, in upper or lower case, as memory reads it.
+private _shape text:Text has_patterns:Boolean -> Text =
+    shape_of character =
+        cases = Format_SQL.other_cases character
+        if cases.length == 1 then _exact_shape character has_patterns else "[" + cases.join + "]"
+    _characters text . map shape_of . join
+
+## The shape of a text and no other.
+private _exact_shape text:Text has_patterns:Boolean -> Text =
+    shape_of character =
+        if has_patterns.not then (if "%_[".contains character then "[" + character + "]" else character) else
+            # In the SQL, a question mark would look like a parameter.
+            if character == "?" then "[\x3F]" else
+                if "\^$.|*+()[]{}".contains character then "\" + character else character
+    _characters text . map shape_of . join
+
+private _characters text:Text -> Vector Text =
+    text.codepoints.map code-> Text.from_codepoints [code]
+
+private _number_format pattern:Text value_type:Value_Type locale:Locale -> Number_Format =
+    symbols = DecimalFormatSymbols.new locale.java_locale
+    java_format = handle_illegal_argument_exception pattern (DecimalFormat.new pattern symbols)
+    java_format.if_not_error <|
+        # It has a limit only in the scientific notation.
+        is_scientific = java_format.getMaximumIntegerDigits < 309
+        is_grouped = java_format.isGroupingUsed && java_format.getGroupingSize > 0
+        min_integer = java_format.getMinimumIntegerDigits
+        max_fraction = java_format.getMaximumFractionDigits
+        factor = java_format.getMultiplier
+        refused = [[is_scientific, "The scientific notation"], [pattern.contains "¤", "The currency sign `¤`"], [is_grouped && java_format.getGroupingSize != 3, "A group of other than three digits"], [is_grouped && min_integer > 1, "More than one `0` before the point, with groups of digits,"], [max_fraction > 14, "More than 14 decimal places"]] . find .first if_missing=Nothing
+        if refused.is_nothing.not then _refuse refused.second+" in the format `"+pattern+"` is" else
+            zero = symbols.getZeroDigit.to_text.codepoints.first
+            digits = Text.from_codepoints (0.up_to 10 . map (zero + _))
+            Number_Format.Value source=value_type shift=(if factor == 100 then 2 else if factor == 1000 then 3 else 0) min_integer=min_integer min_fraction=java_format.getMinimumFractionDigits max_fraction=max_fraction is_grouped=is_grouped ends_with_point=java_format.isDecimalSeparatorAlwaysShown positive=(Pair.new java_format.getPositivePrefix java_format.getPositiveSuffix) negative=(Pair.new java_format.getNegativePrefix java_format.getNegativeSuffix) symbols=(symbols.getGroupingSeparator.to_text + symbols.getDecimalSeparator.to_text + digits) infinity=symbols.getInfinity not_a_number=symbols.getNaN pattern=pattern language=locale.java_locale.toLanguageTag
