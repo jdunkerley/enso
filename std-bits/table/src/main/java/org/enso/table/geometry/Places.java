@@ -8,7 +8,7 @@ public final class Places {
   private static final double MAX_LATITUDE = 90;
 
   /** How far rounding may take a number over its limit, in degrees: a tenth of a millimeter. */
-  private static final double TOLERANCE = 1e-9;
+  public static final double TOLERANCE = 1e-9;
 
   private Places() {}
 

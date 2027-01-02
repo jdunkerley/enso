@@ -63,25 +63,27 @@ final class JtsGeometries {
     geometry.geometryChanged();
   }
 
-  /** The most degrees of longitude between two points that an edge connects. */
-  static double maximumEdgeWidth(org.locationtech.jts.geom.Geometry geometry) {
-    var maximum = new double[1];
-    Consumer<CoordinateSequence> measure =
+  interface EdgeAction {
+    void accept(double x1, double y1, double x2, double y2);
+  }
+
+  /** The edges of the lines, and of the outlines of the polygons and of their holes. */
+  static void forEachEdge(org.locationtech.jts.geom.Geometry geometry, EdgeAction action) {
+    Consumer<CoordinateSequence> edges =
         points -> {
           for (int i = 1; i < points.size(); i++) {
-            maximum[0] = Math.max(maximum[0], Math.abs(points.getX(i) - points.getX(i - 1)));
+            action.accept(points.getX(i - 1), points.getY(i - 1), points.getX(i), points.getY(i));
           }
         };
-    forEachLine(geometry, line -> measure.accept(line.getCoordinateSequence()));
+    forEachLine(geometry, line -> edges.accept(line.getCoordinateSequence()));
     forEachPolygon(
         geometry,
         polygon -> {
-          measure.accept(polygon.getExteriorRing().getCoordinateSequence());
+          edges.accept(polygon.getExteriorRing().getCoordinateSequence());
           for (int i = 0; i < polygon.getNumInteriorRing(); i++) {
-            measure.accept(polygon.getInteriorRingN(i).getCoordinateSequence());
+            edges.accept(polygon.getInteriorRingN(i).getCoordinateSequence());
           }
         });
-    return maximum[0];
   }
 
   static void forEachPolygon(

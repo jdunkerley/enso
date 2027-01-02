@@ -716,7 +716,7 @@
   or a Parquet file can be seen in the table and on the map, compared, grouped
   and joined, written to CSV as text, and loaded into DuckDB again.
   `Geometry.point` makes one. Two coordinate systems in one column or join are
-  an error.][NNNN]
+  an error.][1337]
 - [Spatial functions work on tables in memory, without a database or a network:
   `st_point` makes points from two columns, and `st_distance`, `st_area`,
   `st_perimeter` and `st_length` measure over the surface of the earth, in the
@@ -910,8 +910,8 @@
 [1272]: https://github.com/jdunkerley/enso/pull/1272
 [1319]: https://github.com/jdunkerley/enso/pull/1319
 [1308]: https://github.com/jdunkerley/enso/pull/1308
-[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
 [PPPP]: https://github.com/jdunkerley/enso/pull/PPPP
+[1337]: https://github.com/jdunkerley/enso/pull/1337
 [MMMM]: https://github.com/jdunkerley/enso/pull/MMMM
 [997]: https://github.com/jdunkerley/enso/pull/997
 [977]: https://github.com/jdunkerley/enso/pull/977

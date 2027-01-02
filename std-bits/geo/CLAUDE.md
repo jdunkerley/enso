@@ -23,7 +23,11 @@ The answers must be those of DuckDB: `Spatial_Spec` in
 - **An edge is the shortest line between its ends**, so one that spans 180
   degrees or more is measured the other way round, and a middle is that of the
   flat map. DuckDB gives the same numbers. In memory the result counts such rows
-  (`Result.wideRows`), and Enso makes a `Wide_Geometry` warning of them.
+  (`Result.wide`), and Enso makes a `Wide_Geometry` warning of them.
+- **Between opposite points of the earth there is no single shortest line**
+  (`Ellipsoid.areOpposite`). In memory a shape with such an edge gives Nothing
+  for its area, border and length, and a warning; DuckDB gives an arbitrary
+  number, PostGIS an error. The distance of two such points is well defined.
 - **What a longitude and a latitude may be** is in `Places` of `std-bits/table`,
   for every way to make a geometry. It allows the rounding errors of a
   calculation, and moves them onto the limit.

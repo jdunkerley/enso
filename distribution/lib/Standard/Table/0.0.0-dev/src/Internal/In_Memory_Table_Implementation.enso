@@ -929,8 +929,9 @@ private _calculate_shapes (this_table : Table & In_Memory_Table) function:Text (
             found.put result
             result.storage
         table.if_not_error <|
-            if found.get.wideRows == 0 then table else
-                Warning.attach (warning columns.first.name found.get.wideRows found.get.firstWideRow) table
+            attach rows make to = if rows.count == 0 then to else
+                Warning.attach (make columns.first.name rows.count rows.first) to
+            attach found.get.opposite Wide_Geometry.Opposite_Ends (attach found.get.wide warning table)
 
 private _set_spatial (this_table : Table & In_Memory_Table) function:Text (columns : Vector Column) as:Text ~storage =
     # A column of another table would be paired by the numbers of the rows.

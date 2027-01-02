@@ -310,8 +310,13 @@ type Spatial_Table
 
        ### Edges that go around the earth
        An edge is the shortest line between its ends. One that spans 180 degrees
-       of longitude or more, as in a box around the world, goes the other way
-       around the earth. Add points along it, or split the shape.
+       of longitude or more, as in a box that is wider than half the earth, goes
+       the other way around. Add points along it, or split the shape.
+
+       Between opposite points of the earth, such as the two poles, there is no
+       single shortest line. In memory, a shape with such an edge, as in a box
+       around the whole world, gives Nothing and a warning. DuckDB gives a number
+       that means nothing, such as an area of 0, and PostgreSQL gives an error.
     @column _spatial_widget single_choice=True
     st_perimeter self (column : Column | Expression | Text | Integer = _default_if_single self) as:Text="" unit:Distance_Units=..Meters =
         resolved = _resolve_column column self.parent
@@ -338,8 +343,13 @@ type Spatial_Table
 
        ### Edges that go around the earth
        An edge is the shortest line between its ends. One that spans 180 degrees
-       of longitude or more, as in a box around the world, goes the other way
-       around the earth. Add points along it, or split the shape.
+       of longitude or more, as in a box that is wider than half the earth, goes
+       the other way around. Add points along it, or split the shape.
+
+       Between opposite points of the earth, such as the two poles, there is no
+       single shortest line. In memory, a shape with such an edge, as in a box
+       around the whole world, gives Nothing and a warning. DuckDB gives a number
+       that means nothing, such as an area of 0, and PostgreSQL gives an error.
     @column _spatial_widget single_choice=True
     st_area self (column : Column | Expression | Text | Integer = _default_if_single self) as:Text="" unit:Area_Units=..Square_Meters =
         resolved = _resolve_column column self.parent
@@ -390,8 +400,14 @@ type Spatial_Table
 
        ### Edges that go around the earth
        An edge is the shortest line between its ends. One that spans 180 degrees
-       of longitude or more, as in a box around the world, goes the other way
-       around the earth. Add points along it, or split the shape.
+       of longitude or more, as in a box that is wider than half the earth, goes
+       the other way around. Add points along it, or split the shape.
+
+       Between opposite points of the earth, such as the two poles, there is no
+       single shortest line. In memory, a shape with such an edge, as in a box
+       around the whole world, gives Nothing and a warning. DuckDB gives a number
+       that means nothing, such as an area of 0. PostgreSQL measures one of the
+       shortest lines.
     @column _spatial_widget single_choice=True
     st_length self (column : Column | Expression | Text | Integer = _default_if_single self) as:Text="" unit:Distance_Units=..Meters =
         # It had two columns of points once: the second one is the new name now, and would be replaced.
