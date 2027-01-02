@@ -652,6 +652,12 @@
 
 #### Enso Standard Library
 
+- [SQLite tables can do more, with the results of memory][NNNN]: `aggregate` has
+  `Median`, `Percentile`, `Mode`, `Product`, `Shortest` and `Longest`, and
+  `First` and `Last` can leave out missing values; `upper`, `lower` and `proper`
+  know accents and `ß`; `reverse` and `regex_match` work. A whole number that is
+  too large is `Nothing`, with a warning, and no longer the largest one there
+  is.
 - [Uploading to PostgreSQL is much faster: `select_into_database_table`,
   `update_rows` and the new `bulk_load` use `COPY`. Times are now cut to the
   microsecond, with a warning, rather than rounded.][1317]

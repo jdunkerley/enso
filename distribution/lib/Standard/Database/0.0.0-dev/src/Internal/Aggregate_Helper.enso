@@ -331,7 +331,7 @@ type Aggregate_With_Helper_Expressions
                     original_aggregate = p.second
                     as = p.first
                     updated_aggregate = map_column_inputs subquery_setup.remap_column original_aggregate
-                    result = self.make_aggregate updated_aggregate as helper_columns dialect infer_return_type_in_new_context problem_builder
+                    result = self.make_aggregate updated_aggregate as helper_columns base_table infer_return_type_in_new_context problem_builder
                     result.catch Any error->(DB_Wrapped_Error.Value error)
                 Pair.new new_ctx results
 
