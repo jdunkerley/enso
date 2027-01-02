@@ -27,6 +27,16 @@ public abstract class IncrementalDatatypeParser extends DatatypeParser {
       long capacity, ProblemAggregator problemAggregator);
 
   /**
+   * The parser to read the cells of {@code column} with, one whose reading of a cell does not
+   * depend on which cells it has read before.
+   *
+   * @param mustFitAll whether the column is of use only if every cell of it can be read
+   */
+  IncrementalDatatypeParser forColumn(ColumnStorage<String> column, boolean mustFitAll) {
+    return this;
+  }
+
+  /**
    * Parses a column of texts (represented as a {@code Storage<String>}) and returns a new storage,
    * containing the parsed elements.
    */

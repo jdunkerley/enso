@@ -73,10 +73,11 @@ components and workflows should not.
 - `src/Geo_Map.enso`, `src/Scatter_Plot.enso` — per-visualization preprocessors.
 - `visualizations/Geo_Map.vue` — the Geo Map view, shipped by this library
   (`Id.Library "Standard.Visualization" "Geo Map"`; no longer in the GUI). Its
-  `defaultPreprocessor` is `Geo_Map.process_to_json_text`. It reads the user's
-  Mapbox token through `builtins` (an IDE setting), loads `mapbox-gl` as a
-  global from its `scripts` export, and keeps its root class
-  `GeoMapVisualization` (Sentry Replay blocks it).
+  `defaultPreprocessor` is `Geo_Map.process_to_json_text`. It draws with
+  MapLibre GL JS, which comes with the IDE (`loadMapLibre` of `builtins`), over
+  OpenFreeMap's background map, and over the countries of the world when that
+  cannot be had. Only the background is ever requested: the data stays on the
+  computer.
 - `src/Table/Visualization.enso` — IDE entry points of the table view
   (`prepare_visualization`, `get_rows_for_table`,
   `get_distinct_values_for_column`, and `column_names_json`, the table

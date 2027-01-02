@@ -75,7 +75,7 @@ import project.Internal.IR.Internal_Column.Internal_Column
 import project.Internal.IR.Order_Descriptor.Order_Descriptor
 import project.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
 import project.Internal.IR.SQL_IR_From_Part.SQL_IR_From_Part
-import project.Internal.IR.SQL_IR_Source.SQL_IR_Source
+from project.Internal.IR.SQL_IR_Source import name_in_subquery, SQL_IR_Source
 import project.Internal.IR.SQL_IR_Statement.SQL_IR_Statement
 import project.Internal.IR.SQL_Join_Kind.SQL_Join_Kind
 import project.Internal.SQL_Type_Reference.SQL_Type_Reference
@@ -293,6 +293,8 @@ type DB_Table_Implementation
                 Ordering_Helpers.require_ordering this_table "drop" <|
                     Take_Drop_Helpers.take_drop_helper ..Drop this_table range
             else Take_Drop_Helpers.drop_first_rows_unordered this_table count
+
+    limit (this_table : Table & DB_Table) (max_rows : Integer) = (this_table:DB_Table).limit max_rows
 
     remove_all_rows (this_table : Table & DB_Table) =
         Feature.Filter.if_supported_else_throw this_table.connection.dialect "remove_all_rows" <|
@@ -688,7 +690,7 @@ type DB_Table_Implementation
                                         if sql_type == SQL_Type.null then null_column else
                                             dialect.make_cast null_column mapping sql_type infer_return_type
                             pairs = columns_to_select.map c->
-                                [c.name, c.expression]
+                                [name_in_subquery c.name, c.expression]
                             SQL_IR_Statement.Select pairs t.context
 
                         table_name_deduplicator = this_table.connection.base_connection.table_naming_helper.create_unique_name_strategy
@@ -707,7 +709,7 @@ type DB_Table_Implementation
                             column_set = description.first
                             result_type = description.at 2
                             name = column_set.name
-                            expression = SQL_IR_Expression.Column union_alias name
+                            expression = SQL_IR_Expression.Column union_alias (name_in_subquery name)
                             input_column = Internal_Column.Value name (infer_return_type expression) expression
                             dialect.adapt_unified_column input_column result_type infer_return_type mapping
 
@@ -1192,7 +1194,7 @@ _needs_full_join_by_union dialect join_kind on -> Boolean =
    that matched nothing, which the `Right` join gives where the left side is
    missing. `left_setup` must have its indicator column.
 _full_join_by_union connection name result_columns left_setup right_setup on_expressions =
-    pairs = result_columns.map column-> [column.name, column.expression]
+    pairs = result_columns.map column-> [name_in_subquery column.name, column.expression]
     select_from kind filters =
         from_part = SQL_IR_From_Part.Join kind left_setup.subquery right_setup.subquery on_expressions
         SQL_IR_Statement.Select pairs (SQL_IR_Source.for_subquery from_part . set_where_filters filters)
@@ -1200,7 +1202,7 @@ _full_join_by_union connection name result_columns left_setup right_setup on_exp
     queries = [select_from SQL_Join_Kind.Left [], select_from SQL_Join_Kind.Right [is_left_missing]]
     new_ctx = SQL_IR_Source.for_subquery (SQL_IR_From_Part.Union queries name)
     new_columns = result_columns.map column->
-        Internal_Column.Value column.name column.sql_type_reference (SQL_IR_Expression.Column name column.name)
+        Internal_Column.Value column.name column.sql_type_reference (SQL_IR_Expression.Column name (name_in_subquery column.name))
     DB_Table.new name connection new_columns new_ctx
 
 ## ---

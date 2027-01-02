@@ -7,7 +7,7 @@
     - database_product self -> Standard.Base.Data.Text.Text
     - databases self -> (Standard.Base.Data.Vector.Vector Standard.Base.Data.Text.Text)
     - driver self -> Standard.Base.Data.Text.Text
-    - execute self sql:Standard.Base.Data.Text.Text= -> Standard.Base.Data.Numbers.Integer
+    - execute self sql:Standard.Base.Data.Text.Text= write_operation:Standard.Base.Data.Boolean.Boolean= -> Standard.Base.Data.Numbers.Integer
     - quote_identifier self identifier:Standard.Base.Data.Text.Text -> Standard.Base.Data.Text.Text
     - quote_literal self literal:Standard.Base.Data.Text.Text -> Standard.Base.Data.Text.Text
     - read self sql_query:Standard.Database.SQL_Query.SQL_Query= limit:Standard.Table.Rows_To_Read.Rows_To_Read= -> Standard.Table.Table.Table

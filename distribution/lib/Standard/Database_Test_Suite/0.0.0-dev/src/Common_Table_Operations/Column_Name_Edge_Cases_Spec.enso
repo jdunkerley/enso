@@ -171,6 +171,32 @@ add_column_name_edge_cases_specs suite_builder setup =
                             t1.column_names . should_equal ["a", "A 1"]
                             Problems.expect_only_warning Duplicate_Output_Column_Names t1
 
+        ## SQLite takes `"s"."True"` for the value true where `s` is a subquery,
+           and then says that there is no such column.
+        group_builder.specify "columns named True and False, in any later step" <|
+            table = table_builder [["Id", [1, 2, 3]], ["True", [10, 20, 30]], ["false", ["a", "b", "b"]]] . sort "Id"
+            check result true_values false_values =
+                result.column_names.take 3 . should_equal ["Id", "True", "false"]
+                read = result.read
+                read.at "True" . to_vector . should_equal true_values
+                read.at "false" . to_vector . should_equal false_values
+            Test.with_clue "take: " <| check (table.take 2) [10, 20] ["a", "b"]
+            Test.with_clue "take and filter: " <| check (table.take 3 . filter "True" (..Greater 10)) [20, 30] ["b", "b"]
+            Test.with_clue "a range: " <| check (table.drop 1) [20, 30] ["b", "b"]
+            Test.with_clue "union: " <| check (table.union table . sort ["True", "Id"]) [10, 10, 20, 20, 30, 30] ["a", "a", "b", "b", "b", "b"]
+            Test.with_clue "join: " <|
+                joined = table.join table on="Id" . sort "Id"
+                check joined [10, 20, 30] ["a", "b", "b"]
+                joined.column_names . should_equal ["Id", "True", "false", "Right Id", "Right True", "Right false"]
+                joined.at "Right True" . to_vector . should_equal [10, 20, 30]
+            Test.with_clue "aggregate: " <|
+                grouped = table.aggregate ["false"] [..Sum "True" as="True"] . sort "false" . take 5
+                grouped.at "True" . to_vector . should_equal [10, 50]
+            if setup.is_database then Test.with_clue "a literal table: " <|
+                literal = data.connection.create_literal_table table.read "literal"
+                check (literal.sort "Id") [10, 20, 30] ["a", "b", "b"]
+            Test.with_clue "distinct: " <| (table.distinct "false" . at "True" . to_vector . length) . should_equal 2
+
         group_builder.specify "unicode-normalized-equality vs selecting columns" <|
             ## In Enso column 'ś' and 's\u0301' are the same entity.
                But in Databases, quite not necessarily.

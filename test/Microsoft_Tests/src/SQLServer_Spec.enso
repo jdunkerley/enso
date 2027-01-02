@@ -1,5 +1,6 @@
 from Standard.Base import all
 import Standard.Base.Enso_Cloud.Data_Link.Data_Link
+import Standard.Base.Errors.Common.Forbidden_Operation
 import Standard.Base.Runtime.Context
 
 from Standard.Table import Table, Value_Type, Aggregate_Column, Bits, expr
@@ -114,6 +115,18 @@ add_specs suite_builder =
             prefix = "[SQLServer] "
             data_link_file = Temporary_Data_Link_File.make connection_details
 
+            suite_builder.group "[SQLServer] Design mode" group_builder->
+                connection = Database.connect connection_details
+                group_builder.teardown connection.close
+
+                group_builder.specify "should forbid `execute`, and run nothing" <|
+                    name = "#" + (Name_Generator.random_name "forbidden")
+                    connection.execute 'CREATE TABLE "'+name+'" ("v" INT)'
+                    r = Context.Output.with_disabled <|
+                        connection.execute 'INSERT INTO "'+name+'" VALUES (1)'
+                    connection.query (SQL_Query.Table_Name name) . row_count . should_equal 0
+                    r.should_fail_with Forbidden_Operation
+
             suite_builder.group "[SQLServer] Averages" group_builder->
                 connection = Database.connect connection_details
                 group_builder.teardown connection.close
@@ -226,6 +239,14 @@ add_specs suite_builder =
                         table = connection.query (..Raw_SQL ("SELECT CAST("+value+" AS "+type+") AS n, 1 AS v UNION ALL SELECT CAST("+value+" AS "+type+"), 2"))
                         pivot = table.cross_tab [] "n" [..Count, ..Maximum "v"]
                         pivot.read.rows.first.to_vector . should_equal [2, 2]
+                group_builder.specify "should give missing values to the user's own SQL function, and check its result" <|
+                    source = Table.new [["Id", [1, 2, 3]], ["X", [10, Nothing, Nothing]], ["Y", [7, 8, Nothing]]]
+                    table = source.select_into_database_table connection (Name_Generator.random_name "own-function") primary_key=Nothing temporary=True
+                    filled = table.set (..SQL "COALESCE" [table.at "X", table.at "Y"]) "filled" . sort "Id"
+                    filled.at "filled" . to_vector . should_equal [10, 8, Nothing]
+                    # A missing result compares as missing, not as `False`.
+                    compared = filled.set (filled.at "filled" > 9) "compared"
+                    compared.at "compared" . to_vector . should_equal [True, False, Nothing]
 
                 group_builder.specify "should not sort by the key to number groups that need no order" <|
                     grouped = (keyed Nothing).add_group_number (..Unique ["v"]) "g"

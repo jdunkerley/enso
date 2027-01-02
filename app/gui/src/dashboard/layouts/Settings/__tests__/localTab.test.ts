@@ -111,10 +111,7 @@ async function openLocalTab() {
 }
 
 const shownPaths = () => required(document.querySelector('[data-testid="local-paths"]')).textContent
-const input = (
-  labelId:
-    'downloadDirectorySettingsInput' | 'localRootPathSettingsInput' | 'mapboxTokenSettingsInput',
-) =>
+const input = (labelId: 'downloadDirectorySettingsInput' | 'localRootPathSettingsInput') =>
   required(
     [...document.querySelectorAll<HTMLInputElement>('input')].find((element) =>
       element.labels?.[0]?.textContent.trim().startsWith(getText(labelId)),
@@ -151,22 +148,8 @@ afterEach(async () => {
 })
 
 describe('the Local settings tab', () => {
-  test('the Maps section saves the Mapbox token to the local store', async () => {
-    const { mapboxSettingsStore } = await import('$/providers/mapboxToken')
-    mapboxSettingsStore.setState({ accessToken: null })
-    await openLocalTab()
-    expect(document.body.textContent).toContain(getText('mapsSettingsSection'))
-    expect(input('mapboxTokenSettingsInput').type).toBe('password')
-    const user = userEvent.setup()
-    await fill(user, input('mapboxTokenSettingsInput'), ' pk.typed ')
-    await user.click(button(getText('save')))
-    await flushPromises()
-    expect(mapboxSettingsStore.getState().accessToken).toBe('pk.typed')
-  })
-
   test('the Secrets section is left out without the desktop secrets API', async () => {
     await openLocalTab()
-    expect(document.body.textContent).toContain(getText('mapsSettingsSection'))
     expect(document.body.textContent).not.toContain(getText('secretsSettingsSection'))
   })
 
@@ -179,7 +162,6 @@ describe('the Local settings tab', () => {
 
   test('the Updates section is left out without the desktop updater', async () => {
     await openLocalTab()
-    expect(document.body.textContent).toContain(getText('mapsSettingsSection'))
     expect(document.body.textContent).not.toContain(getText('includePrereleasesSetting'))
   })
 
@@ -441,7 +423,6 @@ describe('the Versions section', () => {
       ['logPerformanceTimingsSettingDescription', 'logPerformanceTimingsSetting'],
       ['secretsSettingsSectionHelp', 'secretsSettingsSection'],
       ['includePrereleasesSettingDescription', 'includePrereleasesSetting'],
-      ['mapboxTokenSettingsInputDescription', 'mapboxTokenSettingsInput'],
     ] as const) {
       expect(onScreen()).not.toContain(getText(hidden))
       expect(document.body.textContent).toContain(getText(hidden))
@@ -453,11 +434,11 @@ describe('the Versions section', () => {
   test('the settings search finds a setting by the words of its explanation', () => {
     const matches = (query: string, entry: Parameters<typeof doesSettingsEntryMatch>[0]) =>
       doesSettingsEntryMatch(entry, settingsQueryMatcher(query), getText)
-    const mapbox = {
-      nameId: 'mapboxTokenSettingsInput',
-      descriptionId: 'mapboxTokenSettingsInputDescription',
+    const preStart = {
+      nameId: 'preStartEngineSetting',
+      descriptionId: 'preStartEngineSettingDescription',
     } as const
-    expect(matches('nowhere else', { type: 'form', inputs: [mapbox] })).toBe(true)
+    expect(matches('in the background', { type: 'form', inputs: [preStart] })).toBe(true)
     const logs = { type: 'custom', descriptionIds: ['logSqlQueriesSettingDescription'] } as const
     expect(matches('JDBC', logs)).toBe(true)
     expect(matches('operators', logs)).toBe(false)

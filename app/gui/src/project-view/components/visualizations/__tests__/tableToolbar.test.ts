@@ -91,12 +91,30 @@ describe('The table toolbar, from the value actions', () => {
     expect(TABLE_TOOLBAR_ACTIONS).toEqual(['sort', 'filter', 'remove_columns', 'reorder_columns'])
   })
 
-  test('with every action it makes the filter node, then sort, remove and reorder', () => {
+  const FILTERS = "filter 'a' (..Less 10) . filter 'b' (..Is_In ['x', 'y'])"
+  const SORT = "sort [(..Name 'a' ..Descending )]"
+  const REMOVE = "remove_columns ['d']"
+  const REORDER = "reorder_columns ['b', 'a']"
+
+  test('it makes one chain: the filters, then remove, sort and reorder', () => {
     expect(created(TABLE_ACTIONS, EVERYTHING)).toEqual([
-      "operator1 . filter 'a' (..Less 10) . filter 'b' (..Is_In ['x', 'y'])",
-      "operator1.sort [(..Name 'a' ..Descending )]",
-      "operator1.remove_columns ['d']",
-      "operator1.reorder_columns ['b', 'a']",
+      `operator1 . ${FILTERS} . ${REMOVE} . ${SORT} . ${REORDER}`,
+    ])
+  })
+
+  test('the removal comes after a sort that reads a removed column, and stays one call', () => {
+    const state: State = {
+      sorts: [{ columnName: 'd', sortDirection: 'asc', sortIndex: 0 }],
+      hidden: ['c', 'd'],
+    }
+    expect(created(TABLE_ACTIONS, state)).toEqual([
+      "operator1.sort [(..Name 'd' ..Ascending )] . remove_columns ['c', 'd']",
+    ])
+  })
+
+  test('the columns it removes are left out of the order', () => {
+    expect(created(TABLE_ACTIONS, { hidden: ['d'], order: ['d', 'b', 'a'] })).toEqual([
+      `operator1.${REMOVE} . ${REORDER}`,
     ])
   })
 
@@ -105,17 +123,17 @@ describe('The table toolbar, from the value actions', () => {
     expect(created([chain('open_row', 'get_row {{#index}}')], EVERYTHING)).toBeUndefined()
   })
 
-  test('an action the value does not offer makes no node', () => {
-    const all = created(TABLE_ACTIONS, EVERYTHING)!
+  test('an action the value does not offer makes no step', () => {
     const without = (missing: string) =>
       created(
         TABLE_ACTIONS.filter((action) => action.id !== missing),
         EVERYTHING,
       )
-    expect(without('filter')).toEqual(all.slice(1))
-    expect(without('sort')).toEqual([all[0], all[2], all[3]])
-    expect(without('remove_columns')).toEqual([all[0], all[1], all[3]])
-    expect(without('reorder_columns')).toEqual(all.slice(0, 3))
+    expect(without('filter')).toEqual([`operator1.${REMOVE} . ${SORT} . ${REORDER}`])
+    expect(without('sort')).toEqual([`operator1 . ${FILTERS} . ${REMOVE} . ${REORDER}`])
+    // Nothing is removed, so the order names every column.
+    expect(without('remove_columns')).toEqual([`operator1 . ${FILTERS} . ${SORT} . ${REORDER}`])
+    expect(without('reorder_columns')).toEqual([`operator1 . ${FILTERS} . ${REMOVE} . ${SORT}`])
   })
 
   test('nothing to apply makes no node', () => {

@@ -25,7 +25,8 @@ import Standard.Database.Postgres_Family.Postgres_Dialect
 import Standard.Database.Postgres_Family.Postgres_Type_Mapping.Postgres_Type_Mapping
 import Standard.Database.SQL.SQL_Statement
 import Standard.Database.SQL_Query.SQL_Query
-from Standard.Database.Connection.Connection import make_schema_selector, make_structure_creator, make_table_name_selector, make_table_types_selector
+import Standard.Database.SQL_Query.SQL_Query_With_Schema
+from Standard.Database.Connection.Connection import make_schema_selector, make_structure_creator, make_table_name_selector, make_table_name_with_schema_selector, make_table_types_selector
 from Standard.Database.Errors import SQL_Error, Table_Already_Exists, Table_Not_Found
 from Standard.Database.Postgres_Family.Helpers import get_encoding_name, parse_postgres_encoding
 from Standard.Database.Internal.Upload.Helpers.Default_Arguments import first_column_name_in_structure
@@ -177,7 +178,11 @@ type Postgres_Connection
     @schema (make_schema_selector include_any=True)
     tables : Text -> Text -> Text -> Vector -> Boolean -> Table
     tables self name_like=Nothing database=self.database schema=Nothing types=self.dialect.default_table_types all_fields=False =
-        self.connection.tables name_like database schema types all_fields
+        # `*` is also the entry of the schema dropdown for any schema.
+        schema_pattern = case schema of
+            _ : Text -> schema.replace "*" "%"
+            Nothing -> Nothing
+        self.connection.tables name_like database schema_pattern types all_fields
 
     ## ---
        aliases: [import, load, open, read, sql]
@@ -189,7 +194,8 @@ type Postgres_Connection
 
        ## Arguments
         - `query`: name of the table or sql statement to query. If supplied as
-          `Text` it is treated as a table name.
+          `Text` it is treated as a table name. A table of another schema is
+          named with its schema: `..Table_Name "orders" "sales"`.
         - `alias`: optionally specify a friendly alias for the query.
 
        ## Errors
@@ -198,10 +204,14 @@ type Postgres_Connection
           is raised.
         - If provided with a `Table_Name` or a text short-hand and the table is
           not found, a `Table_Not_Found` error is raised.
-    @query (make_table_name_selector add_custom=True)
-    query : SQL_Query -> Text -> Table & DB_Table ! Table_Not_Found
-    query self query:SQL_Query alias="" =
-        query.to_db_table self alias
+    @query (make_table_name_with_schema_selector schema_black_list=[] add_custom=True)
+    query : (SQL_Query_With_Schema | SQL_Query) -> Text -> Table & DB_Table ! Table_Not_Found
+    query self query:(SQL_Query_With_Schema | SQL_Query) alias="" =
+        used_query = case query of
+            SQL_Query.Table_Name name -> SQL_Query_With_Schema.Table_Name name ""
+            SQL_Query.Raw_SQL sql -> SQL_Query_With_Schema.Raw_SQL sql
+            _ : SQL_Query_With_Schema -> query
+        used_query.to_db_table self alias
 
     ## ---
        aliases: [import, load, open, query, sql]
@@ -212,7 +222,8 @@ type Postgres_Connection
 
        ## Arguments
         - `query`: name of the table or sql statement to query. If supplied as
-          `Text` it is treated as a table name.
+          `Text` it is treated as a table name. A table of another schema is
+          named with its schema: `..Table_Name "orders" "sales"`.
         - `limit`: the maximum number of rows to read.
 
        ## Remarks
@@ -223,10 +234,10 @@ type Postgres_Connection
        it is provided with a DML query. Usually it is preferred to use
        `execute_update` for DML queries, or if they are supposed to return
        results, the `read` should be wrapped in an execution context check.
-    @query (make_table_name_selector add_custom=True)
-    read : SQL_Query -> Rows_To_Read -> Table ! Table_Not_Found
-    read self query:SQL_Query (limit : Rows_To_Read = ..First_With_Warning 1000) =
-        self.connection.read query limit
+    @query (make_table_name_with_schema_selector schema_black_list=[] add_custom=True)
+    read : (SQL_Query_With_Schema | SQL_Query) -> Rows_To_Read -> Table ! Table_Not_Found
+    read self query:(SQL_Query_With_Schema | SQL_Query) (limit : Rows_To_Read = ..First_With_Warning 1000) =
+        self.query query . read limit
 
     ## ---
        group: Standard.Base.Output

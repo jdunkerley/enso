@@ -105,6 +105,13 @@ design is
   the file) is part of what is open: the node's line is then `BODY_ROW_HEIGHT`,
   whatever is measured. So is a width given by hand (`position.w`, see
   "Arguments in rows", "A node made wider").
+- **A node that is merely tall covers** (`PushNode.covers`: a table typed in, a
+  text of several lines, with nothing open and no height given). It moves only a
+  node that would be hidden under it, to `COVER_GAP` below, and that one moves
+  only what it hides in turn, or would pass: no node gets above one that was
+  above it. Nothing is saved for it, so this also holds for a project that is
+  only opened; the homes of a method saved by an older version are solved
+  without it.
 - **A smaller size waits 500 ms** when only a measurement made it so; whatever
   is saved of the size (`PlacesNode.savedSize`), and a change of rows, is used
   at once. What only selecting a node adds to its width is not laid out
