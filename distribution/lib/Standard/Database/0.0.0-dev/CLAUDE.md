@@ -110,10 +110,13 @@ raw = conn.query (..Raw_SQL "SELECT id, name FROM users WHERE active = true")
   `take`) wraps it with `DB_Table.as_ordered_subquery`, not `as_subquery`: a
   database promises an order only by the `ORDER BY` of the outermost query (SQL
   Server ignores one in a subquery).
+<<<<<<< origin/develop
+=======
 - `Concatenate` orders its rows inside the function (`CONCAT_IN_ORDER`, for
   PostgreSQL and DuckDB), by a row number that `Aggregate_Helper` adds to the
   table. A sorted subquery is not enough: DuckDB puts 400,000 rows together in
   several threads, and the text then began in the middle.
+>>>>>>> origin/combine/pivot-and-results-2
 - A column of a subquery, a union or a literal table is called
   `name_in_subquery name` inside of it (`SQL_IR_Source.enso`), not `name`:
   SQLite cannot read one named `True` or `False` there.

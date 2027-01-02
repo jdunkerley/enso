@@ -232,6 +232,8 @@ add_specs suite_builder =
                     flagged = t.set (expr "[a] > [b]") "c" . sort "o"
                     flagged.offset ["c"] -1 set_mode=..Update . at "c" . to_vector . should_equal [Nothing, True, Nothing]
 
+<<<<<<< origin/develop
+=======
                 group_builder.specify "should pivot by every type with a time" <|
                     types = ["DATETIME2", "DATETIME2(3)", "DATETIME", "SMALLDATETIME", "DATETIMEOFFSET", "TIME", "REAL"]
                     types.each type-> Test.with_clue type+": " <|
@@ -240,6 +242,7 @@ add_specs suite_builder =
                         pivot = table.cross_tab [] "n" [..Count, ..Maximum "v"]
                         pivot.read.rows.first.to_vector . should_equal [2, 2]
 
+>>>>>>> origin/combine/pivot-and-results-2
                 group_builder.specify "should give missing values to the user's own SQL function, and check its result" <|
                     source = Table.new [["Id", [1, 2, 3]], ["X", [10, Nothing, Nothing]], ["Y", [7, 8, Nothing]]]
                     table = source.select_into_database_table connection (Name_Generator.random_name "own-function") primary_key=Nothing temporary=True
