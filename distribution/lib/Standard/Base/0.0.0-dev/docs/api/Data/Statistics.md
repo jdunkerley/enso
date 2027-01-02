@@ -55,8 +55,12 @@
 - check_if_empty count:Standard.Base.Any.Any ~action:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - check_running_support statistics:Standard.Base.Any.Any ~action:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - compute_fold current:Standard.Base.Any.Any value:Standard.Base.Any.Any -> Standard.Base.Any.Any
+- deviation_from origin:Standard.Base.Any.Any value:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - empty_value statistic:Standard.Base.Any.Any -> Standard.Base.Any.Any
+- first_number data:Standard.Base.Any.Any -> Standard.Base.Any.Any
+- fold_deviations data:Standard.Base.Any.Any order:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - is_numeric v:Standard.Base.Any.Any -> Standard.Base.Any.Any
+- is_spread statistic:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - is_valid v:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - with_ignored_nothing_warning data:Standard.Base.Any.Any statistics:Standard.Base.Any.Any column:Standard.Base.Any.Any ~action:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - wrap_java_call ~function:Standard.Base.Any.Any -> Standard.Base.Any.Any
