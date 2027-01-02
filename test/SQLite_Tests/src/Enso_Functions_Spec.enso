@@ -73,7 +73,7 @@ add_specs suite_builder =
 
         group_builder.specify "text to numbers and Booleans, missing where it is none" <|
             formatter = Data_Formatter.Value decimal_point="." thousand_separator=","
-            texts = ["5", " +5 ", "-7", "007", "1,234", "1,234.5", "1.5", "1e3", "12,34", "1_000", "abc", "", "NaN", "9223372036854775807", "9223372036854775808", "True", " true ", "tRue", "FALSE", "yes", Nothing]
+            texts = ["5", " +5 ", "-7", "007", "1,234", "1,234.5", "1.5", "1e3", "12,34", "1_000", "abc", "", "NaN", "9223372036854775807", "9223372036854775808", "-9223372036854775808", "1"+"0".repeat 309, "-1"+"0".repeat 309, "True", " true ", "tRue", "FALSE", "yes", Nothing]
             parsed type = in_memory texts (v-> formatter.parse v type on_problems=..Ignore)
 
             data.for_each texts 'enso_to_integer("x")' . should_equal (parsed Value_Type.Integer)

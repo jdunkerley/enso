@@ -55,6 +55,28 @@ add_specs suite_builder =
             t3 = Table.new [["x", ["99999999999999999999", "1"]]] . parse
             t3.at "x" . to_vector . should_equal ["99999999999999999999", "1"]
 
+        group_builder.specify "should not read a whole number too large for any Float" <|
+            huge = "1" + "0".repeat 309
+            t1 = Table.new [["x", [huge, "-"+huge, "1"]]]
+            t2 = t1.parse type=Value_Type.Float
+            t2.at "x" . to_vector . should_equal [Nothing, Nothing, 1]
+            Problems.expect_only_warning Invalid_Format t2
+            t1.parse type=Value_Type.Float on_problems=..Ignore . at "x" . to_vector . should_equal [Nothing, Nothing, 1]
+            Data_Formatter.Value.parse huge Value_Type.Float on_problems=..Ignore . should_equal Nothing
+
+        group_builder.specify "should warn of lost precision exactly when no Float is the number" <|
+            parse text = Table.new [["x", [text]]] . parse type=Value_Type.Float
+            check text value lossy =
+                t = parse text
+                t.at "x" . to_vector . should_equal [value]
+                if lossy then Problems.expect_only_warning Loss_Of_Integer_Precision t else Problems.assume_no_problems t
+            check "-9223372036854775808" -(2^63) False
+            check "9223372036854775807" 2^63 True
+            check "9223372036854775808" 2^63 False
+            check "9223372036854776000" 2^63 True
+            check "18446744073709551616" 2^64 False
+            check "18446744073709551617" 2^64 True
+
         group_builder.specify "should read the typographic minus sign as a minus" <|
             t1 = Table.new [["x", ['\u{2212}5', '\u{2212}1,234', '2']]]
             check t2 =
