@@ -3789,7 +3789,7 @@ type Table
     @default make_fill_nothing_default_widget
     fill_nothing self (columns : Table_Selector = Missing_Argument.throw "columns") (default : Column | Column_Ref | Expression | Previous_Value | Any = Missing_Argument.throw "default") error_on_missing_columns:Boolean=True -> Table & Any = _profile_time_execution "Table.fill_nothing" <|
         columns.act_if_any self error_on_missing_columns selected->
-            value = Constants.resolve_fill_value default
+            value = Constants.resolve_fill_value default references=True
             value.if_not_error <| self.implementation.fill_nothing self.underlying selected value
 
     ## ---
@@ -3825,7 +3825,7 @@ type Table
     @default (self-> Widget_Helpers.make_fill_default_value_selector self value_types=Value_Type.Char add_nothing=True)
     fill_empty self (columns : Table_Selector = Missing_Argument.throw "columns") (default : Column | Column_Ref | Expression | Previous_Value | Any = Missing_Argument.throw "default") error_on_missing_columns:Boolean=True -> Table & Any = _profile_time_execution "Table.fill_empty" <|
         columns.act_if_any self error_on_missing_columns selected->
-            value = Constants.resolve_fill_value default
+            value = Constants.resolve_fill_value default references=True
             value.if_not_error <| self.implementation.fill_empty self.underlying selected value
 
     ## ---
