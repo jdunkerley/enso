@@ -95,8 +95,8 @@ type SQL_Builder
     join : SQL_Builder | Text -> Vector SQL_Builder -> SQL_Builder
     join separator statements =
         sep = case separator of
-            SQL_Builder.Value _ -> separator
             _ : Text -> SQL_Builder.code separator
+            _ : SQL_Builder -> separator
 
         if statements.length == 0 then SQL_Builder.empty else
             (1.up_to statements.length . fold (statements.at 0) acc-> i-> acc ++ sep ++ statements.at i)
@@ -111,7 +111,17 @@ type SQL_Builder
 
        ## Arguments
         - `fragments`: A builder that contains fragments of SQL code.
-    private Value (fragments:(Vector_Builder SQL_Fragment))
+        - `holds_user_sql`: whether a part of the code is SQL that a user wrote,
+          which may do anything. See `SQL_Statement.holds_user_sql`.
+    private Value (fragments:(Vector_Builder SQL_Fragment)) (holds_user_sql : Boolean = False)
+
+    ## ---
+       private: true
+       ---
+       Marks the code as being, or holding, SQL that a user wrote. The mark stays
+       with whatever is built from it.
+    marked_as_user_sql : SQL_Builder
+    marked_as_user_sql self = SQL_Builder.Value self.fragments True
 
     ## ---
        private: true
@@ -123,8 +133,8 @@ type SQL_Builder
         - `other`: The code fragment to append to `self`.
     ++ : SQL_Builder -> SQL_Builder
     ++ self other = case other of
-        text : Text -> if text == "" then self else SQL_Builder.Value (self.fragments ++ (SQL_Builder.code text).fragments)
-        _ -> SQL_Builder.Value (self.fragments ++ other.fragments)
+        text : Text -> if text == "" then self else SQL_Builder.Value (self.fragments ++ (SQL_Builder.code text).fragments) self.holds_user_sql
+        _ -> SQL_Builder.Value (self.fragments ++ other.fragments) (self.holds_user_sql || other.holds_user_sql)
 
     ## ---
        private: true
@@ -165,7 +175,7 @@ type SQL_Builder
     build : SQL_Statement
     build self =
         fragments = optimize_fragments self.fragments.build
-        SQL_Statement.Value fragments
+        SQL_Statement.Value fragments self.holds_user_sql
 
     ## ---
        private: true
@@ -239,7 +249,11 @@ type SQL_Statement
 
        ## Arguments
         - `internal_fragments`: A vector of SQL code fragments.
-    private Value (internal_fragments:(Vector SQL_Fragment))
+        - `holds_user_sql`: whether a part of the code is SQL that a user wrote:
+          a raw query, or a function or condition given as SQL. Such a statement
+          is not trusted to only read. It is not serialized: a saved statement is
+          run as a raw query.
+    private Value (internal_fragments:(Vector SQL_Fragment)) (holds_user_sql : Boolean = False)
 
     ## ---
        private: true
@@ -255,7 +269,7 @@ type SQL_Statement
             prefix_fragment = if prefix=="" then [] else [SQL_Fragment.Code_Part prefix]
             suffix_fragment = if suffix=="" then [] else [SQL_Fragment.Code_Part suffix]
             new_fragments = prefix_fragment + self.internal_fragments + suffix_fragment
-            SQL_Statement.Value new_fragments
+            SQL_Statement.Value new_fragments self.holds_user_sql
 
     ## ---
        private: true
@@ -343,7 +357,7 @@ type SQL_Statement
         result = fragments.if_not_error <| JS_Object.from_pairs [["query", fragments]]
         result.if_not_error <|
             if ensure_roundtrip then
-                Runtime.assert (SQL_Statement.deserialize result == self) "SQL_Fragment serialization does not round-trip as expected: "+result.to_display_text+" did not deserialize back."
+                Runtime.assert (SQL_Statement.deserialize result . fragments == self.fragments) "SQL_Fragment serialization does not round-trip as expected: "+result.to_display_text+" did not deserialize back."
             result
 
     ## ---
