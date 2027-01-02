@@ -1,5 +1,7 @@
 from Standard.Base import all
 
+from Standard.Table import Value_Type
+
 polyglot java import java.sql.SQLException
 
 ## Indicates that a requested operation is not supported, for example because a
@@ -45,6 +47,31 @@ type Unsupported_Database_Type
        Pretty print the error.
     to_display_text self -> Text =
         self.to_text
+
+## Indicates that `parse` without a type left a column as text in a database,
+   though in memory it could become another type.
+
+   ## Arguments
+    - `column`: The name of the column.
+    - `value_type`: The type that it could have in memory.
+    - `example`: A text that the database cannot read as that type, or `Nothing`
+      if the database does not have the type.
+    - `database`: The name of the database.
+type Column_Left_As_Text
+    ## ---
+       private: true
+       ---
+    Warning column:Text value_type:Value_Type example:(Text|Nothing) database:Text
+
+    ## ---
+       private: true
+       ---
+       Pretty print the warning.
+    to_display_text self -> Text =
+        type_name = self.value_type.to_display_text
+        reason = if self.example.is_nothing then self.database+" has no such type" else
+            self.database+" cannot read such a value as `"+self.example+"`"
+        "The column ["+self.column+"] stays text. In memory it could become "+type_name+", but "+reason+". To parse it in memory, use `.read` first."
 
 type Different_Connections
     ## ---

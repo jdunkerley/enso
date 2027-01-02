@@ -84,7 +84,7 @@ import project.Internal.Type_Refinements.DB_Table_Refinements
 import project.SQL.SQL_Type
 from project.DB_Table import DB_Table, make_literal_table, MAX_LITERAL_ELEMENT_COUNT
 from project.Errors import Integrity_Error, SQL_Error, Unsupported_Database_Operation
-from project.Internal.DB_Column_Implementation import convert_columns, make_binary_op, make_unary_op, prepare_cast, prepare_parse
+from project.Internal.DB_Column_Implementation import cast_automatically, convert_columns, make_binary_op, make_unary_op, parse_automatically, prepare_cast, prepare_parse
 from project.Internal.Type_Refinements.DB_Table_Conversions import all
 
 type DB_Table_Implementation
@@ -119,8 +119,8 @@ type DB_Table_Implementation
         Error.throw (Unsupported_Database_Operation.Error "`to_csv`")
 
     auto_value_types (this_table : Table & DB_Table) columns shrink_types error_on_missing_columns on_problems =
-        _ = [this_table, columns, shrink_types, error_on_missing_columns, on_problems]
-        Error.throw (Unsupported_Database_Operation.Error "`auto_value_types`")
+        Warning.attach (Deprecated.Warning "Standard.Table.Table.Table" "auto_value_types" "Deprecated: `auto_value_types` has been replaced by `auto_cast`.") <|
+            this_table.auto_cast columns shrink_types error_on_missing_columns on_problems
 
     pretty_implementation (this_table : Table & DB_Table) =
         data = this_table.columns.map c->("[" + c.name.pretty + ", " + c.to_vector.pretty + "]") . join ", "
@@ -730,8 +730,9 @@ type DB_Table_Implementation
 
     parse (this_table : Table & DB_Table) (columns : Vector (Text | Integer | Regex) | Text | Integer | Regex) (type : Value_Type | Auto) (format : Text | Data_Formatter) error_on_missing_columns:Boolean on_problems:Problem_Behavior =
         selected = this_table.columns_helper.select_columns columns Case_Sensitivity.Default reorder=False error_on_missing_columns=error_on_missing_columns on_problems=on_problems error_on_empty=False . map this_table.make_column
-        to_parse = selected.filter column-> Auto == type || column.value_type.is_same_type type . not
-        convert_columns this_table.context to_parse (prepare_parse _ type format on_problems) on_problems (_replace_columns this_table)
+        if type == Auto then parse_automatically this_table.context selected format on_problems (_replace_columns this_table) else
+            to_parse = selected.filter column-> column.value_type.is_same_type type . not
+            convert_columns this_table.context to_parse (prepare_parse _ type format on_problems) on_problems (_replace_columns this_table)
 
     format (this_table : Table & DB_Table) (columns : Vector (Text | Integer | Regex | By_Type) | Text | Integer | Regex | By_Type) (format : Text | Date_Time_Formatter | DB_Column) locale:Locale error_on_missing_columns:Boolean on_problems:Problem_Behavior =
         if format != "" || locale != Locale.default then Error.throw (Unsupported_Database_Operation.Error "Custom formatting")
@@ -773,8 +774,8 @@ type DB_Table_Implementation
         convert_columns this_table.context selected (prepare_cast _ value_type on_problems) on_problems (_replace_columns this_table)
 
     auto_cast (this_table : Table & DB_Table) (columns : Vector (Text | Integer | Regex | By_Type) | Text | Integer | Regex | By_Type) shrink_types:Boolean error_on_missing_columns:Boolean on_problems:Problem_Behavior =
-        _ = [this_table, columns, shrink_types, error_on_missing_columns, on_problems]
-        Error.throw (Unsupported_Database_Operation.Error "auto_cast")
+        selected = this_table.columns_helper.select_columns columns Case_Sensitivity.Default reorder=False error_on_missing_columns=error_on_missing_columns on_problems=on_problems error_on_empty=False . map this_table.make_column
+        cast_automatically this_table.context selected shrink_types (_replace_columns this_table)
 
     filter_blank_rows (this_table : Table & DB_Table) when:Blank_Selector treat_nans_as_blank:Boolean =
         Table_Helpers.filter_blank_rows this_table when treat_nans_as_blank
@@ -1260,6 +1261,9 @@ private _sql_function_column this_table:(Table & DB_Table) function:SQL_Function
     ## Create Column
     DB_Column.new function.function_name this_table.connection new_type_ref new_expr this_table.context
 
+## The new columns have the names and the context of those that they replace. All
+   are replaced at once: one after the other would take long for a wide table.
 private _replace_columns (this_table : Table & DB_Table) new_columns:Vector =
-    new_columns.fold this_table table-> new_column->
-        table.set new_column as=new_column.name set_mode=Set_Mode.Update
+    new_columns.if_not_error <|
+        new_by_name = Dictionary.from_vector (new_columns.map column-> [column.name, Internal_Column.from column])
+        this_table.updated_columns (this_table.internal_columns.map column-> new_by_name.get column.name column)

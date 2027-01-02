@@ -1,0 +1,326 @@
+## ---
+   private: true
+   ---
+   Finds the types of columns from their values: for `parse` without a type, and
+   for `auto_cast`. Both read the table once, for all columns together, when the
+   operation runs. The types then stay as they were found, also if the data of
+   the table changes.
+
+from Standard.Base import all
+import Standard.Base.Data.Vector.No_Wrap
+
+from Standard.Table import Bits, Column, Value_Type
+
+import project.Internal.Common.Conversion_Helpers
+import project.Internal.IR.Internal_Column.Internal_Column
+import project.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
+import project.Internal.IR.SQL_IR_Source.SQL_IR_Source
+import project.Internal.IR.SQL_IR_Statement.SQL_IR_Statement
+import project.Internal.SQL_Type_Reference.SQL_Type_Reference
+import project.SQL.SQL_Builder
+from project.Errors import Column_Left_As_Text
+
+## Note [One Number For Each Text]
+   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   In memory, `parse` without a type tries one type after the other, and takes
+   the first that reads every text of the column. A database cannot try, and one
+   count for each type and column would be thousands of results for a wide table,
+   where PostgreSQL allows 1,664 in a query. So the operation `TEXT_CLASS` of a
+   dialect gives each text one number, which says what it is (`Text_Class`).
+
+   The numbers are ordered so that the smallest and the largest of a column say
+   what all its texts are: the types that go together are next to each other. A
+   date (1) is also a date with a time (2), and an integer (8) also a float (9).
+   If the smallest is 1 and the largest 2, all are dates with a time. If they are
+   of different groups, no type reads them all, and the column stays text.
+
+   In each group, the last number is for a text that the database cannot read but
+   memory may: `1.234,5`, or a date with the name of a time zone. Only if such a
+   text is among those of its own group could memory choose another type. Then the
+   smallest and the largest such text are read in memory. If one of them is no
+   number (or date) there either, the column is text in both. If not, it stays
+   text with a warning.
+
+   In memory, one column has only one way to write negative numbers: `-5` and
+   `(3)` together are texts. So next to the class there is a digit for the sign.
+
+   `parse` also removes the white space around the texts of a column that stays
+   text. One more number tells whether there is any.
+
+## ---
+   private: true
+   ---
+   The numbers that `TEXT_CLASS` gives. `TextClass.java` of `std-bits/sqlite` has
+   the same ones.
+type Text_Class
+    ## ---
+       private: true
+       ---
+    date = 1
+    ## ---
+       private: true
+       ---
+    date_time = 2
+    ## ---
+       private: true
+       ---
+    other_date = 3
+    ## ---
+       private: true
+       ---
+    time = 5
+    ## ---
+       private: true
+       ---
+    other_time = 6
+    ## ---
+       private: true
+       ---
+    integer = 8
+    ## ---
+       private: true
+       ---
+    float = 9
+    ## ---
+       private: true
+       ---
+    other_number = 10
+    ## ---
+       private: true
+       ---
+    boolean = 12
+    ## ---
+       private: true
+       ---
+    text = 14
+
+## The digit for the sign: see Note [One Number For Each Text].
+private sign_bracket = 0
+private sign_none = 1
+private sign_minus = 2
+
+## SQLite takes 2,000 aggregates in a query, and a column needs eight. PostgreSQL
+   gives no more than 1,664 results.
+private columns_in_one_query = 250
+
+## ---
+   private: true
+   ---
+   What is to become of a column of texts.
+type Found_Type
+    ## ---
+       private: true
+       ---
+       ## Arguments
+        - `value_type`: The type that reads all texts, or `Nothing` if the column
+          stays text.
+        - `problem`: A warning, if memory would choose a type.
+        - `has_white_space`: Whether a text of the column has white space before
+          or after it.
+    Value (value_type : Value_Type | Nothing) problem (has_white_space : Boolean)
+
+## ---
+   private: true
+   ---
+   Finds the type that `parse` takes for each of the given columns of texts, if
+   nobody names one, as the in-memory table does.
+   It returns a vector of `Found_Type`, or the error of the query.
+types_of_texts connection (context : SQL_IR_Source) (columns : Vector Internal_Column) -> Vector Found_Type =
+    _in_parts columns part->
+        level_1 = part.map_with_index i-> column->
+            new_column name expression = Internal_Column.Value name+i.to_text column.sql_type_reference expression
+            is_longer = _op "!=" [_op "STORED_LENGTH" [column.expression], _op "STORED_LENGTH" [_op "STRIP_TEXT" [column.expression]]]
+            [new_column "t" (_op "STRIPPED_TEXT_TO_READ" [column.expression]), new_column "w" (_op "CASE" [is_longer, _number 1, _number 0])]
+        stripped = (_keeping_rows context).as_subquery "texts" [level_1.flatten]
+
+        level_2 = 0.up_to part.length . to_vector . map i->
+            text = stripped.new_columns.first.at 2*i
+            class = _op "ADD_NUMBER" [_op "*" [_op "TEXT_CLASS" [text.expression], _number 10], _sign text.expression]
+            [text, stripped.new_columns.first.at 2*i+1, Internal_Column.Value "c"+i.to_text text.sql_type_reference class]
+        classified = (_computed_once stripped.subquery).as_subquery "classes" [level_2.flatten]
+
+        results = classified.new_columns.first
+        expressions = 0.up_to part.length . to_vector . flat_map i->
+            text = results.at 3*i . expression
+            white_space = results.at 3*i+1 . expression
+            class = results.at 3*i+2 . expression
+            sign = _op "%" [class, _number 10]
+            ## As a list: DuckDB takes several seconds to plan the query if it compares the class of a
+               few hundred columns with a smallest and a largest number.
+            others = [Text_Class.other_date, Text_Class.other_time, Text_Class.other_number].flat_map c->
+                [sign_bracket, sign_none, sign_minus].map s-> _number c*10+s
+            other = _op "CASE" [_op "IS_IN" ([class] + others), text, _null]
+            summary = _sum [_op "MIN" [class], _op "*" [_op "MAX" [class], _number 1000], _op "*" [_op "MIN" [sign], _number 1000000], _op "*" [_op "MAX" [sign], _number 10000000], _op "*" [_op "MAX" [white_space], _number 100000000]]
+            [["s"+i.to_text, summary], ["a"+i.to_text, _op "MIN" [other]], ["b"+i.to_text, _op "MAX" [other]]]
+
+        row = _read_row connection expressions (_computed_once classified.subquery)
+        row.if_not_error <|
+            part.map_with_index i-> column->
+                _choose connection column.name (row.at 3*i) (row.at 3*i+1) (row.at 3*i+2)
+
+private _choose connection column_name:Text summary smallest largest -> Found_Type =
+    if summary.is_nothing then Found_Type.Value Nothing Nothing False else
+        number = summary.truncate
+        has_white_space = number >= 100000000
+        found type problem=Nothing = Found_Type.Value type problem has_white_space
+        stays_text = found Nothing
+        first = (number % 1000).div 10
+        last = (number.div 1000 % 1000).div 10
+        both_signs = (number.div 1000000 % 10) == sign_bracket && (number.div 10000000 % 10) == sign_minus
+
+        is_in low high = first >= low && last <= high
+        in_memory =
+            # Other texts of the column may still rule the type out, but memory would have to see them all.
+            read = Column.from_vector column_name [smallest, largest] value_type=Value_Type.Char . parse . value_type
+            if read.is_text || read.is_null then stays_text else
+                found Nothing (Column_Left_As_Text.Warning column_name read largest connection.dialect.name)
+        type_or_text type =
+            is_known = type.is_date_or_time.not || connection.dialect.flagged ..Date_Time
+            if is_known then found type else
+                found Nothing (Column_Left_As_Text.Warning column_name type Nothing connection.dialect.name)
+
+        if is_in Text_Class.date Text_Class.date_time then type_or_text (if last == Text_Class.date then Value_Type.Date else Value_Type.Date_Time) else
+            if is_in Text_Class.time Text_Class.time then type_or_text Value_Type.Time else
+                if is_in Text_Class.boolean Text_Class.boolean then type_or_text Value_Type.Boolean else
+                    if is_in Text_Class.integer Text_Class.other_number && both_signs then stays_text else
+                        if is_in Text_Class.integer Text_Class.integer then type_or_text Value_Type.Integer else
+                            if is_in Text_Class.integer Text_Class.float then type_or_text Value_Type.Float else
+                                may_be_other = is_in Text_Class.date Text_Class.other_date || is_in Text_Class.time Text_Class.other_time || is_in Text_Class.integer Text_Class.other_number
+                                if may_be_other then in_memory else stays_text
+
+private _sign text:SQL_IR_Expression -> SQL_IR_Expression =
+    begins_with sign = _op "STARTS_WITH" [text, SQL_IR_Expression.Text_Literal sign]
+    _op "CASE" [begins_with "(", _number sign_bracket, begins_with "-", _number sign_minus, begins_with "+", _number sign_minus, _number sign_none]
+
+## ---
+   private: true
+   ---
+   The SQL of `TEXT_CLASS` for a database with regular expressions.
+
+   ## Arguments
+    - `text`: The text, without white space around it.
+    - `matches`: Makes the condition that the text matches a pattern.
+    - `fits_integer`: The condition that the text, which has the shape of an
+      integer, is one of at most 64 bits.
+text_class_by_patterns text:SQL_Builder (matches : Text -> SQL_Builder) fits_integer:SQL_Builder -> SQL_Builder =
+    ## Without a type, a number with a zero in front stays text, as `007` does, and so does an integer
+       that is too large.
+    whole = "(0|[1-9][0-9]*(,[0-9]{3})*)"
+    signed number = "([+-]{0,1}(" + number + ")|[(](" + number + ")[)])"
+    not_finite = "[nN][aA][nN]|[+-]{0,1}[iI][nN][fF][iI][nN][iI][tT][yY]"
+    shapes = Vector.build builder->
+        add pattern class = builder.append ["^(" + pattern + ")", class]
+        add_type type class = builder.append [Conversion_Helpers.text_pattern type, class]
+        # There is no year 0 in most databases.
+        add "-{0,1}0000-" Text_Class.other_date
+        add_type Value_Type.Date Text_Class.date
+        add_type Value_Type.Date_Time Text_Class.date_time
+        add "[+-]{0,1}[0-9]{4,}-[0-9]{1,2}-[0-9]{1,2}" Text_Class.other_date
+        add_type Value_Type.Time Text_Class.time
+        add "[0-9]{2}:[0-9]{2}" Text_Class.other_time
+        add_type Value_Type.Boolean Text_Class.boolean
+        add (signed (whole + "[.][0-9]*|[.][0-9]+") + "$|(" + not_finite + ")$") Text_Class.float
+        add "[^A-Za-z]*[0-9][^A-Za-z]*$" Text_Class.other_number
+    when condition class = SQL_Builder.code " WHEN " ++ condition ++ " THEN " ++ class
+    cases = shapes.map shape-> when (matches shape.first) (SQL_Builder.code shape.second.to_text)
+    integer = when (matches ("^" + signed whole + "$")) (SQL_Builder.code "CASE WHEN " ++ fits_integer ++ (" THEN "+Text_Class.integer.to_text+" ELSE "+Text_Class.text.to_text+" END"))
+    SQL_Builder.code "CASE WHEN " ++ text ++ " IS NULL THEN NULL" ++ integer ++ SQL_Builder.join "" cases ++ (" ELSE "+Text_Class.text.to_text+" END")
+
+## ---
+   private: true
+   ---
+   Finds the type that `auto_cast` takes for each of the given columns, as the
+   in-memory table does. It asks the database only if the answer depends on the
+   values.
+   It returns a vector with the new type, or `Nothing` for a column that stays as
+   it is, or the error of the query.
+types_of_values connection (context : SQL_IR_Source) (columns : Vector Internal_Column) shrink:Boolean -> Vector =
+    mapping = connection.type_mapping
+    type_of column = mapping.sql_type_to_value_type column.sql_type_reference.get
+    shrinks_integers = shrink && connection.dialect.flagged ..Different_Size_Integer_Types
+    shrinks_texts = shrink && connection.dialect.flagged ..Length_Restricted_Text_Columns
+    question_of column = case type_of column of
+        Value_Type.Integer bits -> if shrinks_integers && bits != Bits.Bits_16 then _integer_size column.expression column.expression else Nothing
+        Value_Type.Float _ -> _whole_number_size connection context column
+        Value_Type.Decimal _ _ -> _whole_number_size connection context column
+        Value_Type.Char _ variable_length -> if shrinks_texts && variable_length then _op "STORED_LENGTH" [column.expression] else Nothing
+        _ -> Nothing
+    questions = columns.map question_of
+    asked = 0.up_to columns.length . filter i-> (questions.at i).is_nothing.not
+    answers = if asked.is_empty then [] else
+        _in_parts asked part->
+            integer_type = SQL_Type_Reference.from_constant (mapping.value_type_to_sql Value_Type.Integer ..Ignore)
+            asking = part.map i-> Internal_Column.Value "x"+i.to_text integer_type (questions.at i)
+            setup = (_keeping_rows context).as_subquery "sizes" [asking]
+            expressions = setup.new_columns.first.flat_map x-> [[x.name+"_min", _op "MIN" [x.expression]], [x.name+"_max", _op "MAX" [x.expression]]]
+            row = _read_row connection expressions (_computed_once setup.subquery)
+            row.if_not_error <| part.map_with_index n-> i-> [i, [row.at 2*n, row.at 2*n+1]]
+    answers.if_not_error <|
+        found = Dictionary.from_vector answers
+        columns.map_with_index i-> column->
+            extremes = found.get i
+            if extremes.is_nothing then Nothing else
+                _type_for_values (type_of column) extremes.first extremes.second shrinks_integers
+
+private _type_for_values type:Value_Type smallest largest shrinks_integers:Boolean = case type of
+    Value_Type.Char size _ ->
+        # The type has a limit and not a fixed length, as a database fills up shorter texts that are added later.
+        if largest.is_nothing || largest == 0 then Nothing else
+            limit = if smallest == largest then largest else 255
+            old_limit = if size.is_nothing then Nothing else size.integer
+            if largest > limit || (old_limit.is_nothing.not && old_limit <= limit) then Nothing else Value_Type.Char limit
+    Value_Type.Integer old_bits ->
+        bits = if largest.is_nothing then Bits.Bits_16 else _bits_of largest
+        if bits == old_bits then Nothing else Value_Type.Integer bits
+    _ -> if largest.is_nothing || largest == not_whole then Nothing else
+        Value_Type.Integer (if shrinks_integers then _bits_of largest else Bits.Bits_64)
+
+private not_whole = 4
+
+private _bits_of size = case size of
+    1 -> Bits.Bits_16
+    2 -> Bits.Bits_32
+    _ -> Bits.Bits_64
+
+## 1, 2 or 3 for the smallest type of an integer: 16, 32 or 64 bits.
+private _integer_size original:SQL_IR_Expression integer:SQL_IR_Expression -> SQL_IR_Expression =
+    fits low high = _op "BETWEEN" [integer, _number low, _number high]
+    _op "CASE" [_op "IS_NULL" [original], _null, fits -32768 32767, _number 1, fits -2147483648 2147483647, _number 2, _number 3]
+
+private _whole_number_size connection (context : SQL_IR_Source) column:Internal_Column -> SQL_IR_Expression =
+    x = column.expression
+    integer_type = connection.type_mapping.value_type_to_sql Value_Type.Integer ..Ignore
+    # It is `NULL` where the number is too large, or none.
+    integer = (Conversion_Helpers.convert connection context column integer_type).column.expression
+    is_whole = _op "AND" [_op "NOT" [_op "IS_NULL" [integer]], _op "==" [x, _op "TRUNCATE" [x]]]
+    _op "CASE" [_op "IS_NULL" [x], _null, is_whole, _integer_size x integer, _number not_whole]
+
+private _in_parts items:Vector callback =
+    0.up_to items.length . with_step columns_in_one_query . to_vector . flat_map on_problems=No_Wrap.Value start->
+        callback (items.slice start (start + columns_in_one_query))
+
+private _read_row connection expressions:Vector source:SQL_IR_Source -> Vector =
+    Conversion_Helpers.read_row connection (SQL_IR_Statement.Select expressions source)
+
+private _op kind:Text expressions:Vector = SQL_IR_Expression.Operation kind expressions
+
+private _number value:Integer = SQL_IR_Expression.Literal value.to_text
+
+private _null = SQL_IR_Expression.Literal "NULL"
+
+private _sum numbers:Vector = numbers.reduce a-> b-> _op "ADD_NUMBER" [a, b]
+
+## ---
+   private: true
+   ---
+   A limit that no table reaches. With it, PostgreSQL and SQLite compute a column
+   of a subquery once, where they would otherwise put its expression into each
+   place that uses it.
+private no_limit = 9223372036854775807
+
+private _computed_once subquery -> SQL_IR_Source =
+    SQL_IR_Source.for_subquery subquery . set_limit no_limit
+
+## The order changes no result; only a limit needs it, to pick its rows.
+private _keeping_rows context:SQL_IR_Source -> SQL_IR_Source =
+    if context.limit.is_nothing then context.set_orders [] . set_limit no_limit else context

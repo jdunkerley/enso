@@ -203,6 +203,15 @@ type Table_Column_Helper
           problems.
     select_columns_helper : Text | Integer | Regex | By_Type | Vector (Integer | Text | Regex | By_Type) -> Case_Sensitivity -> Boolean -> Problem_Builder -> Vector
     select_columns_helper self (selectors:(Text | Integer | Regex | By_Type | Vector)) (case_sensitivity:Case_Sensitivity) (reorder:Boolean) (problem_builder:Problem_Builder) =
+        vector = case selectors of
+            _ : Vector -> selectors
+            _ -> [selectors]
+        ## To compare each of many names with each column takes seconds for a few hundred columns.
+        is_exact = case case_sensitivity of
+            Case_Sensitivity.Insensitive _ -> False
+            _ -> True
+        by_name = if is_exact && vector.length > 1 then Dictionary.from_vector (self.columns.map column-> [column.name, [column]]) else Nothing
+
         resolve_selector selector:(Text | Integer | Regex | By_Type) =
             case selector of
                 ix : Integer -> if is_index_valid self.columns.length ix then [self.columns.at ix] else
@@ -211,13 +220,11 @@ type Table_Column_Helper
                 _ : By_Type -> self.columns.filter column->
                     column.should_be_selected_by_type selector.type
                 _ ->
-                    matches = _match_columns selector case_sensitivity self.columns
+                    matches = if by_name.is_nothing || selector.is_a Text . not then _match_columns selector case_sensitivity self.columns else
+                        by_name.get selector []
                     if matches.is_empty then problem_builder.report_missing_input_columns [selector]
                     matches
 
-        vector = case selectors of
-            _ : Vector -> selectors
-            _ -> [selectors]
         selected_columns = (vector.map resolve_selector on_problems=No_Wrap.Value).flatten
         Error.return_if_error selected_columns
         if reorder then selected_columns.distinct on=_.name else

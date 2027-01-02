@@ -83,6 +83,7 @@ public final class SQLiteFunctions {
     add(sqlite, "enso_to_integer", 1, SQLiteFunctions::toInteger);
     add(sqlite, "enso_to_float", 1, SQLiteFunctions::toFloat);
     add(sqlite, "enso_to_boolean", 1, SQLiteFunctions::toBoolean);
+    add(sqlite, "enso_text_class", 1, call -> TextClass.of(call.text(0)));
 
     add(sqlite, "enso_format_number", 2, formatNumber());
     add(sqlite, "enso_format_number", 3, formatNumber());
@@ -220,10 +221,13 @@ public final class SQLiteFunctions {
 
   private static Object toBoolean(ScalarFunction call) throws SQLException {
     return switch (call.value(0)) {
-      case String text ->
-          BOOLEAN_PARSER.parseSingleValue(text, new ShortCircuitParseProblemAggregator());
+      case String text -> readBoolean(text);
       case Object number -> ((Number) number).doubleValue() != 0;
     };
+  }
+
+  static Object readBoolean(String text) {
+    return BOOLEAN_PARSER.parseSingleValue(text, new ShortCircuitParseProblemAggregator());
   }
 
   /** {@code enso_format_number(x, '#,##0.00')}, and with a locale, as {@code Integer.format}. */
