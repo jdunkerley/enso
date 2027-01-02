@@ -133,6 +133,82 @@ add_postgis_specs suite_builder details pending =
             r.should_fail_with SQL_Error
             r.catch.to_display_text . should_contain "Antipodal"
 
+        group_builder.specify "keeps a column without a coordinate system as it is" <|
+            plain = temporary connection "spatial_srid0" "id integer, g geometry" "(1, 'POINT(-0.1167 51.5103)')"
+            source = (Table.new [["id", [2]], ["g", [paris]]]).select_into_database_table connection "spatial_srid0_source" primary_key=[] temporary=True
+            plain.update_rows source update_action=..Insert . should_succeed
+            system_of "spatial_srid0" . should_equal [0, 0]
+            plain.update_rows (Table.new [["id", [3]], ["g", [paris]]]) update_action=..Insert . should_succeed
+            system_of "spatial_srid0" . should_equal [0, 0, 0]
+            plain.filter "g" (..Equal paris) . at "id" . to_vector . sort . should_equal [2, 3]
+
+        group_builder.specify "finds the type of a column through another name and schema" <|
+            connection.execute_update "CREATE SCHEMA IF NOT EXISTS spatial_other"
+            connection.execute_update "CREATE TABLE IF NOT EXISTS spatial_other.typed (g geometry(Point, 27700))"
+            connection.query (..Table_Name "typed" "spatial_other") . at "g" . value_type . should_equal (Value_Type.Geometry 27700)
+            connection.query (..Raw_SQL "SELECT g AS renamed FROM spatial_other.typed") . at "renamed" . value_type . should_equal (Value_Type.Geometry 27700)
+            connection.execute_update "DROP SCHEMA spatial_other CASCADE"
+
+        group_builder.specify "uploads heights and measures in any system" <|
+            shapes = connection.read (..Raw_SQL "SELECT ST_GeomFromText('POINT Z (1 2 3)', 27700) AS g")
+            copy = shapes.select_into_database_table connection "spatial_z" primary_key=[] temporary=True
+            copy.read . at "g" . to_vector . should_equal (shapes.at "g" . to_vector)
+            mixed = temporary connection "spatial_mixed" "g geometry" "('SRID=27700;POINT Z (1 2 3)'), ('SRID=4326;POINT(1 2)')"
+            copied = mixed.select_into_database_table connection "spatial_mixed_copy" primary_key=[] temporary=True
+            copied.should_succeed
+            system_of "spatial_mixed_copy" . sort . should_equal [4326, 27700]
+
+        group_builder.specify "asks for a coordinate system without keeping writes, and not of every row" <|
+            other = Database.connect details
+            other.execute_update "CREATE TEMPORARY TABLE spatial_log2 (x INTEGER)"
+            other.execute_update "CREATE TEMPORARY SEQUENCE spatial_calls"
+            other.execute_update "CREATE FUNCTION pg_temp.spatial_write2() RETURNS geometry LANGUAGE sql AS 'INSERT INTO spatial_log2 VALUES (1); SELECT ST_SetSRID(ST_MakePoint(1, 2), 27700)'"
+            other.execute_update "CREATE FUNCTION pg_temp.spatial_nothing() RETURNS geometry LANGUAGE plpgsql AS 'BEGIN PERFORM nextval(''spatial_calls''); RETURN NULL; END'"
+            other.query (..Raw_SQL "SELECT pg_temp.spatial_write2() AS g") . at "g" . value_type . should_equal (Value_Type.Geometry 27700)
+            other.read (..Raw_SQL "SELECT count(*) AS n FROM spatial_log2") . at "n" . to_vector . should_equal [0]
+            other.query (..Raw_SQL "SELECT pg_temp.spatial_nothing() AS g FROM generate_series(1, 100000)") . at "g" . value_type . should_equal Value_Type.Geometry
+            ((other.read (..Raw_SQL "SELECT last_value AS n FROM spatial_calls") . at "n" . at 0) <= 1000) . should_be_true
+            other.close
+
+        group_builder.specify "reads the coordinate system of queries with comments and brackets" <|
+            point = "SELECT ST_SetSRID(ST_MakePoint(1, 2), 27700) AS g"
+            queries = ['-- first\n'+point, "("+point+")", point+"; -- last", "/* first */ "+point+" -- last"]
+            queries.each sql-> Test.with_clue sql+" " <|
+                connection.query (..Raw_SQL sql) . at "g" . value_type . should_equal (Value_Type.Geometry 27700)
+
+        group_builder.specify "says how to read a curve" <|
+            curve = connection.query (..Raw_SQL "SELECT ST_GeomFromText('CURVEPOLYGON(CIRCULARSTRING(0 0, 4 0, 4 4, 0 4, 0 0))', 4326) AS g")
+            r = curve.read
+            r.should_fail_with SQL_Error
+            r.catch.to_display_text . should_contain "CurvePolygon"
+            r.catch.to_display_text . should_contain "ST_CurveToLine"
+
+        group_builder.specify "names measured points, and measures between them" <|
+            table = connection.query (..Raw_SQL "SELECT ST_GeomFromText('POINT M (0 0 5)', 4326) AS a, ST_GeomFromText('POINT M (1 0 6)', 4326) AS b") : Spatial_Table
+            (table.st_geometry_type "a" "t" : Table).at "t" . to_vector . should_equal ["POINT"]
+            (table.st_distance "a" "b" "m" : Table).at "m" . at 0 . should_equal 111319.49 epsilon=0.01
+
+        group_builder.specify "gives no distance from nothing, and across datums as DuckDB does" <|
+            table = connection.query (..Raw_SQL "SELECT NULL::geometry AS n, ST_GeomFromText('POLYGON ((0 0, 1 0, 1 1, 0 0))', 4326) AS p, ST_SetSRID(ST_MakePoint(0, 0), 4269) AS a, ST_SetSRID(ST_MakePoint(1, 0), 4326) AS b") : Spatial_Table
+            (table.st_distance "n" "p" "m" : Table).at "m" . to_vector . should_equal [Nothing]
+            (table.st_distance "a" "b" "m" : Table).at "m" . at 0 . should_equal 111319.49 epsilon=0.01
+
+        group_builder.specify "keeps the coordinate system that GeoJSON says" <|
+            json = '{"type":"Point","crs":{"type":"name","properties":{"name":"EPSG:27700"}},"coordinates":[530000,180000]}'
+            table = connection.query (..Raw_SQL "SELECT '"+json+"'::text AS j") : Spatial_Table
+            read = table.st_from_geojson "j" "g" : Table
+            read.at "g" . value_type . should_equal (Value_Type.Geometry 27700)
+            read.at "g" . to_vector . should_equal [grid]
+
+        group_builder.specify "reads a geometry of a PostGIS that is not searched as before" <|
+            other = Database.connect details
+            other.execute_update "CREATE TEMPORARY TABLE spatial_unsearched AS SELECT ST_SetSRID(ST_MakePoint(1, 2), 4326) AS g"
+            schema = other.read (..Raw_SQL "SELECT nspname AS s FROM pg_namespace WHERE oid = pg_my_temp_schema()") . at "s" . at 0
+            other.execute_update "SET search_path = pg_catalog"
+            table = other.query (..Raw_SQL 'SELECT * FROM "'+schema+'".spatial_unsearched')
+            table.read . row_count . should_equal 1
+            other.close
+
         group_builder.specify "says how to have PostGIS searched for" <|
             other = Database.connect details
             other.execute_update "SET search_path = pg_catalog"

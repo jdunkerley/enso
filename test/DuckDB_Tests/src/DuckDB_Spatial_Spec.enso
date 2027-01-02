@@ -149,11 +149,10 @@ add_specs suite_builder =
             map_layers (in_system "EPSG:4326" . select_columns ["g"]) . first . get "data" . first . get "type" . should_equal "Polygon"
 
         group_builder.specify "the map shows an ordinary table with longitude and latitude columns" <|
-            layers = map_layers (cities.select_columns ["city", "lon", "lat"] . filter "city" (..Equal "London"))
-            layers.length . should_equal 1
-            point = layers.first.get "data" . first
-            point.get "longitude" . should_equal -0.1167
-            point.get "latitude" . should_equal 51.5103
+            # As any table is drawn: it has no geometries.
+            json = Geo_Map.process_to_json_text (cities.select_columns ["city", "lon", "lat"] . filter "city" (..Equal "London")) . parse_json
+            json.get "df_longitude" . should_equal [-0.1167]
+            json.get "df_latitude" . should_equal [51.5103]
 
         group_builder.specify "GeoJSON is written as one collection or as one feature on each line, and read with an index" <|
             places = sql "SELECT 1 AS id, ST_Point(-0.1167, 51.5103) AS geom UNION ALL SELECT 2, ST_Point(-77.0090, 38.8899)"

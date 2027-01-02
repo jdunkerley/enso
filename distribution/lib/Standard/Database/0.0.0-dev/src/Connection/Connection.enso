@@ -392,29 +392,49 @@ type Connection
        private: true
        ---
        Given a statement, gets the column names and types for the result set.
-    fetch_columns : Text | SQL_Statement -> Any
-    fetch_columns self statement =
+    fetch_columns : Text | SQL_Statement -> Text | SQL_Statement | Nothing -> Any
+    fetch_columns self statement probe=Nothing =
         needs_execute_query = self.dialect.needs_execute_query_for_type_inference statement
-        result = self.reading_statement statement <|
+        described = self.reading_statement statement <|
             self.jdbc_connection.with_prepared_statement statement self.type_mapping.statement_setter stmt->
                 metadata = if needs_execute_query.not then stmt.getMetaData else
                     rs = stmt.executeQuery
                     SQL_Warning_Helper.process_warnings rs <|
                         rs.getMetaData
+                if metadata == Nothing then Nothing else self._describe_columns stmt metadata
 
-                columns = 0.up_to metadata.getColumnCount . map ix->
-                    name = metadata.getColumnLabel ix+1
-                    sql_type = SQL_Type.from_metadata metadata ix+1
-                    [name, sql_type]
-
-                sources = if self.dialect.name != "PostgreSQL" then [] else PostGIS.geometry_sources metadata columns
-                SQL_Warning_Helper.process_warnings stmt [columns, sources]
+        ## The driver of PostgreSQL cannot describe a query that starts with a
+           bracket or a comment without running it: it is run for one row, and
+           what it writes is not kept.
+        result = if described != Nothing then described else
+            run _ = self.jdbc_connection.with_prepared_statement statement self.type_mapping.statement_setter stmt->
+                stmt.setMaxRows 1
+                rs = stmt.executeQuery
+                self._describe_columns stmt rs.getMetaData
+            sql = case statement of
+                _ : Text -> statement
+                _ -> statement.prepare.first
+            rolled_back = self.jdbc_connection.run_and_roll_back sql (run Nothing)
+            if rolled_back == Nothing then run Nothing else rolled_back
         # The database is asked again, so only after the statement is closed.
         result.if_not_error <|
             columns = result.first
             sources = result.second
             if sources.is_empty then columns else
-                PostGIS.with_coordinate_systems self statement columns sources
+                PostGIS.with_coordinate_systems self (probe.if_nothing statement) columns sources
+
+    ## ---
+       private: true
+       ---
+       The names and types of the columns that `metadata` describes, and where
+       its geometry columns come from.
+    private _describe_columns self stmt metadata =
+        columns = 0.up_to metadata.getColumnCount . map ix->
+            name = metadata.getColumnLabel ix+1
+            sql_type = SQL_Type.from_metadata metadata ix+1
+            [name, sql_type]
+        sources = if self.dialect.name != "PostgreSQL" then [] else PostGIS.geometry_sources metadata columns
+        SQL_Warning_Helper.process_warnings stmt [columns, sources]
 
     ## ---
        private: true

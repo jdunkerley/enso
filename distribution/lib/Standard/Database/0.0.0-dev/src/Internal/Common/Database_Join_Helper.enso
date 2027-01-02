@@ -12,6 +12,7 @@ import project.Internal.IR.Internal_Column.Internal_Column
 import project.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
 import project.Internal.IR.SQL_IR_From_Part.SQL_IR_From_Part
 import project.Internal.SQL_Type_Reference.SQL_Type_Reference
+import project.Postgres_Family.PostGIS
 
 ## ---
    private: true
@@ -30,7 +31,7 @@ make_join_helpers left_table right_table left_column_mapping right_column_mappin
             problem_builder.report_other_warning (Floating_Point_Equality.Error left.name)
         if right.value_type.is_floating_point then
             problem_builder.report_other_warning (Floating_Point_Equality.Error right.name)
-        SQL_IR_Expression.Operation "==" [resolve_left left, resolve_right right]
+        SQL_IR_Expression.Operation "==" (PostGIS.meeting "==" [left, right] [resolve_left left, resolve_right right])
     make_equals_ignore_case _ left right locale =
         Helpers.check_default_locale locale
         SQL_IR_Expression.Operation "EQUALS_IGNORE_CASE" [resolve_left left, resolve_right right]
@@ -38,7 +39,8 @@ make_join_helpers left_table right_table left_column_mapping right_column_mappin
         args = [resolve_left left, resolve_right right_lower, resolve_right right_upper]
         SQL_IR_Expression.Operation "BETWEEN" args
     make_custom_sql sql left right =
-        SQL_IR_Expression.Operation "CUSTOM_SQL" [SQL_IR_Expression.Literal sql, resolve_left left, resolve_right right]
+        sides = PostGIS.meeting "CUSTOM_SQL" [left, right] [resolve_left left, resolve_right right]
+        SQL_IR_Expression.Operation "CUSTOM_SQL" [SQL_IR_Expression.Literal sql]+sides
     Join_Helpers.Join_Condition_Resolver.Value (left_table.at _) (right_table.at _) make_equals make_equals_ignore_case make_between make_custom_sql
 
 ## ---

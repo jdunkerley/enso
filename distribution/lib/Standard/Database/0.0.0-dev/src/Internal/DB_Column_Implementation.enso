@@ -39,6 +39,7 @@ import project.Internal.IR.SQL_IR_Statement.SQL_IR_Statement
 import project.Internal.Replace_Params.Replace_Params
 import project.Internal.SQL_Type_Reference.SQL_Type_Reference
 import project.Internal.Type_Refinements.DB_Column_Refinements
+import project.Postgres_Family.PostGIS
 import project.SQL.SQL_Statement
 import project.SQL.SQL_Type
 from project.Errors import Implicit_DB_Table_Read, Integrity_Error, Unsupported_Database_Operation
@@ -89,7 +90,8 @@ type DB_Column_Implementation
         this_column.value_type
 
     holds_geometries (this_column : Column & DB_Column) =
-        this_column.connection.dialect.is_feature_supported ..Spatial && this_column.value_type.is_geometry
+        dialect = this_column.connection.dialect
+        dialect.is_feature_supported ..Spatial && dialect.column_holds_geometries this_column
 
     should_be_selected_by_type (this_column : Column & DB_Column) (value_type : Value_Type) =
         mapping = this_column.connection.type_mapping
@@ -697,8 +699,9 @@ make_op this_column op_kind operands new_name metadata=Nothing =
         sql_expression : SQL_IR_Expression -> sql_expression
         constant -> SQL_IR_Expression.Constant constant
 
-    expressions = operands.map prepare_operand
-    new_expr = SQL_IR_Expression.Operation op_kind ([this_column.expression] + expressions) metadata
+    expressions = [this_column.expression] + (operands.map prepare_operand)
+    met = PostGIS.meeting op_kind ([this_column] + operands) expressions
+    new_expr = SQL_IR_Expression.Operation op_kind met metadata
 
     mapping = this_column.connection.type_mapping
     infer_from_database_callback expression =

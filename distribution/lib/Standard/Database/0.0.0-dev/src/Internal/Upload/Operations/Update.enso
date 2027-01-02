@@ -17,6 +17,7 @@ from project.Errors import Rows_Already_Present, SQL_Error, Unmatched_Rows
 from project.Internal.Upload.Helpers.Argument_Checks import all
 from project.Internal.Upload.Helpers.Check_Queries import check_for_null_keys_if_any_keys_set, check_multiple_rows_match
 from project.Internal.Upload.Helpers.Constants import dry_run_row_limit
+import project.Postgres_Family.PostGIS
 from project.Internal.Upload.Helpers.Error_Helpers import handle_upload_errors
 from project.Internal.Upload.Operations.Upload_Table import create_table_upload_operation
 
@@ -57,6 +58,9 @@ common_update_table (source_table : Table) (target_table : Table) update_action 
    actually modifying the target table are not.
 append_to_existing_table source_table target_table update_action key_columns dry_run =
     In_Transaction.ensure_in_transaction
+    ## The source is a temporary table of ours. What goes into a column that is
+       stored without a coordinate system is stored without one too.
+    PostGIS.strip_systems target_table.connection source_table.name (PostGIS.columns_without_system target_table . filter source_table.column_names.contains)
     helper = Append_Helper.Context source_table target_table key_columns dry_run
     upload_status = case update_action of
         Update_Action.Insert ->

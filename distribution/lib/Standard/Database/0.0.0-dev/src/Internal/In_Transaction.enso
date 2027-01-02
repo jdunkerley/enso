@@ -23,7 +23,30 @@ type In_Transaction
     ## ---
        private: true
        ---
+       Checks if the transaction being run is that of a read, which is rolled
+       back at its end.
+    is_rolled_back_read : Boolean
+    is_rolled_back_read = State.get Rolled_Back_Read if_missing=False
+
+    ## ---
+       private: true
+       ---
+       Executes the provided action marking as being run within a transaction
+       that is rolled back.
+    private mark_running_in_rolled_back_read ~action =
+        State.run Rolled_Back_Read True <|
+            In_Transaction.mark_running_in_transaction action
+
+    ## ---
+       private: true
+       ---
        Runs the provided action, failing if the call is not made from within a
        transaction.
     ensure_in_transaction =
         if In_Transaction.is_in_transaction.not then Error.throw (Illegal_State.Error "`ensure_in_transaction` called outside of a transaction.")
+
+## ---
+   private: true
+   ---
+   The key of the state that says a rolled back read is being run.
+type Rolled_Back_Read

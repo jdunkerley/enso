@@ -162,14 +162,34 @@ type JDBC_Connection
     roll_back_while_writing_is_disabled : Text -> Any -> Any
     roll_back_while_writing_is_disabled self sql:Text ~action =
         if Context.Output.is_enabled || In_Transaction.is_in_transaction then action else
-            self.with_connection related_query=sql java_connection->
-                # Not in the transaction: DuckDB loads an extension here, and a
-                # rollback could undo that.
-                self.before_statement java_connection sql
-                Transaction.runRolledBack java_connection transaction->
-                    result = In_Transaction.mark_running_in_transaction action
-                    if result.is_error then transaction.fail
-                    result
+            self._run_rolled_back sql action
+
+    ## ---
+       private: true
+       ---
+       Runs `action`, which runs `sql` to learn about its result, and keeps
+       nothing that it writes, whether writing is enabled or not. Within a
+       rolled back read it runs as it is, and is rolled back with the read.
+       Within a transaction that may be committed it does not run, and
+       `Nothing` is returned.
+    run_and_roll_back : Text -> Any -> Any
+    run_and_roll_back self sql:Text ~action =
+        if In_Transaction.is_rolled_back_read then action else
+            if In_Transaction.is_in_transaction then Nothing else
+                self._run_rolled_back sql action
+
+    ## ---
+       private: true
+       ---
+    private _run_rolled_back self sql:Text ~action =
+        self.with_connection related_query=sql java_connection->
+            # Not in the transaction: DuckDB loads an extension here, and a
+            # rollback could undo that.
+            self.before_statement java_connection sql
+            Transaction.runRolledBack java_connection transaction->
+                result = In_Transaction.mark_running_in_rolled_back_read action
+                if result.is_error then transaction.fail
+                result
 
     ## ---
        private: true

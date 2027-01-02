@@ -21,6 +21,7 @@ import Standard.Database.Internal.Common.Connections_Helpers
 import Standard.Database.Internal.Connection.Entity_Naming_Properties.Entity_Naming_Properties
 import Standard.Database.Internal.Data_Link_Setup.Data_Link_Setup
 import Standard.Database.Internal.JDBC_Connection
+import Standard.Database.Postgres_Family.PostGIS
 import Standard.Database.Postgres_Family.Postgres_Dialect
 import Standard.Database.Postgres_Family.Postgres_Type_Mapping.Postgres_Type_Mapping
 import Standard.Database.SQL.SQL_Statement
@@ -359,6 +360,9 @@ type Postgres_Connection
                             upload_status = column_types.if_not_error <|
                                 insert_in_memory_rows self table_name table column_types table.row_count
                             upload_status.if_not_error <|
+                                ## What went into a column that is stored without a
+                                   coordinate system is stored without one too.
+                                PostGIS.strip_systems self table_name (PostGIS.columns_without_system target . filter table.column_names.contains)
                                 attach_cut_time_warning upload_status target
 
     ## ---

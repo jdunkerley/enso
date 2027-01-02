@@ -214,8 +214,10 @@ type Postgres_Dialect
                         # The cast alone would round.
                         if (source_type.is_floating_point || source_type.is_decimal) && target_value_type.is_integer then SQL_IR_Expression.Operation "TRUNCATE" [column.expression] else
                             column.expression
+        # The cast alone would write the bytes of a geometry.
+        input = if source_type.is_geometry && target_value_type.is_text then PostGIS.as_text column.expression else transformed_expression
         target_type_sql_text = mapping.sql_type_to_text target_type
-        new_expression = SQL_IR_Expression.Operation "CAST" [transformed_expression, SQL_IR_Expression.Literal target_type_sql_text]
+        new_expression = SQL_IR_Expression.Operation "CAST" [input, SQL_IR_Expression.Literal target_type_sql_text]
         new_sql_type_reference = infer_result_type_from_database_callback new_expression
         Internal_Column.Value column.name new_sql_type_reference new_expression
 
@@ -248,7 +250,8 @@ type Postgres_Dialect
             # PostgreSQL would say `geometry`, without the coordinate system.
             Value_Type.Geometry coordinate_system ->
                 type_reference = SQL_Type_Reference.from_constant (PostGIS.sql_type coordinate_system)
-                Internal_Column.Value column.name type_reference column.expression
+                # Some of the values may be stored without their system.
+                Internal_Column.Value column.name type_reference (PostGIS.in_system column.expression coordinate_system)
             _ ->
                 needs_char_length_override_check = approximate_result_type.is_text
                 case needs_char_length_override_check of
@@ -362,6 +365,15 @@ type Postgres_Dialect
     spatial_types self =
         _ = self
         Hashset.empty
+
+    ## ---
+       private: true
+       ---
+       Whether a column holds geometries, by what is known of its type: asking
+       would be another query, also where the database has no PostGIS.
+    column_holds_geometries self column -> Boolean =
+        _ = self
+        PostGIS.known_geometry column
 
     ## ---
        private: true

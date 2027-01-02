@@ -122,16 +122,27 @@ does and ask the dialect for the SQL (`spatial_expression`,
 dialect that claims `Feature.Spatial` has). PostgreSQL's, for PostGIS, are in
 `src/Postgres_Family/PostGIS.enso`:
 
-- **PostgreSQL says `geometry` for every geometry column.** `fetch_columns` asks
-  for the coordinate system: of the first value (the query is run again, up to
-  one row), and for a column with none, of the type of the table's column. A
-  geometry that a function of ours makes has its system in a type that we give
-  it (`geometry(Geometry,27700)`), and a reader takes that of the first value. A
-  geometry made by other SQL, and not read from a table or a query of its own,
-  is taken for longitude and latitude.
-- **Same results as DuckDB**: distances and areas are on `geography`,
-  `st_distance` is between points only, and well-known text is written with
-  DuckDB's spaces.
+- **PostgreSQL says `geometry` for every geometry column.** The coordinate
+  system is kept in the `precision` of the `SQL_Type`, never written into SQL:
+  the EPSG number, `0` for values stored without one (which mean longitude and
+  latitude), `Nothing` if unknown. `fetch_columns` takes it from the type of the
+  table's column, else from the first value of at most 1,000 rows. That read
+  runs the query; one with a user's SQL in it is always rolled back, with
+  writing enabled too, and is not made inside a transaction. A sequence it
+  advances stays advanced.
+- **Values stored without a system** are left as they are, so that their index
+  serves: `PostGIS.meeting` takes the system off the other side of a comparison
+  or join condition, results and unions are given one, and `update_rows` and
+  `bulk_load` take it off what they write there.
+- **`holds_geometries` asks nothing** of PostgreSQL: a computed column of the
+  user's SQL whose type has not been read is not checked for a mismatch.
+- **Same results as DuckDB**: distances and areas are on `geography`, all datums
+  taken for WGS 84, `st_distance` is between points only, and well-known text is
+  written with DuckDB's spaces.
+- **Not handled**: `geography` columns, and the geometries of a PostGIS that is
+  not on the `search_path`, stay types that we do not have. A curve or a surface
+  cannot be read (`ST_CurveToLine`). An uploaded column has no type modifier, so
+  an empty one says no system.
 - Redshift shares the dialect's operations and claims no spatial feature.
 
 ## Things to avoid in generated code

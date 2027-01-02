@@ -235,6 +235,52 @@ add_specs suite_builder setup = if setup.is_feature_supported Feature.Spatial th
                 (boxes.join inside ..Inner condition) . row_count . should_equal 0
             values (inside.join boxes ..Inner (..Covered_By "p" "g")) "id" . should_equal [1]
 
+        london = Geometry.point -0.1167 51.5103
+        grid_point = Geometry.point 530000 180000 27700
+        query sql = setup.default_connection.get.query (..Raw_SQL sql)
+
+        group_builder.specify "a column with no coordinate system meets longitude and latitude" <|
+            # `ST_GeomFromText` says no system; `st_point` says longitude and latitude.
+            plain = query "SELECT 1 AS id, ST_GeomFromText('POINT (-0.1167 51.5103)') AS g"
+            labelled = build [["id", [10]], ["lon", [-0.1167]], ["lat", [51.5103]]] . st_point "lon" "lat" "g"
+            plain.at "g" . value_type . should_equal Value_Type.Geometry
+            values (plain.filter "g" (..Equal london)) "id" . should_equal [1]
+            values (plain.filter "g" (..Is_In [london])) "id" . should_equal [1]
+            (plain.at "g" == london) . to_vector . should_equal [True]
+            [plain.join labelled on="g", labelled.join plain on="g"].each joined->
+                joined.row_count . should_equal 1
+            area = query "SELECT ST_GeomFromText('POLYGON ((-1 51, 1 51, 1 52, -1 52, -1 51))') AS a"
+            labelled.join area on=(..Within "g" "a") . row_count . should_equal 1
+            area.join labelled on=(..Contains "a" "g") . row_count . should_equal 1
+            plain.join plain on="g" . row_count . should_equal 1
+            [plain.union (labelled.select_columns ["id", "g"]), (labelled.select_columns ["id", "g"]).union plain].each both->
+                both.at "g" . value_type . should_equal Value_Type.Geometry
+                values both "g" . should_equal [london, london]
+                both.distinct ["g"] . row_count . should_equal 1
+
+        group_builder.specify "constants and results keep their coordinate system" <|
+            metres = build [["x", [530000, 531000]], ["y", [180000, 181000]], ["id", [1, 2]]] . st_point "x" "y" "g" 27700
+            constant = (metres.set grid_point "c").at "c"
+            constant.value_type . should_equal (Value_Type.Geometry 27700)
+            constant.to_vector . should_equal [grid_point, grid_point]
+            metres.at "g" . cast (Value_Type.Geometry 27700) . value_type . should_equal (Value_Type.Geometry 27700)
+            metres.offset "g" 1 set_mode=..Update order_by="id" . at "g" . value_type . should_equal (Value_Type.Geometry 27700)
+            metres.aggregate [] [..Mode "g" "m"] . at "m" . value_type . should_equal (Value_Type.Geometry 27700)
+            metres.filter "g" (..Equal grid_point) . row_count . should_equal 1
+
+        group_builder.specify "are written as well-known text by a cast and in a union with text" <|
+            places = build [["lon", [-0.1167]], ["lat", [51.5103]]] . st_point "lon" "lat" "g" . select_columns ["g"]
+            places.at "g" . cast Value_Type.Char . to_vector . should_equal ["POINT (-0.1167 51.5103)"]
+            text = setup.light_table_builder [["g", ["somewhere"]]]
+            both = places.union text
+            both.at "g" . to_vector . sort . should_equal ["POINT (-0.1167 51.5103)", "somewhere"]
+
+        group_builder.specify "a table with longitudes and latitudes alone is mapped as any table" <|
+            many = setup.table_builder [["latitude", Vector.new 6000 i-> i % 50], ["longitude", Vector.new 6000 i-> i % 90]]
+            # The map draws them as it draws any table: every row, and no layers.
+            json = Geo_Map.process_to_json_text many . parse_json
+            json.get "df_latitude" . length . should_equal 6000
+
         group_builder.specify "geometry columns go into another table, and through a union" <|
             places = boxes.select_columns ["g"]
             copied = places.select_into_database_table setup.default_connection.get "spatial_copied" primary_key=[] temporary=True

@@ -5,6 +5,7 @@ import Standard.Base.Runtime.Ref.Ref
 import project.Connection.Connection.Connection
 import project.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
 import project.Internal.IR.SQL_IR_Source.SQL_IR_Source
+import project.Internal.IR.SQL_IR_Statement.SQL_IR_Statement
 import project.SQL.SQL_Type
 
 ## ---
@@ -133,7 +134,11 @@ get_or_compute (ref : Ref (SQL_Type_Recipe | SQL_Type)) -> SQL_Type =
         computed : SQL_Type -> computed
         SQL_Type_Recipe.Value connection context expression ->
             statement = connection.dialect.prepare_fetch_types_query expression context
-            columns = connection.base_connection.fetch_columns statement
+            ## PostgreSQL is asked for a value of a geometry column, and the
+               query for its type reads none.
+            probe = if connection.dialect.name != "PostgreSQL" then Nothing else
+                connection.dialect.generate_sql (SQL_IR_Statement.Select [["typed_column", expression]] context)
+            columns = connection.base_connection.fetch_columns statement probe
             only_column = columns.first
             computed_type = only_column.second
             ref.put computed_type

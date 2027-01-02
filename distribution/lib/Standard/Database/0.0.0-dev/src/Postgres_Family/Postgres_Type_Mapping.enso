@@ -115,7 +115,8 @@ type Postgres_Type_Mapping
        ---
     sql_type_to_text : SQL_Type -> Text
     sql_type_to_text sql_type =
-        if sql_type.name == "bool" then "bool" else
+        # The precision of a geometry is its coordinate system, see `PostGIS`.
+        if sql_type.name == "bool" || sql_type.name == "geometry" then sql_type.name else
             variable_length_types = [Types.VARCHAR, Types.BINARY]
             ## If the type is variable length and the maximum is provided, we treat
                it as unbounded, otherwise too big max length may be not accepted by

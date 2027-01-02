@@ -408,6 +408,13 @@ type DuckDB_Dialect
     ## ---
        private: true
        ---
+    column_holds_geometries self column -> Boolean =
+        _ = self
+        column.value_type.is_geometry
+
+    ## ---
+       private: true
+       ---
        The extension is loaded when the first statement needs it.
     check_spatial self connection =
         _ = [self, connection]

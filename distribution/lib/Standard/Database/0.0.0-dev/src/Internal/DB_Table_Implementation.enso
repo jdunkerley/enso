@@ -91,7 +91,8 @@ from project.Internal.Type_Refinements.DB_Table_Conversions import all
 type DB_Table_Implementation
     to_viz_table (this_table : Table & DB_Table) =
         ## Refining a single-column table runs a type-inference query, so only a dialect with spatial support is refined.
-        spatial = if this_table.connection.dialect.is_feature_supported ..Spatial . not then Nothing else
+           A table with no geometries is mapped as any table is.
+        spatial = if (DB_Table_Implementation.spatial_columns this_table).is_empty then Nothing else
             case DB_Table_Refinements.refine_table this_table of
                 s : Spatial_Table -> s
                 _ -> Nothing
@@ -1041,7 +1042,8 @@ type DB_Table_Implementation
                 new_column = if columns.length == 1 then columns.first else
                     columns.fold columns.first cur->col->
                         expect_spatial_type col this_table.connection.dialect <|
-                            _spatial_function this_table (SQL_Function.SQL "ST_Intersection" [cur, col]) (_coordinate_system columns.first)
+                            Value_Type_Checks.can_be_equal cur col . if_not_error <|
+                                _spatial_function this_table (SQL_Function.SQL "ST_Intersection" [cur, col]) (_coordinate_system columns.first)
                 new_name = if as!="" then as else this_table.column_naming_helper.function_name "st_intersection" columns
                 this_table.set new_column as=new_name
 
@@ -1052,7 +1054,8 @@ type DB_Table_Implementation
                 new_column = if columns.length == 1 then columns.first else
                     columns.fold columns.first cur->col->
                         expect_spatial_type col this_table.connection.dialect <|
-                            _spatial_function this_table (SQL_Function.SQL "ST_Union" [cur, col]) (_coordinate_system columns.first)
+                            Value_Type_Checks.can_be_equal cur col . if_not_error <|
+                                _spatial_function this_table (SQL_Function.SQL "ST_Union" [cur, col]) (_coordinate_system columns.first)
                 new_name = if as!="" then as else this_table.column_naming_helper.function_name "st_union" columns
                 this_table.set new_column as=new_name
 
