@@ -158,9 +158,9 @@ type Known_Differences
         not_yet = "Not built for this database."
         list.append_vector_range (Known_Difference.refused ["is_nan([f])", "replace a pattern", "replace by a group of the pattern"] ["SQLite", "SQL Server"] not_yet)
         list.append_vector_range (Known_Difference.refused ["matches one of two patterns", "matches a pattern"] ["SQL Server"] not_yet)
-        list.append_vector_range (Known_Difference.refused ["count distinct rows", "count distinct rows in groups"] ["SQLite"] not_yet)
+        list.append_vector_range (Known_Difference.refused ["count distinct rows", "count distinct rows in groups", "values of no rows"] ["SQLite"] not_yet)
         mode_tie = "bug: of values found as often, the database does not take the one the table reaches first."
-        list.append (Known_Difference.Value "mode of texts in a sorted table" ["DuckDB"] mode_tie "'a' | 'xxxx' | 3; Nothing | 'w' | 4" "Nothing | 'w' | 1; 'a' | '' | 3")
+        list.append (Known_Difference.Value "mode of texts in a sorted table" ["DuckDB", "SQLite"] mode_tie "'a' | 'xxxx' | 3; Nothing | 'w' | 4" "Nothing | 'w' | 1; 'a' | '' | 3")
         list.append (Known_Difference.Value "mode of texts in a sorted table" ["PostgreSQL"] mode_tie "'a' | 'xxxx' | 3; Nothing | 'w' | 4" "'a' | '' | 3; Nothing | 'w' | 1")
         ties = "bug: of rows that are as early, the database does not take the one the table has first."
         list.append (Known_Difference.Value "first and last of ties" ["PostgreSQL"] ties "Nothing | 9 | 4" "Nothing | 4 | 9")

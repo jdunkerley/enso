@@ -62,10 +62,8 @@ build dialect base_table key_columns resolved_aggregates problem_builder =
                 [Pair.new "distinct-number" (Row_Number_Helpers.make_row_number 1 1 any_order partitions+(_expressions columns))]
             _ -> []
 
-    ## The helper framework passes the dialect where its own signature has the
-       table, when there are helper columns, so the table is taken from above.
-    make_aggregate aggregate as helper_columns _ infer_return_type problem_builder =
-        default _ = Aggregate_Helper.make_aggregate_column table aggregate as dialect infer_return_type problem_builder
+    make_aggregate aggregate as helper_columns source infer_return_type problem_builder =
+        default _ = Aggregate_Helper.make_aggregate_column source aggregate as dialect infer_return_type problem_builder
         of_type column expression = Internal_Column.Value as column.sql_type_reference expression
         computed op_kind columns expression =
             Internal_Column.Value as (infer_return_type op_kind columns expression) expression
