@@ -591,7 +591,16 @@ private _generate_expression dialect base_gen expr expression_kind:Expression_Ki
         null_checks = parsed_args_and_null_checks.map .second  . flatten
         pair final_expr null_checks
     query : SQL_IR_Statement -> pair (base_gen.generate_sub_query dialect query) []
-    descriptor : Order_Descriptor -> pair (base_gen.generate_order dialect descriptor) []
+    descriptor : Order_Descriptor -> pair (_generate_order dialect base_gen descriptor) []
+
+## The generic `generate_order` writes the expression without the dialect, which
+   leaves a condition inside it as T-SQL cannot read it. No `NULLS` clause is
+   made for SQL Server.
+private _generate_order dialect base_gen descriptor =
+    expression = _generate_expression dialect base_gen descriptor.expression Expression_Kind.Value . first
+    collation = if descriptor.collation.is_nothing then "" else dialect.generate_collate descriptor.collation
+    direction = if descriptor.direction == Sort_Direction.Ascending then " ASC" else " DESC"
+    expression ++ collation ++ direction
 
 ## ---
    private: true

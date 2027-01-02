@@ -122,7 +122,10 @@ private _percentile p column partitions =
 private _first_order dialect column ignore_nothing order_by row_order =
     requested = order_by.map on_problems=No_Wrap.Value reference->
         dialect.prepare_order_descriptor reference.column reference.direction text_ordering=Nothing
-    order = (requested.flat_map on_problems=No_Wrap.Value _without_nulls_order) + row_order
+    ## Rows of a table with no order that are as early by `order_by` are taken by
+       their values, so that `Last` does not take the one `First` takes.
+    ties = if row_order.is_empty then [_ascending column.expression] else row_order
+    order = (requested.flat_map on_problems=No_Wrap.Value _without_nulls_order) + ties
     if ignore_nothing then [_ascending (_is_missing column.expression)] + order else order
 
 ## Of texts of the same length, the first in the order of the table.
