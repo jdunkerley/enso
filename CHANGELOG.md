@@ -44,6 +44,9 @@
 - [Choosing another option in a dropdown keeps the arguments the new option also
   has. Changing `filter`'s condition from `..Equal` to `..Not_Equal` keeps the
   value, or the connection, you gave it.][1222]
+- [Choosing another condition or text operation in a dropdown keeps what you
+  compare with, also where it has another name: `..Equal` to `..Less`,
+  `..Starts_With` or `..Contains` keeps the value or the connection.][1304]
 - [A type name that does not fit in a visualization's toolbar is no longer cut
   short: it is hidden, and shown when the pointer is over its place.][1225]
 - [The column chosen for the X axis of a scatter plot, and the Y axis label, are
@@ -903,6 +906,7 @@
 [1231]: https://github.com/jdunkerley/enso/pull/1231
 [976]: https://github.com/jdunkerley/enso/pull/976
 [1222]: https://github.com/jdunkerley/enso/pull/1222
+[1304]: https://github.com/jdunkerley/enso/pull/1304
 [967]: https://github.com/jdunkerley/enso/pull/967
 [1130]: https://github.com/jdunkerley/enso/pull/1130
 [960]: https://github.com/jdunkerley/enso/pull/960
