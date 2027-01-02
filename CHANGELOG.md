@@ -126,9 +126,9 @@
   are shown right away in the pop-up of the list.][1172]
 - [The pop-up of a long list scrolls through the whole list, without a button
   for the next 200 items, and a list of thousands of items opens quickly. The
-  arrow keys, Page Up and Page Down go through it too.][NNNN] [A collapsed
+  arrow keys, Page Up and Page Down go through it too.][1328] [A collapsed
   component with a long text can be made wider by dragging its right edge, and
-  shows more of the text; drag it back for the width it had.][NNNN]
+  shows more of the text; drag it back for the width it had.][1328]
 - [Date, time and number pickers and other widgets now come from the argument's
   type in the standard library, so they also appear inside nested calls and for
   optional arguments such as `Integer | Nothing`.][912]
@@ -889,7 +889,7 @@
 [933]: https://github.com/jdunkerley/enso/pull/933
 [926]: https://github.com/jdunkerley/enso/pull/926
 [1172]: https://github.com/jdunkerley/enso/pull/1172
-[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
+[1328]: https://github.com/jdunkerley/enso/pull/1328
 [917]: https://github.com/jdunkerley/enso/pull/917
 [912]: https://github.com/jdunkerley/enso/pull/912
 [903]: https://github.com/jdunkerley/enso/pull/903
