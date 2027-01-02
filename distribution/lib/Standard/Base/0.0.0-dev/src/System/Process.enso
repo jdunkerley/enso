@@ -35,6 +35,9 @@ polyglot java import org.enso.base.file_system.File_Utils
              Platform.OS.Windows -> Process.run "PowerShell" ["-Command", "exit 42"]
              _ -> Process.run "bash" ["-c", "exit 42"]
    ```
+
+   Returns a Process_Result
+
 @arguments (Vector_Editor item_editor=Text_Input item_default='""')
 run : Text -> Vector Text -> Text -> Boolean -> Boolean -> Process_Result
 run command:Text arguments=[] stdin:Text="" redirect_out_err:Boolean=False write_operation:Boolean=False =

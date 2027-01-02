@@ -24,9 +24,9 @@ design is its section 6); plan:
   `output.ts`, `report.ts` and `main.ts` write the rest and print the report;
   `style.ts` checks the documentation style of the opted-in modules
   (`STYLE_CHECKED_MODULES`), and `main.ts` prints its violations and fails the
-  run while `STYLE_GATE` is on (it is); `examples.ts` and `checkExamples.ts` run
-  the same modules' examples on an engine (see "The example check"). A
-  `*.test.ts` sits beside each.
+  run while `STYLE_GATE` is on (it is); `examples.ts`, `checkExamples.ts` and
+  `exampleExceptions.ts` compile and run the standard libraries' examples on an
+  engine (see "The example check"). A `*.test.ts` sits beside each.
 - `generator/fixtures/` — `lib/` (two small fixture libraries covering every
   case) and `golden/` (`Table.filter`'s real catalogue entry and its reviewed
   page, `Table.filter.mdx`).
@@ -83,14 +83,17 @@ Three routes (`.github/CLAUDE.md` has the workflow notes):
   the site as `docs-site`. A doc comment that breaks the site fails the PR that
   changes it. It also keeps the whole distribution, sets up GraalVM
   (`setup-jvm`, restoring the `engine` cache without saving it) and runs
-  `check-examples` on it before the site build, so a wrong `# →` result fails
-  the PR too. Route B has no engine and skips it.
+  `check-examples` on it before the site build, so a broken example fails the PR
+  too.
 - **B. Site-only pull requests.** `docs-site.yml` runs when a PR touches
   `docs-site/` or the GUI code the generator loads. It takes the catalogues of
   the newest `develop` run that has them and whose commit is an ancestor of the
   PR's merge commit (Note [Docs Site Catalogues]), then calls the same build
   with `static-checks` (typecheck, lint, unit tests). These PRs do not run the
-  GUI checks.
+  GUI checks. One that changes `docs-site/generator/` or these workflows also
+  runs `check-examples`, on the engine distribution of that `develop` run, as
+  long as the engine and libraries are the same there as in the merge commit
+  (Note [The Example Check Needs Develop's Engine] in `docs-site.yml`).
 - **C. Deploy.** `docs-site-deploy.yml` publishes a `develop` engine run's
   `docs-site` artifact with `actions/deploy-pages`, only when the repository
   variable `DOCS_SITE_DEPLOY` is `true`.
@@ -149,42 +152,111 @@ redirect another way.
 
 `check-examples -- --dist <dist>` (`<dist>` is the engine package, the directory
 with `bin/` and `lib/`, e.g.
-`built-distribution/enso-engine-0.0.0-dev-windows-amd64/enso-0.0.0-dev`) checks
-that each example of `STYLE_CHECKED_MODULES` that states a result (`# → value`)
-gives it (#801). How:
+`built-distribution/enso-engine-0.0.0-dev-windows-amd64/enso-0.0.0-dev`) takes
+every example of every function of every standard library, compiles all of them,
+runs the self-contained ones and compares what they give with what they state
+(#801). There is no list of libraries, so a new one is checked as it is.
+
+- **Public functions** come from the libraries' catalogues.
+- **Private functions** (a doc comment marked `private: true`, or a private
+  module) are in no catalogue and are read from the sources in the distribution;
+  their names end in `(private) <n>`.
+- Examples on a type's or a module's own doc comment are not checked.
+
+**When it fails**, each line names the example
+(`<module>.<page title> <its number on the page>`) and what is wrong, followed
+by the command that runs that one alone:
+
+```bash
+corepack pnpm --filter docs-site run check-examples -- --dist <dist> --only 'Standard.Table.Table.Table.sort 4'
+```
+
+With `--only` it also prints the module it generated and what that printed
+(`--keep` leaves the whole project on disk). A doc fix shows only after the
+catalogue is rebuilt (`sbt buildEngineDistribution`, seconds when only docs
+changed). Fix the example. If it cannot be fixed, add it to
+`exampleExceptions.ts` with a reason and one of:
+
+- `notRun` (`network`, `files`, `process`, `database`): it reaches outside the
+  process. It is compiled and not run. `SIDE_EFFECTS` in `examples.ts` finds
+  these by what the code calls, and refuses to run one that has no entry. A new
+  way of reaching outside needs a pattern there.
+- `fails: '<part of the message>'`: it does not compile or does not run, on
+  purpose (it shows an error; it works on a `table` the reader has) or because
+  of a bug.
+- `differs: true`: it runs and does not give what it states.
+
+An entry that is no longer needed (the example passes, fails otherwise, reaches
+nothing outside, or is gone) fails the check, so the list only shrinks by
+itself. Entries name examples by number: adding an example above another
+renumbers it, and the check says which entries to move.
+
+How it works:
 
 - **Extraction** (`examples.ts`) reads the doc comments from the distribution's
-  catalogues, as the style check does, and turns each example into its
-  statements with `exampleToNodes`. A doc fix shows only after the catalogue is
-  rebuilt (`sbt buildEngineDistribution`, seconds when only docs changed).
-  Examples without a result line are not run; the check lists them.
-- **One generated project per module**, in a temporary directory:
-  `from Standard.Base import all` (plus the module's own library), one method
-  per example whose body is the example with its last binding returned, and a
-  `main` that runs each inside `Panic.catch` and prints its value between
-  `@@docs-example <i>` and `@@docs-example-end` lines. One `enso --run` per
-  module, through the distribution's launcher (which starts the JVM in the
-  project's parent directory); all six Time modules take about 40 s on Windows.
-  An example that does not compile aborts its module, so the check reports it
-  (the compiler's `Main.enso:<line>` points into it), leaves it out and runs the
-  module again.
-- **The JVM runs in UTC with US English**
-  (`-Duser.timezone=UTC -Duser.language=en -Duser.country=US` added to
-  `JAVA_TOOL_OPTIONS`), so a result does not depend on the machine. No `-ea`:
-  the examples are not tests of the engine.
-- **Comparison:** the stated text (after `→`, trimmed; several result lines are
-  joined with newlines) must equal the value's `to_text` or its
-  `to_display_text`; a `Text` is compared in double quotes, as the example would
-  write it (`"2 June 2020"`); a dataflow error as `Error: ` and its payload's
-  `to_display_text`. A panic always fails.
-- **Opt-out:** a result line starting with `e.g.` (`# → e.g. 2026-11-15`) is
-  illustrative, for values that differ from run to run (today, now). The example
-  still runs and fails on an error or panic, but its value is not compared; the
-  check lists every such example.
+  catalogues (and the private ones from the sources), splits each example into
+  its top-level statements with the IDE's parser, and makes **one module per
+  example**, so that one example's imports cannot cover for another's:
+  `from Standard.Base import all` (and `Standard.Table` or `Standard.Database`
+  where it is used), the imports pasting the example would add (public types it
+  names, of those libraries and of its own), its own `import` lines, and its
+  body as a method. Anything else an example needs it must import itself: an
+  extension method's library (`from Standard.Test import all`), as pasting adds
+  nothing for it.
+- **One engine launch** compiles every module and runs the ones to run. An
+  example that does not compile, or that ends the run, is reported and left out,
+  and the rest run again (today two launches).
+- **What an example states** (`results.ts`): the line after its code fence, with
+  the value indented four or more columns under it. One example, one result, and
+  nothing about it in the code.
 
-It exits 1 when any example differs or fails. Running it on the six Time modules
-(#801) found two wrong results (`Date.until`, `Date_Range.get`) and eight
-examples with none, now stated or marked `e.g.`.
+  ````
+  ```
+        date = Date.new 2020 12 23
+  ```
+
+  Returns a Date
+
+        2020-12-23
+  ````
+
+  - `Returns a Date`, `Returns an Integer`, …: the public type name and its
+    article. A `Text` value is written as code writes it (`"Hello"`; single
+    quotes only where it needs their escapes, `'a b'`; the check takes either),
+    a table as a Markdown table (at most about ten rows; shorten the input, not
+    the result; a `|` in a cell is `\|`). `Returns Nothing` stands alone.
+  - `Returns a Date, such as`: a value that differs from run to run (today,
+    random, a path). It is run and only its type is compared.
+  - `Returns an error`: then its message or its type's name. A thrown panic
+    matches too.
+  - `Prints …` or `Writes …`: nothing to return; one line saying what it does,
+    with what is printed in backticks (``Prints `helloworld`.``).
+  - The value may be left out where it tells a reader nothing (an image) or
+    cannot be known (an example that reaches the network).
+
+  Every example of a public function needs one of these unless it is in the
+  exceptions list; one in the list should still state its result when it can be
+  known. A result in a comment of the code (`# →`, `# =>`) is refused, private
+  functions included. The style gate (`resultViolations` in `style.ts`) checks
+  the same two rules from the catalogues, with no engine. Examples on a type's
+  or module's doc comment follow the same format, but nothing checks them.
+
+- An example with no code at all (only a comment) fails.
+- **Comparison:** the type must be the value's, and the stated value must equal
+  the value's `to_text`, `to_display_text` or `pretty` (a `Text` in either
+  quotes). Numbers are compared as numbers, tables row by row, cells without
+  their quotes. An error value or a panic nothing states is a failure.
+- The JVM runs in UTC with US English, so a result does not depend on the
+  machine. No `-ea`: the examples are not tests of the engine.
+
+**Compiled is not checked:** compiling finds syntax errors, missing imports and
+unknown names, not a misspelt method or constructor. An example that is only
+compiled (`notRun`, or `fails` on a name the reader has) is to be read against
+the source when it changes.
+
+**Cost:** 1370 examples in about 30 s on 32 cores, and about two minutes pinned
+to four cores of a loaded machine (`taskset -c 0-3`). The 1108 of Base and Table
+alone took 23 s on a CI runner.
 
 ## The golden page
 
@@ -219,10 +291,11 @@ From the catalogues of develop run 41928058656 (2026.1.1-dev):
 - **Dotted paths, local half:** `serve` redirects `…/Table.filter` to
   `…/Table.filter/` and serves the page. The GitHub Pages half is checked after
   the first deploy (plan PR 3).
-- **Result tables:** the indented `| … |` rows under "Returns a Table" in
-  examples are code blocks to the Markdown parser (so the IDE's help panel shows
-  them as code); `mdx.ts` turns a code block made only of table rows into a
-  table, so the site shows tables.
+- **Results:** the indented value under "Returns …" is a code block to the
+  Markdown parser. A block made only of `| … |` rows becomes a table, on the
+  site (`mdx.ts`) and in the IDE's help panel (`resultTables.ts`); any other is
+  drawn as a result box, apart from the code (`.enso-result` in `custom.css`;
+  `cm-exampleResult` in the IDE).
 - **Case collisions:** 30 pairs, handled by `CaseSafeDirs` (see Gotchas).
 - **Accessibility:** the axe, keyboard and touch tests pass on the fixture build
   and on the real `Table.filter` and `Table` pages, in both modes.

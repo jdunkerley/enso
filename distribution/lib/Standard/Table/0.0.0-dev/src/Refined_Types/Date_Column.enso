@@ -58,8 +58,14 @@ type Date_Column
        ```
              starts = Column.from_vector "Start" [Date.new 2023 4 3]
              starts.work_days_until (Date.new 2023 4 10) holidays=[Date.new 2023 4 7]
-             # => 4
        ```
+
+       Returns a Column
+
+                | work_days_until([Start], Date.new 2023 4 10) |
+                |----------------------------------------------|
+                | 4                                            |
+
     work_days_until self (end : Column | Date) (holidays : Vector Date | Column = []) (include_end_date : Boolean = False) -> Column & Any =
         self.operations_implementation.work_days_until self.column end holidays include_end_date
 
@@ -84,7 +90,13 @@ type Date_Column
        ```
              starts = Column.from_vector "Start" [Date.new 2023 4 6]
              starts.add_work_days 2 holidays=[Date.new 2023 4 7]
-             # => 2023-04-11
        ```
+
+       Returns a Column
+
+                | add_work_days([Start], 2) |
+                |---------------------------|
+                | 2023-04-11                |
+
     add_work_days self (days : Column | Integer = 1) (holidays : Vector Date | Column = []) -> Column & Any =
         self.operations_implementation.add_work_days self.column days holidays

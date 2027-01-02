@@ -2,6 +2,8 @@
 
 #### Enso IDE
 
+- [The examples in a component's help say what they return, shown apart from the
+  code, and are copied without it.][1312]
 - [A component that something open moves aside keeps the place you gave it, and
   goes back there when that is closed, in whatever order things were opened,
   moved and closed. Undo and redo around function frames, visualizations and
@@ -654,6 +656,10 @@
   memory too, their sizes differing by at most one, the larger first, as
   databases do: 9 rows in 4 groups are 3, 2, 2 and 2, where memory made three
   groups of 3. Existing workflows can get other group numbers.][1322]
+- [PostgreSQL tables of other schemas can be picked, queried and uploaded to:
+  `query (..Table_Name "orders" "sales")`. `update_rows` also takes whole
+  numbers into smaller integer columns, and the server refuses a number that
+  does not fit.][1323]
 - [Uploading to PostgreSQL is much faster: `select_into_database_table`,
   `update_rows` and the new `bulk_load` use `COPY`. Times are now cut to the
   microsecond, with a warning, rather than rounded.][1317]
@@ -824,6 +830,7 @@
   respectively). Strava's `stats` function keeps its own `statistics` tag, which
   now has a real bar-chart icon rather than falling back to the logo too.
 
+[1323]: https://github.com/jdunkerley/enso/pull/1323
 [1317]: https://github.com/jdunkerley/enso/pull/1317
 [1246]: https://github.com/jdunkerley/enso/pull/1246
 [1314]: https://github.com/jdunkerley/enso/pull/1314
@@ -847,6 +854,7 @@
 [1235]: https://github.com/jdunkerley/enso/pull/1235
 [1258]: https://github.com/jdunkerley/enso/pull/1258
 [1064]: https://github.com/jdunkerley/enso/pull/1064
+[1312]: https://github.com/jdunkerley/enso/pull/1312
 [1147]: https://github.com/jdunkerley/enso/pull/1147
 [1239]: https://github.com/jdunkerley/enso/pull/1239
 [1006]: https://github.com/jdunkerley/enso/pull/1006

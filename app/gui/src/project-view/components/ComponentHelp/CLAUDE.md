@@ -36,7 +36,8 @@ component, or of the entry highlighted in the component browser. F1
   signature already shows and splits off `## Remarks` (a collapsed `<details>`).
 - `examples.ts` — an example's Copy button turns its code into clipboard nodes.
   It is kept free of graph-editor value imports so the docs-site generator can
-  import it (the planned style check).
+  import it (the planned style check). `dedentFencedCode` there removes the
+  indentation an example's code has in its source, for the panel and the site.
 - `DocsSiteLink.vue` — "View on docs site ↗", only for entries with a page
   (`suggestionDocumentationUrl`: the `Standard.*` libraries; not the user's code
   or conversions).
