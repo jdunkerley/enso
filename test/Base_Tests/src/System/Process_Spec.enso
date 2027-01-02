@@ -1,4 +1,6 @@
 from Standard.Base import all
+import Standard.Base.Errors.Common.Forbidden_Operation
+import Standard.Base.Runtime.Context
 
 from Standard.Test import all
 
@@ -9,32 +11,49 @@ add_specs suite_builder =
             Exit_Code.Failure 3 . to_display_text . should_equal "Failure 3"
 
         group_builder.specify "should show the result of a process" pending=(if Platform.os == Platform.OS.Windows then "printf and false are not on Windows") <|
-            Process.run "printf" ["hi"] . to_display_text . should_equal "Success(hi)"
-            Process.run "false" . to_display_text . should_equal "Failure 1()"
+            Process.run "printf" ["hi"] write_operation=False . to_display_text . should_equal "Success(hi)"
+            Process.run "false" write_operation=False . to_display_text . should_equal "Failure 1()"
 
     suite_builder.group "Process" group_builder->
         group_builder.specify "should call simple command" <|
             result = case Platform.os of
                 Platform.OS.Windows ->
-                    Process.run "PowerShell" ["-Command", "exit 0"]
+                    Process.run "PowerShell" ["-Command", "exit 0"] write_operation=False
                 _ ->
-                    Process.run "bash" ["-c", "exit 0"]
+                    Process.run "bash" ["-c", "exit 0"] write_operation=False
             result.exit_code.should_equal Exit_Code.Success
+        group_builder.specify "should not run while writing is disabled, unless it only reads" <|
+            marker = File.create_temporary_file "process-run" ".txt"
+            marker.delete_if_exists
+            windows = Platform.os == Platform.OS.Windows
+            shell = if windows then "PowerShell" else "bash"
+            create_marker = if windows then ["-Command", "New-Item -ItemType File -Path '" + marker.path + "'"] else ["-c", "touch '" + marker.path + "'"]
+            Context.Output.with_disabled <|
+                r = Process.run shell create_marker
+                r.should_fail_with Forbidden_Operation
+                r.catch.to_display_text . should_contain "write_operation=False"
+            # An error alone does not show that nothing ran.
+            marker.exists . should_be_false
+            Context.Output.with_disabled <|
+                Process.run shell create_marker write_operation=False . exit_code . should_equal Exit_Code.Success
+            marker.exists . should_be_true
+            marker.delete
+
         group_builder.specify "should return exit code" <|
             case Platform.os of
                 Platform.OS.Unknown ->
                     Test.fail "Unsupported platform."
                 Platform.OS.Windows ->
-                    r = Process.run "PowerShell" ["-Command", "exit 42"]
+                    r = Process.run "PowerShell" ["-Command", "exit 42"] write_operation=False
                     r.exit_code.should_equal <| Exit_Code.Failure 42
 
-                    s = Process.run "PowerShell" ["-Command", "exit 0"]
+                    s = Process.run "PowerShell" ["-Command", "exit 0"] write_operation=False
                     s.exit_code.should_equal <| Exit_Code.Success
                 _ ->
-                    r = Process.run "bash" ["-c", "exit 42"]
+                    r = Process.run "bash" ["-c", "exit 42"] write_operation=False
                     r.exit_code.should_equal <| Exit_Code.Failure 42
 
-                    s = Process.run "bash" ["-c", "exit 0"]
+                    s = Process.run "bash" ["-c", "exit 0"] write_operation=False
                     s.exit_code.should_equal <| Exit_Code.Success
         group_builder.specify "should return stdout" <|
             case Platform.os of
@@ -47,7 +66,7 @@ add_specs suite_builder =
                     result.stdout . should_equal "Hello"
                     result.stderr . should_equal ""
 
-                    run_result = Process.run "PowerShell" ["-Command", "[System.Console]::Out.Write('Hello')"]
+                    run_result = Process.run "PowerShell" ["-Command", "[System.Console]::Out.Write('Hello')"] write_operation=False
                     run_result.exit_code.to_number . should_equal 0
                     run_result.stdout . should_equal "Hello"
                     run_result.stderr . should_equal ""
@@ -58,7 +77,7 @@ add_specs suite_builder =
                     result.stdout . should_equal "Hello"
                     result.stderr . should_equal ""
 
-                    run_result = Process.run "bash" ["-c", "echo -n Hello"]
+                    run_result = Process.run "bash" ["-c", "echo -n Hello"] write_operation=False
                     run_result.exit_code.to_number . should_equal 0
                     run_result.stdout . should_equal "Hello"
                     run_result.stderr . should_equal ""
@@ -73,7 +92,7 @@ add_specs suite_builder =
                     result.stdout . should_equal ""
                     result.stderr . should_equal "Error"
 
-                    run_result = Process.run "PowerShell" ["-Command", "[System.Console]::Error.Write('Error')"]
+                    run_result = Process.run "PowerShell" ["-Command", "[System.Console]::Error.Write('Error')"] write_operation=False
                     run_result.exit_code.to_number . should_equal 0
                     run_result.stdout . should_equal ""
                     run_result.stderr . should_equal "Error"
@@ -84,7 +103,7 @@ add_specs suite_builder =
                     result.stdout . should_equal ""
                     result.stderr . should_equal "Error"
 
-                    run_result = Process.run "bash" ["-c", "echo -n Error 1>&2"]
+                    run_result = Process.run "bash" ["-c", "echo -n Error 1>&2"] write_operation=False
                     run_result.exit_code.to_number . should_equal 0
                     run_result.stdout . should_equal ""
                     run_result.stderr . should_equal "Error"
@@ -99,7 +118,7 @@ add_specs suite_builder =
                     result.stdout . should_equal 'sample\r\n'
                     result.stderr . should_equal ""
 
-                    run_result = Process.run "PowerShell" ["-Command", "[System.Console]::ReadLine()"] stdin="sample"
+                    run_result = Process.run "PowerShell" ["-Command", "[System.Console]::ReadLine()"] stdin="sample" write_operation=False
                     run_result.exit_code.to_number . should_equal 0
                     run_result.stdout . should_equal 'sample\r\n'
                     run_result.stderr . should_equal ""
@@ -110,7 +129,7 @@ add_specs suite_builder =
                     result.stdout . should_equal "sample"
                     result.stderr . should_equal ""
 
-                    run_result = Process.run "bash" ["-c", "read line; echo -n $line"] stdin="sample"
+                    run_result = Process.run "bash" ["-c", "read line; echo -n $line"] stdin="sample" write_operation=False
                     run_result.exit_code.to_number . should_equal 0
                     run_result.stdout . should_equal 'sample'
                     run_result.stderr . should_equal ""

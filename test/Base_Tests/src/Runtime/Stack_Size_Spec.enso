@@ -77,7 +77,7 @@ generate_code nesting_level:Integer -> Text =
    to ensure there is no StackOverflow.
 run_without_compiler enso_args:Vector -> Process_Result =
     args = ["--vm.D=polyglot.engine.Compilation=false"] + enso_args
-    Process.run "enso" args
+    Process.run "enso" args write_operation=False
 
 ## Runs enso as a subprocess with the specified nesting level of `Vector.map` calls.
    Returns count of Java stack frames from the deepest `Vector.map` call.
