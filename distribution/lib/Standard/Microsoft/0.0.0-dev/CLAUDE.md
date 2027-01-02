@@ -40,6 +40,10 @@ A table in SQL Server does not support `text_cleanse`, as it has no regex, so
   does not have; an upload stores those as `Nothing` as well, with no warning.
 - A quotient of decimals keeps as many places as their types leave room for in
   38 digits, and never fewer than 6.
+- A date, or a text with a time and no zone, that becomes a `Date_Time` is taken
+  for one of this computer's time zone, as in memory (`AT TIME ZONE` in the
+  dialect). SQL of your own, such as `CAST('2024-07-01' AS DATETIMEOFFSET)`,
+  takes it for UTC.
 - `==`, `starts_with`, `distinct` and the like follow the collation of the
   database, which usually ignores case. `replace` and `index_of` are exact
   unless asked otherwise.

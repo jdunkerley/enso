@@ -17,6 +17,7 @@ import Standard.Database.Dialects.Dialect.Temp_Table_Style
 import Standard.Database.Dialects.Dialect_Flag.Dialect_Flag
 import Standard.Database.Dialects.Feature.Feature
 import Standard.Database.Internal.Base_Generator
+import Standard.Database.Internal.Common.Conversion_Helpers
 import Standard.Database.Internal.Common.Database_Distinct_Helper
 import Standard.Database.Internal.Common.Database_Join_Helper
 import Standard.Database.Internal.Internals_Access
@@ -37,9 +38,10 @@ import Standard.Database.SQL.SQL_Statement
 import Standard.Database.SQL.SQL_Type
 from Standard.Database.Errors import Unsupported_Database_Operation
 from Standard.Database.Internal.Base_Generator import lift_binary_op
-from Standard.Database.Internal.IR.Operation_Metadata import Date_Period_Metadata
+from Standard.Database.Internal.IR.Operation_Metadata import Date_Period_Metadata, Safe_Cast_Metadata
 from Standard.Database.Internal.JDBC_Connection import JDBC_Connection
 
+polyglot java import com.ibm.icu.util.TimeZone as ICU_Time_Zone
 polyglot java import java.sql.Types as Java_Types
 
 ## ---
@@ -170,11 +172,14 @@ type SQLServer_Dialect
     make_cast self column mapping target_type infer_result_type_from_database_callback =
         source_type = mapping.sql_type_to_value_type column.sql_type_reference.get
         target_value_type = mapping.sql_type_to_value_type target_type
-        # Boolean to String casts need special handling:
-        transformed_expression = case source_type.is_boolean && target_value_type.is_text of
-            True ->
-                SQL_IR_Expression.Operation "IIF" [Internals_Access.column_expression column, SQL_IR_Expression.Literal "'True'", SQL_IR_Expression.Literal "'False'"]
-            False -> Internals_Access.column_expression column
+        expression = Internals_Access.column_expression column
+        is_local_time = source_type.is_date || source_type == (Value_Type.Date_Time False)
+        transformed_expression =
+            # Boolean to String casts need special handling:
+            if source_type.is_boolean && target_value_type.is_text then SQL_IR_Expression.Operation "IIF" [expression, SQL_IR_Expression.Literal "'True'", SQL_IR_Expression.Literal "'False'"] else
+                if source_type.is_floating_point && target_value_type.is_text then SQL_IR_Expression.Operation "FLOAT_TO_TEXT" [expression] else
+                    if is_local_time && target_value_type == (Value_Type.Date_Time True) then SQL_IR_Expression.Operation "AT_LOCAL_TIME" [expression] else
+                        expression
         target_type_sql_text = mapping.sql_type_to_text target_type
         new_expression = SQL_IR_Expression.Operation "CAST" [transformed_expression, SQL_IR_Expression.Literal target_type_sql_text]
         new_sql_type_reference = infer_result_type_from_database_callback new_expression
@@ -398,6 +403,7 @@ type SQLServer_Dialect
             Dialect_Flag.Enforces_Primary_Key_Uniqueness -> True
             Dialect_Flag.Rolls_Back_Reads_In_Design_Mode -> True
             Dialect_Flag.Table_Names_Follow_Search_Path -> False
+            Dialect_Flag.Supports_Safe_Conversions -> True
 
     ## ---
        private: true
@@ -556,6 +562,8 @@ private _generate_expression dialect base_gen expr expression_kind:Expression_Ki
             # The least and greatest pass over `NULL`s, so only the result can be one.
             "ROW_MIN" -> pair converted_expr [converted_expr]
             "ROW_MAX" -> pair converted_expr [converted_expr]
+            # So can that of a conversion be.
+            "SAFE_CAST" -> pair converted_expr [expr_result]
             ## The user's own function decides what a `NULL` gives. It may be an
                aggregate, which a check of its columns next to it would break.
             "CUSTOM_SQL" -> pair converted_expr [converted_expr]
@@ -669,7 +677,7 @@ make_dialect_operations =
     stats = [stddev_pop, stddev_samp]
     date_ops = [["year", Base_Generator.make_function "year"], make_datepart "quarter", ["month", Base_Generator.make_function "month"], make_datepart "week" "iso_week", ["day", Base_Generator.make_function "day"], make_datepart "hour", make_datepart "minute", make_datepart "day_of_year" "dayofyear", make_day_of_week, make_datepart "second", make_datepart "millisecond", make_extract_microsecond, ["date_add", make_date_add], ["date_diff", make_date_diff], ["date_trunc_to_day", make_date_trunc_to_day], ["first_of_month", make_first_of_month], ["end_of_month", make_end_of_month]]
     special_overrides = [is_empty, ["IIF", _make_iif], ["IS_IN", _make_is_in], length]
-    other = [["RUNTIME_ERROR", make_runtime_error_op], ["ROW_NUMBER_IN_GROUP", _make_row_number_in_group]]
+    other = [["RUNTIME_ERROR", make_runtime_error_op], ["SAFE_CAST", _safe_cast], ["FLOAT_TO_TEXT", _float_to_text], ["AT_LOCAL_TIME", _make_at_local_time], ["ROW_NUMBER_IN_GROUP", _make_row_number_in_group]]
     windows = [["LEAD", _make_lead_lag "LEAD"], ["LAG", _make_lead_lag "LAG"], ["LEAD_CLOSEST", _make_lead_lag_closest_value "LEAD"], ["LAG_CLOSEST", _make_lead_lag_closest_value "LAG"], ["GROUP_NUMBER_STANDARD_DEVIATION_POPULATION", make_group_number_standard_deviation "STDEVP"], ["GROUP_NUMBER_STANDARD_DEVIATION_SAMPLE", make_group_number_standard_deviation "STDEV"]]
     my_mappings = text + counts + arith_extensions + numbers + bool + stats + date_ops + special_overrides + other + windows
     Base_Generator.base_dialect_operations . extend_with my_mappings
@@ -1320,3 +1328,89 @@ make_runtime_error_op arguments =
    private: true
    ---
 sqlserver_dialect_name = "SQL Server"
+
+## `TRY_CONVERT` is `NULL` for what it cannot convert, but it takes too many
+   texts: an empty one is 0. There are no regular expressions, so this checks the
+   shapes that Note [What A Text May Look Like] describes with `LIKE`. In a set of
+   its pattern a `-` comes first: `[+-]` can be all from `+` to `]`.
+private _safe_cast arguments:Vector metadata:Safe_Cast_Metadata -> SQL_Builder =
+    target = metadata.target
+    try_convert value style="" = SQL_Builder.code "TRY_CONVERT(" ++ arguments.second ++ ", " ++ value ++ style ++ ")"
+    only_where conditions result = SQL_Builder.code "CASE WHEN " ++ SQL_Builder.join " AND " conditions ++ " THEN " ++ result ++ " END"
+
+    if metadata.source.is_text.not then try_convert arguments.first else
+        text = SQL_Builder.code "TRIM(N'"+Conversion_Helpers.white_space_text+"' FROM CAST(" ++ arguments.first ++ " AS NVARCHAR(4000)) COLLATE Latin1_General_100_BIN2)"
+        part start length of=text = SQL_Builder.code "SUBSTRING(" ++ of ++ (", "+start.to_text+", "+length.to_text+")")
+        digits count = "[0-9]".repeat count
+        date = digits 4 + "-" + digits 2 + "-" + digits 2
+        minutes = digits 2 + ":" + digits 2
+        case target of
+            Value_Type.Boolean ->
+                one_of values = SQL_Builder.code "WHEN " ++ text ++ (" IN ("+(values.map (v-> "'"+v+"'") . join ", ")+")")
+                SQL_Builder.code "CASE " ++ one_of ["True", "true", "TRUE"] ++ " THEN CAST(1 AS BIT) " ++ one_of ["False", "false", "FALSE"] ++ " THEN CAST(0 AS BIT) END"
+            Value_Type.Date -> only_where [text ++ (" LIKE '"+date+"'")] (try_convert text ", 23")
+            Value_Type.Time ->
+                # It has no place for more than 7 digits of a second.
+                only_where [text ++ (" LIKE '"+minutes+"%'"), part 6 30 ++ (" NOT LIKE '%[^0-9:.]%'"), SQL_Builder.code "LEN(" ++ text ++ ") <= 18"] (try_convert (part 1 16))
+            Value_Type.Date_Time with_timezone ->
+                moment = SQL_Builder.code "REPLACE(" ++ text ++ ", 'Z', '+00:00')"
+                # It has no place for the eighth and the ninth digit of a second.
+                more_digits = SQL_Builder.code "CASE WHEN " ++ part 20 8 moment ++ (" LIKE '."+(digits 7)+"' THEN PATINDEX('%[^0-9]%', ") ++ part 28 2 moment ++ " + 'x') - 1 ELSE 0 END"
+                # The `T` stands between spaces, as it needs seconds after it. `STUFF` needs the text to be long enough.
+                readable = SQL_Builder.code "STUFF(STUFF(" ++ moment ++ " + SPACE(30), 28, " ++ more_digits ++ ", ''), 11, 1, ' ')"
+                is_moment = [SQL_Builder.code "(" ++ moment ++ (" + ' 00:00') LIKE '"+date+"[T ]"+minutes+"%'"), part 12 50 moment ++ " NOT LIKE '%[^-0-9:.+]%'"]
+                only_where is_moment <| if with_timezone.not then try_convert readable else
+                    # Without a zone, it is in UTC: see Note [The First And The Last Day Are In UTC].
+                    is_ready = moment ++ (" LIKE '%[-+]"+minutes+"' OR ") ++ part 1 10 moment ++ (" IN ("+first_and_last_day+")")
+                    local_time = _at_local_time (SQL_Builder.code "TRY_CONVERT(DATETIME2, " ++ readable ++ ")")
+                    SQL_Builder.code "CASE WHEN " ++ is_ready ++ " THEN " ++ try_convert readable ++ " ELSE " ++ local_time ++ " END"
+            _ ->
+                has_places = target.is_integer.not && target != Value_Type.Byte
+                _if_number text has_places (try_convert (SQL_Builder.code "REPLACE(REPLACE(REPLACE(" ++ text ++ ", ',', ''), '(', '-'), ')', '')"))
+
+## Note [The First And The Last Day Are In UTC]
+   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   SQL Server has no time before the year 1 in UTC, and none after 9999. So the
+   last hours of 31 December 9999 are an error west of Greenwich, and the first
+   of 1 January 1 east of it. Both are common: a temporal table writes
+   `9999-12-31 23:59:59.9999999` for a row that is valid now. On these two days a
+   time without a zone is taken for UTC, and so keeps its date and its clock
+   time.
+private first_and_last_day = "'0001-01-01', '9999-12-31'"
+
+private _make_at_local_time arguments:Vector -> SQL_Builder =
+    value = arguments.first
+    SQL_Builder.code "CASE WHEN CAST(" ++ value ++ (" AS DATE) IN ("+first_and_last_day+") THEN CAST(") ++ value ++ " AS DATETIMEOFFSET) ELSE " ++ _at_local_time (SQL_Builder.code "CAST(" ++ value ++ " AS DATETIME2)") ++ " END"
+
+## A time without a zone is one of this computer, as in memory, and as the other
+   databases take it. SQL Server itself takes it for UTC.
+private _at_local_time moment:SQL_Builder -> SQL_Builder =
+    zone = Time_Zone.system.zone_id
+    # It knows the time zones by their names in Windows, on Linux too.
+    windows_name = ICU_Time_Zone.getWindowsID zone
+    if windows_name.is_nothing.not then SQL_Builder.code "(" ++ moment ++ (" AT TIME ZONE '"+windows_name+"')") else
+        # A zone with no such name, as one that is only an offset, such as `+02:00`.
+        seconds = ICU_Time_Zone.getTimeZone zone . getRawOffset . div 1000
+        SQL_Builder.code "TODATETIMEOFFSET(" ++ moment ++ (", "+(seconds.div 60).to_text+")")
+
+## A plain cast keeps six digits: of 123456.789 it makes 123457, and of a million
+   `1e+006`. In such cases this writes all digits, which takes longer.
+private _float_to_text arguments:Vector -> SQL_Builder =
+    value = arguments.first
+    short = SQL_Builder.code "CAST(" ++ value ++ " AS NVARCHAR(40))"
+    SQL_Builder.code "CASE WHEN CAST(" ++ short ++ " AS FLOAT) = " ++ value ++ " AND " ++ short ++ " NOT LIKE '%e%' THEN " ++ short ++ " ELSE FORMAT(" ++ value ++ ", 'R', 'en-US') END"
+
+## Each digit becomes a 0 here. A `;` marks the end of every group of digits, so
+   that each `,000;` after the first is a good one and can go; what then is left
+   besides zeros shows if anything was wrong.
+private _if_number text:SQL_Builder has_places:Boolean converted:SQL_Builder -> SQL_Builder =
+    shape = SQL_Builder.code "TRANSLATE(" ++ text ++ ", '123456789', '000000000')"
+    marked = [",", ")", "."].fold shape marked-> end->
+        SQL_Builder.code "REPLACE(" ++ marked ++ (", '"+end+"', ';"+end+"')")
+    rest = SQL_Builder.code "REPLACE(REPLACE(" ++ marked ++ " + ';', ',000;', ''), '0', '')"
+    ends = [";"] + if has_places then [";.;"] else []
+    signed = ends.flat_map end-> [end, "+"+end, "-"+end, "("+end+");"]
+    allowed = signed.map (a-> "'"+a+"'") . join ", "
+    first = if has_places then "[.0]" else "0"
+    begins = SQL_Builder.code "(" ++ shape ++ (" LIKE '"+first+"%' OR ") ++ shape ++ (" LIKE '[-+(]"+first+"%')")
+    SQL_Builder.code "CASE WHEN " ++ rest ++ (" IN ("+allowed+") AND ") ++ begins ++ " AND " ++ shape ++ " LIKE '%0%' AND " ++ shape ++ " NOT LIKE '%.%,%' THEN " ++ converted ++ " END"
