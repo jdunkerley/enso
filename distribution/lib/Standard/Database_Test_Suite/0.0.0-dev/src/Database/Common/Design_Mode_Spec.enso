@@ -1,0 +1,66 @@
+from Standard.Base import all
+import Standard.Base.Runtime.Context
+
+from Standard.Database import all
+
+from Standard.Test import all
+import Standard.Test.Suite.Suite_Builder
+
+import project.Database.Helpers.Name_Generator
+
+
+## What `query` and `read` are given as raw SQL is run as it is. While writing is
+   disabled, nothing that it writes may be kept, whether it then fails or not.
+add_specs (suite_builder : Suite_Builder) (prefix : Text) (create_connection_fn : Any) setup =
+    pending = if setup.flagged ..Rolls_Back_Reads_In_Design_Mode then Nothing else "This database does not roll back what a read writes."
+    suite_builder.group prefix+"Raw SQL while writing is disabled" pending=pending group_builder->
+        data = Data.setup create_connection_fn
+
+        group_builder.teardown data.teardown
+
+        # Some databases refuse some of these anyway; each writes on one that
+        # runs what it is given.
+        statements = [["an insert that returns its rows", 'INSERT INTO {} VALUES (2) RETURNING "x"'], ["a delete that returns the rows", 'DELETE FROM {} RETURNING "x"'], ["a delete with a ? in a text", "DELETE FROM {} WHERE '?' = '?'"], ["a delete with a ? that returns the rows", "DELETE FROM {} WHERE '?' = '?' RETURNING " + '"x"'], ["a delete before a select", 'DELETE FROM {}; SELECT 1 AS "a"'], ["a select before a delete", 'SELECT 1 AS "a"; DELETE FROM {}'], ["a data-changing CTE", 'WITH d AS (DELETE FROM {} RETURNING "x") SELECT * FROM d']]
+
+        statements.each statement->
+            group_builder.specify "should keep nothing written by "+statement.first <|
+                data.reset
+                sql = statement.second.replace "{}" data.table
+                # Whether they succeed is the database's own business.
+                ignoring_failure ~action =
+                    Panic.catch Any (action . catch Any _->Nothing) _->Nothing
+                Context.Output.with_disabled <|
+                    ignoring_failure (data.connection.query (..Raw_SQL sql) . read)
+                    ignoring_failure (data.connection.read (..Raw_SQL sql))
+                data.values . should_equal [1]
+
+        group_builder.specify "should still read" <|
+            data.reset
+            Context.Output.with_disabled <|
+                sql = "SELECT * FROM " + data.table
+                data.connection.read (..Raw_SQL sql) . at "x" . to_vector . should_equal [1]
+                data.connection.query (..Raw_SQL sql) . read . at "x" . to_vector . should_equal [1]
+
+## A table with one row, which nothing should change.
+type Data
+    private Value ~state
+
+    connection self = self.state.at 0
+    table self = self.state.at 1
+
+    setup create_connection_fn = Data.Value <|
+        connection = create_connection_fn Nothing
+        name = Name_Generator.random_name "design-mode"
+        table = connection.dialect.wrap_identifier name . build . unsafe_to_raw_sql
+        connection.execute_update ("CREATE TABLE " + table + ' ("x" INTEGER)')
+        [connection, table]
+
+    reset self =
+        self.connection.execute_update ("DELETE FROM " + self.table)
+        self.connection.execute_update ("INSERT INTO " + self.table + " VALUES (1)")
+
+    values self = self.connection.read (..Raw_SQL ("SELECT * FROM " + self.table)) . at "x" . to_vector
+
+    teardown self =
+        self.connection.execute_update ("DROP TABLE " + self.table)
+        self.connection.close

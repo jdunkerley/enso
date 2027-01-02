@@ -132,6 +132,45 @@ final class GeometryWriter {
     out.append(')');
   }
 
+  /** Whether each point of a geometry has a longitude and a latitude, or it is empty. */
+  static boolean isPlaced(WkbReader in) {
+    var header = in.readHeader();
+    boolean result = true;
+    switch (header.kind()) {
+      case POINT -> {
+        var point = new double[4];
+        in.readPoint(point, header);
+        result = isEmptyPoint(point) || isPlaced(point);
+      }
+      case LINESTRING -> result = arePlaced(in, header);
+      case POLYGON -> {
+        for (int i = in.readCount(); i > 0; i--) {
+          result &= arePlaced(in, header);
+        }
+      }
+      default -> {
+        for (int i = in.readCount(); i > 0; i--) {
+          result &= isPlaced(in);
+        }
+      }
+    }
+    return result;
+  }
+
+  private static boolean arePlaced(WkbReader in, Header header) {
+    var point = new double[4];
+    boolean result = true;
+    for (int i = in.readCount(); i > 0; i--) {
+      in.readPoint(point, header);
+      result &= isPlaced(point);
+    }
+    return result;
+  }
+
+  private static boolean isPlaced(double[] point) {
+    return Double.isFinite(point[0]) && Double.isFinite(point[1]);
+  }
+
   static String toGeoJson(WkbReader in, int crs) {
     var out = new StringBuilder();
     writeGeoJson(in, out);
@@ -199,13 +238,14 @@ final class GeometryWriter {
     out.append(']');
   }
 
-  /** A point of GeoJSON has a height, but no measure (M). */
+  /** A point of GeoJSON can have a height, but no measure (M), and JSON has no NaN. */
   private static void writeGeoJsonPoint(
       WkbReader in, Header header, double[] point, StringBuilder out) {
     in.readPoint(point, header);
     out.append('[');
     if (!isEmptyPoint(point)) {
-      writeNumbers(point, header.hasZ() ? 3 : 2, ",", out);
+      boolean hasHeight = header.hasZ() && Double.isFinite(point[2]);
+      writeNumbers(point, hasHeight ? 3 : 2, ",", out);
     }
     out.append(']');
   }

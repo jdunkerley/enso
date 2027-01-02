@@ -241,6 +241,17 @@ type Connection
           is raised.
         - If provided with a `Table_Name` or a text short-hand and the table is
           not found, a `Table_Not_Found` error is raised.
+
+       ## Remarks
+
+       ### Raw SQL while writing is disabled
+       `Raw_SQL` is run as it is written. While writing is disabled it runs in
+       a transaction that is then rolled back, so what it writes to the
+       database is not kept, and neither are settings of the session that it
+       changes. To change one, use `execute_query`, or `execute_update` where
+       no rows are returned, with `write_operation=False`. A rollback does not
+       undo everything, such as files written, sequence values taken, or what
+       the SQL commits itself with `COMMIT`.
     @query (make_table_name_selector add_custom=True)
     query : SQL_Query -> Text -> Table & DB_Table ! Table_Not_Found | SQL_Error
     query self query alias:Text="" =
@@ -262,12 +273,14 @@ type Connection
 
        ## Remarks
 
-       ### Side Effects
-       Note that the `read` method is running without restrictions when the
-       output context is disabled, but it can technically cause side effects, if
-       it is provided with a DML query. Usually it is preferred to use
-       `execute_update` for DML queries, or if they are supposed to return
-       results, the `read` should be wrapped in an execution context check.
+       ### Raw SQL while writing is disabled
+       `Raw_SQL` is run as it is written. While writing is disabled it runs in
+       a transaction that is then rolled back, so what it writes to the
+       database is not kept, and neither are settings of the session that it
+       changes. To change one, use `execute_query`, or `execute_update` where
+       no rows are returned, with `write_operation=False`. A rollback does not
+       undo everything, such as files written, sequence values taken, or what
+       the SQL commits itself with `COMMIT`.
     @query (make_table_name_selector add_custom=True)
     read : SQL_Query -> Rows_To_Read -> Table ! Table_Not_Found
     read self query (limit : Rows_To_Read = ..First_With_Warning 1000) =
@@ -337,7 +350,7 @@ type Connection
         - `last_row_only`: If set true, only the last row of the query is
           fetched. Defaults to false.
     read_statement : SQL_Statement -> (Nothing | Vector SQL_Type_Reference) -> Boolean -> Table
-    read_statement self statement column_types=Nothing last_row_only=False =
+    read_statement self statement column_types=Nothing last_row_only=False = self.reading_statement statement <|
         type_overrides = self.type_mapping.prepare_type_overrides column_types
         self.jdbc_connection.with_prepared_statement statement self.type_mapping.statement_setter stmt->
             rs = stmt.executeQuery
@@ -356,23 +369,46 @@ type Connection
     ## ---
        private: true
        ---
+       Runs `action`, which reads what the SQL of a user, `sql`, says to. While
+       writing is disabled, what it writes is not kept, if the dialect can do
+       that.
+    reading : Text -> Any -> Any
+    reading self sql:Text ~action =
+        if self.dialect.flagged ..Rolls_Back_Reads_In_Design_Mode . not then action else
+            self.jdbc_connection.roll_back_while_writing_is_disabled sql action
+
+    ## ---
+       private: true
+       ---
+       Runs `action`, which runs `statement` to read. A statement that was all
+       made by Enso is trusted to only read, and runs as it is.
+    reading_statement : Text | SQL_Statement -> Any -> Any
+    reading_statement self statement ~action = case statement of
+        sql : Text -> self.reading sql action
+        _ : SQL_Statement ->
+            if statement.holds_user_sql then self.reading statement.prepare.first action else action
+
+    ## ---
+       private: true
+       ---
        Given a statement, gets the column names and types for the result set.
     fetch_columns : Text | SQL_Statement -> Any
     fetch_columns self statement =
         needs_execute_query = self.dialect.needs_execute_query_for_type_inference statement
-        result = self.jdbc_connection.with_prepared_statement statement self.type_mapping.statement_setter stmt->
-            metadata = if needs_execute_query.not then stmt.getMetaData else
-                rs = stmt.executeQuery
-                SQL_Warning_Helper.process_warnings rs <|
-                    rs.getMetaData
+        result = self.reading_statement statement <|
+            self.jdbc_connection.with_prepared_statement statement self.type_mapping.statement_setter stmt->
+                metadata = if needs_execute_query.not then stmt.getMetaData else
+                    rs = stmt.executeQuery
+                    SQL_Warning_Helper.process_warnings rs <|
+                        rs.getMetaData
 
-            columns = 0.up_to metadata.getColumnCount . map ix->
-                name = metadata.getColumnLabel ix+1
-                sql_type = SQL_Type.from_metadata metadata ix+1
-                [name, sql_type]
+                columns = 0.up_to metadata.getColumnCount . map ix->
+                    name = metadata.getColumnLabel ix+1
+                    sql_type = SQL_Type.from_metadata metadata ix+1
+                    [name, sql_type]
 
-            sources = if self.dialect.name != "PostgreSQL" then [] else PostGIS.geometry_sources metadata columns
-            SQL_Warning_Helper.process_warnings stmt [columns, sources]
+                sources = if self.dialect.name != "PostgreSQL" then [] else PostGIS.geometry_sources metadata columns
+                SQL_Warning_Helper.process_warnings stmt [columns, sources]
         # The database is asked again, so only after the statement is closed.
         result.if_not_error <|
             columns = result.first

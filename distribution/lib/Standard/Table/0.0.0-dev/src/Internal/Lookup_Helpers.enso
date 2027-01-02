@@ -6,6 +6,7 @@ import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 
 import project.In_Memory_Column.In_Memory_Column
 import project.Internal.Storage
+import project.Internal.Value_Type_Checks
 import project.Internal.Value_Type_Helpers
 import project.Value_Type.Value_Type
 from project.Errors import Missing_Input_Columns, No_Common_Type, No_Output_Columns, Unexpected_Extra_Columns
@@ -72,6 +73,7 @@ prepare_columns_for_lookup base_table lookup_table key_columns_selector add_new_
             case is_key of
                 True ->
                     lookup_column = lookup_table_key_columns.at base_column_name
+                    Value_Type_Checks.can_be_equal_if_geometries base_column lookup_column
                     is_float_equality = base_column.value_type.is_floating_point || lookup_column.value_type.is_floating_point
                     if is_float_equality then
                         problems_to_add.append (Floating_Point_Equality.Error base_column_name)

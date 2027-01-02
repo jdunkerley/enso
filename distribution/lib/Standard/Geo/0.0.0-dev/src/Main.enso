@@ -2,3 +2,6 @@ export project.Geo.Geo
 
 export project.Table_Extensions.geo_distance
 
+# It moved to `Standard.Table`, where the spatial functions take it.
+export Standard.Table.Distance_Units.Distance_Units
+

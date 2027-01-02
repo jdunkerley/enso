@@ -81,13 +81,13 @@
 - make_first_aggregator reverse:Standard.Base.Any.Any ignore_null:Standard.Base.Any.Any args:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - make_first_of_month arguments:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - make_order_descriptor internal_column:Standard.Database.Internal.IR.Internal_Column.Internal_Column sort_direction:Standard.Base.Any.Any text_ordering:Standard.Base.Any.Any -> Standard.Base.Any.Any
+- make_replace own_pattern:Standard.Base.Any.Any own_text:Standard.Base.Any.Any own_groups:Standard.Base.Any.Any args:Standard.Base.Any.Any metadata:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - make_runtime_error_op arguments:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - mod_op -> Standard.Base.Any.Any
 - postgres -> Standard.Base.Any.Any
 - postgres_dialect_name -> Standard.Base.Any.Any
 - power -> Standard.Base.Any.Any
 - regex_match -> Standard.Base.Any.Any
-- replace args:Standard.Base.Any.Any metadata:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - represents_an_untyped_null_expression arg:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - right -> Standard.Base.Any.Any
 - sqrt -> Standard.Base.Any.Any

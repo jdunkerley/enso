@@ -1,20 +1,29 @@
 package org.enso.geo;
 
-import java.util.Arrays;
+import java.io.IOException;
+import java.io.StringReader;
+import java.util.concurrent.atomic.LongAccumulator;
+import java.util.concurrent.atomic.LongAdder;
+import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.LongFunction;
+import java.util.function.Predicate;
 import java.util.function.ToDoubleFunction;
-import java.util.stream.LongStream;
+import java.util.stream.IntStream;
+import org.enso.base.ProgressReporter;
 import org.enso.table.data.column.builder.Builder;
+import org.enso.table.data.column.builder.BuilderForType;
 import org.enso.table.data.column.storage.ColumnStorage;
 import org.enso.table.data.column.storage.ColumnStorageWithInferredStorage;
 import org.enso.table.data.column.storage.type.FloatType;
 import org.enso.table.data.column.storage.type.GeometryType;
+import org.enso.table.data.column.storage.type.NullType;
 import org.enso.table.data.column.storage.type.StorageType;
 import org.enso.table.data.column.storage.type.TextType;
 import org.enso.table.data.table.Column;
 import org.enso.table.geometry.Geometry;
 import org.enso.table.geometry.GeometryRowException;
-import org.enso.table.geometry.PointStorage;
+import org.enso.table.geometry.Places;
 import org.enso.table.problems.BlackholeProblemAggregator;
 import org.locationtech.jts.geom.Envelope;
 import org.locationtech.jts.io.ParseException;
@@ -24,34 +33,61 @@ import org.locationtech.jts.io.WKTReader;
  * The calculations of the `st_*` functions on tables in memory. `Standard.Table` finds this class
  * through `Spatial_Engine_SPI`.
  *
- * <p>Each function takes whole columns and gives a storage. Nothing gives Nothing. The functions
- * that measure expect longitude and latitude, which the caller has checked, and the size of the
- * unit of the result in meters or square meters.
+ * <p>Each function takes whole columns. Nothing gives Nothing. The functions that measure expect
+ * longitude and latitude, which the caller has checked, and the size of the unit of the result in
+ * meters or square meters.
  */
 public final class SpatialEngine {
+  /** How many rows are worked on before we look whether we should stop. */
+  private static final int BLOCK = 1 << 12;
+
   private SpatialEngine() {}
 
-  public static ColumnStorage<?> distance(Column from, Column to, double unit) {
+  /**
+   * @param storage the new column
+   * @param wideRows how many rows have a shape that is so wide that the result may surprise
+   * @param firstWideRow the first of them
+   */
+  public record Result(ColumnStorage<?> storage, long wideRows, long firstWideRow) {}
+
+  private static final class WideRows {
+    private final LongAdder count = new LongAdder();
+    private final LongAccumulator first = new LongAccumulator(Math::min, Long.MAX_VALUE);
+
+    void add(long row) {
+      count.increment();
+      first.accumulate(row);
+    }
+
+    Result with(ColumnStorage<?> storage) {
+      return new Result(storage, count.sum(), first.get());
+    }
+  }
+
+  public static Result distance(Column from, Column to, double unit) {
     var left = geometries(from);
     var right = geometries(to);
-    return calculate(
-        left.getSize(),
-        row -> {
-          var a = left.getItemBoxed(row);
-          var b = right.getItemBoxed(row);
-          if (a == null || b == null) {
-            return Double.NaN;
-          }
-          checkPoint(row, from, a);
-          checkPoint(row, to, b);
-          return a.isEmpty() || b.isEmpty()
-              ? Double.NaN
-              : Ellipsoid.distance(a.getX(), a.getY(), b.getX(), b.getY()) / unit;
-        });
+    return new WideRows()
+        .with(
+            doubles(
+                "st_distance",
+                left.getSize(),
+                row -> {
+                  var a = left.getItemBoxed(row);
+                  var b = right.getItemBoxed(row);
+                  if (a == null || b == null) {
+                    return null;
+                  }
+                  checkPoint(row, from, a);
+                  checkPoint(row, to, b);
+                  return a.isEmpty() || b.isEmpty()
+                      ? null
+                      : Ellipsoid.distance(a.getX(), a.getY(), b.getX(), b.getY()) / unit;
+                }));
   }
 
   private static void checkPoint(long row, Column column, Geometry geometry) {
-    if (!geometry.getKind().equals("POINT")) {
+    if (!isPoint(geometry)) {
       throw new GeometryRowException(
           row,
           column.getName()
@@ -61,123 +97,212 @@ public final class SpatialEngine {
     }
   }
 
-  public static ColumnStorage<?> length(Column column, double unit) {
-    return measure(column, geometry -> Ellipsoid.length(geometry) / unit);
-  }
-
-  public static ColumnStorage<?> perimeter(Column column, double unit) {
-    return measure(column, geometry -> Ellipsoid.perimeter(geometry) / unit);
-  }
-
-  public static ColumnStorage<?> area(Column column, double unit) {
-    return measure(column, geometry -> Ellipsoid.area(geometry) / unit);
-  }
-
-  /** The longitude of the middle, as in `ST_X(ST_Centroid(…))`. */
-  public static ColumnStorage<?> longitude(Column column) {
+  public static Result length(Column column, double unit) {
     return measure(
-        column, geometry -> isPoint(geometry) ? geometry.getX() : centroid(geometry).getX());
-  }
-
-  public static ColumnStorage<?> latitude(Column column) {
-    return measure(
-        column, geometry -> isPoint(geometry) ? geometry.getY() : centroid(geometry).getY());
-  }
-
-  public static ColumnStorage<?> minimumLongitude(Column column) {
-    return bound(column, Envelope::getMinX);
-  }
-
-  public static ColumnStorage<?> maximumLongitude(Column column) {
-    return bound(column, Envelope::getMaxX);
-  }
-
-  public static ColumnStorage<?> minimumLatitude(Column column) {
-    return bound(column, Envelope::getMinY);
-  }
-
-  public static ColumnStorage<?> maximumLatitude(Column column) {
-    return bound(column, Envelope::getMaxY);
-  }
-
-  private static ColumnStorage<?> bound(Column column, ToDoubleFunction<Envelope> bound) {
-    return measure(
+        "st_length",
         column,
-        geometry -> {
-          var box = JtsGeometries.toJts(geometry).getEnvelopeInternal();
-          return box.isNull() ? null : bound.applyAsDouble(box);
-        });
-  }
-
-  private static boolean isPoint(Geometry geometry) {
-    return geometry.getKind().equals("POINT");
-  }
-
-  private static Geometry centroid(Geometry geometry) {
-    return JtsGeometries.fromJts(JtsGeometries.toJts(geometry).getCentroid(), geometry.getCrs());
-  }
-
-  public static ColumnStorage<?> centroid(Column column) {
-    return change(column, SpatialEngine::centroid);
-  }
-
-  /** The box around each geometry, or a point or a line if it is that narrow. */
-  public static ColumnStorage<?> extent(Column column) {
-    return change(
-        column,
-        geometry ->
-            JtsGeometries.fromJts(JtsGeometries.toJts(geometry).getEnvelope(), geometry.getCrs()));
-  }
-
-  public static ColumnStorage<?> fromWkt(Column column, int crs) {
-    return parse(
-        column,
-        new GeometryType(crs),
-        text -> {
-          try {
-            var geometry = new WKTReader(JtsGeometries.factory()).read(text);
-            return JtsGeometries.fromJts(geometry, crs);
-          } catch (ParseException e) {
-            throw new IllegalArgumentException("it is not WKT. " + e.getMessage());
+        SpatialEngine::hasWideEdge,
+        geometry -> Ellipsoid.length(geometry) / unit,
+        (row, geometry) -> {
+          if (geometry.getKind().endsWith("POINT")) {
+            throw new GeometryRowException(
+                row,
+                column.getName()
+                    + " is a "
+                    + geometry.getKind()
+                    + ", which has no length. For the distance between two points use"
+                    + " `st_distance`.");
           }
         });
   }
 
+  public static Result perimeter(Column column, double unit) {
+    return measure(
+        "st_perimeter",
+        column,
+        SpatialEngine::hasWideEdge,
+        geometry -> Ellipsoid.perimeter(geometry) / unit);
+  }
+
+  public static Result area(Column column, double unit) {
+    return measure(
+        "st_area", column, SpatialEngine::hasWideEdge, geometry -> Ellipsoid.area(geometry) / unit);
+  }
+
+  /** The longitude of the middle, as in `ST_X(ST_Centroid(…))`. */
+  public static Result longitude(Column column) {
+    return measure(
+        "st_longitude", column, SpatialEngine::isWide, geometry -> middle(geometry).getX());
+  }
+
+  public static Result latitude(Column column) {
+    return measure(
+        "st_latitude", column, SpatialEngine::isWide, geometry -> middle(geometry).getY());
+  }
+
+  private static org.locationtech.jts.geom.Coordinate middle(
+      org.locationtech.jts.geom.Geometry geometry) {
+    var coordinate = geometry.getCentroid().getCoordinate();
+    return coordinate == null
+        ? new org.locationtech.jts.geom.Coordinate(Double.NaN, Double.NaN)
+        : coordinate;
+  }
+
+  public static Result minimumLongitude(Column column) {
+    return bound("st_longitude", column, Envelope::getMinX);
+  }
+
+  public static Result maximumLongitude(Column column) {
+    return bound("st_longitude", column, Envelope::getMaxX);
+  }
+
+  public static Result minimumLatitude(Column column) {
+    return bound("st_latitude", column, Envelope::getMinY);
+  }
+
+  public static Result maximumLatitude(Column column) {
+    return bound("st_latitude", column, Envelope::getMaxY);
+  }
+
+  private static Result bound(String name, Column column, ToDoubleFunction<Envelope> bound) {
+    return measure(
+        name,
+        column,
+        geometry -> false,
+        geometry -> {
+          var box = geometry.getEnvelopeInternal();
+          return box.isNull() ? Double.NaN : bound.applyAsDouble(box);
+        });
+  }
+
+  public static Result centroid(Column column) {
+    return change("st_centroid", column, org.locationtech.jts.geom.Geometry::getCentroid);
+  }
+
+  /** The box around each geometry, or a point or a line if it is that narrow. */
+  public static Result extent(Column column) {
+    return change("st_extent", column, org.locationtech.jts.geom.Geometry::getEnvelope);
+  }
+
+  /** Whether an edge spans half the earth or more: it is measured the other way round. */
+  private static boolean hasWideEdge(org.locationtech.jts.geom.Geometry geometry) {
+    return JtsGeometries.maximumEdgeWidth(geometry) >= 180;
+  }
+
+  /** Whether the flat map, on which middles and boxes are calculated, can mislead. */
+  private static boolean isWide(org.locationtech.jts.geom.Geometry geometry) {
+    return geometry.getEnvelopeInternal().getWidth() > 180;
+  }
+
+  public static ColumnStorage<?> fromWkt(Column column, int crs) {
+    return parse("st_from_wkt", column, crs, text -> readWkt(text, crs));
+  }
+
+  /**
+   * The reader stops after one geometry, and ignores what follows. Within a collection, what
+   * follows is an error, or a second part.
+   */
+  private static GeometryText readWkt(String text, int crs) {
+    try {
+      var input = new StringReader("GEOMETRYCOLLECTION (" + text + "\n)");
+      var all = new WKTReader(JtsGeometries.factory()).read(input);
+      if (all.getNumGeometries() != 1 || input.read() != -1) {
+        throw new IllegalArgumentException("it is not WKT of one geometry.");
+      }
+      return new GeometryText(all.getGeometryN(0), crs);
+    } catch (ParseException | IOException e) {
+      throw new IllegalArgumentException("it is not WKT. " + e.getMessage());
+    }
+  }
+
+  /** What was read from a text. */
+  record GeometryText(org.locationtech.jts.geom.Geometry shape, int crs) {}
+
   /** The coordinate system of the column is that of its first geometry. */
   public static ColumnStorage<?> fromGeoJson(Column column, int defaultCrs) {
-    return parse(column, null, text -> GeoJsonReader.read(text, defaultCrs));
+    return parse(
+        "st_from_geojson", column, defaultCrs, text -> GeoJsonReader.read(text, defaultCrs));
   }
 
   private static ColumnStorage<?> parse(
-      Column column, GeometryType type, Function<String, Geometry> read) {
-    var texts = TextType.VARIABLE_LENGTH.asTypedStorage(resolve(column));
-    var geometries = new Geometry[Builder.checkSize(texts.getSize())];
-    for (int row = 0; row < geometries.length; row++) {
-      var text = texts.getItemBoxed(row);
-      if (text != null) {
-        geometries[row] = parse(row, text, read);
-        if (type == null) {
-          type = new GeometryType(geometries[row].getCrs());
-        }
-      }
+      String name, Column column, int defaultCrs, Function<String, GeometryText> read) {
+    var storage = resolve(column);
+    long size = storage.getSize();
+    if (StorageType.ofStorage(storage) instanceof NullType) {
+      return Builder.makeEmpty(new GeometryType(defaultCrs), size);
     }
-    return build(geometries, type == null ? GeometryType.LONGITUDE_LATITUDE : type);
+    var texts = TextType.VARIABLE_LENGTH.asTypedStorage(storage);
+    var result = new ColumnOfUnknownSystem(size, defaultCrs);
+    forEachRow(
+        name,
+        size,
+        row -> {
+          var text = texts.getItemBoxed(row);
+          return text == null ? null : parse(row, text, read);
+        },
+        result::append);
+    return result.seal();
   }
 
-  private static Geometry parse(int row, String text, Function<String, Geometry> read) {
-    Geometry geometry;
+  /** A column whose coordinate system is that of the first geometry in it. */
+  private static final class ColumnOfUnknownSystem {
+    private final long size;
+    private final int defaultCrs;
+    private int missing = 0;
+    private BuilderForType<Geometry> builder = null;
+
+    ColumnOfUnknownSystem(long size, int defaultCrs) {
+      this.size = size;
+      this.defaultCrs = defaultCrs;
+    }
+
+    void append(Geometry geometry) {
+      if (builder == null && geometry == null) {
+        missing++;
+        return;
+      }
+      if (builder == null) {
+        start(geometry.getCrs());
+      }
+      builder.append(geometry);
+    }
+
+    private void start(int crs) {
+      builder = Builder.getForGeometry(new GeometryType(crs), size);
+      builder.appendNulls(missing);
+    }
+
+    ColumnStorage<Geometry> seal() {
+      if (builder == null) {
+        start(defaultCrs);
+      }
+      return builder.seal();
+    }
+  }
+
+  private static Geometry parse(long row, String text, Function<String, GeometryText> read) {
+    GeometryText geometry;
     try {
       geometry = read.apply(text);
     } catch (IllegalArgumentException e) {
       var start = text.length() > 40 ? text.substring(0, 40) + "…" : text;
       throw new GeometryRowException(row, "'" + start + "' is not a geometry: " + e.getMessage());
     }
-    var box = JtsGeometries.toJts(geometry).getEnvelopeInternal();
+    var shape = geometry.shape();
+    var box = shape.getEnvelopeInternal();
     if (!box.isNull()) {
-      PointStorage.checkPlace(row, box.getMinX(), box.getMinY(), geometry.getCrs());
-      PointStorage.checkPlace(row, box.getMaxX(), box.getMaxY(), geometry.getCrs());
+      checkCorner(row, box.getMinX(), box.getMinY(), geometry.crs());
+      checkCorner(row, box.getMaxX(), box.getMaxY(), geometry.crs());
+      JtsGeometries.snap(shape, geometry.crs());
     }
-    return geometry;
+    return JtsGeometries.fromJts(shape, geometry.crs());
+  }
+
+  private static void checkCorner(long row, double x, double y, int crs) {
+    var problem = Places.findProblem(x, y, crs);
+    if (problem != null) {
+      throw new GeometryRowException(row, problem);
+    }
   }
 
   private static ColumnStorage<?> resolve(Column column) {
@@ -188,62 +313,137 @@ public final class SpatialEngine {
     return GeometryType.LONGITUDE_LATITUDE.asTypedStorage(resolve(column));
   }
 
-  private static ColumnStorage<?> change(Column column, Function<Geometry, Geometry> function) {
+  private static boolean isPoint(Geometry geometry) {
+    return geometry.getKind().equals("POINT");
+  }
+
+  private interface RowCheck {
+    void check(long row, Geometry geometry);
+  }
+
+  private static Result measure(
+      String name,
+      Column column,
+      Predicate<org.locationtech.jts.geom.Geometry> isWide,
+      ToDoubleFunction<org.locationtech.jts.geom.Geometry> measure) {
+    return measure(name, column, isWide, measure, (row, geometry) -> {});
+  }
+
+  private static Result measure(
+      String name,
+      Column column,
+      Predicate<org.locationtech.jts.geom.Geometry> isWide,
+      ToDoubleFunction<org.locationtech.jts.geom.Geometry> measure,
+      RowCheck check) {
     var storage = geometries(column);
-    var results = new Geometry[Builder.checkSize(storage.getSize())];
-    Arrays.parallelSetAll(
-        results,
-        row -> {
-          var geometry = storage.getItemBoxed(row);
-          return geometry == null ? null : function.apply(geometry);
-        });
-    return build(results, (GeometryType) StorageType.ofStorage(storage));
+    var wide = new WideRows();
+    boolean inDegrees = isInDegrees(storage);
+    return wide.with(
+        doubles(
+            name,
+            storage.getSize(),
+            row -> {
+              var geometry = storage.getItemBoxed(row);
+              if (geometry == null) {
+                return null;
+              }
+              check.check(row, geometry);
+              var shape = JtsGeometries.toJts(geometry);
+              if (inDegrees && isWide.test(shape)) {
+                wide.add(row);
+              }
+              return measure.applyAsDouble(shape);
+            }));
   }
 
-  private static ColumnStorage<?> build(Geometry[] geometries, GeometryType type) {
-    var builder = Builder.getForGeometry(type, geometries.length);
-    for (var geometry : geometries) {
-      builder.append(geometry);
-    }
-    return builder.seal();
+  private static boolean isInDegrees(ColumnStorage<Geometry> storage) {
+    return StorageType.ofStorage(storage) instanceof GeometryType type
+        && Places.isLongitudeLatitude(type.crs());
   }
 
-  private interface Measure {
-    /** Null, or NaN, for Nothing. */
-    Double of(Geometry geometry);
-  }
-
-  private static ColumnStorage<?> measure(Column column, Measure measure) {
+  private static Result change(
+      String name,
+      Column column,
+      Function<org.locationtech.jts.geom.Geometry, org.locationtech.jts.geom.Geometry> function) {
     var storage = geometries(column);
-    return calculate(
+    var type = (GeometryType) StorageType.ofStorage(storage);
+    var wide = new WideRows();
+    boolean inDegrees = isInDegrees(storage);
+    var builder = Builder.getForGeometry(type, storage.getSize());
+    forEachRow(
+        name,
         storage.getSize(),
         row -> {
           var geometry = storage.getItemBoxed(row);
-          var result = geometry == null ? null : measure.of(geometry);
-          return result == null ? Double.NaN : result;
-        });
+          if (geometry == null) {
+            return null;
+          }
+          var shape = JtsGeometries.toJts(geometry);
+          if (inDegrees && isWide(shape)) {
+            wide.add(row);
+          }
+          return JtsGeometries.fromJts(function.apply(shape), type.crs());
+        },
+        builder::append);
+    return wide.with(builder.seal());
   }
 
-  private interface RowCalculation {
-    double at(long row);
-  }
-
-  /** On several threads, as no row needs another one. NaN stands for Nothing. */
-  private static ColumnStorage<?> calculate(long size, RowCalculation calculation) {
-    var results =
-        LongStream.range(0, Builder.checkSize(size))
-            .parallel()
-            .mapToDouble(calculation::at)
-            .toArray();
+  /** A column of numbers, in which null and NaN are Nothing. */
+  private static ColumnStorage<?> doubles(
+      String name, long size, LongFunction<Double> calculation) {
     var builder =
         Builder.getForDouble(FloatType.FLOAT_64, size, BlackholeProblemAggregator.INSTANCE);
-    for (double result : results) {
-      if (Double.isNaN(result)) {
-        builder.appendNulls(1);
-      } else {
-        builder.appendDouble(result);
+    forEachRow(
+        name,
+        size,
+        calculation,
+        result -> {
+          if (result == null || result.isNaN()) {
+            builder.appendNulls(1);
+          } else {
+            builder.appendDouble(result);
+          }
+        });
+    return builder.seal();
+  }
+
+  /**
+   * Calculates something for each row, on several threads, and hands the results over in the order
+   * of the rows. It works in blocks: between them it can be stopped, and only one block of results
+   * is held.
+   *
+   * @throws GeometryRowException for the first row that gives one
+   */
+  private static <R> void forEachRow(
+      String name, long size, LongFunction<R> calculation, Consumer<R> receive) {
+    long blocks = (size + BLOCK - 1) / BLOCK;
+    var results = new Object[(int) Math.min(size, BLOCK)];
+    try (var progress = ProgressReporter.createWithStep(name, blocks, 1)) {
+      for (long start = 0; start < size; start += BLOCK) {
+        long first = start;
+        int length = (int) Math.min(BLOCK, size - start);
+        IntStream.range(0, length)
+            .parallel()
+            .forEach(i -> results[i] = resultOrFailure(calculation, first + i));
+        for (int i = 0; i < length; i++) {
+          if (results[i] instanceof GeometryRowException failure) {
+            throw failure;
+          }
+          @SuppressWarnings("unchecked")
+          var result = (R) results[i];
+          receive.accept(result);
+        }
+        // Looks whether it should stop, too.
+        progress.advance();
       }
     }
-    return builder.seal();
+  }
+
+  private static Object resultOrFailure(LongFunction<?> calculation, long row) {
+    try {
+      return calculation.apply(row);
+    } catch (GeometryRowException failure) {
+      return failure;
+    }
   }
 }

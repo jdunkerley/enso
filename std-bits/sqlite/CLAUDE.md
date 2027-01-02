@@ -21,12 +21,16 @@ answers:
 | `text REGEXP pattern` (`regexp(pattern, text)`)                             | any part of the text, as elsewhere in SQL                      |
 | `enso_to_integer(x)`, `enso_to_float(x)`, `enso_to_boolean(x)`              | `parse` with `1,234.5`; missing on failure and out of range    |
 | `enso_format_number(x, format[, language])`                                 | `Float.format`                                                 |
-| `enso_mode(x)`, also as a window                                            | `Mode`, with its rule for ties                                 |
+| `enso_mode(x)`, also as a window                                            | `Mode`, but the smallest of equally common values              |
+| `enso_median(x)`, `enso_percentile(x, p)`                                   | `Median`, `Percentile`                                         |
+| `enso_product(x)`                                                           | `Product`; fails where a whole number gets too large           |
+| `enso_shortest(x)`, `enso_longest(x)`                                       | `Shortest`, `Longest`, but the smallest of equally long texts  |
 
-- **Use SQLite's own function where it gives the same answer**: a call of ours
-  costs about 1 µs a row. The driver has `median` and `percentile_cont`, which
-  agree with ours (infinity is an error there); not its `mode`, `proper` and
-  `reverse`, which do not.
+- The dialect (`make_dialect_operations` in `SQLite_Dialect.enso`) uses them for
+  the operations of the same name. **Use SQLite's own function where it gives
+  the same answer**: a call of ours costs about 1 µs a row. The driver's
+  `median` and `percentile_cont` fail on an infinite value, and its `mode`,
+  `proper` and `reverse` have other results.
 - **Never put them in DDL**: see Note [Enso Functions Stay Out Of The File] in
   `SQLiteFunctions`. SQLite refuses them there itself, except in a view or
   trigger that is only created and never used.
@@ -36,11 +40,22 @@ answers:
 - A function must give the same result for the same arguments, whatever rows
   came before: they are registered as deterministic. That is why
   `enso_to_integer` has fixed separators and makes a parser for each value.
-- A new aggregate must make its state anew in `clone()`: each group is a clone
-  of the registered object.
+- The rows of a group come in no order that could be relied on (`First` in the
+  same query changes it), so an aggregate's result must not depend on it: the
+  smallest of equally good values, as in PostgreSQL.
+- An aggregate is a `GroupFunction`. Each group is a clone of the registered
+  object, so `reset()` must make its state anew. Without a `remove` it works as
+  a running window, not as a sliding one.
 - Tests: `test/SQLite_Tests/src/Enso_Functions_Spec.enso` compares them with the
   in-memory functions through raw SQL; `SQLiteFunctionsTest` in `std-bits/tests`
   checks that a closed connection is freed.
+
+## Reading whole numbers
+
+Where whole numbers overflow, SQLite goes on with a float.
+`SQLiteColumnFetcherFactory` reads such a value of an integer column as missing,
+with memory's `Arithmetic_Overflow` warning. It does so only where a result is
+read: inside a query the float takes part in comparisons.
 
 The engine runs only on the JVM (the native image went in #664): the library
 loads the driver and its native library from the bundle. Do not add a

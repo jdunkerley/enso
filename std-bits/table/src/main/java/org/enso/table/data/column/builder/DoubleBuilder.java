@@ -217,17 +217,24 @@ sealed class DoubleBuilder extends ValidityBuilder implements BuilderForDouble
    */
   protected double convertLongToDouble(long integer) {
     double floatingPointValue = (double) integer;
-    boolean isLosingPrecision = (long) floatingPointValue != integer;
-    if (isLosingPrecision) {
+    if (isLostAsDouble(integer, floatingPointValue)) {
       precisionLossAggregator.reportIntegerPrecisionLoss(integer, floatingPointValue);
     }
     return floatingPointValue;
   }
 
+  /** Whether `converted`, the `double` nearest to the integer, is another number. */
+  protected static boolean isLostAsDouble(long integer, double converted) {
+    // The cast saturates: 2^63, which no `long` is, comes back as `Long.MAX_VALUE`.
+    return converted == 0x1p63 || (long) converted != integer;
+  }
+
   protected double convertBigIntegerToDouble(BigInteger bigInteger) {
     double floatingPointValue = bigInteger.doubleValue();
-    BigInteger reconstructed = BigDecimal.valueOf(floatingPointValue).toBigInteger();
-    boolean isLosingPrecision = !bigInteger.equals(reconstructed);
+    // The constructor gives the number the double is; `valueOf` gives the one it prints as.
+    boolean isLosingPrecision =
+        Double.isInfinite(floatingPointValue)
+            || !new BigDecimal(floatingPointValue).toBigInteger().equals(bigInteger);
     if (isLosingPrecision) {
       precisionLossAggregator.reportIntegerPrecisionLoss(bigInteger, floatingPointValue);
     }

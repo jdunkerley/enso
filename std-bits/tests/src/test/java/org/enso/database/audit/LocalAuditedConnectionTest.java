@@ -21,6 +21,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import org.enso.base.enso_cloud.EnsoHideableValue;
 import org.enso.database.JDBCProxy;
+import org.enso.database.Transaction;
 import org.junit.Test;
 import org.slf4j.Marker;
 import org.slf4j.event.Level;
@@ -133,6 +134,27 @@ public class LocalAuditedConnectionTest {
     }
     assertEquals(EXPECTED, logger.infoMessages);
     assertEquals(EXPECTED, logger.allMessages);
+  }
+
+  @Test
+  public void aRolledBackReadIsOneEntry() throws Exception {
+    var logger = new CapturingLogger(Level.INFO);
+    try (var connection = new LocalAuditedConnection(rawConnection(), logger)) {
+      Transaction.runRolledBack(
+          connection,
+          transaction -> {
+            try (var statement = connection.createStatement()) {
+              statement.executeQuery("SELECT 1").close();
+            } catch (SQLException e) {
+              throw new IllegalStateException(e);
+            }
+            return null;
+          });
+      assertTrue(connection.getAutoCommit());
+    }
+    assertEquals(
+        List.of(URL + " - query: SELECT 1", URL + " - transaction: rollback after a read"),
+        logger.infoMessages);
   }
 
   @Test

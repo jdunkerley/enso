@@ -10,7 +10,8 @@ import project.In_Memory_Column.In_Memory_Column
 import project.Internal.Problem_Builder.Problem_Builder
 import project.Table.Table
 import project.Value_Type.Value_Type
-from project.Errors import Column_Count_Exceeded, Column_Count_Mismatch
+from project.Errors import Column_Count_Exceeded, Column_Count_Mismatch, Coordinate_System_Mismatch
+from project.Internal.Storage import enso_to_java
 
 polyglot java import org.enso.table.data.column.builder.Builder as Java_Builder
 polyglot java import org.enso.table.data.column.storage.type.TextType
@@ -117,7 +118,7 @@ fan_out_to_rows_and_columns table input_column_id function column_names at_least
     input_java_column = (input_column:In_Memory_Column).java_column
 
     # Create the columns and a mask.
-    pair = if column_names.is_a Vector then fan_out_to_rows_and_columns_fixed input_java_column function at_least_one_row column_names column_builder problem_builder else
+    pair = Coordinate_System_Mismatch.handle_java_exception <| if column_names.is_a Vector then fan_out_to_rows_and_columns_fixed input_java_column function at_least_one_row column_names column_builder problem_builder else
         fan_out_to_rows_and_columns_dynamic input_java_column function at_least_one_row column_names column_builder problem_builder
     raw_output_columns = pair.first
     order_mask_positions = pair.second
@@ -168,7 +169,7 @@ private fan_out_to_rows_and_columns_fixed input_java_column function at_least_on
 
             output_values.each row_unchecked->
                 row = uniform_length num_output_columns row_unchecked problem_builder
-                row.each_with_index i-> v-> output_column_builders.at i . append v
+                row.each_with_index i-> v-> output_column_builders.at i . append (enso_to_java v)
 
             # Append n copies of the input row position, n = # of output values.
             repeat_each output_values.length <| order_mask_positions.append i
@@ -224,7 +225,7 @@ private fan_out_to_rows_and_columns_dynamic input_java_column function at_least_
             output_values.each row_unchecked->
                 row = uniform_length row_column_names.length row_unchecked problem_builder
                 row_column_names.each_with_index i->n->
-                    output_column_builders.at (current_columns.at n) . append (row.at i)
+                    output_column_builders.at (current_columns.at n) . append (enso_to_java (row.at i))
 
             # Fill in values for any column not present
             if row_column_names.length != output_column_builders.length then

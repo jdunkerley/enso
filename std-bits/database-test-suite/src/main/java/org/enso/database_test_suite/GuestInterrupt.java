@@ -48,6 +48,18 @@ public final class GuestInterrupt {
     call(threadManager(), "interruptThreads");
   }
 
+  /** The same for a thread that does not run Enso code. To be made on one that does. */
+  static Runnable interrupter() throws ReflectiveOperationException {
+    var manager = threadManager();
+    return () -> {
+      try {
+        call(manager, "interruptThreads");
+      } catch (ReflectiveOperationException e) {
+        throw new IllegalStateException(e);
+      }
+    };
+  }
+
   private static Object threadManager() throws ReflectiveOperationException {
     var context = Context.getCurrent().getBindings("enso").invokeMember("leak_context");
     return call(context.asHostObject(), "getThreadManager");

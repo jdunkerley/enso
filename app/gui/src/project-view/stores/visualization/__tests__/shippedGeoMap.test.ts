@@ -1,7 +1,4 @@
-/** @file The Geo Map that Standard.Visualization ships needs the user's Mapbox token, and says where to set it. */
-import { mapboxSettingsStore } from '$/providers/mapboxToken'
-import { useText } from '$/providers/text'
-import { replayPrivacyOptions } from '$/utils/redact'
+/** @file The Geo Map that Standard.Visualization ships: its data shows with and without a background map. */
 import { mountWithProviders } from '$/utils/testing/mountWithProviders'
 import { pinnedDir } from '@/components/visualizations/__tests__/pinnedGoldens'
 import { flushPromises } from '@vue/test-utils'
@@ -15,6 +12,7 @@ import GeoMapVisualization, {
   name,
   toGeoJSONs,
 } from '../../../../../../../distribution/lib/Standard/Visualization/0.0.0-dev/visualizations/Geo_Map.vue'
+import { FakeMap, fakeMapLibre, REMOTE_STYLE } from './fakeMapLibre'
 
 vi.mock('@/util/visualizationBuiltins', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/util/visualizationBuiltins')>()),
@@ -22,106 +20,152 @@ vi.mock('@/util/visualizationBuiltins', async (importOriginal) => ({
     size: { x: 200, y: 200 },
     setToolbarOverlay: vi.fn(),
   }),
+  loadMapLibre: () => Promise.resolve(fakeMapLibre),
 }))
 
-const appRouter = vi.hoisted(() => ({
-  push: vi.fn(() => Promise.resolve()),
-  currentRoute: { value: { query: { other: '1' } } },
-}))
-vi.mock('$/router', () => ({ default: appRouter }))
-
-const { getText } = useText()
-const MapMock = vi.fn(function (this: Record<string, unknown>, _options: object) {
-  Object.assign(this, {
-    on: vi.fn(),
-    remove: vi.fn(),
-    resize: vi.fn(),
-    setTerrain: vi.fn(),
-  })
+const fetchMock = vi.fn()
+const answer = (status: number) => ({
+  ok: status === 200,
+  status,
+  json: () => Promise.resolve(REMOTE_STYLE),
 })
-const mapboxgl = { Map: MapMock, Popup: vi.fn(() => ({})), accessToken: '' }
 // eslint-disable-next-line camelcase
 const DATA = { df_latitude: [1], df_longitude: [2] }
+const DATA_LAYERS = ['vis-data-0-polygons', 'vis-data-0-lines', 'vis-data-0-points']
 
 beforeEach(() => {
-  vi.stubGlobal('mapboxgl', mapboxgl)
-  mapboxSettingsStore.setState({ accessToken: null })
+  fetchMock.mockResolvedValue(answer(200))
+  vi.stubGlobal('fetch', fetchMock)
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
 afterEach(() => {
   vi.unstubAllGlobals()
-  MapMock.mockClear()
+  vi.restoreAllMocks()
+  fetchMock.mockReset()
+  FakeMap.all = []
 })
 
+async function show(data: unknown = DATA) {
+  const mounted = await mountWithProviders(GeoMapVisualization, { props: { data: data as never } })
+  await flushPromises()
+  return { ...mounted, map: () => FakeMap.all.at(-1)! }
+}
+const notice = (wrapper: Awaited<ReturnType<typeof show>>['wrapper']) =>
+  wrapper.find('.notice').exists() ? wrapper.get('.notice').text() : null
+const isPlain = (map: FakeMap) =>
+  map.sources.has('countries') || map.style.sources.countries != null
+
 describe('the map visualization', () => {
-  test('without a token, says maps need one and builds no map', async () => {
-    const { wrapper } = await mountWithProviders(GeoMapVisualization, {
-      props: { data: DATA },
-    })
-    expect(wrapper.text()).toContain(getText('mapboxTokenMissing'))
-    expect(MapMock).not.toHaveBeenCalled()
+  test('shows the data at once on a plain background, then on the map of OpenFreeMap', async () => {
+    let arrive!: (response: unknown) => void
+    fetchMock.mockReturnValue(new Promise((resolve) => (arrive = resolve)))
+    const { wrapper, map } = await show()
+    expect(isPlain(map())).toBe(true)
+    expect(map().layers).toEqual(DATA_LAYERS)
+    expect(map().options.attributionControl).toEqual({ compact: false })
+    arrive(answer(200))
+    await flushPromises()
+    expect(map().style).toBe(REMOTE_STYLE)
+    expect(map().layers).toEqual(DATA_LAYERS)
+    // The view was fitted with the first style: the user's own view is not changed again.
+    expect(map().fitBounds).toHaveBeenCalledTimes(1)
+    expect(notice(wrapper)).toBeNull()
   })
 
-  // A visualization renders in a custom element, a Vue app without the router plugin, so the
-  // button must reach the app's router instance rather than inject one.
-  test('the empty state opens Settings on the Local tab, with no router injected', async () => {
-    const { wrapper } = await mountWithProviders(GeoMapVisualization, { props: { data: DATA } })
-    await wrapper.get('button').trigger('click')
-    await flushPromises()
-    expect(appRouter.push).toHaveBeenCalledWith({
-      name: 'settings',
-      query: { other: '1', 'cloud-ide_SettingsTab': '"local"' },
-    })
+  test('asks for nothing but the style, which has none of the data', async () => {
+    await show()
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      'https://tiles.openfreemap.org/styles/positron',
+    ])
+    expect(fetchMock.mock.calls[0]![1]).toEqual({ signal: expect.anything() })
   })
 
-  test('with a token, builds the map with it; rebuilds it when the token changes; removes it when cleared', async () => {
-    mapboxSettingsStore.setState({ accessToken: 'pk.one' })
-    const { wrapper } = await mountWithProviders(GeoMapVisualization, { props: { data: DATA } })
-    expect(MapMock).toHaveBeenCalledTimes(1)
-    expect(MapMock.mock.calls[0]?.[0]).toMatchObject({ accessToken: 'pk.one' })
-    mapboxSettingsStore.setState({ accessToken: 'pk.two' })
+  test.each([
+    ['there is no network', () => fetchMock.mockRejectedValue(new TypeError('Failed to fetch'))],
+    ['the server fails', () => fetchMock.mockResolvedValue(answer(503))],
+  ])('keeps the data on the plain background, and says so quietly, when %s', async (_, fail) => {
+    fail()
+    const { wrapper, map } = await show()
+    expect(isPlain(map())).toBe(true)
+    expect(map().layers).toEqual(DATA_LAYERS)
+    expect(notice(wrapper)).toBe('Background map unavailable')
+  })
+
+  test('tries again when the network is back', async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    const { map } = await show()
+    window.dispatchEvent(new Event('online'))
     await flushPromises()
-    expect(MapMock).toHaveBeenCalledTimes(2)
-    expect(MapMock.mock.calls[1]?.[0]).toMatchObject({ accessToken: 'pk.two' })
-    expect(MapMock.mock.contexts[0]!.remove).toHaveBeenCalledTimes(1)
-    expect(MapMock.mock.contexts[1]!.remove).not.toHaveBeenCalled()
-    mapboxSettingsStore.setState({ accessToken: null })
+    expect(map().style).toBe(REMOTE_STYLE)
+    expect(map().layers).toEqual(DATA_LAYERS)
+  })
+
+  test('goes back to the plain background when no tile can be had', async () => {
+    const { wrapper, map } = await show()
+    map().fire('error', { sourceId: 'openmaptiles', error: new Error('blocked') })
     await flushPromises()
-    expect(wrapper.text()).toContain(getText('mapboxTokenMissing'))
-    expect(MapMock.mock.contexts[1]!.remove).toHaveBeenCalledTimes(1)
-    expect(MapMock).toHaveBeenCalledTimes(2)
+    expect(isPlain(map())).toBe(true)
+    expect(map().layers).toEqual(DATA_LAYERS)
+    expect(notice(wrapper)).toBe('Background map unavailable')
+  })
+
+  test('keeps the map when a later tile fails, and drops the notice when tiles come again', async () => {
+    const { wrapper, map } = await show()
+    map().fire('data', { sourceId: 'openmaptiles', tile: {} })
+    map().fire('error', { sourceId: 'openmaptiles', error: new Error('dropped') })
+    await flushPromises()
+    expect(map().style).toBe(REMOTE_STYLE)
+    expect(notice(wrapper)).toBe('Background map unavailable')
+    map().fire('data', { sourceId: 'openmaptiles', tile: {} })
+    await flushPromises()
+    expect(notice(wrapper)).toBeNull()
+  })
+
+  test('logs an error that is not of the background, and changes nothing', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { wrapper, map } = await show()
+    map().fire('error', { sourceId: 'vis-data-0', error: new Error('bad geometry') })
+    await flushPromises()
+    expect(log).toHaveBeenCalled()
+    expect(notice(wrapper)).toBeNull()
+  })
+
+  test('says so when the map cannot be drawn', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const draw = vi.spyOn(fakeMapLibre.maplibregl, 'Map').mockImplementation(() => {
+      throw new Error('WebGL2 is required')
+    })
+    const { wrapper } = await show()
+    expect(notice(wrapper)).toBe('The map cannot be drawn on this computer')
+    draw.mockRestore()
+  })
+
+  test('replaces the data and fits to it when the value changes', async () => {
+    const { setProps, map } = await show()
+    await setProps({
+      data: { layers: [DATA, DATA].map(() => ({ type: 'Scatterplot_Layer', data: [] })) },
+    } as never)
+    await flushPromises()
+    expect(map().layers).toHaveLength(6)
+    expect([...map().sources.keys()]).toEqual(['vis-data-0', 'vis-data-1'])
   })
 
   test.each([{}, [1, 2], 5, null])(
-    'data that is not a map (%j) shows the empty map',
+    'shows the empty map for data that is none (%j)',
     async (data) => {
-      mapboxSettingsStore.setState({ accessToken: 'pk.one' })
-      await mountWithProviders(GeoMapVisualization, { props: { data: data as never } })
-      expect(MapMock).toHaveBeenCalledTimes(1)
+      const { map } = await show(data)
+      expect(map().layers).toEqual([])
+      expect(map().fitBounds).not.toHaveBeenCalled()
     },
   )
 
-  test('the map is not recorded by Sentry Replay', async () => {
-    mapboxSettingsStore.setState({ accessToken: 'pk.one' })
-    const { wrapper } = await mountWithProviders(GeoMapVisualization, { props: { data: DATA } })
-    const map = wrapper.get('.GeoMapVisualization').element
-    expect(map.hasAttribute('data-sentry-block')).toBe(true)
-    expect(map.matches(replayPrivacyOptions.block.join(','))).toBe(true)
-  })
-
-  test('logs map errors with the token redacted', async () => {
-    mapboxSettingsStore.setState({ accessToken: 'pk.secret' })
-    await mountWithProviders(GeoMapVisualization, { props: { data: DATA } })
-    const onError = (MapMock.mock.contexts[0]!.on as ReturnType<typeof vi.fn>).mock.calls.find(
-      ([name]) => name === 'error',
-    )?.[1]
-    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
-    onError({
-      error: new Error(
-        'AJAXError: Forbidden (403): https://api.mapbox.com/s?access_token=pk.secret',
-      ),
-    })
-    expect(JSON.stringify(log.mock.calls)).not.toContain('pk.secret')
-    log.mockRestore()
+  test('has a map of its own for each view, and removes it with the view', async () => {
+    const first = await show()
+    await show()
+    expect(FakeMap.all).toHaveLength(2)
+    first.unmount()
+    expect(FakeMap.all[0]!.remove).toHaveBeenCalledTimes(1)
+    expect(FakeMap.all[1]!.remove).not.toHaveBeenCalled()
   })
 })
 

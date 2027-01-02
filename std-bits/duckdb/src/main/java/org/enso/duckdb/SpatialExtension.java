@@ -18,7 +18,9 @@ public final class SpatialExtension {
    * - A database file can need it by what is in it. A table with an RTree index cannot be changed
    *   without it: the first change fails, and after that a `DELETE` never ends (1.5.5). So such a
    *   file is opened with it, or for reading only. A view or a macro that uses it can be made
-   *   later than we look, or in an attached database, so there we only try to have it.
+   *   later than we look, or in an attached database, so there we only try to have it. The same
+   *   for a column of boxes (`BOX_2D`): it can be read without the extension, but no function
+   *   takes it, and a statement that names the column does not show its type.
    * - `geometry_always_xy` comes from the extension, so it is set when that is loaded. Without it,
    *   the functions that give metres take the first coordinate of a point for its latitude, while
    *   everything else, here and in map files, has the longitude first. London to Washington was
@@ -39,9 +41,11 @@ public final class SpatialExtension {
   private static final Pattern ATTACH = Pattern.compile("\\battach\\b", Pattern.CASE_INSENSITIVE);
 
   private static final String INDEXES = "SELECT sql FROM duckdb_indexes()";
-  private static final String VIEWS_AND_MACROS =
+  private static final String VIEWS_MACROS_AND_TYPES =
       "SELECT sql FROM duckdb_views() WHERE NOT internal UNION ALL SELECT macro_definition FROM"
-          + " duckdb_functions() WHERE NOT internal AND macro_definition IS NOT NULL";
+          + " duckdb_functions() WHERE NOT internal AND macro_definition IS NOT NULL UNION ALL"
+          + " SELECT DISTINCT data_type FROM duckdb_columns() WHERE NOT internal AND data_type NOT"
+          + " LIKE 'GEOMETRY%'";
 
   private boolean isLoaded = false;
 
@@ -78,7 +82,7 @@ public final class SpatialExtension {
             "This file has a spatial index, and changing it needs DuckDB's spatial extension",
             " Or open the file with `read_only=True`.");
       }
-    } else if (isNeededByAny(connection, VIEWS_AND_MACROS)) {
+    } else if (isNeededByAny(connection, VIEWS_MACROS_AND_TYPES)) {
       tryToLoad(connection);
     }
   }

@@ -70,7 +70,7 @@
     - handle_java_exception ~action:Standard.Base.Any.Any -> Standard.Base.Any.Any
     - to_display_text self -> Standard.Base.Any.Any
 - type Invalid_Format
-    - Error column:(Standard.Base.Data.Text.Text|Standard.Base.Nothing.Nothing) value_type:(Standard.Table.Value_Type.Value_Type|Standard.Base.Data.Numbers.Integer|Standard.Base.Data.Numbers.Number|Standard.Base.Data.Time.Date.Date|Standard.Base.Data.Time.Date_Time.Date_Time|Standard.Base.Data.Time.Time_Of_Day.Time_Of_Day|Standard.Base.Data.Boolean.Boolean|Standard.Base.Any.Any) count:Standard.Base.Data.Numbers.Integer cells:((Standard.Base.Data.Vector.Vector Standard.Base.Data.Text.Text)|(Standard.Base.Data.Array.Array Standard.Base.Data.Text.Text))
+    - Error column:(Standard.Base.Data.Text.Text|Standard.Base.Nothing.Nothing) value_type:(Standard.Table.Value_Type.Value_Type|Standard.Base.Data.Numbers.Integer|Standard.Base.Data.Numbers.Number|Standard.Base.Data.Time.Date.Date|Standard.Base.Data.Time.Date_Time.Date_Time|Standard.Base.Data.Time.Time_Of_Day.Time_Of_Day|Standard.Base.Data.Boolean.Boolean|Standard.Base.Any.Any) count:Standard.Base.Data.Numbers.Integer cells:((Standard.Base.Data.Vector.Vector Standard.Base.Data.Text.Text)|(Standard.Base.Data.Array.Array Standard.Base.Data.Text.Text)) separators:(Standard.Base.Data.Text.Text|Standard.Base.Nothing.Nothing)=
     - to_display_text self -> Standard.Base.Any.Any
 - type Invalid_JSON_Format
     - Error input:Standard.Base.Any.Any message:Standard.Base.Any.Any
@@ -157,6 +157,9 @@
 - type Row_Count_Mismatch
     - Error left_rows:Standard.Base.Data.Numbers.Integer right_rows:Standard.Base.Data.Numbers.Integer
     - to_display_text self -> Standard.Base.Any.Any
+- type Swapped_Coordinates
+    - Warning longitude:Standard.Base.Data.Text.Text latitude:Standard.Base.Data.Text.Text
+    - to_display_text self -> Standard.Base.Data.Text.Text
 - type Too_Many_Column_Names_Provided
     - Error column_names:(Standard.Base.Data.Vector.Vector Standard.Base.Data.Text.Text)
     - to_display_text self -> Standard.Base.Any.Any
@@ -182,3 +185,7 @@
 - type Unquoted_Delimiter
     - Error column:Standard.Base.Data.Text.Text rows:((Standard.Base.Data.Vector.Vector Standard.Base.Data.Numbers.Integer)|(Standard.Base.Data.Array.Array Standard.Base.Data.Numbers.Integer))
     - to_display_text self -> Standard.Base.Any.Any
+- type Wide_Geometry
+    - Edge column:Standard.Base.Data.Text.Text rows:Standard.Base.Data.Numbers.Integer first_row:Standard.Base.Data.Numbers.Integer
+    - Shape column:Standard.Base.Data.Text.Text rows:Standard.Base.Data.Numbers.Integer first_row:Standard.Base.Data.Numbers.Integer
+    - to_display_text self -> Standard.Base.Data.Text.Text

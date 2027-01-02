@@ -33,7 +33,7 @@ add_specs suite_builder =
             [[51.5103, -100.1], [530000, 180000]].each pair->
                 swapped = Geometry.point pair.first pair.second
                 swapped.should_fail_with Illegal_Argument
-                swapped.catch.to_display_text . should_contain "The longitude comes first"
+                swapped.catch.to_display_text . should_contain "There is no longitude "
 
         group_builder.specify "is equal to one with the same points and coordinate system" <|
             (london == Geometry.point -0.1167 51.5103) . should_be_true
@@ -86,6 +86,13 @@ add_specs suite_builder =
             (one.at "place" == london_in_metres) . should_fail_with Coordinate_System_Mismatch
             (one.at "place" != london_in_metres) . should_fail_with Coordinate_System_Mismatch
             one.at "place" . is_in [london_in_metres] . should_fail_with Coordinate_System_Mismatch
+            one.at "place" . map (_-> london_in_metres) . value_type . should_equal (Value_Type.Geometry 27700)
+            Column.from_vector "i" [1, 2] . map (i-> if i == 1 then london else london_in_metres) . should_fail_with Coordinate_System_Mismatch
+            one.merge (Table.new [metres, ["x", [1]]]) key_columns=["place"] add_new_columns=True . should_fail_with Coordinate_System_Mismatch
+            Table.new [["id", [1]], ["a", [london]], ["b", [london_in_metres]]] . transpose "id" . should_fail_with Coordinate_System_Mismatch
+            Table.new [["v", [[london, london_in_metres]]]] . expand_to_rows "v" . should_fail_with Coordinate_System_Mismatch
+            Table.new [["o", [Dictionary.from_vector [["g", london]], Dictionary.from_vector [["g", london_in_metres]]]]] . expand_column "o" . should_fail_with Coordinate_System_Mismatch
+            one.zip other . at "Right place" . value_type . should_equal (Value_Type.Geometry 27700)
             one.at "place" . fill_nothing london_in_metres . should_fail_with Coordinate_System_Mismatch
             one.at "place" . cast (Value_Type.Geometry 27700) . should_fail_with Coordinate_System_Mismatch
             (Column.from_vector "b" [True]).iif london london_in_metres . should_fail_with Coordinate_System_Mismatch
@@ -151,6 +158,8 @@ add_specs suite_builder =
             table.set london as="same" . at "same" . to_vector . should_equal [london, london, london, london]
             table.filter "place" ..Not_Nothing . cross_tab [] "place" (..First "id") . column_names . should_equal ["POINT (-0.1167 51.5103)", "POINT (2.3522 48.8566)"]
             table.transpose "id" . at "Value" . to_vector . should_equal [london, Nothing, paris, london]
+            Table.new [["v", [[london, paris], [paris]]]] . expand_to_rows "v" . at "v" . to_vector . should_equal [london, paris, paris]
+            table.merge (Table.new [["place", [paris]], ["name", ["Paris"]]]) key_columns=["place"] add_new_columns=True . at "name" . to_vector . should_equal [Nothing, Nothing, "Paris", Nothing]
             table.expand_column "place" . at "place" . to_vector . should_equal column.to_vector
             table.offset ["place"] 1 . column_count . should_equal 3
             table.fill_nothing "place" paris . at "place" . to_vector . should_equal [london, paris, paris, london]

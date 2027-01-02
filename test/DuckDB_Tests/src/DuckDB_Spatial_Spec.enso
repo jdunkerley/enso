@@ -1,5 +1,6 @@
 from Standard.Base import all
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
+import Standard.Base.Runtime.Context
 
 from Standard.Table import all
 from Standard.Table.Errors import Coordinate_System_Mismatch, Invalid_Value_Type
@@ -10,6 +11,8 @@ from Standard.Database.Errors import SQL_Error
 
 from Standard.DuckDB import all
 
+import Standard.Base.Metadata.Widget
+import Standard.Table.Internal.Widget_Helpers
 import Standard.Visualization.Geo_Map
 
 from Standard.Test import all
@@ -71,6 +74,16 @@ add_specs suite_builder =
         sql text = connection.query (..Raw_SQL text)
         box = sql "SELECT 'box' AS name, ST_MakeEnvelope(0, 51, 1, 52) AS g"
         ## London, with a coordinate system in the type of the column
+        group_builder.specify "should load the extension for a first query run while writing is disabled" <|
+            fresh = Database.connect DuckDB.In_Memory
+            is_loaded fresh . should_be_false
+            Context.Output.with_disabled <|
+                query = "SELECT ST_AsText(ST_Point(1, 2)) AS p"
+                fresh.read (..Raw_SQL query) . at "p" . to_vector . should_equal ["POINT (1 2)"]
+                fresh.read (..Raw_SQL query) . at "p" . to_vector . should_equal ["POINT (1 2)"]
+            is_loaded fresh . should_be_true
+            fresh.close
+
         in_system system = sql ("SELECT 1 AS id, ST_Point(-0.1167, 51.5103)::GEOMETRY('" + system + "') AS a, ST_Point(-77.0090, 38.8899)::GEOMETRY('" + system + "') AS b, ST_MakeEnvelope(0, 51, 1, 52)::GEOMETRY('" + system + "') AS g")
 
         group_builder.specify "the first one loads the extension" <|
@@ -193,6 +206,33 @@ add_specs suite_builder =
             file.delete
 
 
+    suite_builder.group "DuckDB spatial pickers" group_builder->
+        group_builder.specify "join offers a spatial group in a database with geometries (#954)" <|
+            spatial = (Database.connect DuckDB.In_Memory).bulk_load (Table.new [["A", [1]]]) "widgets"
+            labels widget = widget.item_editor.values.map .label
+            ## `right` not chosen yet, or spatial as well: the group is offered.
+            labels (Widget_Helpers.make_join_condition_selector spatial) . should_contain "Spatial"
+            labels (Widget_Helpers.make_join_condition_selector spatial right=spatial) . should_contain "Spatial"
+            widget = Widget_Helpers.make_join_condition_selector spatial right=spatial
+            ## Its pickers still name the subject and the `right` table.
+            spatial_option = widget.item_editor.values.find o-> o.label == "Spatial"
+            spatial_option.value.map .label . should_equal ["Intersect", "Contains", "Contains_Properly", "Within", "Overlaps", "Touches", "Crosses", "Covers", "Covered_By"]
+            spatial_option.value.first.parameters . should_equal [["left", Widget.Column_Name], ["right", Widget.Column_Name from="right"]]
+            widget.item_default . should_equal "(..Equals 'A')"
+
+        group_builder.specify "aggregate offers the spatial aggregations in a database with geometries (#959)" <|
+            spatial = (Database.connect DuckDB.In_Memory).bulk_load (Table.new [["A", [1]]]) "widgets"
+            labels widget = widget.values.map .label
+            spatial_labels = ["..ST_Union", "..ST_Intersection", "..ST_Extent"]
+            on_spatial = labels (Widget_Helpers.make_aggregate_column_selector spatial)
+            spatial_labels.each l-> on_spatial . should_contain l
+            ## The list editor passes the Spatial_Table through as one.
+            in_vector = labels (Widget_Helpers.make_aggregate_column_vector_selector spatial).item_editor
+            spatial_labels.each l-> in_vector . should_contain l
+            ## Their pickers still name the subject.
+            st_union = (Widget_Helpers.make_aggregate_column_selector spatial).values.find o-> o.label == "..ST_Union"
+            st_union.parameters . should_equal [["column", Widget.Column_Name expression=True]]
+
     suite_builder.group "DuckDB geometries in memory" group_builder->
         london = Geometry.point -0.1167 51.5103
         paris = Geometry.point 2.3522 48.8566
@@ -277,6 +317,51 @@ add_specs suite_builder =
             layer.get "data" . to_vector . map (_.get "type") . should_equal ["Point"]
             map_layers (all_shapes connection) . first . get "data" . length . should_equal shapes.length-1
 
+        group_builder.specify "coordinates that are no number keep the map and GeoJSON whole" <|
+            connection = go_offline (Database.connect DuckDB.In_Memory)
+            odd = connection.query (..Raw_SQL "SELECT * FROM (VALUES ('POINT (nan 1)'::GEOMETRY), ('POINT (1 inf)'::GEOMETRY), ('POINT Z (1 2 nan)'::GEOMETRY), ('POINT (3 4)'::GEOMETRY)) AS t(g)")
+            read = odd.read
+            [odd, read].each table->
+                layer = map_layers table . first
+                layer.get "data" . to_vector . map (_.get "coordinates") . map .to_vector . should_equal [[1, 2], [3, 4]]
+            read.at "g" . to_vector . map .to_js_object . take 2 . should_equal [Nothing, Nothing]
+            back = [connection.bulk_load read "odd_loaded", read.select_into_database_table connection "odd_inserted" primary_key=[]]
+            back.each table->
+                table.should_succeed
+                table.read . at "g" . to_vector . map .to_wkt . should_equal (read.at "g" . to_vector . map .to_wkt)
+
+        group_builder.specify "a coordinate system without an EPSG number is not shown on the map" <|
+            connection = Database.connect DuckDB.In_Memory
+            r = Geo_Map.process_to_json_text (connection.query (..Raw_SQL "SELECT ST_Point(1, 2)::GEOMETRY('OGC:CRS27') AS g"))
+            r.should_fail_with Illegal_Argument
+            r.catch.to_display_text . should_contain "OGC:CRS27, and the map needs longitude and latitude"
+
+        group_builder.specify "a stored box can still be used when its file is opened again" <|
+            file = temporary ".duckdb"
+            file.delete
+            first = Database.connect (DuckDB.From_File file)
+            first.execute_update "CREATE TABLE boxes AS SELECT ST_Extent(ST_MakeLine(ST_Point(1, 2), ST_Point(3, 4))) AS b"
+            first.close
+            again = Database.connect (DuckDB.From_File file)
+            (again.query "boxes" : Spatial_Table).st_to_wkt "b" "w" . at "w" . to_vector . first . should_contain "3 4"
+            again.close
+            file.delete
+
+        group_builder.specify "rows are updated by a key that says its coordinate system or does not" <|
+            connection = Database.connect DuckDB.In_Memory
+            connection.bulk_load (Table.new [["g", [london, paris]], ["name", ["a", "b"]]]) "plain"
+            connection.execute_update "CREATE TABLE labelled AS SELECT g::GEOMETRY('EPSG:4326') AS g, name FROM plain"
+            source = Table.new [["g", [paris]], ["name", ["Paris"]]]
+            ["plain", "labelled"].each name->
+                updated = connection.query name . update_rows source update_action=..Update key_columns=["g"]
+                updated.should_succeed
+                updated.read . order_by "name" . at "name" . to_vector . should_equal ["Paris", "a"]
+            # And from the one to the other.
+            connection.query "labelled" . update_rows (connection.query "plain") update_action=..Update key_columns=["g"] . should_succeed
+            connection.query "plain" . update_rows (connection.query "labelled") update_action=..Update key_columns=["g"] . should_succeed
+            metres = Table.new [["g", [in_metres]], ["name", ["x"]]]
+            connection.query "plain" . update_rows metres update_action=..Update key_columns=["g"] . is_error . should_be_true
+
         group_builder.specify "have no order, and no meeting of coordinate systems" <|
             connection = Database.connect DuckDB.In_Memory
             table = connection.bulk_load (Table.new [["g", [london]]]) "places"
@@ -287,6 +372,7 @@ add_specs suite_builder =
             (table.at "g" == in_metres) . should_fail_with Coordinate_System_Mismatch
             table.at "g" . is_in [in_metres] . should_fail_with Coordinate_System_Mismatch
             table.join metres on="g" . should_fail_with Coordinate_System_Mismatch
+            table.merge metres key_columns=["g"] . should_fail_with Coordinate_System_Mismatch
             table.union metres . should_fail_with Coordinate_System_Mismatch
             table.at "g" . cast (Value_Type.Geometry 27700) . should_fail_with Coordinate_System_Mismatch
 

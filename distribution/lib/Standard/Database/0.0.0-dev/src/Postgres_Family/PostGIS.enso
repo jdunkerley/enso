@@ -214,7 +214,10 @@ private _system_of_data connection statement name:Text names:Vector =
     if reads.not || (names.filter (== name) . length) != 1 then Nothing else
         column = Base_Generator.wrap_in_quotes name
         query = SQL_Builder.code "SELECT ST_SRID(" ++ column ++ ") FROM (" ++ inner ++ SQL_Builder.code '\n) AS "enso_srid" WHERE ' ++ column ++ " IS NOT NULL LIMIT 1"
-        _first_value connection query.build
+        # As the statement itself is read: what a user's SQL writes is not kept
+        # while writing is disabled.
+        connection.reading_statement statement <|
+            _first_value connection query.build
 
 private _system_of_table connection source:Vector name:Text =
     schema = source.first

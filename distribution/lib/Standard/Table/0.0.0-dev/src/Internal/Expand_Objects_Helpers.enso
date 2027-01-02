@@ -10,6 +10,7 @@ import Standard.Base.Errors.Illegal_State.Illegal_State
 import project.Conversions.Convertible_To_Columns.Convertible_To_Columns
 import project.Conversions.Convertible_To_Rows.Convertible_To_Rows
 import project.Conversions.Convertible_To_Rows.Key_Value
+import project.Errors.Coordinate_System_Mismatch
 import project.Errors.No_Such_Column
 import project.Column.Column
 import project.In_Memory_Column.In_Memory_Column
@@ -123,7 +124,7 @@ create_table_from_objects (base_value : Convertible_To_Rows) (fields : Vector | 
     value = base_value.align_sequence_only expand_sequences_only
     len = value.length
 
-    Java_Problems.with_problem_aggregator Problem_Behavior.Report_Warning java_problem_aggregator->
+    Coordinate_System_Mismatch.handle_java_exception <| Java_Problems.with_problem_aggregator Problem_Behavior.Report_Warning java_problem_aggregator->
         preset_fields = fields.is_nothing.not
         initial_dict = if preset_fields.not then Dictionary.empty else
             Dictionary.from_vector (fields.map field_name-> [field_name, Java_Builder.getInferredBuilder len java_problem_aggregator]) error_on_duplicates=False

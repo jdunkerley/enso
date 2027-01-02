@@ -7,7 +7,7 @@ import Standard.Base.Errors.Common.Type_Error
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 import Standard.Base.Runtime.Debug
 
-from Standard.Table import Table, Column, Aggregate_Column, Blank_Selector, Value_Type, Auto
+from Standard.Table import Table, Column, Aggregate_Column, Blank_Selector, Value_Type, Auto, Join_Condition
 from Standard.Table.Errors import Invalid_Column_Names, Invalid_Value_Type, Duplicate_Output_Column_Names, Loss_Of_Decimal_Precision, No_Such_Column, Row_Count_Mismatch, Invalid_Format
 
 import Standard.Visualization
@@ -686,6 +686,13 @@ add_specs suite_builder =
             c.sort.to_vector . should_equal ['a', 'ą', 'b', 'd', 'e\u0301', 'f', 's', 's\u0301', 'ś', 'w', 'z']
 
     suite_builder.group "Slicing Tables" group_builder->
+        group_builder.specify "limit is take, as for a database table" <|
+            t = Table.new [["x", 1.up_to 2000 . to_vector]]
+            t.limit 3 . at "x" . to_vector . should_equal [1, 2, 3]
+            t.limit . row_count . should_equal 1000
+            t.limit 0 . row_count . should_equal 0
+            t.limit -1 . row_count . should_equal t.row_count
+
         group_builder.specify 'should allow taking first n rows' <|
             i_1 = ['ix', [1, 2, 3]]
             c_1 = ['col', [5, 6, 7]]
@@ -768,6 +775,18 @@ add_specs suite_builder =
             t_2.at 'col3' . to_vector . should_equal (expected.at 'col3' . to_vector)
 
     suite_builder.group "fill" group_builder->
+        group_builder.specify "takes ..Previous_Value, and never stores a name that is not a value" <|
+            t = Table.new [["x", [1, Nothing, 3]], ["s", ["a", "", "c"]]]
+            t.fill_nothing "x" ..Previous_Value . at "x" . to_vector . should_equal [1, 1, 3]
+            t.at "x" . fill_nothing ..Previous_Value . to_vector . should_equal [1, 1, 3]
+            t.fill_empty "s" ..Previous_Value . at "s" . to_vector . should_equal ["a", "a", "c"]
+            t.fill_nothing "x" ..Previous_Valu . should_fail_with Illegal_Argument
+            t.at "x" . fill_nothing ..Previous_Valu . should_fail_with Illegal_Argument
+            t.fill_empty "s" ..Blank . should_fail_with Illegal_Argument
+            r = t.at "s" . fill_empty ..Blank
+            r.should_fail_with Illegal_Argument
+            r.catch.to_display_text . should_contain "`..Blank` is not a value to fill with"
+
         group_builder.specify "should allow to fill_nothing from a value" <|
             col0 = Column.from_vector "col0" [0, Nothing, 4, 5, Nothing, Nothing]
             col1 = Column.from_vector "col1" [Nothing, 200, Nothing, 400, 500, Nothing]
@@ -1173,6 +1192,22 @@ add_specs suite_builder =
             r = t.join db_table
             r.should_fail_with Illegal_Argument
             r.catch.message . should_contain "materialize"
+
+        group_builder.specify "refuses a join on a function of the database" <|
+            t = Table.new [["X", [1, 2, 3]]]
+            r = t.join t on=(Join_Condition.Custom_SQL "x" "X" "X")
+            r.should_fail_with Illegal_Argument
+            r.catch.to_display_text . should_contain "function of the database"
+
+    suite_builder.group "Column names from values" group_builder->
+        group_builder.specify "cross_tab writes them as Enso writes the values" <|
+            t = Table.new [["b", [True, False, True]], ["n", [1000000000.0, 2.5, 1000000000.0]], ["i", [1000000000, 2, 1000000000]]]
+            t.cross_tab [] "b" . column_names . should_equal ["True", "False"]
+            t.cross_tab [] "n" . column_names . should_equal ["1000000000", "2.5"]
+            t.cross_tab [] "i" . column_names . should_equal ["1000000000", "2"]
+            d = Table.new [["d", [Decimal.new "1E+9", Decimal.new "2.50"]], ["f", [0.0000001, 2.0]]]
+            d.cross_tab [] "d" . column_names . should_equal ["1000000000", "2.50"]
+            d.cross_tab [] "f" . column_names . should_equal ["0.0000001", "2.0"]
 
     suite_builder.group "[In-Memory-specific] Table.set" group_builder->
         group_builder.specify "should allow using vector and range for a new column" <|

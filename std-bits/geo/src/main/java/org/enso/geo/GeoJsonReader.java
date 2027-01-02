@@ -1,12 +1,14 @@
 package org.enso.geo;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
 import java.util.function.IntFunction;
+import org.enso.geo.SpatialEngine.GeometryText;
 import org.enso.table.geometry.Geometry;
 import org.locationtech.jts.geom.Coordinate;
 import org.locationtech.jts.geom.GeometryFactory;
@@ -15,7 +17,8 @@ import org.locationtech.jts.geom.Polygon;
 
 /** Reads a geometry of GeoJSON. */
 final class GeoJsonReader {
-  private static final ObjectMapper MAPPER = new ObjectMapper();
+  private static final ObjectMapper MAPPER =
+      new ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
   private static final GeometryFactory FACTORY = JtsGeometries.factory();
   private static final int MAX_DEPTH = 32;
 
@@ -25,14 +28,14 @@ final class GeoJsonReader {
    * @param defaultCrs the coordinate system of a geometry that does not say one
    * @throws IllegalArgumentException if the text is not a geometry of GeoJSON
    */
-  static Geometry read(String text, int defaultCrs) {
+  static GeometryText read(String text, int defaultCrs) {
     JsonNode json;
     try {
       json = MAPPER.readTree(text);
     } catch (JsonProcessingException e) {
-      throw new IllegalArgumentException("it is not JSON.");
+      throw new IllegalArgumentException("it is not one value of JSON.");
     }
-    return JtsGeometries.fromJts(geometry(json, 0), coordinateSystem(json, defaultCrs));
+    return new GeometryText(geometry(json, 0), coordinateSystem(json, defaultCrs));
   }
 
   /** From the member {@code crs} of older GeoJSON, which we write too. */

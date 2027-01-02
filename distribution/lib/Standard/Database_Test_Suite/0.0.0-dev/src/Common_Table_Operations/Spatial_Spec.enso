@@ -6,6 +6,9 @@ import Standard.Table.Spatial_Table.Spatial_Table
 import Standard.Table.Spatial_Table.Spatial_Join_Condition
 from Standard.Table.Errors import Swapped_Coordinates
 
+import Standard.Table.In_Memory_Column.In_Memory_Column
+import Standard.Table.Internal.Java_Exports
+
 from Standard.Database import all
 import Standard.Database.Dialects.Feature.Feature
 
@@ -14,6 +17,9 @@ import Standard.Visualization.Geo_Map
 from Standard.Test import all
 
 from project.Common_Table_Operations.Util import run_default_backend
+
+polyglot java import org.enso.database_test_suite.GuestInterrupt
+polyglot java import org.enso.database_test_suite.InterruptingPoints
 
 main filter=Nothing = run_default_backend add_specs filter
 
@@ -96,10 +102,42 @@ add_specs suite_builder setup = if setup.is_feature_supported Feature.Spatial th
             borders.at 2 . should_equal 2*361390.27 epsilon=0.01
             borders.drop 3 . should_equal [0, 0, Nothing, 0]
             (borders.at 1 > borders.at 0 + 180000) . should_be_true
-            lengths = values (shapes.st_length "g" "m") "m"
+            # A point has no length: in memory that is an error.
+            without_point = (shapes:Table).filter "n" (..Not_Equal 5) : Spatial_Table
+            lengths = values (without_point.st_length "g" "m") "m"
             lengths.at 3 . should_equal 181439.47 epsilon=2000
-            [0, 1, 2, 4, 6].each i-> lengths.at i . should_equal 0
-            lengths.at 5 . should_equal Nothing
+            [0, 1, 2, 5].each i-> lengths.at i . should_equal 0
+            lengths.at 4 . should_equal Nothing
+
+        group_builder.specify "a length does not replace a column of geometries" <|
+            r = points.st_length "a" "b"
+            r.should_fail_with Illegal_Argument
+            r.catch.to_display_text . should_contain "For the distance between two points use `st_distance`"
+            lines = (shapes:Table).filter "n" (..Equal 4) : Spatial_Table
+            lines.st_length "g" "n" . column_names . should_equal (shapes:Table).column_names
+
+        group_builder.specify "shapes that are wider than half the earth" <|
+            # An edge is the shortest line, so the other 20 degrees are measured, and nothing of the whole world.
+            world = "POLYGON ((-180 -90, 180 -90, 180 90, -180 90, -180 -90))"
+            long_box = "POLYGON ((-170 0, 170 0, 170 10, -170 10, -170 0))"
+            short_box = "POLYGON ((-10 0, 10 0, 10 10, -10 10, -10 0))"
+            split = "MULTIPOLYGON (((170 0, 180 0, 180 10, 170 10, 170 0)), ((-180 0, -170 0, -170 10, -180 10, -180 0)))"
+            wide = build [["n", [1, 2, 3, 4]], ["wkt", [world, long_box, short_box, split]]] . st_from_wkt "wkt" "g" . sort "n" : Spatial_Table
+            areas = values (wide.st_area "g" "km2" ..Square_Kilometers) "km2"
+            areas.at 0 . should_equal 0
+            areas.at 1 . should_equal 2474240.23 epsilon=0.1
+            areas.at 2 . should_equal 2474240.23 epsilon=0.1
+            # The two halves have shorter edges, which bulge less.
+            areas.at 3 . should_equal 2455754.38 epsilon=0.1
+            expect_numbers (wide.st_longitude "g" as="x") "x" [0, 0, 0, 0] 0.000001
+
+        group_builder.specify "text that is missing everywhere gives geometries that are missing" <|
+            missing = build [["n", [1, 2]], ["w", ["POINT (1 2)", "POINT (3 4)"]]] : Table
+            empty = missing.set ((missing.at "n" == 0).iif (missing.at "w") Nothing) "w"
+            [(_.st_from_wkt "w" "g"), (_.st_from_geojson "w" "g")].each read->
+                r = read empty
+                r.at "g" . value_type . should_equal Value_Type.Geometry
+                values r "g" . should_equal [Nothing, Nothing]
 
         group_builder.specify "middles and boxes" <|
             middles = shapes.st_centroid "g" "c" : Spatial_Table
@@ -131,6 +169,17 @@ add_specs suite_builder setup = if setup.is_feature_supported Feature.Spatial th
             values (back.st_to_wkt "g2" "w") "w" . take 6 . should_equal (texts.take 6)
             wrong = build [["j", ['{"type":"Nothing"}']]] . st_from_geojson "j" "g"
             (if wrong.is_error then wrong else (wrong:Table).read).is_error . should_be_true
+
+        if setup.is_database.not then group_builder.specify "a calculation can be stopped" <|
+            size = 200000
+            [(_.st_longitude "p"), (_.st_centroid "p"), (_.st_distance "p" "p")].each calculate->
+                points = InterruptingPoints.new size
+                table = Table.new [Java_Exports.make_column_from_storage "p" points] : Spatial_Table
+                # The quality metrics of the column read it too, on another thread.
+                ((table:Table).at "p" : In_Memory_Column).await_metrics
+                points.arm
+                GuestInterrupt.endsInterrupted (_-> calculate table) . should_be_true
+                (points.getReadAfterwards < size/2) . should_be_true
 
         group_builder.specify "a column that is not spatial is an error" <|
             [(_-> shapes.st_area "n"), (_-> shapes.st_to_wkt "wkt"), (_-> shapes.st_centroid "wkt"), (_-> points.st_distance "a" "n")].each call->

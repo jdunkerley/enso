@@ -87,7 +87,12 @@ public final class SQLiteFunctions {
     add(sqlite, "enso_format_number", 2, formatNumber());
     add(sqlite, "enso_format_number", 3, formatNumber());
 
-    add(sqlite, "enso_mode", 1, new ModeFunction());
+    addGroup(sqlite, "enso_mode", 1, new ModeFunction());
+    addGroup(sqlite, "enso_median", 1, new PercentileFunction("enso_median", true));
+    addGroup(sqlite, "enso_percentile", 2, new PercentileFunction("enso_percentile", false));
+    addGroup(sqlite, "enso_product", 1, new ProductFunction());
+    addGroup(sqlite, "enso_shortest", 1, new LengthFunction("enso_shortest", false));
+    addGroup(sqlite, "enso_longest", 1, new LengthFunction("enso_longest", true));
   }
 
   private static void add(
@@ -100,6 +105,14 @@ public final class SQLiteFunctions {
       SQLiteConnection connection, String name, int arguments, Function function)
       throws SQLException {
     Function.create(connection, name, function, arguments, PURE | DIRECT_ONLY);
+  }
+
+  private static void addGroup(
+      SQLiteConnection connection, String name, int arguments, GroupFunction function)
+      throws SQLException {
+    // A group without rows may be computed by the function itself and not by a clone.
+    function.reset();
+    add(connection, name, arguments, function);
   }
 
   private interface LocaleBody {

@@ -45,6 +45,7 @@
     - last_column self -> (Standard.Table.Column.Column|Standard.Base.Any.Any)!Standard.Base.Errors.Common.Index_Out_Of_Bounds
     - last_row self -> Standard.Table.Row.Row!Standard.Base.Errors.Common.Index_Out_Of_Bounds
     - last_value self -> Standard.Base.Any.Any!Standard.Base.Errors.Common.Index_Out_Of_Bounds
+    - limit self max_rows:Standard.Base.Data.Numbers.Integer= -> (Standard.Table.Table.Table&Standard.Base.Any.Any)
     - make_constant_column self value:Standard.Base.Any.Any -> Standard.Base.Any.Any
     - make_constant_column_from_vector self vector:Standard.Base.Data.Vector.Vector -> Standard.Base.Any.Any
     - make_table_from_dictionary self dict:Standard.Base.Any.Any key_column_name:Standard.Base.Any.Any value_column_name:Standard.Base.Any.Any -> Standard.Base.Any.Any
@@ -81,6 +82,9 @@
     - sort_columns self order:Standard.Base.Data.Sort_Direction.Sort_Direction= text_ordering:Standard.Base.Data.Text.Text_Ordering.Text_Ordering= -> (Standard.Table.Table.Table&Standard.Base.Any.Any)
     - split_to_columns self columns:Standard.Table.Table_Selector.Table_Selector= delimiter:(Standard.Base.Data.Text.Text|Standard.Base.Data.Vector.Vector)= column_count:Standard.Table.Columns_To_Add.Columns_To_Add= on_problems:Standard.Base.Errors.Problem_Behavior.Problem_Behavior= error_on_missing_columns:Standard.Base.Data.Boolean.Boolean= -> (Standard.Table.Table.Table&Standard.Base.Any.Any)
     - split_to_rows self column:(Standard.Base.Data.Text.Text|Standard.Base.Data.Numbers.Integer)= delimiter:(Standard.Base.Data.Text.Text|Standard.Base.Data.Vector.Vector)= -> (Standard.Table.Table.Table&Standard.Base.Any.Any)
+    - st_from_geojson self column:(Standard.Table.Column.Column|Standard.Table.Expression.Expression|Standard.Base.Data.Text.Text|Standard.Base.Data.Numbers.Integer)= as:Standard.Base.Data.Text.Text= coordinate_system:Standard.Base.Data.Numbers.Integer= -> (Standard.Table.Table.Table&Standard.Base.Any.Any)
+    - st_from_wkt self column:(Standard.Table.Column.Column|Standard.Table.Expression.Expression|Standard.Base.Data.Text.Text|Standard.Base.Data.Numbers.Integer)= as:Standard.Base.Data.Text.Text= coordinate_system:Standard.Base.Data.Numbers.Integer= -> (Standard.Table.Table.Table&Standard.Base.Any.Any)
+    - st_point self longitude:(Standard.Table.Column.Column|Standard.Table.Expression.Expression|Standard.Base.Data.Text.Text|Standard.Base.Data.Numbers.Integer)= latitude:(Standard.Table.Column.Column|Standard.Table.Expression.Expression|Standard.Base.Data.Text.Text|Standard.Base.Data.Numbers.Integer)= as:Standard.Base.Data.Text.Text= coordinate_system:Standard.Base.Data.Numbers.Integer= -> (Standard.Table.Table.Table&Standard.Base.Any.Any)
     - table_version_hash self -> Standard.Base.Data.Text.Text
     - take self range:(Standard.Base.Data.Index_Sub_Range.Index_Sub_Range|Standard.Base.Data.Range.Range|Standard.Base.Data.Numbers.Integer)= -> (Standard.Table.Table.Table&Standard.Base.Any.Any)
     - text_cleanse self columns:Standard.Table.Table_Selector.Table_Selector= remove:(Standard.Base.Data.Vector.Vector Standard.Base.Data.Text.Regex.Named_Pattern.Named_Pattern)= error_on_missing_columns:Standard.Base.Data.Boolean.Boolean= -> (Standard.Table.Table.Table&Standard.Base.Any.Any)

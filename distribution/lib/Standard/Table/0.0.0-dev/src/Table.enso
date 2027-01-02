@@ -38,6 +38,7 @@ import project.Column.Column
 import project.Column_Ref.Column_Ref
 import project.Columns_To_Add.Columns_To_Add
 import project.Columns_To_Keep.Columns_To_Keep
+import project.Constants
 import project.Constants.Previous_Value
 import project.Data_Formatter.Data_Formatter
 import project.Delimited.Delimited_Format.Delimited_Format
@@ -73,6 +74,7 @@ import project.Simple_Expression.Simple_Expression
 import project.Sort_Column.Sort_Column
 import project.Spatial_Table.Spatial_Join_Condition
 import project.Spatial_Table.Spatial_Table
+from project.Spatial_Engine import spatial_not_in_memory
 import project.SQL_Function.SQL_Function
 import project.Table_Selector.Table_Selector
 import project.Value_Type.Auto
@@ -2453,6 +2455,36 @@ type Table
         self.implementation.take self.underlying range
 
     ## ---
+       group: Standard.Base.Selections
+       icon: select_row
+       ---
+       Returns a new Table with at most the first `max_rows` rows of the table.
+
+       In memory this is `take`. A database table limits its query instead, so a
+       workflow with `limit` runs on both.
+
+       ## Arguments
+        - `max_rows`: The maximum number of rows to keep. A negative number sets
+          no limit.
+
+       ## Examples
+       ### Keep the first two rows of a table.
+
+       ```
+           table = Table.new [["x", [1, 2, 3]]]
+           table.limit 2
+       ```
+
+       Returns a Table
+
+             | x |
+             |---|
+             | 1 |
+             | 2 |
+    limit self max_rows:Integer=1000 -> Table & Any =
+        self.implementation.limit self.underlying max_rows
+
+    ## ---
        aliases: [remove, skip]
        group: Standard.Base.Selections
        icon: select_row
@@ -2615,7 +2647,10 @@ type Table
 
        - `Unique`: Group rows by the specified columns.
        - `Equal_Count`: Create the specified number of groups with the same
-          number of rows in each group.
+          number of rows in each group, as near as the number of rows allows: the
+          sizes differ by at most one, and the larger groups come first, as with
+          `NTILE` in SQL. 9 rows in 4 groups make groups of 3, 2, 2 and 2 rows.
+          With fewer rows than groups, each row is a group of its own.
        - `Equal_Sum`: Create the specified number of groups with the same
           sum of values in the specified column in each group.
        - `Standard_Deviation`: Group rows based on values deviation from
@@ -3045,7 +3080,7 @@ type Table
         ## Resolve Spatial Join Conditions
         resolved = Spatial_Join_Condition.resolve on
         resolved_on = if resolved.first.not then on else
-            if self.is_a Spatial_Table && right.is_a Spatial_Table then resolved.second else
+            if self.underlying.is_a In_Memory_Table then spatial_not_in_memory "join on a spatial condition" else if self.is_a Spatial_Table && right.is_a Spatial_Table then resolved.second else
                 Error.throw (Illegal_Argument.Error "Joining with a spatial table requires both tables to be spatial.")
 
         self.implementation.join self.underlying right join_kind resolved_on right_prefix on_problems
@@ -3755,7 +3790,8 @@ type Table
     @default make_fill_nothing_default_widget
     fill_nothing self (columns : Table_Selector = Missing_Argument.throw "columns") (default : Column | Column_Ref | Expression | Previous_Value | Any = Missing_Argument.throw "default") error_on_missing_columns:Boolean=True -> Table & Any = _profile_time_execution "Table.fill_nothing" <|
         columns.act_if_any self error_on_missing_columns selected->
-            self.implementation.fill_nothing self.underlying selected default
+            value = Constants.resolve_fill_value default references=True
+            value.if_not_error <| self.implementation.fill_nothing self.underlying selected value
 
     ## ---
        aliases: [fill empty, if_empty]
@@ -3790,7 +3826,8 @@ type Table
     @default (self-> Widget_Helpers.make_fill_default_value_selector self value_types=Value_Type.Char add_nothing=True)
     fill_empty self (columns : Table_Selector = Missing_Argument.throw "columns") (default : Column | Column_Ref | Expression | Previous_Value | Any = Missing_Argument.throw "default") error_on_missing_columns:Boolean=True -> Table & Any = _profile_time_execution "Table.fill_empty" <|
         columns.act_if_any self error_on_missing_columns selected->
-            self.implementation.fill_empty self.underlying selected default
+            value = Constants.resolve_fill_value default references=True
+            value.if_not_error <| self.implementation.fill_empty self.underlying selected value
 
     ## ---
        aliases: [regex, substitute]

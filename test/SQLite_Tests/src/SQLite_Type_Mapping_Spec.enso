@@ -89,7 +89,7 @@ add_specs suite_builder =
             t.evaluate_expression 'is_empty([b])' . value_type . should_equal Value_Type.Boolean
             t.evaluate_expression 'is_nothing([a])' . value_type . should_equal Value_Type.Boolean
 
-            t2 = t.aggregate ["b"] [Aggregate_Column.Sum "a", Aggregate_Column.Maximum "a", Aggregate_Column.Minimum "d", Aggregate_Column.Count_Not_Nothing "c", Aggregate_Column.Concatenate "b", Aggregate_Column.Count]
+            t2 = t.aggregate ["b"] [Aggregate_Column.Sum "a", Aggregate_Column.Maximum "a", Aggregate_Column.Minimum "d", Aggregate_Column.Count_Not_Nothing "c", Aggregate_Column.Concatenate "b", Aggregate_Column.Count, Aggregate_Column.First "c" order_by="a", Aggregate_Column.Mode "c", Aggregate_Column.Median "a", Aggregate_Column.Product "a", Aggregate_Column.Product "d", Aggregate_Column.Longest "b"]
             t2.at "b" . value_type . should_equal Value_Type.Char
             t2.at "Sum a" . value_type . should_equal Value_Type.Integer
             t2.at "Maximum a" . value_type . should_equal Value_Type.Integer
@@ -97,8 +97,12 @@ add_specs suite_builder =
             t2.at "Count Not Nothing c" . value_type . should_equal Value_Type.Integer
             t2.at "Concatenate b" . value_type . should_equal Value_Type.Char
             t2.at "Count" . value_type . should_equal Value_Type.Integer
-            # First is not currently implemented in SQLite
-            # t2.at "First c" . value_type . should_equal Value_Type.Boolean
+            t2.at "First c" . value_type . should_equal Value_Type.Boolean
+            t2.at "Mode c" . value_type . should_equal Value_Type.Boolean
+            t2.at "Median a" . value_type . should_equal Value_Type.Float
+            t2.at "Product a" . value_type . should_equal Value_Type.Integer
+            t2.at "Product d" . value_type . should_equal Value_Type.Float
+            t2.at "Longest b" . value_type . should_equal Value_Type.Char
 
         group_builder.specify "should approximate types to the closest supported one" <|
             t = make_table "approx-table" [["a", "BINARY"], ["b", "INT"]]

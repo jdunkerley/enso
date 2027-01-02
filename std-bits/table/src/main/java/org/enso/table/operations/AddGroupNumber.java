@@ -80,10 +80,15 @@ public class AddGroupNumber {
         new Column[0], orderingColumns, directions, problemAggregator, visitorFactory, numRows);
   }
 
+  /**
+   * The rows of {@code numgroups} groups whose sizes differ by at most one, the larger ones first,
+   * as {@code NTILE} in SQL. With fewer rows than groups, each row is a group of its own.
+   */
   private static class EqualCountRowVisitorFactory implements RowVisitorFactory {
     private final long start;
     private final long step;
-    private final long groupSize;
+    private final long smallGroupSize;
+    private final long largeGroupCount;
     private final BuilderForLong builder;
     private final GroupRowVisitor visitor;
 
@@ -95,7 +100,8 @@ public class AddGroupNumber {
         ProblemAggregator problemAggregator) {
       this.start = start;
       this.step = step;
-      this.groupSize = (long) Math.ceil((double) totalCount / (double) numgroups);
+      this.smallGroupSize = totalCount / numgroups;
+      this.largeGroupCount = totalCount % numgroups;
       this.builder = Builder.getForLong(IntegerType.INT_64, totalCount, problemAggregator);
       this.visitor = new EqualCountRowVisitor(this);
     }
@@ -114,11 +120,14 @@ public class AddGroupNumber {
         implements GroupRowVisitor {
       @Override
       public void visit(long row) {
-        long group =
-            Math.addExact(
-                parent().start,
-                Math.multiplyExact(
-                    parent().step, (parent.builder.getCurrentSize() / parent().groupSize)));
+        long position = parent.builder.getCurrentSize();
+        long largeSize = parent.smallGroupSize + 1;
+        long rowsInLargeGroups = parent.largeGroupCount * largeSize;
+        long index =
+            position < rowsInLargeGroups
+                ? position / largeSize
+                : parent.largeGroupCount + (position - rowsInLargeGroups) / parent.smallGroupSize;
+        long group = Math.addExact(parent.start, Math.multiplyExact(parent.step, index));
         parent.builder.appendLong(group);
       }
     }
@@ -189,8 +198,9 @@ public class AddGroupNumber {
     @Override
     public void visit(long row) {
       Object valObj = sumColumn.getItem(row);
-      if (valObj instanceof Number n) {
-        double d = n.doubleValue();
+      // A missing value adds nothing to the sum, but its row is in a group too.
+      if (valObj == null || valObj instanceof Number) {
+        double d = valObj instanceof Number n ? n.doubleValue() : 0.0;
 
         long groupIndex = currentGroupIndex;
 
@@ -208,6 +218,7 @@ public class AddGroupNumber {
         innerAggregator.reportColumnAggregatedProblem(
             new IllegalArgumentError(
                 "Equal_Sum", "Non-numeric value encountered in sum column", row));
+        builder.appendNulls(1);
       }
     }
 

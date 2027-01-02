@@ -5297,6 +5297,7 @@ lazy val `std-database-test-suite` = project
       IO.delete(`database-test-suite-polyglot-root`)
     }.value
   )
+  .dependsOn(`std-base` % "provided")
   .dependsOn(`std-table` % "provided")
 
 lazy val `std-google` = project
@@ -5562,10 +5563,10 @@ lazy val `std-geo` = project
     Compile / packageBin / artifactPath :=
       `geo-polyglot-root` / "std-geo.jar",
     libraryDependencies ++= Seq(
-      "org.graalvm.polyglot"        % "polyglot"           % graalMavenPackagesVersion % "provided",
-      "com.fasterxml.jackson.core"  % "jackson-databind"   % jacksonVersion            % "provided",
-      "org.locationtech.jts"        % "jts-core"           % "1.20.0",
-      "net.sf.geographiclib"        % "GeographicLib-Java" % "2.2"
+      "org.graalvm.polyglot"       % "polyglot"           % graalMavenPackagesVersion % "provided",
+      "com.fasterxml.jackson.core" % "jackson-databind"   % jacksonVersion            % "provided",
+      "org.locationtech.jts"       % "jts-core"           % "1.20.0",
+      "net.sf.geographiclib"       % "GeographicLib-Java" % "2.2"
     ),
     Compile / packageBin := {
       val result            = (Compile / packageBin).value
