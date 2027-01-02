@@ -3523,6 +3523,9 @@ type Column
          not supported. Use `.read` for them.
        - Of these only DuckDB and SQLite have the product, and DuckDB gives it as a
          floating point number.
+       - SQL Server's standard deviation and variance are not exact for large
+         numbers that are close together: for times that are a few seconds apart,
+         given in seconds since 1970, it can give 0.
     compute self statistic:Statistic=..Count -> Any =
         self.implementation.compute self statistic
 
