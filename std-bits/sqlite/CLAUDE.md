@@ -65,6 +65,12 @@ that text order is time order.
   `2024-02-29T10:00`, and a date as milliseconds.
 - `SQLiteColumnFetcherFactory` parses the text: the driver reads `10:11:12.5` as
   5 ms and fails on a date.
+- The operations (parts, `date_add`, `date_diff`, month ends, `parse`) are Java
+  functions, `SQLiteDateFunctions`, which run `java.time` as memory does and
+  look at a zoned value in the system zone. They tell dates, times and moments
+  apart by the form of the text, so the SQL needs no types. A new one is
+  registered in `SQLiteFunctions`, listed in `_date_operations` of
+  `SQLite_Dialect.enso` and typed in `SQLite_Type_Mapping.operations_dict`.
 - Never `CAST` to a date type: SQLite gives the year, as a number. And its
   `date('2024-02-30')` is 1 March; `SQLiteDates` rejects such a value.
 

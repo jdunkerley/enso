@@ -746,7 +746,12 @@
   or times written as `2024-02-29`, `10:11:12.5` or
   `2024-02-29 10:11:12.5+00:00` (a `T`, a `Z` or no seconds are read too).
   Otherwise it stays text, and a column of numbers is read as numbers, with a
-  warning. Date parts and date arithmetic are not in SQLite yet.][NNNN]
+  warning.][NNNN]
+- [SQLite database columns have the date and time functions: parts such as
+  `year`, `week_of_year` and `day_of_week`, `date_add` and `date_diff`,
+  `truncate`, the first and last day of a month, conversions between dates,
+  times and date-times, to and from Unix time and Excel's numbers, and `parse`
+  of texts to dates and times.][MMMM]
 - [In PostgreSQL, DuckDB, SQL Server and SQLite, a value that `cast` or `parse`
   cannot convert becomes empty, with a warning that counts such values. Before,
   one bad value stopped the whole query, and SQLite turned it into 0. In SQL
@@ -876,6 +881,7 @@
 [1211]: https://github.com/jdunkerley/enso/pull/1211
 [1201]: https://github.com/jdunkerley/enso/pull/1201
 [NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
+[MMMM]: https://github.com/jdunkerley/enso/pull/MMMM
 [1307]: https://github.com/jdunkerley/enso/pull/1307
 [1327]: https://github.com/jdunkerley/enso/pull/1327
 [1290]: https://github.com/jdunkerley/enso/pull/1290

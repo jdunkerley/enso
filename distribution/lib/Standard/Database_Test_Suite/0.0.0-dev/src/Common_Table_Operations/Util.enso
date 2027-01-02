@@ -102,11 +102,3 @@ check_column_refinements column check =
     Test.with_clue "(1-value column) " <| check (column.sort.take 1)
     Test.with_clue "(1-column table as column) " <| check (column.to_table)
     Test.with_clue "(1-value 1-column table as column) " <| check (column.sort.to_table.take 1)
-
-## ---
-   private: true
-   ---
-   Whether the backend has the functions of dates and times and the conversions
-   to them, and not only the types.
-has_date_functions setup -> Boolean =
-    setup.flagged ..Date_Time && setup.is_operation_supported "year"

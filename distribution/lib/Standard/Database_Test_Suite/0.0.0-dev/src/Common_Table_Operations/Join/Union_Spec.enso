@@ -441,7 +441,7 @@ run_union_tests group_builder setup call_union =
                 m12.at "X" . to_vector . should_equal [0, 1, 2, 3, 4, 5]
                 m12.at "Y" . to_vector . should_equal ['aa', 'bb', 'cc', 'x', 'y', 'z']
 
-    date_time_pending = if has_date_functions setup . not then "This backend has no date functions or conversions yet."
+    date_time_pending = if (setup.flagged ..Date_Time).not then "Date/Time operations are not supported."
     group_builder.specify "should warn when converting a Date to Date_Time" pending=date_time_pending <|
         t1 = build_table_with_maybe_rowid [["D", [Date_Time.new 2024 5 16 16 48 23]]]
         t2 = build_table_with_maybe_rowid [["D", [Date.new 2019 10 23, Date.new 2020]]]

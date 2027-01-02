@@ -10,8 +10,6 @@ from Standard.Database.Errors import Unsupported_Database_Operation
 import Standard.Database.Dialects.Feature.Feature
 
 from Standard.Test import all
-
-from project.Common_Table_Operations.Util import has_date_functions
 import project.Util
 
 import project.Common_Table_Operations.Util as Common_Table_Operations_Util
@@ -23,7 +21,7 @@ type Lazy_Ref
 main filter=Nothing = run_default_backend add_specs filter
 
 add_specs suite_builder setup =
-    if setup.is_feature_supported Feature.Column_Operations && (has_date_functions setup) then (add_date_columns_specs suite_builder setup)
+    if setup.is_feature_supported Feature.Column_Operations && setup.flagged ..Date_Time then (add_date_columns_specs suite_builder setup)
 
 add_date_columns_specs suite_builder setup =
     prefix = setup.prefix

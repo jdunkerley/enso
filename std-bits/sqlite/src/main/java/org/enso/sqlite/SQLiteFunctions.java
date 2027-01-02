@@ -89,6 +89,37 @@ public final class SQLiteFunctions {
         "enso_date_text",
         2,
         call -> SQLiteDates.canonical(call.value(0), call.text(1)));
+    add(
+        sqlite,
+        "enso_date_part",
+        2,
+        call -> SQLiteDateFunctions.part(call.text(0), call.text(1)));
+    add(
+        sqlite,
+        "enso_date_add",
+        3,
+        call ->
+            SQLiteDateFunctions.add(
+                call.text(0), ((Number) call.value(1)).longValue(), call.text(2)));
+    add(
+        sqlite,
+        "enso_date_diff",
+        3,
+        call -> SQLiteDateFunctions.difference(call.text(0), call.text(1), call.text(2)));
+    add(sqlite, "enso_first_of_month", 1, call -> SQLiteDateFunctions.firstOfMonth(call.text(0)));
+    add(sqlite, "enso_end_of_month", 1, call -> SQLiteDateFunctions.endOfMonth(call.text(0)));
+    add(sqlite, "enso_to_date", 1, call -> SQLiteDateFunctions.parseDate(call.text(0)));
+    add(sqlite, "enso_to_time", 1, call -> SQLiteDateFunctions.parseTime(call.text(0)));
+    add(
+        sqlite,
+        "enso_to_date_time",
+        1,
+        call -> SQLiteDateFunctions.parseDateTime(call.text(0), true));
+    add(
+        sqlite,
+        "enso_to_local_date_time",
+        1,
+        call -> SQLiteDateFunctions.parseDateTime(call.text(0), false));
 
     add(sqlite, "enso_format_number", 2, formatNumber());
     add(sqlite, "enso_format_number", 3, formatNumber());

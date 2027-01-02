@@ -172,23 +172,34 @@ adapt_operands this_column this_expression operands:Vector expressions:Vector ->
    Fails for a conversion to dates or times that there is no SQL for here.
 check_conversion source:Value_Type target:Value_Type =
     if _kind_of target . is_nothing then Nothing else
-        from_moment = source.is_date_or_time && case target of
-            Value_Type.Date_Time _ -> case source of
-                Value_Type.Date_Time _ -> True
-                _ -> False
-            _ -> source == target
-        if from_moment || source == Value_Type.Null then Nothing else
+        from_text = source.is_text || source == Value_Type.Null || source == target
+        if from_text || (_conversion source target . is_nothing . not) then Nothing else
             Error.throw (Unsupported_Database_Operation.Error "Converting "+source.to_display_text+" to "+target.to_display_text)
+
+## The kind of `enso_date_text` that turns a date or time of one type into one of
+   another, if it can be done.
+private _conversion source:Value_Type target:Value_Type -> Text | Nothing = case target of
+    Value_Type.Date -> case source of
+        Value_Type.Date_Time _ -> SQLiteDates.DATE_OF
+        _ -> Nothing
+    Value_Type.Time -> case source of
+        Value_Type.Date_Time _ -> SQLiteDates.TIME_OF
+        _ -> Nothing
+    Value_Type.Date_Time with_timezone -> case source of
+        Value_Type.Date -> if with_timezone then SQLiteDates.MIDNIGHT else SQLiteDates.LOCAL_MIDNIGHT
+        Value_Type.Date_Time _ -> if with_timezone then SQLiteDates.LOCAL_AS_ZONED else SQLiteDates.ZONED_AS_LOCAL
+        _ -> Nothing
+    _ -> Nothing
 
 ## ---
    private: true
    ---
    `column` as a column of the dates or times `target`, or `Nothing` if it is to
    be converted in another way. Nothing is ever cast to a date: `CAST` of SQLite
-   would give the year as a number.
+   would give the year as a number. A text is read by the operation `SAFE_CAST`.
 cast column:Internal_Column source:Value_Type target:Value_Type -> Internal_Column | Nothing =
-    if _kind_of target . is_nothing then Nothing else
+    if _kind_of target . is_nothing || source.is_text then Nothing else
         check_conversion source target . if_not_error <|
             expression = if source == target || source == Value_Type.Null then column.expression else
-                _in_one_form column.expression (if target == (Value_Type.Date_Time with_timezone=True) then SQLiteDates.LOCAL_AS_ZONED else SQLiteDates.ZONED_AS_LOCAL)
+                _in_one_form column.expression (_conversion source target)
             Internal_Column.Value column.name (SQL_Type_Reference.from_constant (sql_type_of target)) expression

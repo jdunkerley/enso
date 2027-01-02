@@ -164,3 +164,36 @@ add_specs suite_builder =
             upload.should_succeed
             table.delete_rows change key_columns=["d"] . should_fail_with Illegal_Argument
             connection.execute_query "SELECT v FROM f" write_operation=False . at "v" . to_vector . should_equal [1]
+
+    suite_builder.group "[SQLite] Functions of dates and times" group_builder->
+        date = [Date.new 2024 1 31, Date.new 1969 12 28, Date.new 2000 2 29, Nothing]
+        time = [Time_Of_Day.new 23 59 59 millisecond=999, Time_Of_Day.new 0 0 0, Time_Of_Day.new 12 30 15 nanosecond=123456789, Nothing]
+        moment = [Date_Time.new 2024 3 31 0 30, Date_Time.new 1960 5 5 5 5 5 millisecond=5, Date_Time.new 2024 12 31 23 59 59, Nothing]
+        memory = Table.new [["d", date], ["t", time], ["m", moment]]
+
+        uploaded =
+            connection = Database.connect SQLite.In_Memory
+            memory.select_into_database_table connection "t" temporary=False
+
+        check operation =
+            operation uploaded . to_vector . should_equal (operation memory . to_vector)
+
+        group_builder.specify "give parts as in memory" <|
+            [t-> t.at "d" . year, t-> t.at "d" . week_of_year, t-> t.at "d" . year_of_week, t-> t.at "d" . day_of_week, t-> t.at "m" . month, t-> t.at "m" . hour, t-> t.at "m" . second, t-> t.at "t" . date_part ..Millisecond, t-> t.at "t" . date_part ..Nanosecond, t-> t.at "d" . date_part ..Quarter].each check
+
+        group_builder.specify "add and take differences as in memory" <|
+            [t-> t.at "d" . date_add 1 ..Month, t-> t.at "d" . date_add -1 ..Year, t-> t.at "d" . date_add 2 ..Quarter, t-> t.at "m" . date_add 1 ..Day, t-> t.at "m" . date_add 90 ..Minute, t-> t.at "t" . date_add 1 ..Second].each check
+            [..Year, ..Month, ..Week, ..Day].each period->
+                check t-> t.at "d" . date_diff (Date.new 2024 3 1) period
+            [..Day, ..Hour, ..Second, ..Millisecond].each period->
+                check t-> t.at "m" . date_diff (Date_Time.new 2024 1 1) period
+
+        group_builder.specify "truncate and convert as in memory" <|
+            [t-> t.at "d" . first_of_month, t-> t.at "d" . end_of_month, t-> t.at "m" . truncate, t-> t.at "m" . cast ..Date, t-> t.at "m" . cast ..Time, t-> t.at "m" . to_unix_epoch_seconds, t-> t.at "d" . to_excel_date].each check
+
+        group_builder.specify "read texts as in memory, and warn about those that are none" <|
+            texts = Table.new [["x", [" 2024-02-29 ", "2024-02-30", "soon", Nothing]]]
+            connection = Database.connect SQLite.In_Memory
+            column = texts.select_into_database_table connection "texts" primary_key=[] . at "x" . parse ..Date
+            column.value_type . should_equal Value_Type.Date
+            column.to_vector . should_equal (texts.at "x" . parse ..Date . to_vector)

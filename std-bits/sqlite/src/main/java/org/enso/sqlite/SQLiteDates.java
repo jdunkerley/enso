@@ -41,6 +41,18 @@ public final class SQLiteDates {
   /** A text without a zone, taken in the system zone and given as a zoned one. */
   public static final String LOCAL_AS_ZONED = "local as zoned";
 
+  /** The day of a date and time, in the system zone for one with a zone. */
+  public static final String DATE_OF = "date of";
+
+  /** The time of day of a date and time, likewise. */
+  public static final String TIME_OF = "time of";
+
+  /** The start of a date's day in the system zone, as a zoned text. */
+  public static final String MIDNIGHT = "midnight";
+
+  /** The start of a date's day, without a zone. */
+  public static final String LOCAL_MIDNIGHT = "local midnight";
+
   /** A zoned text, given as the date and time of the system zone. */
   public static final String ZONED_AS_LOCAL = "zoned as local";
 
@@ -185,6 +197,18 @@ public final class SQLiteDates {
           yield instant == null
               ? null
               : localText(instant.atZone(Core_Date_Utils.defaultSystemZone()));
+        }
+        case DATE_OF -> text(LocalDate.from(SQLiteDateFunctions.value(text)));
+        case TIME_OF -> text(LocalTime.from(SQLiteDateFunctions.value(text)));
+        case MIDNIGHT -> {
+          var date = parseDate(text);
+          yield date == null
+              ? null
+              : zonedText(date.atStartOfDay(Core_Date_Utils.defaultSystemZone()));
+        }
+        case LOCAL_MIDNIGHT -> {
+          var date = parseDate(text);
+          yield date == null ? null : text(date.atStartOfDay());
         }
         default -> throw new IllegalArgumentException("Unknown kind of date: " + kind);
       };

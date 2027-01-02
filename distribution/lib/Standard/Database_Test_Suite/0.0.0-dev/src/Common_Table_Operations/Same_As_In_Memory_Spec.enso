@@ -9,8 +9,6 @@ from Standard.Database.Errors import Unsupported_Database_Operation
 
 from Standard.Test import all
 
-from project.Common_Table_Operations.Util import has_date_functions
-
 from project.Common_Table_Operations.Util import build_sorted_table, run_default_backend
 
 type Lazy_Ref
@@ -283,14 +281,14 @@ private add_number_specs suite_builder setup =
                 column texts . parse type . to_vector . should_equal values
             check Value_Type.Integer ['12\r', "7", ' 8\t', '9\r\n'] [12, 7, 8, 9]
             check Value_Type.Float ['1.5\r', '\t-2.25\n'] [1.5, -2.25]
-            if has_date_functions setup then check Value_Type.Date ['2024-02-29\r', ' 2024-03-01\n'] [Date.new 2024 2 29, Date.new 2024 3 1]
+            if setup.flagged ..Date_Time then check Value_Type.Date ['2024-02-29\r', ' 2024-03-01\n'] [Date.new 2024 2 29, Date.new 2024 3 1]
 
         group_builder.specify "a Boolean should become True and False as text" <|
             column [True, False, Nothing] . cast Value_Type.Char . to_vector . should_equal ["True", "False", Nothing]
 
 private add_date_specs suite_builder setup =
     prefix = setup.prefix
-    pending = if has_date_functions setup then Nothing else "This backend has no date functions yet."
+    pending = if setup.flagged ..Date_Time then Nothing else "Date/Time operations are not supported by this backend."
     suite_builder.group prefix+"(Same_As_In_Memory) dates" pending=pending group_builder->
         group_builder.specify "date_diff should count only whole weeks and quarters" <|
             start = Date.new 2024 1 1
