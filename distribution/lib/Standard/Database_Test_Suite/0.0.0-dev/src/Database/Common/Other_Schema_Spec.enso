@@ -124,6 +124,26 @@ add_specs (suite_builder : Suite_Builder) (prefix : Text) (create_connection_fn 
             data.connection.fetch_primary_key data.name . should_equal ["K"]
             data.connection.fetch_primary_key data.name data.schema . should_equal ["V", "K"]
 
+        group_builder.specify "should not take the key of a table of another schema for one without a key" <|
+            connection = data.connection
+            name = Name_Generator.random_name "own-has-no-key"
+            own = quoted connection name
+            other = quoted connection data.schema + "." + own
+            connection.execute_update ("CREATE TABLE " + own + ' ("K" BIGINT, "V" VARCHAR(20))')
+            connection.execute_update ("CREATE TABLE " + other + ' ("K" BIGINT NOT NULL PRIMARY KEY, "V" VARCHAR(20))')
+            Panic.with_finalizer (connection.execute_update ("DROP TABLE " + other) . if_not_error <| connection.execute_update ("DROP TABLE " + own)) <|
+                connection.fetch_primary_key name . should_equal Nothing
+                connection.query (..Table_Name name) . get_primary_key . should_equal Nothing
+                connection.fetch_primary_key name data.schema . should_equal ["K"]
+
+        group_builder.specify "should find the key of a table that only another schema has" <|
+            connection = data.connection
+            name = Name_Generator.random_name "only-elsewhere"
+            other = quoted connection data.schema + "." + quoted connection name
+            connection.execute_update ("CREATE TABLE " + other + ' ("K" BIGINT NOT NULL PRIMARY KEY)')
+            Panic.with_finalizer (connection.execute_update ("DROP TABLE " + other)) <|
+                connection.fetch_primary_key name data.schema . should_equal ["K"]
+
         group_builder.specify "a data link should name the schema of the table" <|
             js_of table =
                 js = link_type_of_table table . to_js_object
