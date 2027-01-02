@@ -79,6 +79,13 @@ add_specs suite_builder =
             t6 = t5.parse type=Value_Type.Float
             t6.at "floats" . to_vector . should_equal [0.0, 0.0, 1.0, 0.1, 0.123, -0.1, 0.1, 0.0, 0.1234, Nothing, 11111111.111]
 
+        group_builder.specify "should choose the separators of a column knowing how it writes negatives" <|
+            # The first sign is a `-`, so the bracketed numbers are read by no separators, and say
+            # nothing of which ones the column uses.
+            t1 = Table.new [["x", ["-1", "(1,5)", "(2,5)", "3.5"]]]
+            t2 = t1.parse type=Value_Type.Float
+            t2.at "x" . to_vector . should_equal [-1, Nothing, Nothing, 3.5]
+
         group_builder.specify "should parse leading zeros in numbers" <|
             t1 = Table.new [["ints", ["0", "+00", "-00", "+01", "-01", "01", "000", "0010", "12345", Nothing]]]
             t2 = Table.new [["floats", ["0.0000", ".0", "00.", "01.0", "-0010.0000", "1.0000"]]]

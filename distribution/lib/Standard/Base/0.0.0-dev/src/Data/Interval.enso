@@ -20,6 +20,11 @@ type Bound
 
              example_bound_inclusive = Bound.Inclusive 2
        ```
+
+       Returns a Bound
+
+             (Bound.Inclusive 2)
+
     Inclusive n
 
     ## A bound that excludes the value `n`.
@@ -35,6 +40,11 @@ type Bound
 
              example_bound_exclusive = Bound.Exclusive 2
        ```
+
+       Returns a Bound
+
+             (Bound.Exclusive 2)
+
     Exclusive n
 
 type Interval_Type
@@ -73,6 +83,10 @@ type Interval
              example_exclusive = Interval.new 0.1 0.5 Interval_Type.Exclusive
        ```
 
+       Returns an Interval
+
+             (0.1, 0.5)
+
        ### Create the start-exclusive range from 1 to 5.
 
        ```
@@ -81,6 +95,10 @@ type Interval
 
              example_start_exclusive = Interval.new 1 5 Interval_Type.Start_Exclusive
        ```
+
+       Returns an Interval
+
+             (1, 5]
 
        ### Create the end-exclusive range from 1 to 5.
 
@@ -91,6 +109,10 @@ type Interval
              example_end_exclusive = Interval.new 1 5 Interval_Type.End_Exclusive
        ```
 
+       Returns an Interval
+
+             [1, 5)
+
        ### Create the inclusive range from 0 to 0.
 
        ```
@@ -99,6 +121,11 @@ type Interval
 
              example_inclusive = Interval.new 0 0 Interval_Type.Inclusive
        ```
+
+       Returns an Interval
+
+             [0, 0]
+
     new : Number -> Number -> Interval_Type -> Interval
     new start end (interval_type : Interval_Type = ..End_Exclusive) = case interval_type of
         Interval_Type.Inclusive -> Interval.Between (Bound.Inclusive start) (Bound.Inclusive end)
@@ -133,6 +160,11 @@ type Interval
 
              example_contains = (Interval.new 0.1 1 ..Inclusive) . contains 0.33
        ```
+
+       Returns a Boolean
+
+             True
+
     contains : Number -> Boolean
     contains self that = if self.start.n > self.end.n then False else
         case self.start of
@@ -157,6 +189,11 @@ type Interval
 
              example_is_empty = Interval.new 0 0 ..Exclusive . is_empty
        ```
+
+       Returns a Boolean
+
+             True
+
     is_empty : Boolean
     is_empty self = case self.start of
         Bound.Exclusive s -> case self.end of
@@ -180,6 +217,11 @@ type Interval
 
              example_not_empty = Interval.new 0 0.001 . not_empty
        ```
+
+       Returns a Boolean
+
+             True
+
     not_empty : Boolean
     not_empty self = self.is_empty.not
 

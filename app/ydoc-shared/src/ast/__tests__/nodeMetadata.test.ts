@@ -44,6 +44,7 @@ const HOME: NodePositionMetadata = {
   x: 1,
   y: 2,
   h: 50,
+  w: 300,
   home: true,
   contacts: [
     { id: 'p' as ExternalId, gap: 10 },
@@ -58,6 +59,7 @@ test('a position keeps every part, and has no key for one that is absent', () =>
     x: 1,
     y: 2,
     h: undefined,
+    w: undefined,
     inFrame: undefined,
     home: undefined,
     contacts: [],
@@ -71,6 +73,9 @@ test('positions that differ in one part only are not equal', () => {
   const [first, second] = HOME.contacts!
   const others: Record<string, Parameters<typeof normalizePosition>[0]> = {
     home: { ...HOME, home: undefined },
+    height: { ...HOME, h: 51 },
+    width: { ...HOME, w: 301 },
+    'no width': { ...HOME, w: undefined },
     'no contacts': { ...HOME, contacts: undefined },
     'a contact less': { ...HOME, contacts: [first!] },
     'the gap of a contact': { ...HOME, contacts: [{ ...first!, gap: null }, second!] },

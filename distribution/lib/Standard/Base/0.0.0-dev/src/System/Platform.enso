@@ -30,6 +30,11 @@ type OS
 
          example_os = Platform.os
    ```
+
+   Returns an OS, such as
+
+         OS.Linux
+
 os -> OS = from_text System.os
 
 ## ---

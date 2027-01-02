@@ -8,8 +8,13 @@ from Standard.Base import all
 
    ```
          (Column.from_vector "Day" [Date.new 2023 3 15]).date_part (..Day_Of_Week Day_Of_Week.Monday)
-         # => 3
    ```
+
+   Returns a Column
+
+         | date_part([Day], (..Day_Of_Week Monday)) |
+         |------------------------------------------|
+         | 3                                        |
 type Date_Part
     ## The year that the ISO 8601 week of the date belongs to. It differs from the
        year of the date for some days at the start and at the end of a year.

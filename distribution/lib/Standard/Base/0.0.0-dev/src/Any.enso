@@ -32,6 +32,10 @@ type Any
              Complex.Value 3 4 . to Number
        ```
 
+       Returns a Float
+
+             5.0
+
        ### `.from` conversion methods may have additional arguments
          with default values. Thus the conversion from `Complex` to
          `Number` may take additional argument:
@@ -47,7 +51,13 @@ type Any
              yields_3 = Complex.Value 3 4 . to Number ignore_im=True
              yields_5 = Complex.Value 3 4 . to Number ignore_im=False
              default5 = Complex.Value 3 4 . to Number
+             [yields_3, yields_5, default5]
        ```
+
+       Returns a Vector
+
+             [3, 5.0, 5.0]
+
     @target_type EnsoMeta.eval "Standard.Base.Metadata" "Widget.Any_To_Target"
     to self target_type = target_type.from self ...
 
@@ -73,8 +83,12 @@ type Any
          followed by U+0301, COMBINING ACUTE ACCENT). Therefore:
 
        ```
-             ('é' == 'e\u0301') == True
+             ('é' == 'e\u0301')
        ```
+
+       Returns a Boolean
+
+             True
 
        ### Checking if the variable `a` is equal to `147`.
 
@@ -85,6 +99,10 @@ type Any
                  a = 7 * 21
                  a == 147
        ```
+
+       Returns a Boolean
+
+             True
 
        ## Remarks
 
@@ -126,6 +144,10 @@ type Any
                  a = 7 * 21
                  a != 147
        ```
+
+       Returns a Boolean
+
+             False
 
        ## Remarks
 

@@ -1,4 +1,6 @@
 from Standard.Base import all
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
+import Standard.Base.Runtime.Context
 import Standard.Base.Metadata.File_Type
 from Standard.Visualization.Viz_Table import Viz_Table
 from Standard.Base.Metadata.Choice import Option
@@ -7,7 +9,9 @@ from Standard.Base.Metadata.Widget import File_Browse, Single_Choice, Text_Input
 import Standard.Base.Metadata.Widget
 import Standard.Table.Rows_To_Read.Rows_To_Read
 from Standard.Table import Table
+import Standard.Table.In_Memory_Table.In_Memory_Table
 
+import Standard.Database.Bulk_Load_Exists.Bulk_Load_Exists
 import Standard.Database.Column_Description.Column_Description
 import Standard.Database.Connection.Connection.Connection
 import Standard.Database.DB_Table as DB_Table_Module
@@ -21,13 +25,16 @@ import Standard.Database.Postgres_Family.Postgres_Dialect
 import Standard.Database.Postgres_Family.Postgres_Type_Mapping.Postgres_Type_Mapping
 import Standard.Database.SQL.SQL_Statement
 import Standard.Database.SQL_Query.SQL_Query
-from Standard.Database.Connection.Connection import make_schema_selector, make_structure_creator, make_table_name_selector, make_table_types_selector
+import Standard.Database.SQL_Query.SQL_Query_With_Schema
+from Standard.Database.Connection.Connection import make_schema_selector, make_structure_creator, make_table_name_selector, make_table_name_with_schema_selector, make_table_types_selector
 from Standard.Database.Errors import SQL_Error, Table_Already_Exists, Table_Not_Found
 from Standard.Database.Postgres_Family.Helpers import get_encoding_name, parse_postgres_encoding
 from Standard.Database.Internal.Upload.Helpers.Default_Arguments import first_column_name_in_structure
+from Standard.Database.Internal.Upload.Helpers.Insert_In_Memory import attach_cut_time_warning, insert_in_memory_rows
 from Standard.Database.Internal.Upload.Operations.Create import create_table_implementation
 
 polyglot java import org.enso.database.JDBCProxy
+polyglot java import org.enso.postgres.PostgresCopyInsert
 
 type Postgres_Connection
     ## ---
@@ -48,7 +55,7 @@ type Postgres_Connection
         - `data_link_setup`: The setup for saving the connection as a data link.
     create : Text -> Vector -> (Text -> Text -> Postgres_Connection) -> Data_Link_Setup -> Postgres_Connection
     create url properties make_new data_link_setup =
-        jdbc_connection = JDBC_Connection.create url properties
+        jdbc_connection = JDBC_Connection.create url properties bulk_insert=PostgresCopyInsert.new
 
         encoding = parse_postgres_encoding (get_encoding_name jdbc_connection)
 
@@ -171,7 +178,11 @@ type Postgres_Connection
     @schema (make_schema_selector include_any=True)
     tables : Text -> Text -> Text -> Vector -> Boolean -> Table
     tables self name_like=Nothing database=self.database schema=Nothing types=self.dialect.default_table_types all_fields=False =
-        self.connection.tables name_like database schema types all_fields
+        # `*` is also the entry of the schema dropdown for any schema.
+        schema_pattern = case schema of
+            _ : Text -> schema.replace "*" "%"
+            Nothing -> Nothing
+        self.connection.tables name_like database schema_pattern types all_fields
 
     ## ---
        aliases: [import, load, open, read, sql]
@@ -183,7 +194,8 @@ type Postgres_Connection
 
        ## Arguments
         - `query`: name of the table or sql statement to query. If supplied as
-          `Text` it is treated as a table name.
+          `Text` it is treated as a table name. A table of another schema is
+          named with its schema: `..Table_Name "orders" "sales"`.
         - `alias`: optionally specify a friendly alias for the query.
 
        ## Errors
@@ -192,10 +204,14 @@ type Postgres_Connection
           is raised.
         - If provided with a `Table_Name` or a text short-hand and the table is
           not found, a `Table_Not_Found` error is raised.
-    @query (make_table_name_selector add_custom=True)
-    query : SQL_Query -> Text -> Table & DB_Table ! Table_Not_Found
-    query self query:SQL_Query alias="" =
-        query.to_db_table self alias
+    @query (make_table_name_with_schema_selector schema_black_list=[] add_custom=True)
+    query : (SQL_Query_With_Schema | SQL_Query) -> Text -> Table & DB_Table ! Table_Not_Found
+    query self query:(SQL_Query_With_Schema | SQL_Query) alias="" =
+        used_query = case query of
+            SQL_Query.Table_Name name -> SQL_Query_With_Schema.Table_Name name ""
+            SQL_Query.Raw_SQL sql -> SQL_Query_With_Schema.Raw_SQL sql
+            _ : SQL_Query_With_Schema -> query
+        used_query.to_db_table self alias
 
     ## ---
        aliases: [import, load, open, query, sql]
@@ -206,7 +222,8 @@ type Postgres_Connection
 
        ## Arguments
         - `query`: name of the table or sql statement to query. If supplied as
-          `Text` it is treated as a table name.
+          `Text` it is treated as a table name. A table of another schema is
+          named with its schema: `..Table_Name "orders" "sales"`.
         - `limit`: the maximum number of rows to read.
 
        ## Remarks
@@ -217,10 +234,10 @@ type Postgres_Connection
        it is provided with a DML query. Usually it is preferred to use
        `execute_update` for DML queries, or if they are supposed to return
        results, the `read` should be wrapped in an execution context check.
-    @query (make_table_name_selector add_custom=True)
-    read : SQL_Query -> Rows_To_Read -> Table ! Table_Not_Found
-    read self query:SQL_Query (limit : Rows_To_Read = ..First_With_Warning 1000) =
-        self.connection.read query limit
+    @query (make_table_name_with_schema_selector schema_black_list=[] add_custom=True)
+    read : (SQL_Query_With_Schema | SQL_Query) -> Rows_To_Read -> Table ! Table_Not_Found
+    read self query:(SQL_Query_With_Schema | SQL_Query) (limit : Rows_To_Read = ..First_With_Warning 1000) =
+        self.query query . read limit
 
     ## ---
        group: Standard.Base.Output
@@ -271,6 +288,65 @@ type Postgres_Connection
     create_table : Text  -> Vector Column_Description | Table -> Vector Text | Nothing -> Boolean -> Boolean -> Problem_Behavior -> Table & DB_Table ! Table_Already_Exists
     create_table self (table_name : Text) (structure : Vector Column_Description | Table) (primary_key : (Vector Text | Nothing) = [first_column_name_in_structure structure]) (temporary : Boolean = False) (allow_existing : Boolean = False) (on_problems:Problem_Behavior = ..Report_Warning) =
         create_table_implementation self table_name structure primary_key temporary allow_existing on_problems
+
+    ## ---
+       icon: data_upload
+       ---
+       Load a Table into a table of the database, in the current schema, with
+       PostgreSQL's `COPY`.
+
+       If the load fails or is interrupted, an existing table is left as it was,
+       whatever `if_exists` says.
+
+       ## Arguments:
+       - `table`: The input table to upload.
+       - `table_name`: The name of the table to load into.
+       - `if_exists`: What action to take if the table already exists. Defaults to
+          raising a `Table_Already_Exists` error.
+           - `Raise_Error` - a `Table_Already_Exists` error will be raised.
+           - `Drop_Table` - the existing table will be dropped before creating the new one.
+           - `Truncate_Table` - the existing table will be truncated before loading data into it.
+           - `Append_To_Table` - data will be appended to the existing table.
+          Data goes into the columns of the same names; a column of the table
+          that the input does not have gets its default value.
+       - `temporary`: If set to `True`, the created table will be temporary.
+          Defaults to `False`.
+
+       ## Returns
+       A `DB_Table` representing the table.
+
+       ## Errors
+        - An `SQL_Error` that names the line, which is the row of the input, if
+          the server refuses a value or a row.
+    bulk_load : Table -> Text -> Bulk_Load_Exists -> Boolean -> Table & DB_Table ! Table_Already_Exists
+    bulk_load self table:Table=(Missing_Argument.throw "table") table_name:Text=(Missing_Argument.throw "table_name") if_exists:Bulk_Load_Exists=..Raise_Error temporary:Boolean=False = case table of
+        _ : DB_Table ->
+            Error.throw (Illegal_Argument.Error "Cannot bulk load from a DB_Table, use `read` to materialize or use `select_into_database_table` if on same server.")
+        _ : In_Memory_Table ->
+            exists = self.query (..Table_Name table_name) . is_error . not
+            if exists && if_exists==Bulk_Load_Exists.Raise_Error then Error.throw (Table_Already_Exists.Error table_name) else
+                Context.Output.check_enabled disabled_message="As writing is disabled, cannot load data. Press the Write button ▶ to perform the operation."
+
+                Context.Output.with_enabled <|
+                    ## The old rows go and the new ones arrive in one transaction.
+                    self.jdbc_connection.run_within_transaction <|
+                        target = if exists.not then self.create_table table_name table primary_key=[] temporary=temporary else case if_exists of
+                            Bulk_Load_Exists.Drop_Table ->
+                                self.drop_table table_name if_exists=True
+                                self.create_table table_name table primary_key=[] temporary=temporary
+                            Bulk_Load_Exists.Truncate_Table ->
+                                self.truncate_table table_name . if_not_error <|
+                                    self.query (..Table_Name table_name)
+                            Bulk_Load_Exists.Append_To_Table ->
+                                self.query (..Table_Name table_name)
+
+                        target.if_not_error <|
+                            ## The values are written as the columns they go into take them.
+                            column_types = table.column_names.map name-> target.at name . value_type
+                            upload_status = column_types.if_not_error <|
+                                insert_in_memory_rows self table_name table column_types table.row_count
+                            upload_status.if_not_error <|
+                                attach_cut_time_warning upload_status target
 
     ## ---
        private: true

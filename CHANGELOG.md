@@ -2,6 +2,8 @@
 
 #### Enso IDE
 
+- [The examples in a component's help say what they return, shown apart from the
+  code, and are copied without it.][1312]
 - [A component that something open moves aside keeps the place you gave it, and
   goes back there when that is closed, in whatever order things were opened,
   moved and closed. Undo and redo around function frames, visualizations and
@@ -41,6 +43,8 @@
   value, or the connection, you gave it.][1222]
 - [A type name that does not fit in a visualization's toolbar is no longer cut
   short: it is hidden, and shown when the pointer is over its place.][1225]
+- [The column chosen for the X axis of a scatter plot, and the Y axis label, are
+  saved with the project and are there when it is opened again.][1305]
 - ["Write All" and a component's "Write" now write what the graph shows, also
   when pressed right after a change. Before, they could write the result from
   before the change. If the last changes cannot reach the engine, nothing is
@@ -51,10 +55,11 @@
   components to be added. One undo removes both.][1006]
 - [Long lists are easier to read and edit: on one line a list shows its first
   three items and how many more there are, and its arrow opens all of them below
-  it, one to a line, to drag, change, remove and add. In a node whose arguments
-  are in rows, a list opens the same way inside the node: its first 200 items,
-  each of which takes a connection of its own, and below them the way to the
-  others.][1171]
+  it, one to a line, to drag, change, remove and add. Drag the right edge of the
+  node to make it wider, and the line shows as many items as fit. In a node
+  whose arguments are in rows, a list opens the same way inside the node, with
+  up to 16 items, and each item takes a connection of its own. The count of the
+  items that are not shown, such as `… +9`, opens them.][1171]
 - [A function's output node can be deleted, after which the function returns
   `Nothing`. Inside a function (not `main`), a component's menu has **Use as
   output** to make its value the function's result.][1243]
@@ -111,7 +116,8 @@
   arguments get their own input.][917]
 - [Paste many values into a list at once: "Paste" below its items, or `Ctrl+V`
   while the list has the focus, adds each line, cell or comma-separated value of
-  the clipboard as an item.][1172]
+  the clipboard as an item. Items that are added and have no room in the node
+  are shown right away in the pop-up of the list.][1172]
 - [Date, time and number pickers and other widgets now come from the argument's
   type in the standard library, so they also appear inside nested calls and for
   optional arguments such as `Integer | Nothing`.][912]
@@ -646,12 +652,13 @@
 
 #### Enso Standard Library
 
-- [A table in memory has `limit`, as a database table does, so a workflow with
-  it runs on both.][1322]
-- [`add_group_number ..Equal_Count` makes the number of groups you ask for in
-  memory too, their sizes differing by at most one, the larger first, as
-  databases do: 9 rows in 4 groups are 3, 2, 2 and 2, where memory made three
-  groups of 3. Existing workflows can get other group numbers.][1322]
+- [PostgreSQL tables of other schemas can be picked, queried and uploaded to:
+  `query (..Table_Name "orders" "sales")`. `update_rows` also takes whole
+  numbers into smaller integer columns, and the server refuses a number that
+  does not fit.][1323]
+- [Uploading to PostgreSQL is much faster: `select_into_database_table`,
+  `update_rows` and the new `bulk_load` use `COPY`. Times are now cut to the
+  microsecond, with a warning, rather than rounded.][1317]
 - [`REGEXP` works in your own SQL on a SQLite database][1314]:
   `name REGEXP '^A'` finds a regular expression anywhere in the text.
 - [A function written in place for `by` of `sort`, or for `Vector.build` or a
@@ -738,6 +745,10 @@
   and every argument has a widget][800]
 - [`Date.yesterday` and `Date.tomorrow` give the day before and after
   today.][789]
+- [`add_group_number ..Equal_Count` makes the number of groups you ask for in
+  memory too, their sizes differing by at most one, the larger first, as
+  databases do: 9 rows in 4 groups are 3, 2, 2 and 2, where memory made three
+  groups of 3. Existing workflows can get other group numbers.][1322]
 - [EDI files are read by the new Standard.EDI library; add
   `from Standard.EDI import all` to use `EDI_Format` by name.][733]
 - [Fixed-width text files are read by the new Standard.Fixed_Width library; add
@@ -783,6 +794,8 @@
   (the IDE's Log SQL queries setting), each statement is logged with the
   connection's URL, with common forms of a password in it masked. Only the SQL
   text is logged, never the values bound to a query's parameters.
+- [A table in memory has `limit`, as a database table does, so a workflow with
+  it runs on both.][1322]
 - [`log_message` logs under a `User.` logger name, so the IDE can show your own
   log messages separately from the libraries'.][339]
 - [Database connections and tables can be saved as local datalinks][276]:
@@ -817,7 +830,8 @@
   respectively). Strava's `stats` function keeps its own `statistics` tag, which
   now has a real bar-chart icon rather than falling back to the logo too.
 
-[1322]: https://github.com/jdunkerley/enso/pull/1322
+[1323]: https://github.com/jdunkerley/enso/pull/1323
+[1317]: https://github.com/jdunkerley/enso/pull/1317
 [1246]: https://github.com/jdunkerley/enso/pull/1246
 [1314]: https://github.com/jdunkerley/enso/pull/1314
 [1211]: https://github.com/jdunkerley/enso/pull/1211
@@ -839,6 +853,7 @@
 [1235]: https://github.com/jdunkerley/enso/pull/1235
 [1258]: https://github.com/jdunkerley/enso/pull/1258
 [1064]: https://github.com/jdunkerley/enso/pull/1064
+[1312]: https://github.com/jdunkerley/enso/pull/1312
 [1147]: https://github.com/jdunkerley/enso/pull/1147
 [1239]: https://github.com/jdunkerley/enso/pull/1239
 [1006]: https://github.com/jdunkerley/enso/pull/1006
@@ -848,6 +863,7 @@
 [1308]: https://github.com/jdunkerley/enso/pull/1308
 [997]: https://github.com/jdunkerley/enso/pull/997
 [977]: https://github.com/jdunkerley/enso/pull/977
+[1305]: https://github.com/jdunkerley/enso/pull/1305
 [1171]: https://github.com/jdunkerley/enso/pull/1171
 [1231]: https://github.com/jdunkerley/enso/pull/1231
 [976]: https://github.com/jdunkerley/enso/pull/976
@@ -895,6 +911,7 @@
 [904]: https://github.com/jdunkerley/enso/pull/904
 [902]: https://github.com/jdunkerley/enso/pull/902
 [800]: https://github.com/jdunkerley/enso/pull/800
+[1322]: https://github.com/jdunkerley/enso/pull/1322
 [795]: https://github.com/jdunkerley/enso/pull/795
 [790]: https://github.com/jdunkerley/enso/pull/790
 [789]: https://github.com/jdunkerley/enso/pull/789

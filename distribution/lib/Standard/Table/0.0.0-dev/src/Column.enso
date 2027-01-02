@@ -92,6 +92,16 @@ type Column
                  Column.from_vector "My Column" [1, 2, 3, 4, 5]
        ```
 
+       Returns a Column
+
+             | My Column |
+             |-----------|
+             | 1         |
+             | 2         |
+             | 3         |
+             | 4         |
+             | 5         |
+
        ## Errors
         - If some values in `items` do not match the `value_type`, an
           `Invalid_Value_Type` error is raised.
@@ -186,8 +196,17 @@ type Column
              import Standard.Examples
 
              example_eq = Examples.integer_column == Examples.decimal_column
-
        ```
+
+       Returns a Column
+
+             | [Integer] == [Decimal] |
+             |------------------------|
+             | False                  |
+             | False                  |
+             | Nothing                |
+             | False                  |
+             | False                  |
 
        ### Compare a column with a number.
 
@@ -196,6 +215,16 @@ type Column
 
              example_eq = Examples.integer_column == 1
        ```
+
+       Returns a Column
+
+             | [Integer] == 1 |
+             |----------------|
+             | True           |
+             | False          |
+             | False          |
+             | False          |
+             | False          |
 
        ## Errors
         - If this operation results in comparing floating-point values for
@@ -243,8 +272,17 @@ type Column
              import Standard.Examples
 
              example_neq = Examples.integer_column != Examples.decimal_column
-
        ```
+
+       Returns a Column
+
+             | [Integer] != [Decimal] |
+             |------------------------|
+             | True                   |
+             | True                   |
+             | Nothing                |
+             | True                   |
+             | True                   |
 
        ### Compare a column with a number.
 
@@ -253,6 +291,16 @@ type Column
 
              example_neq = Examples.integer_column != 1
        ```
+
+       Returns a Column
+
+             | [Integer] != 1 |
+             |----------------|
+             | False          |
+             | True           |
+             | True           |
+             | True           |
+             | True           |
 
        ## Errors
         - If this operation results in comparing floating-point values for
@@ -283,8 +331,17 @@ type Column
              import Standard.Examples
 
              example_geq = Examples.integer_column >= Examples.decimal_column
-
        ```
+
+       Returns a Column
+
+             | [Integer] >= [Decimal] |
+             |------------------------|
+             | False                  |
+             | True                   |
+             | Nothing                |
+             | True                   |
+             | True                   |
 
        ### Compare a column with a number.
 
@@ -293,6 +350,17 @@ type Column
 
              example_geq = Examples.integer_column >= 1
        ```
+
+       Returns a Column
+
+             | [Integer] >= 1 |
+             |----------------|
+             | True           |
+             | True           |
+             | True           |
+             | True           |
+             | True           |
+
     >= self (other : Column | Any) -> Column & Any =
         self.implementation.greater_than_eq self other
 
@@ -318,8 +386,17 @@ type Column
              import Standard.Examples
 
              example_leq = Examples.integer_column <= Examples.decimal_column
-
        ```
+
+       Returns a Column
+
+             | [Integer] <= [Decimal] |
+             |------------------------|
+             | True                   |
+             | False                  |
+             | Nothing                |
+             | False                  |
+             | False                  |
 
        ### Compare a column with a number.
 
@@ -328,6 +405,17 @@ type Column
 
              example_leq = Examples.integer_column <= 1
        ```
+
+       Returns a Column
+
+             | [Integer] <= 1 |
+             |----------------|
+             | True           |
+             | False          |
+             | False          |
+             | False          |
+             | False          |
+
     <= self (other : Column | Any) -> Column & Any =
         self.implementation.less_than_eq self other
 
@@ -353,8 +441,17 @@ type Column
              import Standard.Examples
 
              example_gt = Examples.integer_column > Examples.decimal_column
-
        ```
+
+       Returns a Column
+
+             | [Integer] > [Decimal] |
+             |-----------------------|
+             | False                 |
+             | True                  |
+             | Nothing               |
+             | True                  |
+             | True                  |
 
        ### Compare a column with a number.
 
@@ -363,6 +460,17 @@ type Column
 
              example_gt = Examples.integer_column > 1
        ```
+
+       Returns a Column
+
+             | [Integer] > 1 |
+             |---------------|
+             | False         |
+             | True          |
+             | True          |
+             | True          |
+             | True          |
+
     > self (other : Column | Any) -> Column & Any =
         self.implementation.greater_than self other
 
@@ -388,8 +496,17 @@ type Column
              import Standard.Examples
 
              example_lt = Examples.integer_column < Examples.decimal_column
-
        ```
+
+       Returns a Column
+
+             | [Integer] < [Decimal] |
+             |-----------------------|
+             | True                  |
+             | False                 |
+             | Nothing               |
+             | False                 |
+             | False                 |
 
        ### Compare a column with a number.
 
@@ -398,6 +515,17 @@ type Column
 
              example_lt = Examples.integer_column < 1
        ```
+
+       Returns a Column
+
+             | [Integer] < 1 |
+             |---------------|
+             | False         |
+             | False         |
+             | False         |
+             | False         |
+             | False         |
+
     < self (other : Column | Any) -> Column & Any =
         self.implementation.less_than self other
 
@@ -442,8 +570,17 @@ type Column
              import Standard.Examples
 
              example_plus = Examples.decimal_column + Examples.integer_column
-
        ```
+
+       Returns a Column
+
+             | [Decimal] + [Integer] |
+             |-----------------------|
+             | 3.3                   |
+             | 1.9                   |
+             | Nothing               |
+             | -8.1                  |
+             | 6.0                   |
 
        ### Add a single value to each item in a column.
 
@@ -452,6 +589,16 @@ type Column
 
              example_plus = Examples.integer_column + 10
        ```
+
+       Returns a Column
+
+             | [Integer] + 10 |
+             |----------------|
+             | 11             |
+             | 14             |
+             | 18             |
+             | 12             |
+             | 15             |
 
        ## Remarks
 
@@ -488,8 +635,17 @@ type Column
              import Standard.Examples
 
              example_minus = Examples.decimal_column - Examples.integer_column
-
        ```
+
+       Returns a Column
+
+             | [Decimal] - [Integer] |
+             |-----------------------|
+             | 1.2999999999999998    |
+             | -6.1                  |
+             | Nothing               |
+             | -12.1                 |
+             | -4.0                  |
 
        ### Subtract a single value from each item in a column.
 
@@ -498,6 +654,16 @@ type Column
 
              example_minus = Examples.integer_column - 10
        ```
+
+       Returns a Column
+
+             | [Integer] - 10 |
+             |----------------|
+             | -9             |
+             | -6             |
+             | -2             |
+             | -8             |
+             | -5             |
 
        ## Remarks
 
@@ -535,6 +701,16 @@ type Column
              example_mul = Examples.decimal_column * Examples.integer_column
        ```
 
+       Returns a Column
+
+             | [Decimal] * [Integer] |
+             |-----------------------|
+             | 2.3                   |
+             | -8.4                  |
+             | Nothing               |
+             | -20.2                 |
+             | 5.0                   |
+
        ### Multiply each value in a column by a single value.
 
        ```
@@ -542,6 +718,16 @@ type Column
 
              example_mul = Examples.integer_column * 10
        ```
+
+       Returns a Column
+
+             | [Integer] * 10 |
+             |----------------|
+             | 10             |
+             | 40             |
+             | 80             |
+             | 20             |
+             | 50             |
 
        ## Remarks
 
@@ -577,8 +763,17 @@ type Column
              import Standard.Examples
 
              example_div = Examples.decimal_column / Examples.integer_column
-
        ```
+
+       Returns a Column
+
+             | [Decimal] / [Integer] |
+             |-----------------------|
+             | 2.3                   |
+             | -0.525                |
+             | Nothing               |
+             | -5.05                 |
+             | 0.2                   |
 
        ### Multiply each value in a column by a single value.
 
@@ -587,6 +782,16 @@ type Column
 
              example_div = Examples.integer_column / 10
        ```
+
+       Returns a Column
+
+             | [Integer] / 10 |
+             |----------------|
+             | 0.1            |
+             | 0.4            |
+             | 0.8            |
+             | 0.2            |
+             | 0.5            |
 
        ## Errors
         - If division by zero occurs, an `Arithmetic_Error` warning is attached
@@ -628,6 +833,16 @@ type Column
              example_mod = Examples.integer_column % Examples.decimal_column
        ```
 
+       Returns a Column
+
+             | [Integer] % [Decimal] |
+             |-----------------------|
+             | 1.0                   |
+             | 1.9                   |
+             | Nothing               |
+             | 2.0                   |
+             | 0.0                   |
+
        ### Modulus of a column with a number.
 
        ```
@@ -635,6 +850,16 @@ type Column
 
              example_mod = Examples.integer_column % 3
        ```
+
+       Returns a Column
+
+             | [Integer] % 3 |
+             |---------------|
+             | 1             |
+             | 1             |
+             | 2             |
+             | 2             |
+             | 2             |
 
        ## Errors
         - If division by zero occurs, an `Arithmetic_Error` warning is attached
@@ -666,6 +891,16 @@ type Column
              example_div = Examples.decimal_column ^ 2
        ```
 
+       Returns a Column
+
+             | [Decimal] ^ 2      |
+             |--------------------|
+             | 5.289999999999999  |
+             | 4.41               |
+             | Nothing            |
+             | 102.00999999999999 |
+             | 1.0                |
+
        ### Raises each value in a column by the value in another column.
 
        ```
@@ -673,6 +908,16 @@ type Column
 
              example_div = Examples.decimal_column ^ Examples.integer_column
        ```
+
+       Returns a Column
+
+             | [Decimal] ^ [Integer] |
+             |-----------------------|
+             | 2.3                   |
+             | 19.448100000000004    |
+             | Nothing               |
+             | 102.00999999999999    |
+             | 1.0                   |
 
        ## Remarks
 
@@ -711,6 +956,16 @@ type Column
              example_and = Examples.bool_column_1 && Examples.bool_column_2
        ```
 
+       Returns a Column
+
+             | [Bools] && [Bools] |
+             |--------------------|
+             | False              |
+             | True               |
+             | False              |
+             | True               |
+             | False              |
+
        ### Compute the logical conjunction of each value in a column with a single
          value.
 
@@ -719,6 +974,17 @@ type Column
 
              example_and = Examples.bool_column_1 && True
        ```
+
+       Returns a Column
+
+             | [Bools] && True |
+             |-----------------|
+             | True            |
+             | True            |
+             | False           |
+             | True            |
+             | False           |
+
     && self (other : Column | Any) -> Column & Any =
         self.implementation.and self other
 
@@ -744,8 +1010,17 @@ type Column
              import Standard.Examples
 
              example_or = Examples.bool_column_1 || Examples.bool_column_2
-
        ```
+
+       Returns a Column
+
+             | [Bools] \|\| [Bools] |
+             |--------------------|
+             | True               |
+             | True               |
+             | Nothing            |
+             | True               |
+             | True               |
 
        ### Compute the logical disjunction of each value in a column with a single
          value.
@@ -755,6 +1030,17 @@ type Column
 
              example_or = Examples.bool_column_1 || True
        ```
+
+       Returns a Column
+
+             | [Bools] \|\| True |
+             |-----------------|
+             | True            |
+             | True            |
+             | True            |
+             | True            |
+             | True            |
+
     || self (other : Column | Any) -> Column & Any =
         self.implementation.or self other
 
@@ -773,6 +1059,17 @@ type Column
 
              example_not = Examples.bool_column_1.not
        ```
+
+       Returns a Column
+
+             | not [Bools] |
+             |-------------|
+             | False       |
+             | False       |
+             | True        |
+             | False       |
+             | True        |
+
     not self -> Column & Any =
         self.implementation.not self
 
@@ -796,6 +1093,17 @@ type Column
 
              example_if = Examples.bool_column_1.iif 1 0
        ```
+
+       Returns a Column
+
+             | if [Bools] then 1 else 0 |
+             |--------------------------|
+             | 1                        |
+             | 1                        |
+             | 0                        |
+             | 1                        |
+             | 0                        |
+
     iif self (when_true : Column | Any) (when_false : Column | Any) -> Column & Any =
         self.implementation.iif self when_true when_false
 
@@ -846,8 +1154,16 @@ type Column
        ### Round a column of `Float` values`.
 
        ```
-             Column.from_vector "foo" [1.2, 2.3, 3.6] . round == (Column.from_vector "foo" [1, 2, 4])
+             Column.from_vector "foo" [1.2, 2.3, 3.6] . round
        ```
+
+       Returns a Column
+
+             | round([foo]) |
+             |--------------|
+             | 1            |
+             | 2            |
+             | 4            |
 
        ## Errors
        Reports `Illegal_Argument` if the number is 15 or more decimal places.
@@ -897,16 +1213,30 @@ type Column
        ### Truncate a column of `Float` values.
 
        ```
-             Column.from_vector "foo" [1.25, 2.33, 3.57] . truncate == (Column.from_vector "foo" [1, 2, 3])
-
+             Column.from_vector "foo" [1.25, 2.33, 3.57] . truncate
        ```
+
+       Returns a Column
+
+             | truncate([foo]) |
+             |-----------------|
+             | 1               |
+             | 2               |
+             | 3               |
 
        ### Truncate a column of `Date_Time` values.
        ```
             date_times = Column.from_vector "foo" [Date_Time.new 2020 10 24 1 2 3, Date_Time.new 2020 10 24 1 2 3]
             dates = Column.from_vector "foo" [Date.new 2020 10 24, Date.new 2020 10 24]
-            date_times.truncate == dates
+            date_times.truncate
        ```
+
+       Returns a Column
+
+             | truncate([foo]) |
+             |-----------------|
+             | 2020-10-24      |
+             | 2020-10-24      |
 
        ## Remarks
 
@@ -928,8 +1258,16 @@ type Column
        ### Take the ceiling of a column of `Float` values.
 
        ```
-             Column.from_vector "foo" [1.25, 2.33, 3.57] . ceil == (Column.from_vector "foo" [2, 3, 4])
+             Column.from_vector "foo" [1.25, 2.33, 3.57] . ceil
        ```
+
+       Returns a Column
+
+             | ceil([foo]) |
+             |-------------|
+             | 2           |
+             | 3           |
+             | 4           |
 
        ## Remarks
 
@@ -951,8 +1289,16 @@ type Column
        ### Take the floor of a column of `Float` values.
 
        ```
-             Column.from_vector "foo" [1.25, 2.33, 3.57] . floor == (Column.from_vector "foo" [1, 2, 3])
+             Column.from_vector "foo" [1.25, 2.33, 3.57] . floor
        ```
+
+       Returns a Column
+
+             | floor([foo]) |
+             |--------------|
+             | 1            |
+             | 2            |
+             | 3            |
 
        ## Remarks
 
@@ -980,6 +1326,17 @@ type Column
 
              example_coalesce = Examples.decimal_column.coalesce Examples.integer_column
        ```
+
+       Returns a Column
+
+             | coalesce([Decimal], [Integer]) |
+             |--------------------------------|
+             | 2.3                            |
+             | -2.1                           |
+             | 8.0                            |
+             | -10.1                          |
+             | 1.0                            |
+
     coalesce self (values : Any | Vector Any) -> Column & Any =
         self.implementation.coalesce self values
 
@@ -1001,6 +1358,16 @@ type Column
 
              example_min = Examples.decimal_column.min Examples.integer_column
        ```
+
+       Returns a Column
+
+             | min([Decimal], [Integer]) |
+             |---------------------------|
+             | 1.0                       |
+             | -2.1                      |
+             | 8.0                       |
+             | -10.1                     |
+             | 1.0                       |
 
        ## Remarks
 
@@ -1029,6 +1396,16 @@ type Column
              example_max = Examples.decimal_column.max Examples.integer_column
        ```
 
+       Returns a Column
+
+             | max([Decimal], [Integer]) |
+             |---------------------------|
+             | 2.3                       |
+             | 4.0                       |
+             | 8.0                       |
+             | 2.0                       |
+             | 5.0                       |
+
        ## Remarks
 
        ### SQLite NULL handling
@@ -1052,6 +1429,17 @@ type Column
 
              example_is_nothing = Examples.decimal_column.is_nothing
        ```
+
+       Returns a Column
+
+             | [Decimal] is Nothing |
+             |----------------------|
+             | False                |
+             | False                |
+             | True                 |
+             | False                |
+             | False                |
+
     is_nothing self -> Column & Any =
         self.implementation.is_nothing_implementation self
 
@@ -1107,6 +1495,17 @@ type Column
 
              example_is_present = Examples.decimal_column.is_present
        ```
+
+       Returns a Column
+
+             | is_present([Decimal]) |
+             |-----------------------|
+             | True                  |
+             | True                  |
+             | False                 |
+             | True                  |
+             | True                  |
+
     is_present self -> Column & Any =
         self.implementation.is_present self
 
@@ -1151,6 +1550,17 @@ type Column
 
              example_fill_nothing = Examples.decimal_column.fill_nothing 20.5
        ```
+
+       Returns a Column
+
+             | Decimal |
+             |---------|
+             | 2.3     |
+             | -2.1    |
+             | 20.5    |
+             | -10.1   |
+             | 1.0     |
+
     @default (self-> Widget_Helpers.make_fill_default_value_selector value_types=self.value_type)
     fill_nothing self (default : Column | Previous_Value | Any) -> Column & Any =
         value = Constants.resolve_fill_value default
@@ -1179,6 +1589,17 @@ type Column
 
              example_fill_empty = Examples.text_column_1.fill_empty "hello"
        ```
+
+       Returns a Column
+
+             | Text   |
+             |--------|
+             | Hello, |
+             | my     |
+             | name   |
+             | is     |
+             | Enso   |
+
     @default (self-> Widget_Helpers.make_fill_default_value_selector value_types=Value_Type.Char add_nothing=True)
     fill_empty self (default : Column | Previous_Value | Any) -> Column & Any =
         value = Constants.resolve_fill_value default
@@ -1206,8 +1627,17 @@ type Column
 
              example_starts_with =
                 Examples.text_column_1.starts_with Examples.text_column_2
-
        ```
+
+       Returns a Column
+
+             | starts_with([Text], [Text]) |
+             |-----------------------------|
+             | False                       |
+             | False                       |
+             | False                       |
+             | True                        |
+             | False                       |
 
        ### Check the elements of a column for starting with a value.
 
@@ -1217,6 +1647,16 @@ type Column
              example_starts_with = Examples.text_column_1.starts_with "hell"
        ```
 
+       Returns a Column
+
+             | starts_with([Text], 'hell') |
+             |-----------------------------|
+             | False                       |
+             | False                       |
+             | False                       |
+             | False                       |
+             | False                       |
+
        ### Check the elements of a column for starting with a value comparing case insensitively.
 
        ```
@@ -1224,6 +1664,17 @@ type Column
 
              example_starts_with = Examples.text_column_1.starts_with "hell" Case_Sensitivity.Insensitive
        ```
+
+       Returns a Column
+
+             | starts_with([Text], 'hell') |
+             |-----------------------------|
+             | True                        |
+             | False                       |
+             | False                       |
+             | False                       |
+             | False                       |
+
     starts_with self (other : Column | Text | Any) case_sensitivity:Case_Sensitivity=..Default -> Column & Any =
         self.implementation.starts_with self other case_sensitivity
 
@@ -1251,6 +1702,16 @@ type Column
                 Examples.text_column_1.ends_with Examples.text_column_2
        ```
 
+       Returns a Column
+
+             | ends_with([Text], [Text]) |
+             |---------------------------|
+             | False                     |
+             | False                     |
+             | False                     |
+             | False                     |
+             | True                      |
+
        ### Check the elements of a column for ending with a value.
 
        ```
@@ -1258,6 +1719,17 @@ type Column
 
              example_ends_with = Examples.text_column_1.ends_with "hell"
        ```
+
+       Returns a Column
+
+             | ends_with([Text], 'hell') |
+             |---------------------------|
+             | False                     |
+             | False                     |
+             | False                     |
+             | False                     |
+             | False                     |
+
     ends_with self (other : Column | Text | Any) case_sensitivity:Case_Sensitivity=..Default -> Column & Any =
         self.implementation.ends_with self other case_sensitivity
 
@@ -1278,6 +1750,17 @@ type Column
              example_text_length =
                 Examples.text_column_1.text_length
        ```
+
+       Returns a Column
+
+             | text_length([Text]) |
+             |---------------------|
+             | 6                   |
+             | 2                   |
+             | 4                   |
+             | 2                   |
+             | 4                   |
+
     text_length self -> Column & Any =
         self.implementation.text_length self
 
@@ -1298,6 +1781,17 @@ type Column
              example_text_length =
                 Examples.text_column_1.text_left 5
        ```
+
+       Returns a Column
+
+             | text_left([Text], 5) |
+             |----------------------|
+             | Hello                |
+             | my                   |
+             | name                 |
+             | is                   |
+             | Enso                 |
+
     text_left self (n : Column | Integer | Nothing = 1) -> Column & Any =
         self.implementation.text_left self n
 
@@ -1318,6 +1812,17 @@ type Column
              example_text_length =
                 Examples.text_column_1.text_right 5
        ```
+
+       Returns a Column
+
+             | text_right([Text], 5) |
+             |-----------------------|
+             | ello,                 |
+             | my                    |
+             | name                  |
+             | is                    |
+             | Enso                  |
+
     text_right self (n : Column | Integer | Nothing = 1) -> Column & Any =
         self.implementation.text_right self n
 
@@ -1339,6 +1844,17 @@ type Column
              example_text_length =
                 Examples.text_column_1.text_mid 5
        ```
+
+       Returns a Column
+
+             | text_mid([Text], 5, Rest_Of_String) |
+             |-------------------------------------|
+             | ,                                   |
+             |                                     |
+             |                                     |
+             |                                     |
+             |                                     |
+
     text_mid self (start : Column | Integer | Nothing) (length : Column | Integer | Nothing | Rest_Of_String = Rest_Of_String) -> Column & Any =
         self.implementation.text_mid self start length
 
@@ -1364,8 +1880,17 @@ type Column
 
              example_contains =
                  Examples.text_column_1.contains Examples.text_column_2
-
        ```
+
+       Returns a Column
+
+             | contains([Text], [Text]) |
+             |--------------------------|
+             | False                    |
+             | False                    |
+             | False                    |
+             | True                     |
+             | True                     |
 
        ### Check the elements of a column for containing a value.
 
@@ -1374,6 +1899,17 @@ type Column
 
              example_contains = Examples.text_column_1.contains "hell"
        ```
+
+       Returns a Column
+
+             | contains([Text], 'hell') |
+             |--------------------------|
+             | False                    |
+             | False                    |
+             | False                    |
+             | False                    |
+             | False                    |
+
     contains self (other : Column | Text | Any) case_sensitivity:Case_Sensitivity=..Default -> Column & Any =
         self.implementation.contains self other case_sensitivity
 
@@ -1398,6 +1934,17 @@ type Column
 
              example_contains = Examples.text_column_1.like "F%."
        ```
+
+       Returns a Column
+
+             | [Text] like 'F%.' |
+             |-------------------|
+             | False             |
+             | False             |
+             | False             |
+             | False             |
+             | False             |
+
     like self (pattern : Column | Text | Any) -> Column & Any =
         self.implementation.like self pattern
 
@@ -1420,6 +1967,17 @@ type Column
 
              example_contains = Examples.text_column_1.regex_match (regex "A.*M")
        ```
+
+       Returns a Column
+
+             | [Text] regex_match r/A.*M/ |
+             |----------------------------|
+             | False                      |
+             | False                      |
+             | False                      |
+             | False                      |
+             | False                      |
+
     regex_match self (pattern : Column | Text | Regex) -> Column & Any =
         self.implementation.regex_match self pattern
 
@@ -1468,8 +2026,9 @@ type Column
 
        ```
              column.text_replace "-" "_"
-
        ```
+
+       Returns a Column
 
        ### Remove leading and trailing spaces from cells.
 
@@ -1477,11 +2036,15 @@ type Column
              column.text_replace "^\s*(.*?)\s*$".to_regex "$1"
        ```
 
+       Returns a Column
+
        ### Replace texts in quotes with parentheses.
 
        ```
              column.text_replace '"(.*?)"'.to_regex '($1)'
        ```
+
+       Returns a Column
 
        ## Remarks
 
@@ -1552,6 +2115,9 @@ type Column
        ```
              column.text_cleanse [..Leading_Whitespace, ..Trailing_Whitespace]
        ```
+
+       Returns a Column
+
     @remove make_data_cleanse_vector_selector
     text_cleanse self (remove : Vector Named_Pattern) -> Column & Any =
         self.implementation.text_cleanse self remove
@@ -1579,8 +2145,14 @@ type Column
 
        ```
              (Column.from_vector "Day" [Date.new 2023 8 15]).quarter
-             # => 3
        ```
+
+       Returns a Column
+
+                | quarter([Day]) |
+                |----------------|
+                | 3              |
+
     quarter self -> Column & Any ! Invalid_Value_Type =
         self.implementation.quarter self
 
@@ -1632,8 +2204,14 @@ type Column
 
        ```
              (Column.from_vector "Day" [Date.new 2021 1 1]).week_of_year
-             # => 53
        ```
+
+       Returns a Column
+
+                | week_of_year([Day]) |
+                |---------------------|
+                | 53                  |
+
     week_of_year self -> Column & Any ! Invalid_Value_Type =
         self.implementation.week_of_year self
 
@@ -1653,8 +2231,14 @@ type Column
 
        ```
              (Column.from_vector "Day" [Date.new 2021 1 1]).year_of_week
-             # => 2020
        ```
+
+       Returns a Column
+
+                | year_of_week([Day]) |
+                |---------------------|
+                | 2020                |
+
     year_of_week self -> Column & Any ! Invalid_Value_Type =
         self.implementation.year_of_week self
 
@@ -1733,8 +2317,14 @@ type Column
 
        ```
              (Column.from_vector "When" [Date_Time.new 2023 3 15 12]).to_excel_date
-             # => 45000.5
        ```
+
+       Returns a Column
+
+                | to_excel_date([When]) |
+                |-----------------------|
+                | 45000.5               |
+
     to_excel_date self -> Column & Any ! Invalid_Value_Type =
         Date_Conversions.to_excel_date self
 
@@ -1817,6 +2407,17 @@ type Column
 
              example_contains = Examples.text_column_1.is_in [1, 2, 5]
        ```
+
+       Returns a Column
+
+             | [Text] in [Vector] |
+             |--------------------|
+             | False              |
+             | False              |
+             | False              |
+             | False              |
+             | False              |
+
     is_in self (vector : Vector | Column | Array) -> Column & Any =
         self.implementation.is_in self vector
 
@@ -1857,6 +2458,13 @@ type Column
              parsed = dates.parse ..Date
        ```
 
+       Returns a Column
+
+             | dates      |
+             |------------|
+             | 2020-12-23 |
+             | 2021-01-05 |
+
        ### Parse dates in a column in the format `dd/MM/yyyy`
 
        ```
@@ -1864,12 +2472,27 @@ type Column
              parsed = dates.parse ..Date 'dd/MM/yyyy'
        ```
 
+       Returns a Column
+
+             | dates      |
+             |------------|
+             | 2020-12-23 |
+             | 2021-01-05 |
+
        ### Parse a Yes/No column into a boolean column.
 
        ```
              answers = Column.from_vector "answers" ["Yes", "No", "Yes"]
              parsed = answers.parse ..Boolean 'Yes|No'
        ```
+
+       Returns a Column
+
+             | answers |
+             |---------|
+             | True    |
+             | False   |
+             | True    |
 
        ## Errors
         - If the column is not a text column, an `Invalid_Value_Type` error is
@@ -1928,9 +2551,14 @@ type Column
        ```
              input = Column.from_vector "values" [Date.new 2020 12 21, Date.new 2023 4 25]
              input.format "yyyyMMdd"
-             # ==> ["20201221", "20230425"]
-
        ```
+
+       Returns a Column
+
+             | values   |
+             |----------|
+             | 20201221 |
+             | 20230425 |
 
        ### Format `Column` of `Dates`, using format strings in a second column.
 
@@ -1938,25 +2566,43 @@ type Column
              input = Column.from_vector "values" [Date.new 2020 12 21, Date.new 2023 4 25]
              formats = Column.from_vector "formats" ["yyyyMMdd", "dd-MM-yyyy"]
              input.format formats
-             # ==> ["20201221", "25-04-2023"]
-
        ```
+
+       Returns a Column
+
+             | values     |
+             |------------|
+             | 20201221   |
+             | 25-04-2023 |
 
        ### Format a `Column` of `Integers` in the format `"#,##0.00"`.
 
        ```
              input = Column.from_vector "values" [100000000, 2222, 3]
              input.format "#,##0.00"
-             # ==> ["100,000,000.00", "2,222.00", "3.00"]
        ```
+
+       Returns a Column
+
+             | values         |
+             |----------------|
+             | 100,000,000.00 |
+             | 2,222.00       |
+             | 3.00           |
 
        ### Format a `Column` of `Booleans` in the format `"t|f"`.
 
        ```
              input = Column.from_vector "values" [True, False]
              input.format "t|f"
-             # ==> ["t", "f"]
        ```
+
+       Returns a Column
+
+             | values |
+             |--------|
+             | t      |
+             | f      |
 
        ### Format a `Column` of numbers, using both decimal point / digit
          separators and a Locale.
@@ -1964,8 +2610,9 @@ type Column
        ```
              input = Column.from_vector "values" ["100000000", "2222", "3"] . parse numeric_type
              input.format "#,##0.00" locale=(Locale.new "fr")
-             # ==> ["100 000 000,00", "2 222,00", "3,00"]
        ```
+
+       Returns a Column
 
        ## Errors
         - If the format is incorrectly formed, or if some values in the column
@@ -2152,6 +2799,16 @@ type Column
              example_map = Examples.integer_column.map (x -> x * x)
        ```
 
+       Returns a Column
+
+             | Integer |
+             |---------|
+             | 1       |
+             | 16      |
+             | 64      |
+             | 4       |
+             | 25      |
+
        ## Errors
         - If any of the values returned by `function` do not fit the expected
           value type, an `Invalid_Value_Type` error is raised.
@@ -2233,6 +2890,17 @@ type Column
 
              example_rename = Examples.integer_column.rename "My Numbers"
        ```
+
+       Returns a Column
+
+             | My Numbers |
+             |------------|
+             | 1          |
+             | 4          |
+             | 8          |
+             | 2          |
+             | 5          |
+
     rename self name:Text -> Column & Any ! Illegal_Argument =
         self.implementation.rename self name
 
@@ -2250,6 +2918,11 @@ type Column
 
              example_name = Examples.text_column_2.name
        ```
+
+       Returns a Text
+
+             "Text"
+
     name self -> Text =
         self.implementation.name self
 
@@ -2267,6 +2940,11 @@ type Column
 
              example_row_count = Examples.text_column_2.row_count
        ```
+
+       Returns an Integer
+
+             5
+
     row_count self -> Integer =
         self.implementation.row_count self
 
@@ -2284,6 +2962,11 @@ type Column
 
              example_count_nothing = Examples.text_column_2.count_nothing
        ```
+
+       Returns an Integer
+
+             0
+
     count_nothing self -> Integer =
         self.implementation.count_nothing self
 
@@ -2301,6 +2984,11 @@ type Column
 
              example_count = Examples.text_column_2.count
        ```
+
+       Returns an Integer
+
+             5
+
     count self -> Integer =
         self.implementation.count self
 
@@ -2324,6 +3012,11 @@ type Column
 
              example_at = Examples.integer_column.at 0
        ```
+
+       Returns an Integer
+
+             1
+
     @index (self-> Numeric_Input minimum=0 maximum=self.row_count-1)
     at self index:Integer=0 -> Any | Nothing ! Index_Out_Of_Bounds =
         self.implementation.at self index
@@ -2346,6 +3039,11 @@ type Column
 
              example_at = Examples.integer_column.get 0 -1
        ```
+
+       Returns an Integer
+
+             1
+
     @index (self-> Numeric_Input minimum=0 maximum=self.row_count-1)
     get self index:Integer=0 ~default=Nothing -> Any | Nothing =
         self.implementation.get self index default
@@ -2380,6 +3078,11 @@ type Column
 
              example_to_vector = Examples.integer_column.to_vector
        ```
+
+       Returns a Vector
+
+             [1, 4, 8, 2, 5]
+
     to_vector self -> Vector =
         self.implementation.to_vector self
 
@@ -2441,6 +3144,17 @@ type Column
 
              example_to_table = Examples.integer_column.to_table
        ```
+
+       Returns a Table
+
+             | Integer |
+             |---------|
+             | 1       |
+             | 4       |
+             | 8       |
+             | 2       |
+             | 5       |
+
     to_table self -> Table | Any =
         # FIXME Table | Any is a workaround until Table becomes a base type like Column
         self.implementation.to_table self
@@ -2479,8 +3193,17 @@ type Column
              import Standard.Examples
 
              example_sort = Examples.integer_column.sort
-
        ```
+
+       Returns a Column
+
+             | Integer |
+             |---------|
+             | 1       |
+             | 2       |
+             | 4       |
+             | 5       |
+             | 8       |
 
        ### Sorting a column in descending order, placing missing values at the
          top of the resulting column.
@@ -2490,8 +3213,17 @@ type Column
 
              example_sort =
                  Examples.integer_column.sort Sort_Direction.Descending missing_last=False
-
        ```
+
+       Returns a Column
+
+             | Integer |
+             |---------|
+             | 8       |
+             | 5       |
+             | 4       |
+             | 2       |
+             | 1       |
 
        ### Sorting `column` in ascending order, using a custom comparison
          function.
@@ -2503,6 +3235,17 @@ type Column
                  my_compare a b = Ordering.compare a.abs b.abs
                  Examples.decimal_column.sort by=my_compare
        ```
+
+       Returns a Column
+
+             | Decimal |
+             |---------|
+             | 1.0     |
+             | -2.1    |
+             | 2.3     |
+             | -10.1   |
+             | Nothing |
+
     sort self order:Sort_Direction=..Ascending missing_last:Boolean=True (by : ((left : Any) -> (right : Any) -> Ordering) | Nothing = Nothing) -> Column & Any =
         self.implementation.sort self order missing_last by
 
@@ -2528,18 +3271,28 @@ type Column
        ```
              table = Table.new [["Name", ["Alice", "Bob", "Charlie"]]]
              column = table.get "Name"
-             ## The take returns "Alice"
              first_row = column.take (..First 1)
        ```
+
+       Returns a Column
+
+             | Name  |
+             |-------|
+             | Alice |
 
        ### Select the last row from the "Name" Column.
 
        ```
              table = Table.new [["Name", ["Alice", "Bob", "Charlie"]]]
              column = table.get "Name"
-             ## The take returns "Charlie"
              last_row = column.take (..Last 1)
        ```
+
+       Returns a Column
+
+             | Name    |
+             |---------|
+             | Charlie |
 
        ## Errors
         - If the range is out of bounds, an `Index_Out_Of_Bounds` error is
@@ -2588,6 +3341,11 @@ type Column
 
              example_first = Examples.integer_column.first
        ```
+
+       Returns an Integer
+
+             1
+
     first self -> Any ! Index_Out_Of_Bounds =
         self.implementation.first self
 
@@ -2607,6 +3365,11 @@ type Column
 
              example_last = Examples.integer_column.last
        ```
+
+       Returns an Integer
+
+             5
+
     last self -> Any ! Index_Out_Of_Bounds =
         self.implementation.last self
 
@@ -2625,6 +3388,17 @@ type Column
 
              example_reverse = Examples.integer_column.reverse_rows
        ```
+
+       Returns a Column
+
+             | Integer |
+             |---------|
+             | 5       |
+             | 2       |
+             | 8       |
+             | 4       |
+             | 1       |
+
     reverse_rows self -> Column & Any =
         self.implementation.reverse_rows self
 
@@ -2643,6 +3417,17 @@ type Column
 
              example_duplicate_count = Examples.integer_column.duplicate_count
        ```
+
+       Returns a Column
+
+             | duplicate_count([Integer]) |
+             |----------------------------|
+             | 0                          |
+             | 0                          |
+             | 0                          |
+             | 0                          |
+             | 0                          |
+
     duplicate_count self -> Column & Any =
         self.implementation.duplicate_count self
 

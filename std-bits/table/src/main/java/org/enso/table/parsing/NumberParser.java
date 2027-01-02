@@ -155,7 +155,8 @@ public class NumberParser extends IncrementalDatatypeParser {
   NumberParser forColumn(ColumnStorage<String> column, boolean mustFitAll) {
     var meanings = separators.meanings();
     var chosen = meanings.get(0);
-    if (meanings.size() > 1) {
+    // Without a separator in the column, every meaning reads it alike.
+    if (meanings.size() > 1 && anyHasSeparator(column)) {
       var context = Context.getCurrent();
       long fewestFailures = Long.MAX_VALUE;
       for (var meaning : meanings) {
@@ -163,8 +164,9 @@ public class NumberParser extends IncrementalDatatypeParser {
         long failures = 0;
         for (long i = 0; i < column.getSize() && failures < fewestFailures; i++) {
           var text = column.getItemBoxed(i);
-          // Only a cell with a separator in it can be read in one way and not in another.
-          if (text != null && hasSeparator(text) && !reads(candidate, text)) {
+          // In order, as the column is read: the first sign settles how negatives are written. A
+          // cell with neither a separator nor a sign says nothing of either, in any meaning.
+          if (text != null && (hasSeparator(text) || hasSign(text)) && !reads(candidate, text)) {
             failures++;
             if (mustFitAll) {
               break;
@@ -189,6 +191,31 @@ public class NumberParser extends IncrementalDatatypeParser {
         allowExponentialNotation,
         chosen,
         readLargeWholeNumbers);
+  }
+
+  private static boolean anyHasSeparator(ColumnStorage<String> column) {
+    var context = Context.getCurrent();
+    for (long i = 0; i < column.getSize(); i++) {
+      var text = column.getItemBoxed(i);
+      if (text != null && hasSeparator(text)) {
+        return true;
+      }
+      context.safepoint();
+    }
+    return false;
+  }
+
+  /** Whether the text has a character that says how negative numbers are written. */
+  private static boolean hasSign(String text) {
+    for (int i = 0; i < text.length(); i++) {
+      switch (text.charAt(i)) {
+        case '-', '+', '(' -> {
+          return true;
+        }
+        default -> {}
+      }
+    }
+    return false;
   }
 
   private static boolean hasSeparator(String text) {

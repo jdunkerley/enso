@@ -555,3 +555,92 @@ describe('a node that is given a height', () => {
     expect(ctx.drawn('n').y).toBe(100 + 250 + 32)
   })
 })
+
+describe('a node that is given a width', () => {
+  /** `n` is beside `b`, and `m` is below it, further right than `b` reaches by itself. */
+  const BESIDE = { ...COLUMN, n: home(ROW.x + 50, 100), m: home(ROW.x + 50, 170) }
+  const setup = async (places: Parameters<typeof setupHomes>[0] = BESIDE) => {
+    const ctx = setupHomes(places)
+    onTestFinished(() => ctx.scope.stop())
+    await ctx.settle()
+    return ctx
+  }
+  /** What `GraphNode` reports once the items are drawn that there is room for. */
+  const measured = (ctx: HomesCtx, width: number | undefined, content = width ?? 0) => {
+    const id = ctx.nodeId('b')
+    if (width == null) ctx.store.nodeFittedWidths.delete(id)
+    else ctx.store.nodeFittedWidths.set(id, { given: width, content, line: ROW.x })
+    ctx.store.nodeBareSizes.set(id, new Vec2(Math.max(content, width ?? ROW.x), ROW.y))
+  }
+  const setWidth = (ctx: HomesCtx, width: number | undefined, content?: number) =>
+    ctx.step(async () => {
+      ctx.store.setNodeWidth(ctx.nodeId('b'), width)
+      await nextTick()
+      measured(ctx, width, content)
+    })
+  const places = (ctx: HomesCtx) => [ctx.drawn('n').xy(), ctx.drawn('m').xy()]
+  const AT_HOME = [
+    { x: ROW.x + 50, y: 100 },
+    { x: ROW.x + 50, y: 170 },
+  ]
+  /** To the right, though `b` lies over the home of `n` now. */
+  const pushed = (width: number) => [{ x: width + 32, y: 100 }, AT_HOME[1]]
+
+  test('pushes what is beside it, until it is narrow again, and that undoes', async () => {
+    const ctx = await setup()
+    await setWidth(ctx, 500.4)
+    expect(ctx.metadata('b')?.get('position')).toMatchObject({ w: 500 })
+    expect(places(ctx)).toEqual(pushed(500))
+    await setWidth(ctx, 400)
+    expect(places(ctx)).toEqual(pushed(400))
+    await setWidth(ctx, undefined)
+    expect(ctx.metadata('b')?.get('position')).not.toHaveProperty('w')
+    expect(places(ctx)).toEqual(AT_HOME)
+    await ctx.undoStep()
+    expect(ctx.node('b')?.width).toBe(400)
+    measured(ctx, 400)
+    await ctx.settle()
+    expect(places(ctx)).toEqual(pushed(400))
+    await ctx.redoStep()
+    expect(ctx.node('b')?.width).toBeUndefined()
+    expect(ctx.strayWrites).toEqual([])
+  })
+
+  test('has the room it needs, where that is more than it was given', async () => {
+    const ctx = await setup()
+    await setWidth(ctx, 400, 430)
+    expect(places(ctx)).toEqual(pushed(430))
+  })
+
+  test('makes the same room when the project is opened again, before and after it is measured', async () => {
+    const ctx = await setup()
+    await setWidth(ctx, 400)
+    const again = setupHomes({}, { from: ctx.module.doc })
+    onTestFinished(() => again.scope.stop())
+    await again.settle()
+    expect(places(again)).toEqual(pushed(400))
+    measured(again, 400)
+    await again.settle()
+    expect(places(again)).toEqual(pushed(400))
+  })
+
+  test('has the room of its rows while its arguments are in rows, and then that of its width', async () => {
+    const ctx = await setup()
+    await setWidth(ctx, 400)
+    await ctx.rows(true)
+    expect(ctx.drawn('n').x).toBe(Math.max(ctx.rowsSize.b.x + 32, ROW.x + 50))
+    await ctx.rows(false)
+    expect(places(ctx)).toEqual(pushed(400))
+  })
+
+  test('has its height too', async () => {
+    const ctx = await setup()
+    await setWidth(ctx, 400)
+    await ctx.step(() => ctx.store.setNodeHeight(ctx.nodeId('b'), 90))
+    expect(ctx.metadata('b')?.get('position')).toMatchObject({ h: 90, w: 400 })
+    // `m` is below it, now that it is wide, and is in its way.
+    expect(ctx.drawn('m').y).toBe(100 + 90 + 32)
+    await ctx.move({ b: new Vec2(0, 90) })
+    expect(ctx.metadata('b')?.get('position')).toMatchObject({ h: 90, w: 400 })
+  })
+})
