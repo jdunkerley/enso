@@ -5,11 +5,17 @@
 //
 //     node tools/ci/check-write-operation.mjs [repo-root]
 
-import { readdirSync, readFileSync } from 'node:fs'
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const STDLIB = 'distribution/lib/Standard'
+
+/**
+ * Where the MCP write guard reads the positions `write_operation` has: by function name, the
+ * numbers of the positional argument, not counting `self`, that would set it.
+ */
+export const POSITIONS_FILE = 'app/gui/src/project-view/mcp/writeOperationPositions.json'
 
 /** Libraries that only test. */
 const SKIPPED_LIBRARIES = new Set(['Test', 'Database_Test_Suite', 'Examples'])
@@ -289,12 +295,72 @@ export function readSources(root) {
   return sources
 }
 
+/** The arguments of a signature after the function's name, without `self` and the return type. */
+function parameters(head) {
+  const words = []
+  let depth = 0
+  let quote = null
+  let word = ''
+  for (const c of head.trim()) {
+    if (quote) {
+      if (c === quote) quote = null
+    } else if (c === '"' || c === "'") quote = c
+    else if ('([{'.includes(c)) depth++
+    else if (')]}'.includes(c)) depth--
+    if (c === ' ' && depth === 0 && !quote) {
+      if (word) words.push(word)
+      word = ''
+    } else word += c
+  }
+  if (word) words.push(word)
+  const end = words.indexOf('->')
+  const named = words.slice(0, end < 0 ? words.length : end)
+  // `private name self a b` has two words before its arguments.
+  return named.slice(named[0] === 'private' ? 2 : 1).filter((word) => word !== 'self')
+}
+
+/** The positions of `write_operation` in the functions of `sources`, by name. */
+export function positionsOf(sources) {
+  const positions = new Map()
+  for (const [file, source] of Object.entries(sources)) {
+    for (const definition of definitions(file, source)) {
+      const name = definition.id.slice(definition.id.lastIndexOf('.') + 1)
+      const index = parameters(definition.head).findIndex((p) =>
+        /^\(?write_operation/.test(p),
+      )
+      // The helper is refused by its name.
+      if (index < 0 || name === 'with_write_operation') continue
+      positions.set(name, (positions.get(name) ?? new Set()).add(index + 1))
+    }
+  }
+  return Object.fromEntries(
+    [...positions.keys()].sort().map((name) => [name, [...positions.get(name)].sort((a, b) => a - b)]),
+  )
+}
+
+const positionsText = (positions) => `${JSON.stringify(positions, null, 2)}${'\x0a'}`
+
 export function checkWriteOperation(root) {
-  return checkDefinitions(readSources(root))
+  const sources = readSources(root)
+  const problems = checkDefinitions(sources)
+  // Compared as data: Prettier decides how the file is laid out.
+  const recorded = JSON.stringify(
+    JSON.parse(readFileSync(path.join(root, POSITIONS_FILE), 'utf8')),
+  )
+  if (recorded !== JSON.stringify(positionsOf(sources)))
+    problems.push(
+      `${POSITIONS_FILE}: does not match the library; ` +
+        'regenerate it with `node tools/ci/check-write-operation.mjs --write`',
+    )
+  return problems
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const problems = checkWriteOperation(path.resolve(process.argv[2] ?? '.'))
+  const write = process.argv.includes('--write')
+  const root = path.resolve(process.argv.slice(2).find((arg) => arg !== '--write') ?? '.')
+  if (write)
+    writeFileSync(path.join(root, POSITIONS_FILE), positionsText(positionsOf(readSources(root))))
+  const problems = checkWriteOperation(root)
   for (const problem of problems) console.error(problem)
   if (problems.length) process.exit(1)
 }

@@ -16,7 +16,7 @@
     - to_js_object self -> Standard.Base.Any.Any
     - to_matrix self -> Standard.Base.Any.Any
     - to_vector self -> Standard.Base.Any.Any
-    - write self path:Standard.Base.System.File.Generic.Writable_File.Writable_File flags:Standard.Base.Any.Any= -> Standard.Base.Any.Any
+    - write self path:Standard.Base.System.File.Generic.Writable_File.Writable_File flags:Standard.Base.Any.Any= write_operation:Standard.Base.Data.Boolean.Boolean= -> Standard.Base.Any.Any
 - type Image_Comparator
     - compare x:Standard.Base.Any.Any y:Standard.Base.Any.Any -> Standard.Base.Any.Any
     - hash x:Standard.Base.Any.Any -> Standard.Base.Any.Any

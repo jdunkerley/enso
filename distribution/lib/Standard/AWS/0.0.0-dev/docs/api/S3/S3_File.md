@@ -4,11 +4,11 @@
     - / self subpath:Standard.Base.Any.Any -> Standard.Base.Any.Any
     - bucket self -> Standard.Base.Data.Text.Text
     - can_write_into_parent self -> Standard.Base.Data.Boolean.Boolean
-    - copy_to self destination:Standard.Base.System.File.Generic.File_Like.File_Like replace_existing:Standard.Base.Data.Boolean.Boolean= -> Standard.Base.Any.Any
-    - create_directory self -> Standard.Base.Any.Any
+    - copy_to self destination:Standard.Base.System.File.Generic.File_Like.File_Like replace_existing:Standard.Base.Data.Boolean.Boolean= write_operation:Standard.Base.Data.Boolean.Boolean= -> Standard.Base.Any.Any
+    - create_directory self write_operation:Standard.Base.Data.Boolean.Boolean= -> Standard.Base.Any.Any
     - creation_time self -> Standard.Base.Any.Any
-    - delete self recursive:Standard.Base.Data.Boolean.Boolean= -> Standard.Base.Any.Any
-    - delete_if_exists self recursive:Standard.Base.Data.Boolean.Boolean= -> Standard.Base.Any.Any
+    - delete self recursive:Standard.Base.Data.Boolean.Boolean= write_operation:Standard.Base.Data.Boolean.Boolean= -> Standard.Base.Any.Any
+    - delete_if_exists self recursive:Standard.Base.Data.Boolean.Boolean= write_operation:Standard.Base.Data.Boolean.Boolean= -> Standard.Base.Any.Any
     - exists self -> Standard.Base.Any.Any
     - extension self -> Standard.Base.Any.Any
     - is_data_link self -> Standard.Base.Data.Boolean.Boolean
@@ -19,7 +19,7 @@
     - key self -> Standard.Base.Data.Text.Text
     - last_modified_time self -> Standard.Base.Any.Any
     - list self name_filter:Standard.Base.Data.Text.Text= recursive:Standard.Base.Data.Boolean.Boolean= -> Standard.Base.Any.Any
-    - move_to self destination:Standard.Base.System.File.Generic.File_Like.File_Like replace_existing:Standard.Base.Data.Boolean.Boolean= -> Standard.Base.Any.Any
+    - move_to self destination:Standard.Base.System.File.Generic.File_Like.File_Like replace_existing:Standard.Base.Data.Boolean.Boolean= write_operation:Standard.Base.Data.Boolean.Boolean= -> Standard.Base.Any.Any
     - name self -> Standard.Base.Any.Any
     - new uri:Standard.Base.Data.Text.Text= credentials:Standard.AWS.AWS_Credential.AWS_Credential= -> Standard.Base.Any.Any
     - parent self -> Standard.Base.Any.Any

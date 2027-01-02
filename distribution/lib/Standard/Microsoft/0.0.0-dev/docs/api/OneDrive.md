@@ -3,11 +3,11 @@
 - type OneDrive
     - new path:Standard.Base.Data.Text.Text= credential:(Standard.Base.System.File.File|Standard.Base.Enso_Cloud.Enso_Secret.Enso_Secret|Standard.Microsoft.Microsoft365_Credential.Microsoft365_Credential)= -> Standard.Microsoft.OneDrive.OneDrive_File
     - root credential:(Standard.Base.System.File.File|Standard.Base.Enso_Cloud.Enso_Secret.Enso_Secret|Standard.Microsoft.Microsoft365_Credential.Microsoft365_Credential)= -> Standard.Microsoft.OneDrive.OneDrive_File
-    - write source:Standard.Base.Any.Any= destination:(Standard.Base.Data.Text.Text|Standard.Microsoft.OneDrive.OneDrive_File)= credential:(Standard.Base.System.File.File|Standard.Base.Enso_Cloud.Enso_Secret.Enso_Secret|Standard.Microsoft.Microsoft365_Credential.Microsoft365_Credential)= -> Standard.Microsoft.OneDrive.OneDrive_File
+    - write source:Standard.Base.Any.Any= destination:(Standard.Base.Data.Text.Text|Standard.Microsoft.OneDrive.OneDrive_File)= credential:(Standard.Base.System.File.File|Standard.Base.Enso_Cloud.Enso_Secret.Enso_Secret|Standard.Microsoft.Microsoft365_Credential.Microsoft365_Credential)= write_operation:Standard.Base.Data.Boolean.Boolean= -> Standard.Microsoft.OneDrive.OneDrive_File
 - type OneDrive_File
     - / self subpath:Standard.Base.Any.Any -> Standard.Base.Any.Any
     - can_write_into_parent self -> Standard.Base.Data.Boolean.Boolean
-    - copy_to self destination:Standard.Base.System.File.Generic.File_Like.File_Like replace_existing:Standard.Base.Data.Boolean.Boolean= -> Standard.Base.Any.Any
+    - copy_to self destination:Standard.Base.System.File.Generic.File_Like.File_Like replace_existing:Standard.Base.Data.Boolean.Boolean= write_operation:Standard.Base.Data.Boolean.Boolean= -> Standard.Base.Any.Any
     - creation_time self -> Standard.Base.Any.Any
     - exists self -> Standard.Base.Data.Boolean.Boolean
     - extension self -> Standard.Base.Any.Any

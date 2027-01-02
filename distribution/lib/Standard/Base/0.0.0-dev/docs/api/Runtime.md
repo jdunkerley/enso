@@ -10,6 +10,7 @@
     - name self -> Standard.Base.Any.Any
     - with_disabled self ~action:Standard.Base.Any.Any -> Standard.Base.Any.Any
     - with_enabled self ~action:Standard.Base.Any.Any -> Standard.Base.Any.Any
+    - with_write_operation self write_operation:Standard.Base.Data.Boolean.Boolean ~inputs:Standard.Base.Any.Any ~action:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - type Stack_Trace_Element
     - Value name:Standard.Base.Any.Any source_location:Standard.Base.Any.Any
     - to_display_text self -> Standard.Base.Any.Any

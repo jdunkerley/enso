@@ -2,7 +2,12 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { checkDefinitions, checkWriteOperation, HELP } from './check-write-operation.mjs'
+import {
+  checkDefinitions,
+  checkWriteOperation,
+  HELP,
+  positionsOf,
+} from './check-write-operation.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 
@@ -102,4 +107,14 @@ test('a function that always needs Write says so and has no option', () => {
 `
   assert.deepEqual(problemsOf(source('It has no `write_operation` option.'), lists), [])
   assert.match(problemsOf(source('Removes.'), lists)[0], /its help must say/)
+})
+
+test('the positions count the arguments after the name, without self', () => {
+  const source = `type A
+    save self path (format : Text = "a b") write_operation:Boolean=True = path
+    create name:Text write_operation:Boolean=True -> Nothing = name
+
+Text.save self a b=[] (write_operation : Boolean = True) = a
+`
+  assert.deepEqual(positionsOf({ 'Lib/A.enso': source }), { create: [2], save: [3] })
 })

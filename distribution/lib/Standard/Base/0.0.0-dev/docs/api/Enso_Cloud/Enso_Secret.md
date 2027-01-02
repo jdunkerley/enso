@@ -15,7 +15,7 @@
     - to_text self -> Standard.Base.Any.Any
     - value_type self -> Standard.Base.Data.Text.Text
 - type Enso_Secret
-    - create name:Standard.Base.Data.Text.Text value:Standard.Base.Data.Text.Text parent:(Standard.Base.Enso_Cloud.Enso_File.Enso_File|Standard.Base.Nothing.Nothing)= -> Standard.Base.Any.Any
+    - create name:Standard.Base.Data.Text.Text value:Standard.Base.Data.Text.Text parent:(Standard.Base.Enso_Cloud.Enso_File.Enso_File|Standard.Base.Nothing.Nothing)= write_operation:Standard.Base.Data.Boolean.Boolean= -> Standard.Base.Any.Any
     - credential_service_name self -> (Standard.Base.Data.Text.Text|Standard.Base.Nothing.Nothing)
     - delete self -> Standard.Base.Any.Any
     - exists name:Standard.Base.Data.Text.Text parent:(Standard.Base.Enso_Cloud.Enso_File.Enso_File|Standard.Base.Nothing.Nothing)= -> Standard.Base.Any.Any

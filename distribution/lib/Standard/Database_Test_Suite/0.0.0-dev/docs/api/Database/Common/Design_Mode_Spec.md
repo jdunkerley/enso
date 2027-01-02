@@ -8,3 +8,4 @@
     - teardown self -> Standard.Base.Any.Any
     - values self -> Standard.Base.Any.Any
 - add_specs suite_builder:Standard.Test.Suite.Suite_Builder prefix:Standard.Base.Data.Text.Text create_connection_fn:Standard.Base.Any.Any setup:Standard.Base.Any.Any -> Standard.Base.Any.Any
+- add_write_operation_specs suite_builder:Standard.Test.Suite.Suite_Builder prefix:Standard.Base.Data.Text.Text create_connection_fn:Standard.Base.Any.Any -> Standard.Base.Any.Any

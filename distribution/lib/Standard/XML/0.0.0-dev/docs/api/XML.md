@@ -27,7 +27,7 @@
     - to_js_object self -> Standard.Base.Data.Json.JS_Object!Standard.XML.XML.XML_Error
     - to_table self -> Standard.Table.Table.Table!Standard.Base.Errors.Common.Type_Error
     - to_text self -> Standard.Base.Data.Text.Text
-    - write self path:Standard.Base.System.File.Generic.Writable_File.Writable_File= encoding:Standard.Base.Data.Text.Encoding.Encoding= on_existing_file:Standard.Base.System.File.Existing_File_Behavior.Existing_File_Behavior= include_xml_declaration:Standard.Base.Data.Boolean.Boolean= on_problems:Standard.Base.Errors.Problem_Behavior.Problem_Behavior= -> Standard.Base.System.File.File
+    - write self path:Standard.Base.System.File.Generic.Writable_File.Writable_File= encoding:Standard.Base.Data.Text.Encoding.Encoding= on_existing_file:Standard.Base.System.File.Existing_File_Behavior.Existing_File_Behavior= include_xml_declaration:Standard.Base.Data.Boolean.Boolean= on_problems:Standard.Base.Errors.Problem_Behavior.Problem_Behavior= write_operation:Standard.Base.Data.Boolean.Boolean= -> Standard.Base.System.File.File
 - type XML_Element
     - at self key:(Standard.Base.Data.Text.Text|Standard.Base.Data.Numbers.Integer)= -> (Standard.Base.Data.Text.Text|Standard.XML.XML.XML_Element|(Standard.Base.Data.Vector.Vector (Standard.Base.Data.Text.Text|Standard.XML.XML.XML_Element)))!(Standard.Base.Errors.No_Such_Key.No_Such_Key|Standard.Base.Errors.Common.Index_Out_Of_Bounds|Standard.XML.XML.XML_Error)
     - attribute self name:Standard.Base.Data.Text.Text= ~if_missing:Standard.Base.Any.Any= -> (Standard.Base.Data.Text.Text|Standard.Base.Any.Any)!Standard.XML.XML.XML_Error
@@ -50,7 +50,7 @@
     - to_js_object self -> Standard.Base.Data.Json.JS_Object!Standard.XML.XML.XML_Error
     - to_table self -> Standard.Table.Table.Table!Standard.Base.Errors.Common.Type_Error
     - to_text self -> Standard.Base.Data.Text.Text
-    - write self path:Standard.Base.System.File.Generic.Writable_File.Writable_File= encoding:Standard.Base.Data.Text.Encoding.Encoding= on_existing_file:Standard.Base.System.File.Existing_File_Behavior.Existing_File_Behavior= include_xml_declaration:Standard.Base.Data.Boolean.Boolean= on_problems:Standard.Base.Errors.Problem_Behavior.Problem_Behavior= -> Standard.Base.System.File.File
+    - write self path:Standard.Base.System.File.Generic.Writable_File.Writable_File= encoding:Standard.Base.Data.Text.Encoding.Encoding= on_existing_file:Standard.Base.System.File.Existing_File_Behavior.Existing_File_Behavior= include_xml_declaration:Standard.Base.Data.Boolean.Boolean= on_problems:Standard.Base.Errors.Problem_Behavior.Problem_Behavior= write_operation:Standard.Base.Data.Boolean.Boolean= -> Standard.Base.System.File.File
 - type XML_Error
     - Other error:Standard.Base.Data.Text.Text
     - Parse_Error line_number:Standard.Base.Data.Numbers.Integer column_number:Standard.Base.Data.Numbers.Integer
