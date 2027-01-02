@@ -579,10 +579,18 @@ type Redshift_Dialect
    ---
 make_dialect_operations =
     postgres_ops = Postgres_Dialect.postgres.get_dialect_operations
-    overrides = [["COUNT_DISTINCT", agg_count_distinct], ["COUNT_DISTINCT_INCLUDE_NULL", agg_count_distinct_include_null], ["GROUP_NUMBER_STANDARD_DEVIATION_POPULATION", make_group_number_standard_deviation "STDDEV_POP"], ["GROUP_NUMBER_STANDARD_DEVIATION_SAMPLE", make_group_number_standard_deviation "STDDEV_SAMP"], ["RUNTIME_ERROR", make_runtime_error_op], ["REVERSE", Base_Generator.make_function "reverse"], _make_pad "PAD_LEFT", _make_pad "PAD_RIGHT", index_of, last_index_of, ln, log10, sinh, cosh, tanh, ["ROUND", Base_Generator.make_function "ROUND"], regex_match, ["REPLACE", Postgres_Dialect.make_replace (x->x) (x->x) (_-> x-> x)]]
+    overrides = [["COUNT_DISTINCT", agg_count_distinct], ["COUNT_DISTINCT_INCLUDE_NULL", agg_count_distinct_include_null], ["GROUP_NUMBER_STANDARD_DEVIATION_POPULATION", make_group_number_standard_deviation "STDDEV_POP"], ["GROUP_NUMBER_STANDARD_DEVIATION_SAMPLE", make_group_number_standard_deviation "STDDEV_SAMP"], ["RUNTIME_ERROR", make_runtime_error_op], ["REVERSE", Base_Generator.make_function "reverse"], _make_pad "PAD_LEFT", _make_pad "PAD_RIGHT", index_of, last_index_of, ln, log10, sinh, cosh, tanh, ["ROUND_FLOAT", Base_Generator.make_function "ROUND"], mod_op, regex_match, ["REPLACE", Postgres_Dialect.make_replace (x->x) (x->x) (_-> x-> x)]]
     stats = [agg_median, agg_percentile]
     my_mappings = overrides + stats + first_last_aggregators + concat_ops
     postgres_ops.extend_with my_mappings
+
+## ---
+   private: true
+   ---
+   A plain `numeric` has no decimal places in Redshift, so it is not done as in
+   PostgreSQL.
+mod_op = Base_Generator.lift_binary_op "MOD" x-> y->
+    (x ++ " - TRUNC(CAST(" ++ x ++ " AS double precision) / CAST(" ++ y ++ " AS double precision)) * " ++ y).paren
 
 ## ---
    private: true

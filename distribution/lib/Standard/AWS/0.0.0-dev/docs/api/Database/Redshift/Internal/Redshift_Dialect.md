@@ -47,6 +47,7 @@
 - make_dialect_operations -> Standard.Base.Any.Any
 - make_group_number_standard_deviation stddev_variant:Standard.Base.Data.Text.Text arguments:Standard.Base.Data.Vector.Vector -> Standard.Base.Any.Any
 - make_runtime_error_op arguments:Standard.Base.Any.Any -> Standard.Base.Any.Any
+- mod_op -> Standard.Base.Any.Any
 - redshift -> Standard.Base.Any.Any
 - redshift_dialect_name -> Standard.Base.Any.Any
 - regex_match -> Standard.Base.Any.Any

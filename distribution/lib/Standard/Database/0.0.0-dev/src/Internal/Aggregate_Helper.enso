@@ -16,7 +16,6 @@ import project.Internal.DB_Wrapped_Error.DB_Wrapped_Error
 import project.Internal.IR.Internal_Column.Internal_Column
 import project.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
 import project.Internal.IR.SQL_IR_Source.SQL_IR_Source
-import project.Internal.IR.Traversal_Helpers
 import project.Internal.SQL_Type_Reference.SQL_Type_Reference
 from project.Errors import Aggregation_Requires_Order
 
@@ -189,18 +188,21 @@ private _key_columns (aggregates : Vector (Pair Text Aggregate_Column)) -> Vecto
         Aggregate_Column.Group_By column _ -> [column:Internal_Column]
         _ -> []
 
-## Gives the table and the aggregates back, such that each key is a column of
-   the table and has no constant in it.
+## Gives the table and the aggregates back, such that each key is a column that
+   the table has, and not one that is computed.
 
-   A constant of a key is sent once for the selected column and once for the
-   `GROUP BY`, as two parameters, which a database does not know to be the same.
-   So what is computed is computed in a subquery, in columns with names of their
-   own, and grouped by name. The names of the result are in `aggregates`.
+   A computed key would be written once for the selected column and once for the
+   `GROUP BY`. A database does not always know that the two are the same: a
+   constant in them is sent as two parameters. So what is computed is computed in
+   a subquery, in columns with names of their own, and grouped by name. The names
+   of the result are in `aggregates`.
 private _with_plain_keys table:DB_Table (aggregates : Vector (Pair Text Aggregate_Column)) -> Pair =
     table_columns = table.internal_columns
     is_same a b = a.name == b.name && a.expression == b.expression
     is_of_table column = table_columns.any (is_same column)
-    is_plain column = is_of_table column && (_has_constant column.expression . not)
+    is_plain column = case column.expression of
+        SQL_IR_Expression.Column _ _ -> is_of_table column
+        _ -> False
     if _key_columns aggregates . all is_plain then Pair.new table aggregates else
         inputs = Vector.build builder->
             remember column =
@@ -220,14 +222,6 @@ private _with_plain_keys table:DB_Table (aggregates : Vector (Pair Text Aggregat
         remap_order column = wrapped.make_column (remap column)
         Pair.new wrapped <| aggregates.map pair->
             Pair.new pair.first (map_column_inputs remap pair.second remap_order)
-
-private _has_constant expression -> Boolean =
-    constants = Traversal_Helpers.traverse_and_accumulate _constant_of expression
-    constants.not_empty
-
-private _constant_of node = case node of
-    SQL_IR_Expression.Constant _ -> [node]
-    _ -> Nothing
 
 ## ---
    private: true
