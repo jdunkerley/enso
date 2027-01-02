@@ -82,21 +82,21 @@ final class InferredDoubleBuilder extends DoubleBuilder implements BuilderWithRe
     isLongCompactedAsDouble = new BitSet();
   }
 
+  /** The value at a valid row as it was appended: a whole number is not rounded to its double. */
+  private Object appendedValue(int i) {
+    if (isLongCompactedAsDouble.get(i)) {
+      return (long) getData(i);
+    }
+    if (rawData != null && i < rawData.length && rawData[i] != null) {
+      return rawData[i];
+    }
+    return getData(i);
+  }
+
   @Override
   public void copyDataTo(Object[] items) {
-    int rawN = rawData == null ? 0 : rawData.length;
     for (int i = 0; i < currentSize; i++) {
-      if (!isValid(i)) {
-        items[i] = null;
-      } else {
-        if (isLongCompactedAsDouble.get(i)) {
-          items[i] = (long) getData(i);
-        } else if (i < rawN && rawData[i] != null) {
-          items[i] = rawData[i];
-        } else {
-          items[i] = getData(i);
-        }
-      }
+      items[i] = isValid(i) ? appendedValue(i) : null;
     }
 
     // Since we are retyping to Mixed, the precision loss warnings should not be inherited - thus we
@@ -114,8 +114,7 @@ final class InferredDoubleBuilder extends DoubleBuilder implements BuilderWithRe
   @Override
   public InferredDoubleBuilder appendLong(long integer) {
     double convertedFloatValue = (double) integer;
-    boolean isLossy = integer != (long) convertedFloatValue;
-    if (isLossy) {
+    if (isLostAsDouble(integer, convertedFloatValue)) {
       setRaw(currentSize, integer);
       precisionLossAggregator.reportIntegerPrecisionLoss(integer, convertedFloatValue);
     } else {
@@ -139,14 +138,20 @@ final class InferredDoubleBuilder extends DoubleBuilder implements BuilderWithRe
       appendLong(NumericConverter.coerceToLong(o));
     } else if (o instanceof BigInteger bigInteger) {
       setRaw(currentSize, bigInteger);
-      appendDouble(convertBigIntegerToDouble(bigInteger));
+      appendConverted(convertBigIntegerToDouble(bigInteger));
     } else if (o instanceof BigDecimal bigDecimal) {
       setRaw(currentSize, bigDecimal);
-      appendDouble(convertBigDecimalToDouble(bigDecimal));
+      appendConverted(convertBigDecimalToDouble(bigDecimal));
     } else {
       throw new ValueTypeMismatchException(FloatType.FLOAT_64, o);
     }
     return this;
+  }
+
+  private void appendConverted(double value) {
+    // A number too large for any double is infinite, which no decimal can be.
+    hasNonFinite |= !Double.isFinite(value);
+    appendDouble(value);
   }
 
   @Override
@@ -188,10 +193,12 @@ final class InferredDoubleBuilder extends DoubleBuilder implements BuilderWithRe
         if (!isValid(i)) {
           res.appendNulls(1);
         } else {
-          BigDecimal bigDecimal = BigDecimal.valueOf(getData(i));
-          res.append(bigDecimal);
+          var value = appendedValue(i);
+          res.append(value instanceof Double d ? BigDecimal.valueOf(d) : value);
         }
       }
+      // The decimals hold the integers exactly: nothing is lost after all.
+      precisionLossAggregator.detachFromParent();
       return res;
     } else {
       throw new UnsupportedOperationException();

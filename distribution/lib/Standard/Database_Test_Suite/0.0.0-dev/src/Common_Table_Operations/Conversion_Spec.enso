@@ -322,9 +322,8 @@ add_conversion_specs suite_builder setup =
 
                 c = t.at "X" . cast Value_Type.Integer
                 c.value_type . should_equal Value_Type.Integer
-                # As a float it is 2^63, one more than an integer can be. Memory makes it the largest one.
-                largest = if setup.is_database then Nothing else max_long
-                c.to_vector . should_equal [1, 2, largest, Nothing, min_long, Nothing, 4]
+                # In a Float column `max_long` is 2^63, one past the largest Integer.
+                c.to_vector . should_equal [1, 2, Nothing, Nothing, min_long, Nothing, 4]
                 warning = Problems.expect_warning Conversion_Failure c
                 warning.to_display_text . should_contain "could not be converted"
                 warning.to_display_text . should_contain too_big_double.to_text
