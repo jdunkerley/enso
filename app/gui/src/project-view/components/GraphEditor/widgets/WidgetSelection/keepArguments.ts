@@ -1,16 +1,19 @@
 /**
  * @file What a dropdown's new choice takes over from the arguments written for the one it replaces
- * (#1187): those of the same parameter name, so the author of a type decides what carries over.
+ * (#1187): those of the same parameter name, so the author of a type decides what carries over; and
+ * the main value, which constructors of one type may call differently (`mainRename`).
  * The names come from the definitions of both choices; a positional argument has the name of the
  * old choice's parameter. A value that cannot fit its new parameter is dropped, and one whose type
  * is not known is kept. Nothing is written that the user did not write.
  */
 import type { ProjectNameStore } from '$/providers/openedProjects/projectNames'
 import type { SuggestionDb } from '$/providers/openedProjects/suggestionDatabase'
+import { isRequiredArgument } from '$/providers/openedProjects/suggestionDatabase/argument'
 import {
   entryDisplayPath,
   entryHasOwner,
   entryIsStatic,
+  SuggestionKind,
   type CallableSuggestionEntry,
   type ConstructorSuggestionEntry,
   type MethodSuggestionEntry,
@@ -158,6 +161,33 @@ function fits(types: readonly ProjectPath[], declared: string, context: ChoiceCo
 }
 
 /**
+ * The argument a constructor is about: the one it requires, or, when it requires none, the only one
+ * it has.
+ */
+function mainParameter(definition: Definition): SuggestionEntryArgument | undefined {
+  if (definition.kind !== SuggestionKind.Constructor) return
+  const parameters = definition.arguments
+  const required = parameters.filter((p) => !p.hasDefault || isRequiredArgument(p))
+  if (required.length === 1) return required[0]
+  return required.length === 0 && parameters.length === 1 ? parameters[0] : undefined
+}
+
+/**
+ * The names of the main parameters of two choices, when the value of the one is the value of the
+ * other under another name (`..Equal to=x`, `..Less than=x`): constructors of one type, whose main
+ * parameters are declared with the same type, neither having a parameter of the other's name.
+ */
+function mainRename(from: Definition, to: Definition): { from: string; to: string } | undefined {
+  const [old, next] = [mainParameter(from), mainParameter(to)]
+  if (!old || !next || old.reprType !== next.reprType || !from.memberOf.equals(to.memberOf)) return
+  const has = ({ arguments: parameters }: Definition, name: string) =>
+    parameters.some((p) => p.name === name)
+  // (This also rules out two of one name, which are kept by it.)
+  if (has(from, next.name) || has(to, old.name)) return
+  return { from: old.name, to: next.name }
+}
+
+/**
  * The code a choice writes in place of `current`, with the arguments it takes over: they are moved
  * within `edit`, so that they stay the same expressions. `undefined` if there is nothing to take
  * over (the choice is written as it is), `'unchanged'` if the choice is the current one and nothing
@@ -192,10 +222,12 @@ export function choiceKeepingArguments(
   const values = writtenArguments(written, oldDefinition)
   // What the choice writes itself (`(..Delimited ',')`) is what the user chose.
   const own = writtenArguments(choice.args, newDefinition)
+  const renamed = mainRename(oldDefinition, newDefinition)
   const kept = new Map<string, Written>()
   for (const parameter of newDefinition.arguments) {
     if (own.some((o) => o.parameter.name === parameter.name)) continue
-    const argument = values.find((v) => v.parameter.name === parameter.name)
+    const oldName = renamed?.to === parameter.name ? renamed.from : parameter.name
+    const argument = values.find((v) => v.parameter.name === oldName)
     if (argument == null) continue
     const type = literalType(argument.value)
     const types = type ? [type] : context.valueTypes(argument.value)

@@ -26,9 +26,13 @@ const FILTER = 'Standard.Base.Data.Filter_Condition.Filter_Condition'
 const JOIN = 'Standard.Table.Join_Condition.Join_Condition'
 
 function suggestionDb() {
-  const constructor = (type: string, name: string, args: [string, string][]) =>
+  /** An argument with a third part has that default. */
+  const constructor = (type: string, name: string, args: [string, string, string?][]) =>
     makeConstructor(`${type}.${name}`, {
-      args: args.map(([arg, reprType]) => makeArgument(arg, reprType)),
+      args: args.map(([arg, reprType, defaultValue]) => ({
+        ...makeArgument(arg, reprType),
+        ...(defaultValue == null ? {} : { hasDefault: true, defaultValue }),
+      })),
     })
   return SuggestionDb.createMock([
     makeModule('Standard.Base.Data.Filter_Condition'),
@@ -43,13 +47,24 @@ function suggestionDb() {
     constructor(FILTER, 'Less', [['than', ANY]]),
     constructor(FILTER, 'Is_Nothing', []),
     constructor(FILTER, 'Contains', [
-      ['substring', ANY],
-      ['case_sensitivity', CASE],
+      ['substring', ANY, 'Missing_Argument.throw "substring"'],
+      ['case_sensitivity', CASE, '..Default'],
     ]),
     constructor(FILTER, 'Starts_With', [
-      ['prefix', ANY],
-      ['case_sensitivity', CASE],
+      ['prefix', ANY, 'Missing_Argument.throw "prefix"'],
+      ['case_sensitivity', CASE, '..Default'],
     ]),
+    constructor(FILTER, 'Between', [
+      ['lower', ANY],
+      ['upper', ANY],
+    ]),
+    constructor(FILTER, 'Is_In', [
+      ['values', ANY, '[]'],
+      ['keep_or_remove', ANY, '..Keep'],
+    ]),
+    constructor(FILTER, 'Ends_Like', [['suffix', ANY, "''"]]),
+    constructor(FILTER, 'Like_Text', [['pattern', TEXT]]),
+    constructor(JOIN, 'Raw', [['sql', ANY]]),
     constructor(FILTER, 'Text_Equal', [['to', TEXT]]),
     constructor(FILTER, 'Number_Or_Text', [['to', `${INTEGER} | ${TEXT}`]]),
     constructor(FILTER, 'File_Equal', [['to', FILE]]),
@@ -99,14 +114,25 @@ test.each`
   ${'(..Equal 5)'}                             | ${'..Not_Equal'}                | ${'..Not_Equal 5'}
   ${'..Equal to=5'}                            | ${'..Not_Equal'}                | ${'..Not_Equal to=5'}
   ${'..Equal (a + b)'}                         | ${'..Not_Equal'}                | ${'..Not_Equal (a + b)'}
-  ${"..Contains 'a' ..Insensitive"}            | ${'..Starts_With'}              | ${'..Starts_With case_sensitivity=..Insensitive'}
+  ${"..Contains 'a' ..Insensitive"}            | ${'..Starts_With'}              | ${"..Starts_With 'a' ..Insensitive"}
   ${'..Contains case_sensitivity=..Sensitive'} | ${'..Starts_With'}              | ${'..Starts_With case_sensitivity=..Sensitive'}
   ${'..Equal 5'}                               | ${'..Both'}                     | ${'..Both to=5'}
   ${'..Both 1 2'}                              | ${'..Where'}                    | ${'..Where 2 1'}
   ${'Filter_Condition.Equal 5'}                | ${'Filter_Condition.Not_Equal'} | ${'Filter_Condition.Not_Equal 5'}
   ${'..Equal 5'}                               | ${"(..Contains 'z')"}           | ${undefined}
   ${"..Contains 'a' ..Insensitive"}            | ${"(..Contains 'z')"}           | ${"..Contains 'z' ..Insensitive"}
-  ${'..Equal 5'}                               | ${'..Less'}                     | ${undefined}
+  ${'..Equal 5'}                               | ${'..Less'}                     | ${'..Less 5'}
+  ${'..Equal to=x'}                            | ${'..Less'}                     | ${'..Less than=x'}
+  ${'(..Less than=x)'}                         | ${'..Equal'}                    | ${'..Equal to=x'}
+  ${'..Equal x'}                               | ${'..Contains'}                 | ${'..Contains x'}
+  ${'..Equal x'}                               | ${'..Ends_Like'}                | ${'..Ends_Like x'}
+  ${'..Ends_Like x'}                           | ${'..Less'}                     | ${'..Less x'}
+  ${'..Equal x'}                               | ${'..Between'}                  | ${undefined}
+  ${'..Between 1 2'}                           | ${'..Less'}                     | ${undefined}
+  ${'..Equal x'}                               | ${'..Is_In'}                    | ${undefined}
+  ${'..Is_In [1]'}                             | ${'..Equal'}                    | ${undefined}
+  ${'..Equal x'}                               | ${'..Like_Text'}                | ${undefined}
+  ${'..Equal x'}                               | ${'Join_Condition.Raw'}         | ${undefined}
   ${'..Equal 5'}                               | ${'..Is_Nothing'}               | ${undefined}
   ${'..Equal'}                                 | ${'..Not_Equal'}                | ${undefined}
   ${'..Is_Nothing'}                            | ${'..Equal'}                    | ${undefined}
