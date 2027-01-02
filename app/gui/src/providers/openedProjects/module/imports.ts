@@ -490,7 +490,10 @@ function referencedTypeNames(scope: Ast.Ast): string[] {
 }
 
 /** Names the module binds: assignments, functions, and what its imports bring in by name. */
-function boundNames(moduleRoot: Ast.BodyBlock, existingImports: readonly AbstractImport[]) {
+export function boundNames(
+  moduleRoot: Ast.BodyBlock,
+  existingImports: readonly AbstractImport[],
+): Set<string> {
   const bound = new Set<string>()
   for (const { from, imported } of existingImports) {
     if (imported.kind === 'Module') {
