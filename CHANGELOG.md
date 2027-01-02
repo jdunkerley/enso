@@ -781,6 +781,9 @@
   tests as the built-in ones. The suite is not in the IDE installer; for now it
   can be used only from a source build of the repository, and publishing it for
   libraries outside the repository is tracked in #502.][492]
+- [`cross_tab` and `transpose` work on tables in PostgreSQL, DuckDB, SQLite and
+  SQL Server, without reading the table first. The names of the new columns are
+  read when the component runs, up to 250 of them.][1325]
 - [Connection, file format, return type and e-mail dropdowns list the installed
   libraries' choices, even those not imported yet][465]
 - [SQL Server tables support `distinct`, row numbers, `take`, `drop` and
@@ -885,6 +888,7 @@
 [977]: https://github.com/jdunkerley/enso/pull/977
 [1305]: https://github.com/jdunkerley/enso/pull/1305
 [1171]: https://github.com/jdunkerley/enso/pull/1171
+[1325]: https://github.com/jdunkerley/enso/pull/1325
 [1231]: https://github.com/jdunkerley/enso/pull/1231
 [976]: https://github.com/jdunkerley/enso/pull/976
 [1222]: https://github.com/jdunkerley/enso/pull/1222

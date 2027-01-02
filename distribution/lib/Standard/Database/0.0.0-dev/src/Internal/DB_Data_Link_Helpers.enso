@@ -7,6 +7,7 @@ from Standard.Table import Table
 
 import project.Connection.Connection_Options.Connection_Options
 import project.Dialects.Dialect.Temp_Table_Style
+import project.Internal.Common.Reshape_Helpers
 import project.Internal.Data_Link_Setup.DB_Data_Link_Type
 import project.Internal.IR.SQL_IR_From_Part.SQL_IR_From_Part
 
@@ -29,10 +30,12 @@ save_table_as_data_link table destination on_existing_file:Existing_File_Behavio
         Error.throw (Illegal_Argument.Error "Saving a Table as data link is currently not supported in this backend.")
 
     result = data_link_setup.save_as_data_link destination on_existing_file (link_type_of_table table)
+    with_warning = if Reshape_Helpers.has_columns_from_data table.context . not then result else
+        Warning.attach (Illegal_State.Error "The columns that `cross_tab` made are those of the data as it is now. The data link keeps them: it leaves out what is added later under other names.") result
     referred_temporary_tables = _find_referred_temporary_tables table.connection table.context
-    if referred_temporary_tables.is_nothing then result else
+    if referred_temporary_tables.is_nothing then with_warning else
         warning = Illegal_State.Error "The saved query seems to refer to tables "+referred_temporary_tables.to_text+" which are temporary. Such tables may cease to exist once the session is closed, so the saved data link will no longer be valid and will fail to open."
-        Warning.attach warning result
+        Warning.attach warning with_warning
 
 
 ## ---

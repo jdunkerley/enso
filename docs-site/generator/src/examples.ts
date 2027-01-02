@@ -187,7 +187,8 @@ const SIDE_EFFECTS: Record<SideEffect, RegExp> = {
     /\.write\b|\bwrite_|\bData\.write\b|(?<!Request)\.delete\b|\bdelete_|\bmove_to\b|\bcopy_to\b|\bcreate_directory\b|\bwith_output_stream\b/,
   process:
     /\breadln\b|\b(Runtime|System)\.exit\b|\bsleep\b|\bProcess\.(run|new_builder)\b|\badd_to_class_path\b/,
-  database: /\b(Database|Generic_JDBC_Connection)\.connect\b|\bEnso_(Secret|User|File)\b/,
+  database:
+    /\b(Database|Generic_JDBC_Connection)\.connect\b(?! \(?(DuckDB|SQLite)\.In_Memory\b)|\bEnso_(Secret|User|File)\b/,
 }
 
 /**

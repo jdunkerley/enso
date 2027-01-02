@@ -598,6 +598,16 @@ run_union_tests group_builder setup call_union =
         t4.at "A" . to_vector . should_equal [Nothing, '2', '3']
         t4.at "A" . value_type . should_equal Value_Type.Char
 
+    if setup.is_database && (setup.flagged ..Supports_Decimal_Type) then group_builder.specify "should have room for whole numbers, and for numbers with more digits, among numbers with few" <|
+        few = table_builder [["A", [1.25]]] . cast "A" (Value_Type.Decimal 6 2)
+        whole = table_builder [["A", [10000]]]
+        more = table_builder [["A", [0.0625]]] . cast "A" (Value_Type.Decimal 7 4)
+        most = table_builder [["A", [4]]] . cast "A" (Value_Type.Decimal 38 0)
+        [[few, whole], [whole, few], [few, whole, more], [more, few, whole], [most, few], [few, most, more]].each tables->
+            result = tables.first.union (tables.drop 1)
+            expected = tables.flat_map t-> t.at "A" . to_vector
+            result.at "A" . to_vector . map .to_float . should_equal_ignoring_order (expected.map .to_float)
+
     group_builder.specify "will use the _output_ column name in the warnings when matching by position (so input names may differ)" <|
         t1 = table_builder [["A", [1]]]
         t2 = table_builder [["B", ["a"]]]

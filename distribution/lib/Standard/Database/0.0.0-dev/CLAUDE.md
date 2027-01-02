@@ -69,6 +69,23 @@ raw = conn.query (..Raw_SQL "SELECT id, name FROM users WHERE active = true")
   (`DB_Table.schema_of_trivial_query`): without it, it would change the table of
   the same name in the connection's own schema. `drop_table`, `truncate_table`
   and the uploads take a name, which the database resolves as `query` does.
+- `src/Internal/Common/Reshape_Helpers.enso` — `cross_tab` and `transpose`, for
+  every dialect that answers yes to `Feature.Reshape`. It is plain SQL, with no
+  `PIVOT` or `UNPIVOT`, and adds no operation to a dialect.
+  - `cross_tab` queries the names of its columns at once, when it is called, and
+    at most 250 of them. Names are made in Enso from the values read, never by a
+    cast in the database, by the rule of `CrossTabIndex.java` in memory.
+  - It aggregates by group and name with `Aggregate_Helper.build_aggregates`,
+    and picks each value with `MAX(CASE …)` around that. So a new aggregate
+    works by itself. One that gives 0 for no rows has to be in `_is_count`.
+  - A name is compared in the type of its column (`_is_value`): the value read
+    from a time without a zone, a `real` or an enum is not equal to it in the
+    database.
+  - The order of the table is a row number in the innermost query, and the
+    result is ordered by the smallest one of its rows. A table with a limit
+    keeps its `ORDER BY` there, or each query could take other rows.
+  - Inner columns have neutral names: SQLite cannot read a column named `True`
+    or `False` from a subquery.
 - **Reads while writing is disabled** may run SQL that writes: a user's raw SQL,
   which some backends also run to learn its columns, or a function or condition
   given as SQL. The SQL built from them is marked
@@ -104,6 +121,10 @@ raw = conn.query (..Raw_SQL "SELECT id, name FROM users WHERE active = true")
   `take`) wraps it with `DB_Table.as_ordered_subquery`, not `as_subquery`: a
   database promises an order only by the `ORDER BY` of the outermost query (SQL
   Server ignores one in a subquery).
+- `Concatenate` orders its rows inside the function (`CONCAT_IN_ORDER`, for
+  PostgreSQL and DuckDB), by a row number that `Aggregate_Helper` adds to the
+  table. A sorted subquery is not enough: DuckDB puts 400,000 rows together in
+  several threads, and the text then began in the middle.
 - A column of a subquery, a union or a literal table is called
   `name_in_subquery name` inside of it (`SQL_IR_Source.enso`), not `name`:
   SQLite cannot read one named `True` or `False` there.

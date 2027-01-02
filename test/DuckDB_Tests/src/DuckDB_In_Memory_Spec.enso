@@ -120,6 +120,22 @@ add_specs suite_builder =
         group_builder.specify "Report the DuckDB version" <|
             connect.version.starts_with "v" . should_be_true
 
+        group_builder.specify "Concatenate and Array_Agg of many rows follow the order of the table" <|
+            # More rows than DuckDB gives to one thread, in another order than they are stored in.
+            connect.execute "CREATE OR REPLACE TABLE many_rows AS SELECT (i * 7919) % 400009 AS id, (i * 7919) % 400009 % 2 AS g, (i * 7919) % 400009 % 4 // 2 AS n, CAST((i * 7919) % 400009 AS VARCHAR) AS t FROM range(400009) s(i)"
+            table = connect.query "many_rows" . sort "id"
+            Panic.with_finalizer (connect.drop_table "many_rows") <|
+                # Each step between two ids of a cell is 4, so an id that is out of order shows.
+                is_sorted ids = ids.length > 50000 && (1.up_to ids.length . all i-> ids.at i > (ids.at i-1))
+                ids_of text = text.split "," . map Integer.parse
+                grouped = table.aggregate ["g"] [..Concatenate "t" separator=","] . read
+                grouped.at 1 . to_vector . all (text-> is_sorted (ids_of text)) . should_be_true
+                by_formula = table.set (expr "[id] % 2") "k" . aggregate ["k"] [..Concatenate "t" separator=","] . read
+                by_formula.at 1 . to_vector . all (text-> is_sorted (ids_of text)) . should_be_true
+                pivot = table.cross_tab "g" "n" [..Concatenate "t" separator=",", ..Array_Agg "id"] . read
+                [1, 3].each i-> pivot.at i . to_vector . all (text-> is_sorted (ids_of text)) . should_be_true
+                [2, 4].each i-> pivot.at i . to_vector . all (ids-> is_sorted (Vector.from_polyglot_array ids.getArray)) . should_be_true
+
     suite_builder.group "DuckDB_Appender" group_builder->
         connect = Database.connect DuckDB.In_Memory
         connect.drop_table "test_table" if_exists=True

@@ -11,7 +11,7 @@
     - to_display_text self -> Standard.Base.Any.Any
     - to_text self -> Standard.Base.Any.Any
 - type Clashing_Column_Name
-    - Error provided_name:Standard.Base.Data.Text.Text clashing_name:Standard.Base.Data.Text.Text
+    - Error provided_name:Standard.Base.Data.Text.Text clashing_name:Standard.Base.Data.Text.Text is_from_data:Standard.Base.Data.Boolean.Boolean=
     - to_display_text self -> Standard.Base.Any.Any
 - type Column_Count_Exceeded
     - Error limit:Standard.Base.Data.Numbers.Integer column_count:Standard.Base.Data.Numbers.Integer

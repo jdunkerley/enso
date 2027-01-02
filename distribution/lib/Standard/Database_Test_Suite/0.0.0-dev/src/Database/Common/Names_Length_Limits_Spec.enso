@@ -475,15 +475,24 @@ add_specs suite_builder prefix create_connection_func setup =
                     db_table = src.select_into_database_table data.connection (Name_Generator.random_name "first-row-as-names") temporary=True primary_key=[]
                     db_table.use_first_row_as_names . should_fail_with Unsupported_Database_Operation
 
-            group_builder.specify "should fail other operations that create new columns if the column names are too long" <|
+            group_builder.specify "should shorten the names of the columns that cross_tab and transpose create" <|
                 name_a = "x" * (max_column_name_length + 1) + "A"
                 name_b = "x" * (max_column_name_length + 1) + "B"
                 src = Table.new [["X", [name_a, name_b, name_a]], ["Y", [4, 5, 6]]]
                 db_table = src.select_into_database_table data.connection (Name_Generator.random_name "cross-tab") temporary=True primary_key=[]
+                case setup.is_feature_supported ..Reshape of
+                    False ->
+                        db_table.cross_tab group_by=[] names="X" . should_fail_with Unsupported_Database_Operation
+                        db_table.transpose attribute_column_name=name_a . should_fail_with Unsupported_Database_Operation
+                    True ->
+                        t1 = db_table.cross_tab group_by=[] names="X"
+                        Problems.expect_warning Truncated_Column_Names t1
+                        t1.column_count . should_equal 2
+                        t1.column_names.distinct.length . should_equal 2
+                        t1.column_names.each name-> name.length . should_equal max_column_name_length
+                        t1.read.rows.first.to_vector . should_equal [2, 1]
 
-                Test.with_clue "cross_tab test will have to be amended once it is implemented: " <|
-                    db_table.cross_tab group_by=[] names="X" . should_fail_with Unsupported_Database_Operation
-
-                Test.with_clue "transpose test will have to be amended once it is implemented: " <|
-                    db_table.transpose attribute_column_name=name_a . should_fail_with Unsupported_Database_Operation
-                    db_table.transpose value_column_name=name_a . should_fail_with Unsupported_Database_Operation
+                        t2 = db_table.transpose attribute_column_name=name_a value_column_name=name_b
+                        Problems.expect_warning Truncated_Column_Names t2
+                        t2.column_count . should_equal 2
+                        t2.row_count . should_equal 6

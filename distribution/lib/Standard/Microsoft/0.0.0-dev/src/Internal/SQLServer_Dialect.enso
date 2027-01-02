@@ -337,6 +337,7 @@ type SQLServer_Dialect
             Feature.Replace -> True
             Feature.Merge -> True
             Feature.Cross_Join -> True
+            Feature.Reshape -> True
             Feature.Column_Operations -> True
             Feature.Distinct -> True
             # Off: it replaces by regular expression, and SQL Server 2022 has no `REGEXP_REPLACE`.

@@ -6,6 +6,8 @@ from Standard.Table import Aggregate_Column, expr
 import Standard.Table.Expression.Expression_Error
 from Standard.Table.Errors import all
 
+from Standard.Database.Errors import Unsupported_Database_Operation
+
 
 from Standard.Test import all
 
@@ -27,9 +29,18 @@ type Data
 
 add_specs suite_builder setup =
     prefix = setup.prefix
-    db_todo = if setup.is_database.not then Nothing else "Table.cross_tab is not implemented yet in Database."
+    is_supported = setup.is_feature_supported ..Reshape
+    ## Such a database takes texts for equal that are not: with another case, with
+       blanks at the end, or any two emoji. Values under them are one column.
+    merges_names = if setup.flagged ..Case_Sensitive_Text_Comparison then Nothing else
+        "The collation of the database takes some of the names for the same."
     table_builder = setup.table_builder
-    suite_builder.group prefix+"Table.cross_tab" pending=db_todo group_builder->
+    suite_builder.group prefix+"Table.cross_tab where the database does not support it" pending=(if is_supported then "It is supported.") group_builder->
+        group_builder.specify "is a clear error" <|
+            t = table_builder [["Key", ["x", "y"]], ["Value", [1, 2]]]
+            t.cross_tab [] "Key" . should_fail_with Unsupported_Database_Operation
+
+    suite_builder.group prefix+"Table.cross_tab" pending=(if is_supported.not then "Table.cross_tab is not supported by this database.") group_builder->
         data = Data.setup setup.table_builder
         group_builder.specify "should cross_tab counts by default using first column as names" <|
             t1 = data.table.cross_tab [] "Key"
@@ -72,7 +83,7 @@ add_specs suite_builder setup =
             t2.at "z" . to_vector . should_equal [2]
 
         group_builder.specify "should allow a grouping" <|
-            t1 = data.table2.cross_tab ["Group"] "Key"
+            t1 = data.table2.cross_tab ["Group"] "Key" . sort "Group"
             t1.column_names . should_equal ["Group", "x", "y", "z"]
             t1.row_count . should_equal 2
             t1.at "Group" . to_vector . should_equal ["A", "B"]
@@ -81,7 +92,7 @@ add_specs suite_builder setup =
             t1.at "z" . to_vector . should_equal [1, 1]
 
         group_builder.specify "should allow a grouping by Aggregate_Column" <|
-            t1 = data.table2.cross_tab [Aggregate_Column.Group_By "Group"] "Key"
+            t1 = data.table2.cross_tab [Aggregate_Column.Group_By "Group"] "Key" . sort "Group"
             t1.column_names . should_equal ["Group", "x", "y", "z"]
             t1.row_count . should_equal 2
             t1.at "Group" . to_vector . should_equal ["A", "B"]
@@ -102,7 +113,7 @@ add_specs suite_builder setup =
             t1.at "z" . to_vector . should_equal [1, 0]
 
         group_builder.specify "should allow a grouping by text" <|
-            t1 = data.table2.cross_tab "Group" "Key"
+            t1 = data.table2.cross_tab "Group" "Key" . sort "Group"
             t1.column_names . should_equal ["Group", "x", "y", "z"]
             t1.row_count . should_equal 2
             t1.at "Group" . to_vector . should_equal ["A", "B"]
@@ -189,7 +200,7 @@ add_specs suite_builder setup =
             t1.at "2" . to_vector . should_equal [2]
             t1.at "3" . to_vector . should_equal [2]
 
-        group_builder.specify "should correctly handle uncommon characters in fields becoming column names" <|
+        group_builder.specify "should correctly handle uncommon characters in fields becoming column names" pending=merges_names <|
             table = table_builder [["Key", ["💡🎉🌻", "ąęź", "ąęź", '\n\n', "😊", "😊", "🌻", "😊", "🌻", " "]], ["Value", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]]]
             t1 = table.cross_tab [] "Key" . sort_columns
             t1.column_names . should_equal ['\n\n', ' ', 'ąęź', '🌻', '💡🎉🌻', '😊']
@@ -210,7 +221,7 @@ add_specs suite_builder setup =
             t1.at "1.5" . to_vector . should_equal [2]
             t1.at "2.5" . to_vector . should_equal [2]
 
-            t2 = t.cross_tab ["X"] "Z"
+            t2 = t.cross_tab ["X"] "Z" . sort "X"
             Problems.expect_warning Floating_Point_Equality t2
             t2.column_names . should_equal ["X", "a", "b"]
             t2.row_count . should_equal 2
@@ -246,15 +257,17 @@ add_specs suite_builder setup =
 
         group_builder.specify "should fail gracefully if an effective column name would contain invalid characters" <|
             table = table_builder [["Key", ['x', 'x', 'y\0', '\0', 'y\0', 'z', 'z', 'z', 'z']], ["Value", [1, 2, 3, 4, 5, 6, 7, 8, 9]]]
-            r1 = table.cross_tab [] "Key"
-            r1.should_fail_with Invalid_Column_Names
-            r1.catch.to_display_text . should_contain "cannot contain the NUL character"
+            # Not every database can hold such a text.
+            if setup.is_database.not || table.is_error.not then
+                r1 = table.cross_tab [] "Key"
+                r1.should_fail_with Invalid_Column_Names
+                r1.catch.to_display_text . should_contain "cannot contain the NUL character"
 
             r2 = data.table2.cross_tab [] "Key" values=[Aggregate_Column.Average "Value" as='x\0']
             r2.should_fail_with Invalid_Column_Names
             r2.catch.to_display_text . should_contain "cannot contain the NUL character"
 
-        group_builder.specify "should fail gracefully if an effective column name would be empty or null" <|
+        group_builder.specify "should fail gracefully if an effective column name would be empty or null" pending=merges_names <|
             table = table_builder [["Key", [" ", "x", "x", "x", "", "", "", "y", "y"]], ["Value", [1, 2, 3, 4, 5, 6, 7, 8, 9]]]
             r1 = table.cross_tab [] "Key"
             r1.should_fail_with Invalid_Column_Names
@@ -268,5 +281,10 @@ add_specs suite_builder setup =
         group_builder.specify "should fail gracefully if producing too many columns in a table" <|
             table = table_builder [["Key", 0.up_to 25000 . to_vector]]
             r1 = table.cross_tab [] "Key"
-            r1 . should_fail_with Column_Count_Exceeded
-            r1.catch.column_count . should_equal 25000
+            case setup.is_database of
+                False ->
+                    r1 . should_fail_with Column_Count_Exceeded
+                    r1.catch.column_count . should_equal 25000
+                True ->
+                    r1.should_fail_with Illegal_Argument
+                    r1.catch.to_display_text . should_contain "more than 250 columns"

@@ -244,6 +244,26 @@ postgres_specific_spec suite_builder create_connection_fn db_name setup =
             i.at "Items Count" . to_vector . should_equal [3, 1, 2, 3]
             i.at "Value Type" . to_vector . should_equal [default_text, Value_Type.Integer, Value_Type.Boolean, Value_Type.Float]
 
+        group_builder.specify "should pivot by every type, also of the user's own" <|
+            pivot_type = Name_Generator.random_name "pivot_status" . replace "-" "_"
+            data.connection.execute ('CREATE TYPE "' + pivot_type + '"' + " AS ENUM ('open', 'done')")
+            Panic.with_finalizer (data.connection.execute ('DROP TYPE "' + pivot_type + '"')) <|
+                check type value = Test.with_clue type+": " <|
+                    cast = "CAST(" + value + " AS " + type + ")"
+                    table = data.connection.query (..Raw_SQL ("SELECT " + cast + " AS n, 1 AS v UNION ALL SELECT " + cast + ", 2"))
+                    table.cross_tab [] "n" [..Count, ..Maximum "v"] . read . rows . first . to_vector . should_equal [2, 2]
+                check "real" "0.1"
+                check "double precision" "0.1"
+                check "numeric" "0.1"
+                check "numeric(6, 2)" "0.25"
+                check "timestamp" "'2024-07-01 10:00:00.123'"
+                check "timestamptz" "'2024-07-01 10:00:00.123+02'"
+                check "time" "'10:00:00.123'"
+                check "date" "'2024-07-01'"
+                check "varchar(10)" "'open'"
+                check "char(10)" "'open'"
+                check '"'+pivot_type+'"' "'open'"
+
         ## Aggregate
         group_builder.specify "should return Table information, also for aggregated results" <|
             i = data.t.aggregate columns=[Aggregate_Column.Concatenate "strs", Aggregate_Column.Sum "ints", Aggregate_Column.Count_Distinct "bools"] . column_info
@@ -956,6 +976,14 @@ add_table_specs suite_builder =
                                 table_link.should_succeed
                                 table_data = Data.read (temp_dir / "pg-table.datalink")
                                 table_data.at "B" . to_vector . should_equal [2]
+                                Problems.assume_no_problems table_link
+
+                                # The columns of a cross_tab are those of the data at that time.
+                                names = connection.query (..Raw_SQL 'SELECT \'x\' AS "N" UNION ALL SELECT \'y\'')
+                                pivot_link = (names.cross_tab [] "N").save_as_data_link (temp_dir / "pg-pivot")
+                                pivot_link.should_succeed
+                                Problems.expect_only_warning Illegal_State pivot_link . to_display_text . should_contain "leaves out what is added later"
+                                (Data.read (temp_dir / "pg-pivot.datalink")).column_names . should_equal ["x", "y"]
 
 with_secret name value callback =
     secret = Enso_Secret.create name+Random.uuid value
