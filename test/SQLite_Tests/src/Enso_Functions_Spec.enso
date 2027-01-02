@@ -4,6 +4,7 @@
 from Standard.Base import all
 
 from Standard.Table import all
+from Standard.Table.Errors import Arithmetic_Overflow
 
 from Standard.Database import all
 from Standard.Database.Errors import SQL_Error
@@ -73,7 +74,8 @@ add_specs suite_builder =
 
         group_builder.specify "text to numbers and Booleans, missing where it is none" <|
             formatter = Data_Formatter.Value decimal_point="." thousand_separator=","
-            texts = ["5", " +5 ", "-7", "007", "1,234", "1,234.5", "1.5", "1e3", "12,34", "1_000", "abc", "", "NaN", "9223372036854775807", "9223372036854775808", "True", " true ", "tRue", "FALSE", "yes", Nothing]
+            huge = "1" + "0".repeat 309
+            texts = ["5", " +5 ", "-7", "007", "1,234", "1,234.5", "1.5", "1e3", "12,34", "1_000", "abc", "", "NaN", "9223372036854775807", "9223372036854775808", "-9223372036854775808", huge, "-"+huge, "True", " true ", "tRue", "FALSE", "yes", Nothing]
             parsed type = in_memory texts (v-> formatter.parse v type on_problems=..Ignore)
 
             data.for_each texts 'enso_to_integer("x")' . should_equal (parsed Value_Type.Integer)
@@ -99,31 +101,31 @@ add_specs suite_builder =
                 data.for_each numbers 'enso_format_number("x", \''+format+'\', \'de\')' . should_equal (in_memory numbers (_.format format Locale.germany))
             data.value "enso_format_number(7, '000')" . should_equal "007"
 
-        group_builder.specify "the most common value of a group, the first of equally common ones" <|
-            table = Table.from_rows ["g", "v"] [["a", "x"], ["a", "y"], ["a", "y"], ["a", "x"], ["b", Nothing], ["b", "z"], ["c", Nothing], ["d", "1"], ["d", "2"]]
-            table.select_into_database_table data.connection "modes" temporary=True primary_key=[]
-            from_sql = data.connection.query (..Raw_SQL 'SELECT "g", enso_mode("v") AS "Mode v" FROM "modes" GROUP BY "g" ORDER BY "g"') . read
-            expected = table.aggregate ["g"] [..Mode "v"] . sort "g"
-            from_sql.at "Mode v" . to_vector . should_equal (expected.at "Mode v" . to_vector)
+        group_builder.specify "the most common value of a group, the smallest of equally common ones" <|
+            sql = '''
+                WITH t(g, v) AS (VALUES (1, 'x'), (1, 'y'), (1, 'y'), (1, 'x'), (2, NULL), (2, 'z'), (3, NULL), (4, 10), (4, 9), (4, 8.5), (5, '😀'), (5, '￮'), (6, 2), (6, 1), (6, 2.0))
+                SELECT enso_mode(v) AS m FROM t GROUP BY g ORDER BY g
+            data.connection.query (..Raw_SQL sql) . read . at "m" . to_vector . should_equal ["x", "z", Nothing, "8.5", '￮', "2"]
 
         group_builder.specify "the most common value of a window" <|
             sql = '''
                 WITH t(k, v) AS (VALUES (1, 'x'), (2, 'y'), (3, 'y'), (4, 'x'), (5, NULL), (6, 'x'))
                 SELECT enso_mode(v) OVER (ORDER BY k ROWS BETWEEN 2 PRECEDING AND CURRENT ROW) AS m FROM t ORDER BY k
-            data.connection.query (..Raw_SQL sql) . read . at "m" . to_vector . should_equal ["x", "x", "y", "y", "y", "x"]
+            data.connection.query (..Raw_SQL sql) . read . at "m" . to_vector . should_equal ["x", "x", "y", "y", "x", "x"]
 
-        group_builder.specify "the driver has `median` and `percentile_cont`, with the in-memory results" <|
-            numbers = [1, 4, 9, 16, Nothing, 25, 2]
-            table = Table.new [["v", numbers]]
-            expected = table.aggregate [] [..Median "v", ..Percentile 0.9 "v"] . rows . first . to_vector
-            table.select_into_database_table data.connection "numbers" temporary=True primary_key=[]
-            from_sql = data.connection.query (..Raw_SQL 'SELECT median("v") AS a, percentile_cont("v", 0.9) AS b FROM "numbers"') . read . rows . first . to_vector
-            from_sql.zip expected a-> b-> a.should_equal b epsilon=0.000000001
+        group_builder.specify "median, percentile and product of a running window" <|
+            sql = '''
+                WITH t(k, v) AS (VALUES (1, 4), (2, 1), (3, NULL), (4, 9), (5, 2))
+                SELECT enso_median(v) OVER w AS m, enso_percentile(v, 0.25) OVER w AS p, enso_product(v) OVER w AS x FROM t WINDOW w AS (ORDER BY k ROWS UNBOUNDED PRECEDING) ORDER BY k
+            result = data.connection.query (..Raw_SQL sql) . read
+            result.at "m" . to_vector . should_equal [4.0, 2.5, 2.5, 4.0, 3.0]
+            result.at "p" . to_vector . should_equal [4.0, 1.75, 1.75, 2.5, 1.75]
+            result.at "x" . to_vector . should_equal [4, 4, 4, 36, 72]
 
         group_builder.specify "wrong arguments give an error that says what is wrong" <|
             # `query` tries the first row, which is missing here, so the error is that of `read`.
-            error expression =
-                query = data.connection.query (..Raw_SQL "SELECT "+expression+" AS r FROM (SELECT NULL AS a UNION ALL SELECT 'b')")
+            error expression suffix="" =
+                query = data.connection.query (..Raw_SQL "SELECT "+expression+" AS r FROM (SELECT NULL AS a UNION ALL SELECT 'b')"+suffix)
                 query.should_succeed
                 result = query.read
                 result.should_fail_with SQL_Error
@@ -131,7 +133,8 @@ add_specs suite_builder =
             error "enso_regex_match(a, '[')" . should_contain "SQL error: enso_regex_match: `[` is not a valid regular expression: Unclosed character class."
             error "a REGEXP '('" . should_contain "SQL error: regexp: `(` is not a valid regular expression: Unclosed group."
             error "enso_upper(a, '?!')" . should_contain "SQL error: enso_upper: `?!` is not a language, such as `en-GB`."
-            error "enso_upper(CAST(a AS BLOB))" . should_contain "SQL error: enso_upper: It cannot be used with binary data."
+            error "enso_mode(CAST(a AS BLOB))" " GROUP BY a" . should_contain "SQL error: enso_mode: It cannot be used with binary data."
+            error "enso_product(a)" " GROUP BY a" . should_contain "SQL error: enso_product: `b` is not a number."
             error "enso_format_number(a, '0')" . should_contain "SQL error: enso_format_number: `b` is not a number."
 
         group_builder.specify "they cannot be written into the database, where other programs would meet them" <|
@@ -158,6 +161,101 @@ add_specs suite_builder =
             second.query (..Raw_SQL "SELECT enso_upper(a) AS r FROM t WHERE a REGEXP 'é'") . read . at "r" . to_vector . should_equal ["É"]
             second.close
             file.delete_if_exists
+
+    suite_builder.group "SQLite: operations that use Enso's own functions" group_builder->
+        data = Data_For_Functions.setup
+
+        group_builder.teardown <|
+            data.teardown
+
+        upload table name = table.select_into_database_table data.connection name temporary=True primary_key=[]
+
+        group_builder.specify "aggregates give what they give in memory, for many rows and groups" <|
+            # Numbers that look random, but are the same each time.
+            noise = 0.up_to 20000 . map i-> (i * 7919 + i * i * 31) % 10007
+            table = Table.new [["id", 0.up_to noise.length . to_vector], ["g", noise.map (_ % 37)], ["i", noise.map (x-> if x % 11 == 0 then Nothing else x % 101 - 50)], ["f", noise.map (x-> if x % 13 == 0 then Nothing else x / 8)], ["t", noise.map (x-> if x % 7 == 0 then Nothing else "é".repeat (x % 5) + (x % 23).to_text)]]
+            aggregates = [..Median "i", ..Median "f", ..Percentile 0.1 "f", ..Percentile 0.77 "i", ..Percentile 1 "f", ..First "i" order_by=["f", "id"] ignore_nothing=True, ..First "t" order_by=["t", "id"] ignore_nothing=False, ..First "t" order_by="id" ignore_nothing=True as="First not empty", ..Last "i" order_by="id" ignore_nothing=False, ..Last "i" order_by="id" ignore_nothing=True as="Last not empty", ..Last "f" order_by=[..Name "i" ..Descending, ..Name "id"] as="Last by two"]
+            uploaded = upload table "many"
+            expected = table.aggregate ["g"] aggregates on_problems=..Ignore . sort "g"
+            result = uploaded.aggregate ["g"] aggregates on_problems=..Ignore . sort "g" . read ..All_Rows
+            result.column_names . should_equal expected.column_names
+            expected.columns.each column->
+                from_sql = result.at column.name . to_vector
+                from_sql.zip column.to_vector a-> b->
+                    a.should_equal b
+
+        group_builder.specify "of equally good values, the smallest is given, whatever the other aggregates" <|
+            values = 0.up_to 5000 . map i-> (i * 7919 + i * i * 31) % 101
+            uploaded = upload (Table.new [["id", 0.up_to values.length . to_vector], ["g", values.map (_ % 17)], ["i", values.map (x-> x * x % 13)], ["t", values.map (x-> (x * 37 % 90 + 10).to_text)]]) "modes"
+            alone = uploaded.aggregate ["g"] [..Mode "i", ..Shortest "t", ..Longest "t"] . sort "g" . read ..All_Rows
+            among_others = uploaded.aggregate ["g"] [..First "id" order_by="i", ..Mode "i", ..Shortest "t", ..Longest "t"] . sort "g" . read ..All_Rows
+            ["Mode i", "Shortest t", "Longest t"].each name->
+                among_others.at name . to_vector . should_equal (alone.at name . to_vector)
+            # All texts have two characters.
+            alone.at "Shortest t" . to_vector . should_equal (alone.at "Longest t" . to_vector)
+
+        group_builder.specify "First and Last without missing values, where a group has no others" <|
+            table = Table.from_rows ["g", "k", "v"] [["a", 1, Nothing], ["a", 2, "x"], ["a", 3, "y"], ["a", 4, Nothing], ["b", 1, Nothing], ["c", 1, "z"]]
+            uploaded = upload table "missing"
+            result = uploaded.aggregate ["g"] [..First "v" order_by="k" ignore_nothing=False, ..First "v" order_by="k" ignore_nothing=True as="First value", ..Last "v" order_by="k" ignore_nothing=False, ..Last "v" order_by="k" ignore_nothing=True as="Last value"] . sort "g" . read
+            result.at "First v" . to_vector . should_equal [Nothing, Nothing, "z"]
+            result.at "First value" . to_vector . should_equal ["x", Nothing, "z"]
+            result.at "Last v" . to_vector . should_equal [Nothing, Nothing, "z"]
+            result.at "Last value" . to_vector . should_equal ["y", Nothing, "z"]
+
+        group_builder.specify "a product is exact, and an error where it is too large" <|
+            large = 3037000499
+            uploaded = upload (Table.new [["a", [large, large]], ["b", [large, large * 2]], ["c", [0, large]], ["f", [10.0^200, 10.0^200]]]) "products"
+            uploaded.aggregate [] [..Product "a"] . read . at 0 . to_vector . should_equal [large * large]
+            uploaded.aggregate [] [..Product "c"] . read . at 0 . to_vector . should_equal [0]
+            uploaded.aggregate [] [..Product "f"] . read . at 0 . to_vector . should_equal [Number.positive_infinity]
+            # The product of two of them is 2^63, which is too large, until the last one makes it fit.
+            limit = 4611686018427387904
+            [[limit, 2, -1], [limit, -1, 2], [-1, 2, limit]].each factors->
+                t = upload (Table.new [["x", factors]]) "limit"
+                t.aggregate [] [..Product "x"] . read . at 0 . to_vector . should_equal [-9223372036854775808]
+                data.connection.drop_table "limit"
+            t = upload (Table.new [["x", [large, large, large, large, 0]]]) "zero"
+            t.aggregate [] [..Product "x"] . read . at 0 . to_vector . should_equal [0]
+
+            r = uploaded.aggregate [] [..Product "b"] . read
+            r.should_fail_with SQL_Error
+            r.catch.to_display_text . should_contain "SQL error: enso_product: The product is too large for a whole number. Cast the column to Float first."
+
+        group_builder.specify "binary data in a column of texts is read as a text, as SQLite does" <|
+            data.connection.execute_update "CREATE TEMPORARY TABLE mixed(k INTEGER, t TEXT)"
+            data.connection.execute_update "INSERT INTO mixed VALUES (1, 'é'), (2, x'c3a962'), (3, NULL), (4, x'c3a962')"
+            table = data.connection.query "mixed" . sort "k"
+            column = table.at "t"
+            [[column.upper, ["É", "ÉB"]], [column.lower, ["é", "éb"]], [column.proper, ["É", "Éb"]], [column.reverse, ["é", "bé"]], [column.regex_match "é.", [False, True]]].each pair->
+                pair.first . to_vector . should_equal [pair.second.first, pair.second.second, Nothing, pair.second.second]
+            result = table.aggregate [] [..Mode "t", ..Shortest "t", ..Longest "t"] . read . rows . first . to_vector
+            result.should_equal ["éb", "é", "éb"]
+
+        group_builder.specify "the length of a number is that of the text SQLite writes" <|
+            sql = "SELECT enso_longest(v) AS l, enso_shortest(v) AS s FROM (SELECT 1700000000.5 AS v UNION ALL SELECT 'twelve chars' UNION ALL SELECT '12345678901')"
+            data.connection.query (..Raw_SQL sql) . read . rows . first . to_vector . should_equal ["1700000000.5", "12345678901"]
+
+        group_builder.specify "a whole number that is too large is missing, with a warning" <|
+            uploaded = upload (Table.new [["x", [1, 9223372036854775807, -9223372036854775807, Nothing]]]) "large"
+            result = uploaded.set (expr "[x] * 2") "r" . read
+            result.at "r" . to_vector . should_equal [2, Nothing, Nothing, Nothing]
+            result.at "r" . value_type . should_equal Value_Type.Integer
+            warning = Problems.expect_warning Arithmetic_Overflow result
+            warning.affected_rows_count . should_equal 2
+            warning.to_display_text . should_contain "2 rows encountered integer overflow"
+            # Also when only the last row is read; one that is no overflow has no warning.
+            doubled = uploaded.set (expr "[x] * 2") "r"
+            last = doubled.filter "x" (..Greater 1) . last_row
+            last.at "r" . should_equal Nothing
+            Problems.expect_warning Arithmetic_Overflow last
+            fits = doubled.filter "x" ..Not_Nothing . sort [..Name "x" ..Descending] . filter "x" (..Between 1 1) . last_row
+            fits.at "r" . should_equal 2
+            Problems.assume_no_problems fits
+            # The largest and the smallest whole number are there.
+            limits = upload (Table.new [["x", [9223372036854775807, -9223372036854775808]]]) "limits" . read
+            limits.at "x" . to_vector . should_equal [9223372036854775807, -9223372036854775808]
+            Problems.assume_no_problems limits
 
 main filter=Nothing =
     suite = Test.build suite_builder->

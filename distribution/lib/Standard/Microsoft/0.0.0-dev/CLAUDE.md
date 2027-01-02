@@ -42,9 +42,10 @@ A table in SQL Server does not support `text_cleanse`, as it has no regex, so
 `text_replace` takes a plain text too. The other things that behave differently:
 
 - A number with no result (`sqrt` or a log of a negative number, a power too
-  large) is `Nothing`, not NaN or infinity, which SQL Server does not have; an
-  upload stores those as `Nothing` as well, with no warning. Dividing by zero
-  fails the query.
+  large, a division by zero) is `Nothing`, not NaN or infinity, which SQL Server
+  does not have; an upload stores those as `Nothing` as well, with no warning.
+- A quotient of decimals keeps as many places as their types leave room for in
+  38 digits, and never fewer than 6.
 - `==`, `starts_with`, `distinct` and the like follow the collation of the
   database, which usually ignores case. `replace` and `index_of` are exact
   unless asked otherwise.

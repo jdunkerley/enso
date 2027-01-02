@@ -263,6 +263,15 @@ type Dialect_Flag
        Specifies if the backend fails a write of a whole number that its column
        cannot hold, so that 64-bit numbers may be written to an `INT` column.
     Server_Checks_Integer_Range
+
+    ## ---
+       private: true
+       ---
+       Specifies if, while writing is disabled, the backend runs a user's SQL to
+       read in a transaction that is rolled back, so that what it writes is not
+       kept.
+    Rolls_Back_Reads_In_Design_Mode
+
     ## ---
        private: true
        ---

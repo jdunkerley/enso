@@ -69,6 +69,17 @@ raw = conn.query (..Raw_SQL "SELECT id, name FROM users WHERE active = true")
   (`DB_Table.schema_of_trivial_query`): without it, it would change the table of
   the same name in the connection's own schema. `drop_table`, `truncate_table`
   and the uploads take a name, which the database resolves as `query` does.
+- **Reads while writing is disabled** may run SQL that writes: a user's raw SQL,
+  which some backends also run to learn its columns, or a function or condition
+  given as SQL. The SQL built from them is marked
+  (`SQL_Statement.holds_user_sql`, set where a raw query and `CUSTOM_SQL` are
+  generated and carried by `SQL_Builder`), and only marked statements are run in
+  a transaction that is rolled back (`Connection.reading`,
+  `Dialect_Flag.Rolls_Back_Reads_In_Design_Mode`; off for Redshift and
+  Snowflake). Statements Enso made run as they are. The database is not asked
+  for a read-only transaction: PostgreSQL would then refuse reads that work. A
+  new path that runs a user's SQL to read needs `reading`; one with an explicit
+  `write_operation=False` does not.
 - `src/Internal/DB_Viz_Source.enso` — the conversion of `DB_Table` to
   `Viz_Table` and `SQL_Viz`.
 - `visualizations/SQL_Query.vue` — the SQL Query view of a `DB_Table` or

@@ -21,6 +21,7 @@ import Standard.Database.Internal.Aggregate_Helper.Aggregate_With_Helper_Express
 import Standard.Database.Internal.Base_Generator
 import Standard.Database.Internal.Common.Database_Distinct_Helper
 import Standard.Database.Internal.Common.Database_Join_Helper
+import Standard.Database.Internal.Common.Regex_Translation
 import Standard.Database.Internal.Common.Row_Number_Helpers
 import Standard.Database.Internal.Internals_Access
 import Standard.Database.Internal.IR.Internal_Column.Internal_Column
@@ -349,6 +350,7 @@ type Snowflake_Dialect
             Dialect_Flag.Reads_Rows_In_Insertion_Order -> False
             Dialect_Flag.Enforces_Primary_Key_Uniqueness -> False
             Dialect_Flag.Server_Checks_Integer_Range -> False
+            Dialect_Flag.Rolls_Back_Reads_In_Design_Mode -> False
             Dialect_Flag.Table_Names_Follow_Search_Path -> False
 
     ## ---
@@ -708,7 +710,8 @@ ends_with = Base_Generator.lift_binary_sql_function "ENDS_WITH" "ENDSWITH"
    private: true
    ---
 regex_match = Base_Generator.lift_binary_op "REGEX_MATCH" str-> pattern->
-    (str ++ " REGEXP " ++ pattern).paren
+    whole = Regex_Translation.map_text pattern (p-> "^" + p + "$") (p-> SQL_Builder.code "('^' || " ++ p ++ " || '$')")
+    (str ++ " REGEXP " ++ whole).paren
 
 ## ---
    private: true
