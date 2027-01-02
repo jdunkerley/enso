@@ -121,6 +121,19 @@ private add_transpose_specs suite_builder setup =
             result.at "Value" . value_type . is_text . should_be_true
             result.at "Value" . to_vector . should_equal ["x", "True", "7", Nothing, "False", "8"]
 
+        if setup.flagged ..Supports_Decimal_Type then group_builder.specify "rounds no decimal without saying so" <|
+            number = "0.12345678901234567891"
+            columns_of second = setup.default_connection.get.query (..Raw_SQL ("SELECT CAST('"+number+"' AS DECIMAL(38,20)) AS a, CAST('10000' AS "+second+") AS b"))
+            with_whole = (columns_of "BIGINT").transpose
+            Problems.assume_no_problems with_whole
+            with_whole.at "Value" . to_vector . should_contain (Decimal.new number)
+
+            action = (columns_of "DECIMAL(38,0)").transpose on_problems=_
+            result = action ..Report_Warning
+            if result.at "Value" . value_type == Value_Type.Decimal then Problems.assume_no_problems result else
+                Problems.expect_only_warning Inexact_Type_Coercion result . to_display_text . should_contain "'Value' are rounded to 12 decimal places"
+                action ..Report_Error . should_fail_with Inexact_Type_Coercion
+
         group_builder.specify "turns at most 250 columns into rows" <|
             wide count = setup.table_builder (0.up_to count . map i-> ["c"+i.to_text, [i]])
             wide 250 . transpose . row_count . should_equal 250

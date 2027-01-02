@@ -19,6 +19,7 @@ from Standard.Table.Errors import Clashing_Column_Name, No_Common_Type, No_Outpu
 import project.DB_Table as DB_Table_Module
 import project.DB_Table.DB_Table
 import project.Internal.Aggregate_Helper
+import project.Internal.Common.Decimal_Helpers
 import project.Internal.Common.Row_Number_Helpers
 import project.Internal.Common.Text_Type_Helpers
 import project.Internal.DB_Wrapped_Error.DB_Wrapped_Error
@@ -414,10 +415,18 @@ private _to_one_type source others value_name problem_builder =
     is_mixed = common_type.is_nothing || common_type == Value_Type.Mixed
     if is_mixed then problem_builder.report_other_warning (No_Common_Type.Warning_Convert_To_Text types.distinct value_name)
     target = if is_mixed then Value_Type.Char else common_type
+    Decimal_Helpers.report_open_decimal target source.connection.type_mapping value_name problem_builder
+    connection = source.connection
+    ## A plain cast: a number of the common type always has room in it, or fails.
+    widened column =
+        target_type = connection.type_mapping.value_type_to_sql target Problem_Behavior.Ignore
+        infer_from_database expression = SQL_Type_Reference.new connection column.context expression
+        connection.dialect.make_cast (Internal_Column.from column) connection.type_mapping target_type infer_from_database
     expressions = columns.map on_problems=No_Wrap.Value column->
         if column.value_type == target then Internal_Column.from column . expression else
-            converted = if is_mixed && column.value_type.is_boolean then column.iif "True" "False" else column.cast target ..Ignore
-            Internal_Column.from converted . expression
+            if is_mixed.not then widened column . expression else
+                as_text = if column.value_type.is_boolean then column.iif "True" "False" else column.cast target ..Ignore
+                Internal_Column.from as_text . expression
     expressions.if_not_error [target, expressions]
 
 ## ---
