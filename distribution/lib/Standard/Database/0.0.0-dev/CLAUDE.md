@@ -103,6 +103,9 @@ raw = conn.query (..Raw_SQL "SELECT id, name FROM users WHERE active = true")
   (`lower_nested`). Code that puts a column's expression anywhere else must do
   the same. Adding several window columns is one `updated_columns`, not one
   `set` each.
+- A column of a subquery, a union or a literal table is called
+  `name_in_subquery name` inside of it (`SQL_IR_Source.enso`), not `name`:
+  SQLite cannot read one named `True` or `False` there.
 
 ## Things to avoid in generated code
 

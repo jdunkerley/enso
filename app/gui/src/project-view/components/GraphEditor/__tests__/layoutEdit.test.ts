@@ -62,6 +62,28 @@ class Graph {
 }
 
 describe('a node that is put somewhere', () => {
+  test('settles no node that is back in its place once others are settled', () => {
+    const sized = (id: string, home: Point, bare: Point, size: Point): PlacedNode => ({
+      id,
+      home,
+      bare,
+      size,
+      open: size !== bare,
+      covers: size === bare,
+    })
+    const tall = at(150, 158)
+    const graph = new Graph([
+      sized('1', at(0, 0), at(300, 32), at(550, 336)),
+      sized('4', at(400, 28), tall, tall),
+      sized('5', at(375, 98), at(200, 32), at(550, 400)),
+      sized('8', at(750, 49), tall, tall),
+      sized('9', at(725, 119), at(150, 32), at(350, 300)),
+    ])
+    const before = graph.drawn.get('9')
+    expect(graph.move({ '4': at(725, 17) })).not.toContain('9')
+    expect(graph.drawn.get('9')).toEqual(before)
+  })
+
   test('is drawn there, under, on and beside something open', () => {
     for (const place of [at(0, 100), at(20, 182), at(0, 190), at(205, 10), at(150, 170)]) {
       const graph = new Graph([...column(0), node('n', 600, 0)])

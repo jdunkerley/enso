@@ -1039,6 +1039,54 @@ test.describe('Function frames: layout', () => {
     await expect.poll(async () => (await box(after)).y).toBe(afterQuiet)
   })
 
+  test("a visualization's chain in a frame is a line for each call, and one undo step", async ({
+    editorPage,
+    page,
+    localApi,
+  }) => {
+    const result = editorPage.locateNodes('result')
+    await frameToggle(result).click()
+    await expect(bodyNodes(page)).toHaveCount(2)
+    const gross = bodyNodes(page).first()
+    await gross.click({ position: { x: 8, y: 8 } })
+    await toggleVisualizationButton(gross).click()
+    await expect(anyVisualization(page)).toBeVisible()
+    await page.getByRole('button', { name: 'Visualization Selector' }).click()
+    await page.getByRole('button', { name: 'Scatter Plot' }).click()
+    await expect(page.locator('.ScatterplotVisualization')).toBeVisible()
+    const filter = 'filter {{@column}} (..Between {{#min}} {{#max}})'
+    /* eslint-disable camelcase -- the visualization's data, as Enso names it. */
+    await localApi.updateVisualization('Standard.Visualization.Scatter_Plot.process_to_json_text', {
+      data: [
+        { x: 0, y: 1, row_number: 0 },
+        { x: 1, y: 2, row_number: 1 },
+      ],
+      axis: { x: { label: 'x' }, y: { label: 'y' } },
+      is_multi_series: false,
+      x_value_type: 'Integer',
+      error_message: null,
+      actions: [{ id: 'brush_filter', label: 'Filter', icon: '', kind: 'chain', template: filter }],
+    })
+    /* eslint-enable camelcase */
+    await page.getByRole('button', { name: 'Enable Selection' }).click()
+    const points = page.locator('.scatterPoint')
+    await expect(points).toHaveCount(2)
+    const area = (await page.locator('.ScatterplotVisualization .background').boundingBox())!
+    await page.mouse.move(area.x + 1, area.y + 1)
+    await page.mouse.down()
+    await page.mouse.move(area.x + area.width - 1, area.y + area.height - 1, { steps: 5 })
+    await page.mouse.up()
+    await page.getByRole('button', { name: 'More visualization tools' }).click()
+    await page.getByRole('menuitem', { name: 'Create component of selected points' }).click()
+
+    await expect(bodyNodes(page)).toHaveCount(4)
+    await expect
+      .poll(() => codeOf(page))
+      .toMatch(/(\w+) = gross\.filter 'x' .*\s+\w+ = \1\.filter 'y' .*\s+gross\.round/)
+    await page.keyboard.press('ControlOrMeta+z')
+    await expect(bodyNodes(page)).toHaveCount(2)
+  })
+
   test("the host's own visualization is attached under its frame: one box, the message under it", async ({
     editorPage,
     page,

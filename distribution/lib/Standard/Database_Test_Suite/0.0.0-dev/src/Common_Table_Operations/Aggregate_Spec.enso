@@ -1866,6 +1866,21 @@ add_aggregate_specs suite_builder setup =
                     expect_sum_and_unsupported_errors 1 <|
                         table.aggregate columns=[..Sum "X", ..Count_Distinct ["X", "Y"]]
 
+        suite_builder.group prefix+"Table.aggregate with the user's own SQL" group_builder->
+            group_builder.specify "gives each group to the function, missing values and all" <|
+                table = table_builder [["G", ["a", "a", "b"]], ["X", [1, 2, 3]], ["Y", [10, Nothing, Nothing]]]
+                aggregates = [..SQL "SUM" ["X"] as="sum", ..SQL "MAX" ["Y"] as="max", ..SQL "COUNT" ["Y"] as="count"]
+                result = table.aggregate ["G"] aggregates on_problems=..Report_Error
+                # Some databases refuse such an aggregate.
+                is_refused = case result.catch of
+                    _ : Unsupported_Database_Operation -> True
+                    _ -> False
+                if is_refused.not then
+                    sorted = result.sort "G"
+                    sorted.at "sum" . to_vector . should_equal [3, 3]
+                    sorted.at "max" . to_vector . should_equal [10, Nothing]
+                    sorted.at "count" . to_vector . should_equal [1, 0]
+
     suite_builder.group prefix+"Table.aggregate Weighted_Average" group_builder->
         group_builder.specify "should average a column by the weights in another, per group" <|
             t = table_builder [["G", ["a", "a", "a", "b", "b", "c"]], ["V", [10, 20, 30, 5, Nothing, 1]], ["W", [1, 2, 3, 4, 10, Nothing]]]
