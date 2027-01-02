@@ -1,4 +1,5 @@
 from Standard.Base import all
+import Standard.Base.Runtime.Context
 
 
 from Standard.Database import all
@@ -25,6 +26,19 @@ add_specs suite_builder configured_connection_details=get_configured_connection_
             Panic.with_finalizer cleanup action
 
         cleanup_tables = cleanup "table"
+
+        group_builder.specify "should keep nothing that a read writes while writing is disabled" <|
+            config.with_connection conn-> cleanup_tables conn ["foo"] <|
+                conn.execute "create table foo (a int)"
+                conn.execute "insert into foo (a) values (10)"
+                statements = ["insert into foo (a) values (20) returning a", "delete from foo", "delete from foo returning a", "with d as (delete from foo returning a) select * from d"]
+                statements.each sql->
+                    # Whether it succeeds is the database's own business.
+                    Context.Output.with_disabled <|
+                        conn.read (SQL_Query.Raw_SQL sql) . catch Any _->Nothing
+                    conn.read (SQL_Query.Table_Name "foo") . at "a" . to_vector . should_equal [10]
+                Context.Output.with_disabled <|
+                    conn.read (SQL_Query.Table_Name "foo") . at "a" . to_vector . should_equal [10]
 
         group_builder.specify "should be able to read a table by name" <|
             config.with_connection conn-> cleanup_tables conn ["foo", "bar"] <|

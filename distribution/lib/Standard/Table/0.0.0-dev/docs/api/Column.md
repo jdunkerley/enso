@@ -46,6 +46,7 @@
     - from_repeated_item name:Standard.Base.Data.Text.Text item:Standard.Base.Any.Any repeats:Standard.Base.Data.Numbers.Integer -> (Standard.Table.Column.Column&Standard.Base.Any.Any)
     - from_vector name:Standard.Base.Data.Text.Text items:Standard.Base.Data.Vector.Vector value_type:(Standard.Table.Value_Type.Auto|Standard.Table.Value_Type.Value_Type)= -> (Standard.Table.Column.Column&Standard.Base.Any.Any)!Standard.Table.Errors.Invalid_Value_Type
     - get self index:Standard.Base.Data.Numbers.Integer= ~default:Standard.Base.Any.Any= -> (Standard.Base.Any.Any|Standard.Base.Nothing.Nothing)
+    - holds_geometries self -> Standard.Base.Data.Boolean.Boolean
     - hour self -> (Standard.Table.Column.Column&Standard.Base.Any.Any)!Standard.Table.Errors.Invalid_Value_Type
     - iif self when_true:(Standard.Table.Column.Column|Standard.Base.Any.Any) when_false:(Standard.Table.Column.Column|Standard.Base.Any.Any) -> (Standard.Table.Column.Column&Standard.Base.Any.Any)
     - inferred_precise_value_type self -> Standard.Table.Value_Type.Value_Type

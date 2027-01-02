@@ -320,11 +320,13 @@ type Invalid_Location
     - `value_type`: The expected value type.
     - `cells`: Contents of the cells that did not match the expected datatype
       format.
+    - `separators`: The separators the column's numbers were read with, where an
+      unread cell is written with others.
 type Invalid_Format
     ## ---
        private: true
        ---
-    Error column:(Text|Nothing) (value_type:Value_Type|Integer|Number|Date|Date_Time|Time_Of_Day|Boolean|Any) (count:Integer) (cells : Vector Text | Array Text)
+    Error column:(Text|Nothing) (value_type:Value_Type|Integer|Number|Date|Date_Time|Time_Of_Day|Boolean|Any) (count:Integer) (cells : Vector Text | Array Text) (separators:Text|Nothing=Nothing)
 
     ## ---
        private: true
@@ -333,7 +335,8 @@ type Invalid_Format
     to_display_text : Text
     to_display_text self =
         examples = (self.cells.take 3 . join ", ") + (if self.cells.length > 3 then ", ..." else "")
-        self.count.to_text+" cells in column "+self.column+" had invalid format for "+self.value_type.to_text+" (" + examples + ")."
+        read_with = if self.separators.is_nothing then "" else " The column was read with "+self.separators+"."
+        self.count.to_text+" cells in column "+self.column+" had invalid format for "+self.value_type.to_text+" (" + examples + ")." + read_with
 
 ## Indicates that an empty file was encountered, so no data could be loaded.
 type Empty_File_Error

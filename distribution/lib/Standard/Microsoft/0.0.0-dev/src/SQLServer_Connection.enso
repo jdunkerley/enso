@@ -2,6 +2,7 @@ from Standard.Base import all
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 import Standard.Base.Errors.Illegal_State.Illegal_State
 import Standard.Base.Metadata.File_Type
+import Standard.Base.Runtime.Context as Execution_Context
 from Standard.Visualization.Viz_Table import Viz_Table, Viz_Header
 from Standard.Base.Metadata.Choice import Option
 from Standard.Base.Metadata.Widget import File_Browse, Single_Choice, Text_Input
@@ -196,6 +197,17 @@ type SQLServer_Connection
           is raised.
         - If provided with a `Table_Name` or a text short-hand and the table is
           not found, a `Table_Not_Found` error is raised.
+
+       ## Remarks
+
+       ### Raw SQL while writing is disabled
+       `Raw_SQL` is run as it is written. While writing is disabled it runs in
+       a transaction that is then rolled back, so what it writes to the
+       database is not kept, and neither are settings of the session that it
+       changes. To change one, use `execute_query`, or `execute_update` where
+       no rows are returned, with `write_operation=False`. A rollback does not
+       give back identity values, and does not undo what the SQL commits itself
+       with `COMMIT`.
     @query (make_table_name_with_schema_selector schema_black_list=schema_black_list add_custom=True)
     query : (SQLServer_Query | SQL_Query) -> Text -> Table & DB_Table ! Table_Not_Found
     query self query:(SQLServer_Query | SQL_Query) alias="" =
@@ -219,12 +231,14 @@ type SQLServer_Connection
 
        ## Remarks
 
-       ### Side Effects
-       Note that the `read` method is running without restrictions when the
-       output context is disabled, but it can technically cause side effects, if
-       it is provided with a DML query. Usually it is preferred to use
-       `execute_update` for DML queries, or if they are supposed to return
-       results, the `read` should be wrapped in an execution context check.
+       ### Raw SQL while writing is disabled
+       `Raw_SQL` is run as it is written. While writing is disabled it runs in
+       a transaction that is then rolled back, so what it writes to the
+       database is not kept, and neither are settings of the session that it
+       changes. To change one, use `execute_query`, or `execute_update` where
+       no rows are returned, with `write_operation=False`. A rollback does not
+       give back identity values, and does not undo what the SQL commits itself
+       with `COMMIT`.
     @query (make_table_name_with_schema_selector schema_black_list=schema_black_list add_custom=True)
     read : (SQLServer_Query | SQL_Query) -> Rows_To_Read -> Table ! Table_Not_Found
     read self query:(SQLServer_Query | SQL_Query) (limit : Rows_To_Read = ..First_With_Warning 1000) =
@@ -357,6 +371,7 @@ type SQLServer_Connection
           representing the query to execute.
     execute : Text | SQL_Statement -> Integer
     execute self query:(Text | SQL_Statement) =
+        Execution_Context.Output.check_enabled disabled_message="As writing is disabled, cannot execute an update query. Press the Write button ▶ to perform the operation."
         ## SQL Server needs an override as it seems to behave differently to prepareStatement
         compiled_query = if query.is_a Text then query else query.prepare.first
         self.jdbc_connection.with_connection related_query=compiled_query java_connection->

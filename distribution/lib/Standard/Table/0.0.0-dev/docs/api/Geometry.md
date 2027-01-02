@@ -11,7 +11,7 @@
     - pretty self -> Standard.Base.Data.Text.Text
     - to_display_text self -> Standard.Base.Data.Text.Text
     - to_geojson self -> Standard.Base.Data.Text.Text
-    - to_js_object self -> Standard.Base.Data.Json.JS_Object
+    - to_js_object self -> (Standard.Base.Data.Json.JS_Object|Standard.Base.Nothing.Nothing)
     - to_json self -> Standard.Base.Data.Text.Text
     - to_text self -> Standard.Base.Data.Text.Text
     - to_wkt self -> Standard.Base.Data.Text.Text

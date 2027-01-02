@@ -17,7 +17,7 @@ import Standard.Table.Match_Columns.Match_Columns
 import Standard.Table.Table.Table
 from Standard.Table.Internal.In_Memory_Helpers import get_java_table
 from Standard.Table.Errors import Column_Count_Mismatch, Column_Name_Mismatch, Invalid_Location
-from project.Errors import Existing_Data, Range_Exceeded
+from project.Errors import Existing_Data, Geometry_Too_Long, Range_Exceeded
 
 polyglot java import java.io.File as Java_File
 polyglot java import java.lang.IllegalStateException
@@ -60,7 +60,11 @@ make_java_existing_file_behavior on_existing_file = case on_existing_file of
       Otherwise, the file is written in the modern XLSX format.
 write_file : Writable_File -> Table -> Existing_File_Behavior -> Excel_Section -> Match_Columns -> Problem_Behavior -> Excel_File_Format -> File
 write_file (file : Writable_File) (table : Table) (on_existing_file : Existing_File_Behavior) (section : Excel_Section) (match_columns:Match_Columns) (on_problems:Problem_Behavior) (xls_format:Excel_File_Format) =
-    _ = on_problems
+    too_long = Vector.from_polyglot_array <| ExcelWriter.columnsWithLongGeometries (get_java_table (table:In_Memory_Table))
+    on_problems.attach_problems_before (too_long.map Geometry_Too_Long.Warning) <|
+        _write_file file table on_existing_file section match_columns xls_format
+
+private _write_file (file : Writable_File) (table : Table) (on_existing_file : Existing_File_Behavior) (section : Excel_Section) (match_columns:Match_Columns) (xls_format:Excel_File_Format) =
     # TODO if file is not a File, create a temporary local file, write to it and then transfer its input stream to the output stream of the actual backend
     if (on_existing_file == Existing_File_Behavior.Error) && file.exists then Error.throw (File_Error.Already_Exists file) else
         if file.is_local then write_local_file file.file table on_existing_file section match_columns xls_format else

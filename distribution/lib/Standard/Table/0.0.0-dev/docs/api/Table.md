@@ -45,6 +45,7 @@
     - last_column self -> (Standard.Table.Column.Column|Standard.Base.Any.Any)!Standard.Base.Errors.Common.Index_Out_Of_Bounds
     - last_row self -> Standard.Table.Row.Row!Standard.Base.Errors.Common.Index_Out_Of_Bounds
     - last_value self -> Standard.Base.Any.Any!Standard.Base.Errors.Common.Index_Out_Of_Bounds
+    - limit self max_rows:Standard.Base.Data.Numbers.Integer= -> (Standard.Table.Table.Table&Standard.Base.Any.Any)
     - make_constant_column self value:Standard.Base.Any.Any -> Standard.Base.Any.Any
     - make_constant_column_from_vector self vector:Standard.Base.Data.Vector.Vector -> Standard.Base.Any.Any
     - make_table_from_dictionary self dict:Standard.Base.Any.Any key_column_name:Standard.Base.Any.Any value_column_name:Standard.Base.Any.Any -> Standard.Base.Any.Any

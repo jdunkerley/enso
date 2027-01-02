@@ -1,4 +1,5 @@
 from Standard.Base import all
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 
 from Standard.Table import Value_Type, Column_Ref, Previous_Value, Blank_Selector
 from Standard.Table.Errors import all
@@ -342,6 +343,36 @@ add_missing_value_specs suite_builder setup =
 
             # C is unchanged
             t5.at "C" . to_vector . should_equal ["", "foo", Nothing, "bar"]
+
+        group_builder.specify "takes a column of the table by an auto-scoped name or index" <|
+            t = table_builder [["A", [1, Nothing, Nothing]], ["B", [7, 8, Nothing]], ["s", ["x", "", ""]], ["u", ["p", "q", ""]]]
+            t.fill_nothing "A" (..Name "B") . at "A" . to_vector . should_equal [1, 8, Nothing]
+            t.fill_nothing "A" (..Index 1) . at "A" . to_vector . should_equal [1, 8, Nothing]
+            t.fill_empty "s" (..Name "u") . at "s" . to_vector . should_equal ["x", "q", ""]
+            t.fill_empty "s" (..Index 3) . at "s" . to_vector . should_equal ["x", "q", ""]
+            t.fill_nothing "A" (..Name "missing") . should_fail_with No_Such_Column
+            t.fill_empty "s" (..Name "missing") . should_fail_with No_Such_Column
+
+        group_builder.specify "never stores an auto-scoped name that stands for no value" <|
+            t = table_builder [["A", [1, Nothing, 3]], ["B", [7, 8, 9]], ["s", ["x", "", "z"]]]
+            t.fill_nothing "A" (..Nmae "B") . should_fail_with Illegal_Argument
+            t.fill_empty "s" (..Nmae "B") . should_fail_with Illegal_Argument
+            t.fill_nothing "A" ..Previous_Valu . should_fail_with Illegal_Argument
+            t.fill_empty "s" ..Blank . should_fail_with Illegal_Argument
+            # A column has no table to look a name up in.
+            t.at "A" . fill_nothing (..Name "B") . should_fail_with Illegal_Argument
+            t.at "s" . fill_empty (..Name "B") . should_fail_with Illegal_Argument
+
+        group_builder.specify "takes an auto-scoped ..Previous_Value where Previous_Value is taken" <|
+            t = table_builder [["A", [1, Nothing, 3]], ["s", ["x", "", "z"]]]
+            nothing_filled = t.fill_nothing "A" ..Previous_Value
+            empty_filled = t.fill_empty "s" ..Previous_Value
+            if setup.is_database then
+                nothing_filled.should_fail_with Unsupported_Database_Operation
+                empty_filled.should_fail_with Unsupported_Database_Operation
+            if setup.is_database.not then
+                nothing_filled.at "A" . to_vector . should_equal [1, 1, 3]
+                empty_filled.at "s" . to_vector . should_equal ["x", "x", "z"]
 
         if setup.is_database then group_builder.specify "will for now report that Previous_Value is not supported" <|
             t = table_builder [["A", ["a", "", Nothing, Nothing, "", "b", "c", Nothing]]]

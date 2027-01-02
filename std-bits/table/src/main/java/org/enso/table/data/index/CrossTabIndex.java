@@ -1,9 +1,11 @@
 package org.enso.table.data.index;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.enso.base.text.TextFoldingStrategy;
@@ -111,7 +113,19 @@ public class CrossTabIndex {
     return yKeyNumberer.size();
   }
 
-  public Table makeCrossTabTable(Aggregator[] aggregates, String[] aggregateNames) {
+  /**
+   * The value as Enso writes it, except that a number it writes with an exponent is written out in
+   * full.
+   */
+  private static String columnName(Object value, Function<Object, String> nameOf) {
+    String text = nameOf.apply(value);
+    return value instanceof Number && text.indexOf('E') >= 0
+        ? new BigDecimal(text).stripTrailingZeros().toPlainString()
+        : text;
+  }
+
+  public Table makeCrossTabTable(
+      Aggregator[] aggregates, String[] aggregateNames, Function<Object, String> nameOf) {
     Context context = Context.getCurrent();
     NameDeduplicator outputTableNameDeduplicator =
         NameDeduplicator.createDefault(problemAggregator);
@@ -181,7 +195,7 @@ public class CrossTabIndex {
     for (UnorderedMultiValueKey xSubKey : getXKeys()) {
       // Use the nameColumn value as the new column name
       Object boxed = xSubKey.get(0);
-      String name = boxed == null ? null : boxed.toString();
+      String name = boxed == null ? null : columnName(boxed, nameOf);
       // We want to fail hard on invalid colum names stemming from invalid input values and make
       // the user fix the data before cross_tab, to avoid data corruption.
       Column.ensureNameIsValid(name);

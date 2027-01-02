@@ -536,7 +536,7 @@ resolve_order_by internal_columns column_selectors problem_builder =
             if matches.is_empty then problem_builder.report_missing_input_columns [name]
             matches.map c-> Column_Transform_Element.Value c selector
     resolved = Vector.unify_vector_or_element column_selectors . flat_map resolve_selector
-    geometries = resolved.filter element-> element.column.value_type.is_geometry
+    geometries = resolved.filter element-> element.column.holds_geometries
     if geometries.is_empty then resolved else
         Error.throw (Invalid_Value_Type.Not_Ordered geometries.first.column.value_type)
 

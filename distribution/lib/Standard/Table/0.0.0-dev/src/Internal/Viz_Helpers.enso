@@ -49,11 +49,17 @@ is_longitude_latitude (coordinate_system : Integer) -> Boolean =
    The map takes every coordinate for a degree: in another coordinate system,
    it would show a wrong place and not an error.
 check_longitude_latitude (columns : Vector) =
-    others = columns.filter column-> case column.value_type of
-        Value_Type.Geometry coordinate_system -> is_longitude_latitude coordinate_system . not
-        _ -> False
+    ## A system without an EPSG number is only in the name of the type:
+       `GEOMETRY('ESRI:54030')`.
+    system column = case column.value_type of
+        Value_Type.Geometry number -> if is_longitude_latitude number then "" else "EPSG:"+number.to_text
+        Value_Type.Unsupported_Data_Type name _ ->
+            if (name.if_nothing "").starts_with "GEOMETRY(" . not then "" else
+                name.drop 9 . take (..First 60) . trim what="()'"
+        _ -> ""
+    others = columns.filter column-> system column != ""
     if others.not_empty then Error.throw <| Illegal_Argument.Error <|
-        "Column "+others.first.name+" is in the coordinate system EPSG:"+others.first.value_type.coordinate_system.to_text+", and the map needs longitude and latitude. Convert the column first, for example with `ST_Transform` in DuckDB."
+        "Column "+others.first.name+" is in the coordinate system "+(system others.first)+", and the map needs longitude and latitude. Convert the column first, for example with `ST_Transform` in DuckDB."
     Nothing
 
 ## ---
@@ -77,7 +83,7 @@ spatial_layers_json table (names : Vector Text) -> Text =
     # Nothing of an empty geometry can be shown.
     has_place value = case value of
         Nothing -> False
-        geometry : Geometry -> geometry.is_empty.not
+        geometry : Geometry -> geometry.is_empty.not && geometry.java_geometry.isPlaced
         _ -> True
     geojson value = case value of
         geometry : Geometry -> geometry.to_geojson

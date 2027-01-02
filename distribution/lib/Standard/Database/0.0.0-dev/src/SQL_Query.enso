@@ -30,8 +30,7 @@ type SQL_Query
                 table_naming_helper.verify_table_name name <|
                     make_table_for_name connection name "" alias
             SQL_Query.Raw_SQL raw_sql -> handle_sql_errors <|
-                connection.dialect.ensure_query_has_no_holes connection.jdbc_connection raw_sql . if_not_error <|
-                    make_table_from_query connection raw_sql alias
+                make_table_from_raw_sql connection raw_sql alias
 
 ## Enhanced SQL_Query that also carries schema information.
 type SQL_Query_With_Schema
@@ -52,8 +51,7 @@ type SQL_Query_With_Schema
                 table_naming_helper.verify_table_name name <|
                     make_table_for_name connection name schema alias
             SQL_Query_With_Schema.Raw_SQL raw_sql -> handle_sql_errors <|
-                connection.dialect.ensure_query_has_no_holes connection.jdbc_connection raw_sql . if_not_error <|
-                    make_table_from_query connection raw_sql alias
+                make_table_from_raw_sql connection raw_sql alias
 
 ## ---
    private: true
@@ -95,8 +93,24 @@ make_table_for_name connection name schema alias internal_temporary_keep_alive_r
 ## ---
    private: true
    ---
+   Preparing a query may run it: DuckDB runs all but the last of several
+   statements. So the check is in the same read as the rest.
+private make_table_from_raw_sql connection raw_sql:Text alias:Text =
+    connection.base_connection.reading raw_sql <|
+        connection.dialect.ensure_query_has_no_holes connection.jdbc_connection raw_sql . if_not_error <|
+            make_table_from_query connection raw_sql alias
+
+## ---
+   private: true
+   ---
 make_table_from_query connection query:Text|SQL_Statement alias:Text -> Table & DB_Table & Any =
-    columns = connection.base_connection.fetch_columns query
+    # A saved statement may be, or hold, raw SQL. Some backends run a query to
+    # learn its columns.
+    sql = case query of
+        text : Text -> text
+        _ : SQL_Statement -> query.prepare.first
+    columns = connection.base_connection.reading sql <|
+        connection.base_connection.fetch_columns query
     name = if alias == "" then (UUID.randomUUID.to_text) else alias
     ctx = SQL_IR_Source.for_query query name
     r = make_table connection name columns ctx on_problems=Problem_Behavior.Report_Error
