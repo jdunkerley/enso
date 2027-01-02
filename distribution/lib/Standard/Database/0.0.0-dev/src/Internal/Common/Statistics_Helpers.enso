@@ -83,7 +83,8 @@ compute (column : Column & DB_Column) (statistics : Vector Statistic) -> Vector 
         has_nan = value_type.is_floating_point && (column.connection.dialect.flagged ..Supports_Separate_NaN)
         values = if has_nan then column.is_nan.iif Nothing column else column
         wanted = statistics.flat_map (_aggregates_for _ is_numeric) . distinct
-        row = _read_row (values.rename "value").to_table [Aggregate_Column.Count_Not_Nothing 0 "count"]+wanted
+        # A subquery, as the table can have a limit of its own.
+        row = _read_row (values.rename "value").to_table.as_subquery [Aggregate_Column.Count_Not_Nothing 0 "count"]+wanted
         row.if_not_error <|
             count = row.get "count"
             not_numeric = if is_numeric || count == 0 then Nothing else statistics.find _needs_numbers if_missing=Nothing
