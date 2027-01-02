@@ -722,6 +722,7 @@
   `st_perimeter` and `st_length` measure over the surface of the earth, in the
   unit you choose. `st_length` now measures a line; use `st_distance` for two
   points.][MMMM]
+  an error.][1337]
 - [DuckDB is version 2.0. It opens database files made before, but DuckDB 1.5
   and older cannot open files it creates. SQL you write yourself may need a
   change: a lambda is now `lambda x: x + 1`, `~` finds a part of a text, and `%`
@@ -902,6 +903,7 @@
 [1308]: https://github.com/jdunkerley/enso/pull/1308
 [NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
 [MMMM]: https://github.com/jdunkerley/enso/pull/MMMM
+[1337]: https://github.com/jdunkerley/enso/pull/1337
 [997]: https://github.com/jdunkerley/enso/pull/997
 [977]: https://github.com/jdunkerley/enso/pull/977
 [1305]: https://github.com/jdunkerley/enso/pull/1305
