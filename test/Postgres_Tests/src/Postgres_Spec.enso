@@ -809,11 +809,11 @@ postgres_specific_spec suite_builder create_connection_fn db_name setup =
                 rows name . should_equal 1
 
         group_builder.specify "should read a table or view as it is" <|
-            view = '"' + (Name_Generator.random_name "design-mode-view") + '"'
-            data.connection.execute "CREATE VIEW " + view + " AS SELECT set_config('enso.view_read', 'on', false) AS v"
-            Panic.with_finalizer (data.connection.execute "DROP VIEW " + view) <|
+            name = Name_Generator.random_name "design-mode-view"
+            data.connection.execute 'CREATE VIEW "'+name+'" AS SELECT set_config(' + "'enso.view_read', 'on', false) AS v"
+            Panic.with_finalizer (data.connection.execute 'DROP VIEW "'+name+'"') <|
                 Context.Output.with_disabled <|
-                    data.connection.read (..Table_Name (view.drop 1 . drop (..Last 1))) . row_count . should_equal 1
+                    data.connection.read (..Table_Name name) . row_count . should_equal 1
                 # No transaction was rolled back around it: the setting stayed.
                 data.connection.read (..Raw_SQL "SELECT current_setting('enso.view_read') AS v") . at "v" . to_vector . should_equal ["on"]
 
@@ -831,13 +831,14 @@ postgres_specific_spec suite_builder create_connection_fn db_name setup =
 
         group_builder.specify "should undo a setting made by a read, and keep one made by execute_query" <|
             sql = "SELECT set_config('enso.design_mode', 'on', false) AS v"
-            setting = data.connection.read (..Raw_SQL "SELECT coalesce(current_setting('enso.design_mode', true), '') AS v") . at "v" . to_vector . first
+            setting _ = data.connection.read (..Raw_SQL "SELECT coalesce(current_setting('enso.design_mode', true), '') AS v") . at "v" . to_vector . first
+            setting Nothing . should_equal ""
             Context.Output.with_disabled <|
                 data.connection.read (..Raw_SQL sql) . row_count . should_equal 1
-            setting . should_equal ""
+            setting Nothing . should_equal ""
             Context.Output.with_disabled <|
                 data.connection.execute_query sql write_operation=False . row_count . should_equal 1
-            data.connection.read (..Raw_SQL "SELECT current_setting('enso.design_mode') AS v") . at "v" . to_vector . should_equal ["on"]
+            setting Nothing . should_equal "on"
 
 add_postgres_specs suite_builder create_connection_fn db_name =
     backend = Backend.Value "PostgreSQL" create_connection_fn known_differences=(Known_Differences.of "PostgreSQL")
