@@ -109,8 +109,8 @@ raw = conn.query (..Raw_SQL "SELECT id, name FROM users WHERE active = true")
   and SQL Server from `STRING_SPLIT`.
   - Patterns reach a dialect as `Pattern_Reader.portable` writes them, with
     `(?i)` in front to ignore case. SQLite's `$` is Java's `\z`. PostgreSQL
-    refuses a pattern that it would read differently, as in `text_replace`, and a
-    group inside of a `(?=…)`.
+    refuses a pattern that it would read differently, as in `text_replace`, and
+    a group inside of a `(?=…)`.
   - SQL Server gets the delimiters as literals: a query may have 2,100
     parameters, and each new column writes them again. A text that is computed
     goes into a subquery first for the same reason.
