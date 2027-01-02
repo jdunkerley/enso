@@ -27,7 +27,14 @@ public record Separators(
     boolean foundDecimal = false;
     char[] results = new char[endIdx - startIdx];
     int resultIdx = 0;
-    for (int i = startIdx; i < endIdx; i++) {
+    // The separators are those of the part before an exponent, which is copied as it is.
+    int numberEndIdx = startIdx;
+    while (numberEndIdx < endIdx
+        && value.charAt(numberEndIdx) != 'e'
+        && value.charAt(numberEndIdx) != 'E') {
+      numberEndIdx++;
+    }
+    for (int i = startIdx; i < numberEndIdx; i++) {
       char c = value.charAt(i);
       if (c == decimal) {
         if (foundDecimal) {
@@ -59,8 +66,11 @@ public record Separators(
       }
     }
 
-    if (!foundDecimal && lastThousand != -1 && endIdx != lastThousand + 4) {
+    if (!foundDecimal && lastThousand != -1 && numberEndIdx != lastThousand + 4) {
       return null;
+    }
+    for (int i = numberEndIdx; i < endIdx; i++) {
+      results[resultIdx++] = value.charAt(i);
     }
 
     return CharBuffer.wrap(results, 0, resultIdx);

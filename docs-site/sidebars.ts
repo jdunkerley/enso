@@ -17,6 +17,7 @@ const sidebars: SidebarsConfig = {
     'samples/index',
     'local-versioning/index',
     'secrets/index',
+    'maps/index',
     'engine-logs/index',
   ],
   ...apiSidebars,

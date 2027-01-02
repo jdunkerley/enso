@@ -18,6 +18,9 @@ public final class CommonParseProblemAggregator extends ProblemAggregator
   private int invalidFormatCount = 0;
   private final Set<String> invalidFormatCells = new LinkedHashSet<>();
 
+  /** The separators a column was read with, where an unread cell is written with others. */
+  private String separators = null;
+
   public CommonParseProblemAggregator(
       ProblemAggregator parent, String relatedColumnName, Value expectedEnsoValueType) {
     super(parent);
@@ -29,6 +32,10 @@ public final class CommonParseProblemAggregator extends ProblemAggregator
   public void reportInvalidFormat(String cell) {
     invalidFormatCount++;
     invalidFormatCells.add(cell);
+  }
+
+  public void reportSeparators(String separators) {
+    this.separators = separators;
   }
 
   @Override
@@ -51,7 +58,8 @@ public final class CommonParseProblemAggregator extends ProblemAggregator
               relatedColumnName,
               expectedEnsoValueType,
               invalidFormatCount,
-              invalidFormatCells.stream().toList()));
+              invalidFormatCells.stream().toList(),
+              separators));
     }
 
     return baseSummary;

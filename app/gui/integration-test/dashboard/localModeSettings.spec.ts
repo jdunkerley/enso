@@ -34,7 +34,6 @@ test('settings open on the Local tab', async ({ drivePage, page }) => {
     TEXT.localVersionsSettingsSection,
     TEXT.engineSettingsSection,
     TEXT.engineLogsSettingsSection,
-    TEXT.mapsSettingsSection,
   ])
   await expect(
     settingsPanel(page).getByRole('textbox', { name: TEXT.localRootPathSettingsInput }),
@@ -48,7 +47,7 @@ test('settings open on the Local tab', async ({ drivePage, page }) => {
   await sidebarTab(page, TEXT.keyboardShortcutsSettingsTab).click()
   await expect(sectionHeadings(page)).toHaveText([TEXT.keyboardShortcutsSettingsSection])
   await sidebarTab(page, TEXT.localSettingsTab).click()
-  await expect(sectionHeadings(page)).toHaveCount(5)
+  await expect(sectionHeadings(page)).toHaveCount(4)
 })
 
 test('the rail has Settings and About buttons, and Settings opens the Local tab', async ({
