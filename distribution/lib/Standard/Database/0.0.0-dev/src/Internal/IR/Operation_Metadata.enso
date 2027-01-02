@@ -19,3 +19,13 @@ type Date_Period_Metadata
        private: true
        ---
     Value (period : Date_Period | Time_Period) (input_value_type : Value_Type)
+
+## ---
+   private: true
+   ---
+   What `SAFE_CAST` converts, and into what.
+type Safe_Cast_Metadata
+    ## ---
+       private: true
+       ---
+    Value (source : Value_Type) (target : Value_Type)

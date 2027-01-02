@@ -272,3 +272,10 @@ type Dialect_Flag
        a relation on the connection's search path or a temporary one. If `False`,
        it is taken when a table of that name is in any schema.
     Table_Names_Follow_Search_Path
+    ## ---
+       private: true
+       ---
+       Specifies if a value that cannot be converted to another type becomes
+       `Nothing`, with a warning, as in memory. The dialect then has the
+       operation `SAFE_CAST`. If `False`, such a value fails the query.
+    Supports_Safe_Conversions

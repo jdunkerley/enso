@@ -75,6 +75,32 @@ texts_to_convert -> Case_Data =
 ## ---
    private: true
    ---
+   Texts that `parse` takes for a number or a Boolean, and texts that it does
+   not, though many a database does.
+numbers_in_texts -> Case_Data =
+    id = ["id", 1.up_to 21 . to_vector]
+    whole = ["whole", ["12", "+5", "-7", "007", "1,234", "1,234,567", '	12 ', "-1,234", "12,34", "1.5", "1e3", "1_000", "", Nothing, "0x1F", "t", "5-", "99999999999999999999", "1,23,456", "- 5"]]
+    fraction = ["fraction", ["1.5", "+.5", "-7.", "007.5", "1,234.5", "12", " 2.5 ", "-0.25", "1.5.5", "x", "1e3", "1_0.5", "", Nothing, "0x1F", ".", "5-", "--5", "1.5,000", "1 2.5"]]
+    account = ["account", ["(5)", "(1,234)", "7", "(5", "5)", "((5))", "0(5)", " (12) ", "()", "(5", "1", "2", "3", Nothing, "4", "5", "6", "7", "8", "9"]]
+    no_number = ["no_number", ["NaN", "nan", "Infinity", "-Infinity", "+infinity", "inf", "1", "2", "3", "4", "5", "6", "7", Nothing, "8", "9", "10", "11", "12", "13"]]
+    truth = ["truth", ["True", "true", "TRUE", "tRue", " true ", "False", "false", "FALSE", "fAlSE", "t", "yes", "1", "0", Nothing, "", "on", "true false", "y", "T", "true"]]
+    Case_Data.Value "numbers_in_texts" [id, whole, fraction, account, no_number, truth]
+
+## ---
+   private: true
+   ---
+   Texts that `parse` takes for a date, a time of day or both, and texts that it
+   does not.
+dates_in_texts -> Case_Data =
+    id = ["id", 1.up_to 16 . to_vector]
+    day = ["day", ["2024-02-29", "2023-02-29", "1900-02-29", "2000-02-29", "2024-2-9", " 2024-02-09 ", "2024-04-31", "2024-13-01", "2024-00-10", "2024-02-09 10:00:00", "20240209", "02/09/2024", "today", Nothing, ""]]
+    time = ["time", ["10:00:00", "10:00", "1:02:03", "10:00:00.5", "23:59:59.123456", "24:00:00", "23:59:60", "10:00 PM", " 10:00:00 ", "10", "23:60", "noon", "10:00:00,5", Nothing, ""]]
+    moment = ["moment", ["2024-02-29 10:11:12", "2024-02-29T10:11:12", "2024-02-29 10:11", "2024-02-29 10:11:12.5", "2024-02-29", "2024-02-29 10:11:12Z", "2024-02-29T10:11:12+02:00", "2024-02-29T10:11:12.123456-05:30", "2024-02-29 25:00:00", " 2024-02-29 10:11:12 ", "2024-02-29  10:11:12", "29/02/2024 10:00", "now", Nothing, ""]]
+    Case_Data.Value "dates_in_texts" [id, day, time, moment] needs=Dialect_Flag.Date_Time
+
+## ---
+   private: true
+   ---
    Exact decimal numbers, with more digits than a floating-point number keeps.
 decimals -> Case_Data =
     id = ["id", [1, 2, 3, 4]]
@@ -118,7 +144,8 @@ clock_changes -> Case_Data =
     dt = ["dt", [Date_Time.new 2024 3 31 0 30 zone=utc, Date_Time.new 2024 3 31 1 30 zone=utc, Date_Time.new 2024 10 27 0 30 zone=utc]]
     eu = ["eu", [Date_Time.new 2024 3 31 1 30 zone=utc, Date_Time.new 2024 4 1 1 30 zone=utc, Date_Time.new 2024 10 27 2 30 zone=utc]]
     d = ["d", [Date.new 2024 3 31, Date.new 1969 7 20, Date.new 2024 1 1]]
-    Case_Data.Value "clock_changes" [id, dt, eu, d] needs=Dialect_Flag.Date_Time time_zone="Europe/London"
+    text = ["text", ["2024-07-01 10:00:00", "2024-07-01", "2024-01-01 10:00:00"]]
+    Case_Data.Value "clock_changes" [id, dt, eu, d, text] needs=Dialect_Flag.Date_Time time_zone="Europe/London"
 
 ## ---
    private: true
