@@ -193,6 +193,27 @@ private _key_columns (aggregates : Vector (Pair Text Aggregate_Column)) -> Vecto
         Aggregate_Column.Group_By column _ -> [column:Internal_Column]
         _ -> []
 
+private _is_same_column a b = a.name == b.name && a.expression == b.expression
+
+## The columns that `aggregates` read and the table does not have: those that
+   are computed. A subquery has to select them for what is outside it to read
+   them, under names of their own, as the name of an expression can be that of a
+   column.
+private _computed_inputs table_columns:Vector (aggregates : Vector (Pair Text Aggregate_Column)) -> Vector =
+    inputs = Vector.build builder->
+        remember column =
+            builder.append (column:Internal_Column)
+            column
+        aggregates.each pair-> map_column_inputs remember pair.second
+    inputs.filter (c-> table_columns.any (_is_same_column c) . not) . distinct on=.expression
+
+## The column to read from the subquery of `setup` for an input of an aggregate;
+   `helpers` are the computed inputs, renamed.
+private _remap_input setup helpers:Vector any_column -> Internal_Column =
+    column = any_column:Internal_Column
+    helper = helpers.find (h-> h.expression == column.expression) if_missing=Nothing
+    setup.remap_column (if helper.is_nothing then column else helper)
+
 ## Gives the table and the aggregates back, such that each key is a column that
    the table has, and not one that is computed.
 
@@ -203,27 +224,16 @@ private _key_columns (aggregates : Vector (Pair Text Aggregate_Column)) -> Vecto
    of the result are in `aggregates`.
 private _with_plain_keys table:DB_Table (aggregates : Vector (Pair Text Aggregate_Column)) -> Pair =
     table_columns = table.internal_columns
-    is_same a b = a.name == b.name && a.expression == b.expression
-    is_of_table column = table_columns.any (is_same column)
     is_plain column = case column.expression of
-        SQL_IR_Expression.Column _ _ -> is_of_table column
+        SQL_IR_Expression.Column _ _ -> table_columns.any (_is_same_column column)
         _ -> False
     if _key_columns aggregates . all is_plain then Pair.new table aggregates else
-        inputs = Vector.build builder->
-            remember column =
-                builder.append (column:Internal_Column)
-                column
-            aggregates.each pair-> map_column_inputs remember pair.second
         renamer = (table:Table).column_naming_helper.create_unique_name_strategy
         renamer.mark_used (table_columns.map .name)
-        computed = inputs.filter (c-> is_of_table c . not) . distinct on=.expression
-        helpers = computed.map c-> c.rename (renamer.make_unique "__enso_computed")
+        helpers = _computed_inputs table_columns aggregates . map c-> c.rename (renamer.make_unique "__enso_computed")
         setup = table.context.as_subquery table.name [table_columns + helpers]
         wrapped = DB_Table.new table.name table.connection setup.new_columns.first (SQL_IR_Source.for_subquery setup.subquery)
-        remap any_column =
-            column = any_column:Internal_Column
-            used = if is_of_table column then column else helpers.find (h-> h.expression == column.expression)
-            setup.remap_column used
+        remap column = _remap_input setup helpers column
         remap_order column = wrapped.make_column (remap column)
         Pair.new wrapped <| aggregates.map pair->
             Pair.new pair.first (map_column_inputs remap pair.second remap_order)
@@ -307,8 +317,13 @@ type Aggregate_With_Helper_Expressions
                 helper_columns = needed_expressions.map p->
                     name = name_generator.make_unique p.first
                     Internal_Column.Value name SQL_Type_Reference.null p.second
+                computed = _computed_inputs base_table.internal_columns resolved_aggregates . map c->
+                    c.rename (name_generator.make_unique "__enso_input")
 
-                subquery_setup = base_table.context.as_subquery base_table.name [base_table.internal_columns, helper_columns]
+                subquery_setup = base_table.context.as_subquery base_table.name [base_table.internal_columns, helper_columns, computed]
+                ## An input keeps its own name, which warnings and errors use.
+                remap_input column =
+                    _remap_input subquery_setup computed column . rename (column:Internal_Column).name
                 remapped_key_expressions = key_columns.map key_column->
                     subquery_setup.remap_column key_column . expression
                 new_ctx = (SQL_IR_Source.for_subquery subquery_setup.subquery).set_groups remapped_key_expressions
@@ -324,7 +339,7 @@ type Aggregate_With_Helper_Expressions
                 results = resolved_aggregates.zip helper_columns_for_aggregates p-> helper_columns->
                     original_aggregate = p.second
                     as = p.first
-                    updated_aggregate = map_column_inputs subquery_setup.remap_column original_aggregate
+                    updated_aggregate = map_column_inputs remap_input original_aggregate
                     result = self.make_aggregate updated_aggregate as helper_columns base_table infer_return_type_in_new_context problem_builder
                     result.catch Any error->(DB_Wrapped_Error.Value error)
                 Pair.new new_ctx results
