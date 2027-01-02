@@ -662,6 +662,10 @@
 
 #### Enso Standard Library
 
+- [Components that write, such as writing a file or changing a database table,
+  take `write_operation`: set it to `False` to run one also while writing is
+  disabled, for real, each time the component runs. Nothing is written where an
+  input comes from a dry run.][NNNN]
 - [`Process.run` now runs only while writing is enabled: in design mode, press
   the Write button, or set `write_operation=False` for a command that only
   reads. Existing projects that read through `Process.run` need the option to
@@ -864,6 +868,7 @@
   respectively). Strava's `stats` function keeps its own `statistics` tag, which
   now has a real bar-chart icon rather than falling back to the logo too.
 
+[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
 [1344]: https://github.com/jdunkerley/enso/pull/1344
 [1323]: https://github.com/jdunkerley/enso/pull/1323
 [1317]: https://github.com/jdunkerley/enso/pull/1317

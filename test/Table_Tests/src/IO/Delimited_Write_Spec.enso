@@ -2,6 +2,7 @@ from Standard.Base import all
 import Standard.Base.Errors.Encoding_Error.Encoding_Error
 import Standard.Base.Errors.File_Error.File_Error
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
+import Standard.Base.Runtime.Context
 
 from Standard.Table import Table, Data_Formatter, Match_Columns, Delimited_Format
 from Standard.Table.Errors import all
@@ -26,6 +27,15 @@ join_lines lines trailing_newline=True =
 add_specs suite_builder =
     line_ending_pairs = [[Line_Ending_Style.Unix, '\n'], [Line_Ending_Style.Windows, '\r\n'], [Line_Ending_Style.Mac_Legacy, '\r']]
     suite_builder.group "Delimited File Writing" group_builder->
+        group_builder.specify "should write the whole table for real with write_operation=False while writing is disabled" <|
+            file = File.create_temporary_file "write-operation" ".csv"
+            file.delete
+            table = Table.new [["a", 0.up_to 2000 . to_vector]]
+            Context.Output.with_disabled <|
+                table.write file write_operation=False . should_succeed
+            file.read . row_count . should_equal 2000
+            file.delete
+
         group_builder.specify "should correctly write a simple table and return the written file object on success" <|
             table = Table.new [["A", [1,2,3]], ["B", [1.0,1.5,2.2]], ["C", ["x","y","z"]], ["D", ["a", 2, My_Type.Value 10]]]
             file = (enso_project.data / "transient" / "written.csv")

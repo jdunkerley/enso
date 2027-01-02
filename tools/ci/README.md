@@ -54,6 +54,13 @@ as `setup-jvm`'s awk does; the policy and `tools/build-scripts`'
 `toolchain-check` use it. `toolchain-pins.test.mjs` runs that awk program over
 the same fixtures and requires the same answers, so the readers cannot drift.
 
+# `write_operation`
+
+`check-write-operation.mjs` checks that the standard library's components that
+write take `write_operation` in the same way
+(`distribution/lib/Standard/CLAUDE.md`, "Components that write"). Its test runs
+it on the repository, so the Workflow Lint check fails where one does not.
+
 # wasm-bindgen pin
 
 The `wasm-bindgen-cli@…` version that workflows install with

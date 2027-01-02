@@ -203,6 +203,27 @@ differs from `Main.enso`, or when an exported type's doc comment says
 `Main.enso` exports each name explicitly, one export per line: no `export all`,
 and no list split over several lines.
 
+## Components that write
+
+Every component that changes something outside Enso takes
+`write_operation:Boolean=True` as its **last** argument. `True` writes only
+while writing is enabled (an error or a dry run in design mode). `False` says
+that it is safe to run on every change, so it writes for real, each time.
+
+- Wrap the body on the signature line, never with a check of your own:
+  `save self path write_operation:Boolean=True = Context.Output.with_write_operation write_operation [path] <|`.
+- The vector is what the write is made of: where one of them carries the
+  warning of a dry run, nothing is written. A method does not see the warnings
+  on its `self` (the engine takes them off), so a database table and a file pass
+  `dry_run_marker` for themselves. An in-memory table read from a dry run is not
+  detected.
+- A lazy argument must not be evaluated inside the wrapper: wrap only the write
+  (`Snowflake_Connection.get_from_stage`).
+- The help has the one sentence about `write_operation`, then how the component
+  repeats. Functions that always need Write say so.
+- `tools/ci/check-write-operation.mjs` (Workflow Lint) checks all of this; add a
+  new component that writes to its `REQUIRED` list.
+
 ## Versions
 
 `0.0.0-dev` is rewritten at release time (see

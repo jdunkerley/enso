@@ -177,9 +177,13 @@ head (bucket : Text = Missing_Argument.throw "bucket") key:Text="" credentials:A
       will be used.
     - `body`: the content to upload, either as a File or as Text. If an S3_File is provided then will use the
        copy_object. This allows for copying objects within S3 without downloading them first, which is more efficient.
+    - `write_operation`: if `True` (the default), this happens only while
+      writing is enabled: press the Write button ▶. If `False`, it also runs
+      while writing is disabled, for real, each time the component runs, unless
+      an input comes from a dry run. It repeats on every run, uploading again.
 @bucket (Text_Input)
 @key (Text_Input)
-put_object (bucket : Text = Missing_Argument.throw "bucket") (key : Text = Missing_Argument.throw "key") (body:(S3_File | File_Like | Text) = Missing_Argument.throw "body") credentials:AWS_Credential=..Default -> S3_File =
+put_object (bucket : Text = Missing_Argument.throw "bucket") (key : Text = Missing_Argument.throw "key") (body:(S3_File | File_Like | Text) = Missing_Argument.throw "body") credentials:AWS_Credential=..Default write_operation:Boolean=True -> S3_File = Context.Output.with_write_operation write_operation [body] <|
     Context.Output.check_enabled disabled_message="As writing is disabled, cannot write to S3. Press the Write button ▶ to perform the operation."
     result = if body.is_a S3_File then S3.copy_object bucket key body.bucket body.key credentials else
         client = _make_client_for_bucket bucket credentials
