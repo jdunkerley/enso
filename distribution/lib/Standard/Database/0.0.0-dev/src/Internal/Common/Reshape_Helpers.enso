@@ -427,9 +427,14 @@ private _to_one_type source others value_name problem_builder =
     ## A plain cast: a number of the common type always has room in it, or fails.
     widened column:Internal_Column =
         source.connection.dialect.make_cast column mapping (mapping.value_type_to_sql target Problem_Behavior.Ignore) (_ -> SQL_Type_Reference.null)
+    ## A type that is only read as a text, such as an enum of PostgreSQL, does not
+       go into one column with texts, or with another enum.
+    is_read_as_text column:Internal_Column =
+        target.is_text && (known_text_types.contains (column.sql_type_reference.get.name.to_case ..Lower) . not)
     expressions = columns.map on_problems=No_Wrap.Value column->
-        if column.value_type == target then Internal_Column.from column . expression else
-            if is_mixed.not then widened (Internal_Column.from column) . expression else
+        internal = Internal_Column.from column
+        if column.value_type == target then (if is_read_as_text internal then widened internal else internal).expression else
+            if is_mixed.not then widened internal . expression else
                 as_text = if column.value_type.is_boolean then column.iif "True" "False" else column.cast target ..Ignore
                 Internal_Column.from as_text . expression
     expressions.if_not_error [target, expressions]
