@@ -98,6 +98,10 @@ private add_text_specs suite_builder setup =
                     if result.is_error && (pattern.contains "\1") then result.should_fail_with SQL_Error else
                         result.should_equal (in_memory.regex_match pattern . to_vector)
 
+            group_builder.specify "regex_match should take patterns from a column" <|
+                t = build_sorted_table setup [["X", ["a", "ab", 'a\nb', "x", Nothing]], ["P", ["a|b", "a|b", "a.b", Nothing, "x"]]]
+                (t.at "X").regex_match (t.at "P") . to_vector . should_equal [True, False, True, Nothing, Nothing]
+
             group_builder.specify "regex_match should know the sets of characters" <|
                 texts = ["ab-c_1", "w", "1,234", "d", "a b", "&", "$", "[x]"]
                 matching pattern = column texts . regex_match pattern . to_vector . zip texts Pair.new . filter .first . map .second
