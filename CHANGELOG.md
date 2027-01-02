@@ -699,9 +699,6 @@
   `cross_tab` its new columns, in the order in which they first appear in the
   table. Before, they came in no useful order, so a workflow that takes a group
   by its position gives another one. Databases still promise no order.][1290]
-- [`cross_tab` and `transpose` work on tables in PostgreSQL, DuckDB, SQLite and
-  SQL Server, without reading the table first. The names of the new columns are
-  read when the component runs, up to 250 of them.][1325]
 - [DuckDB's spatial functions work again, and distances and areas are right:
   London to Washington is 5,913 km, not 8,574 km. DuckDB and Parquet files need
   no network: the spatial extension is downloaded when it is first needed.
@@ -784,6 +781,9 @@
   tests as the built-in ones. The suite is not in the IDE installer; for now it
   can be used only from a source build of the repository, and publishing it for
   libraries outside the repository is tracked in #502.][492]
+- [`cross_tab` and `transpose` work on tables in PostgreSQL, DuckDB, SQLite and
+  SQL Server, without reading the table first. The names of the new columns are
+  read when the component runs, up to 250 of them.][1325]
 - [Connection, file format, return type and e-mail dropdowns list the installed
   libraries' choices, even those not imported yet][465]
 - [SQL Server tables support `distinct`, row numbers, `take`, `drop` and
@@ -859,7 +859,6 @@
 [1307]: https://github.com/jdunkerley/enso/pull/1307
 [1327]: https://github.com/jdunkerley/enso/pull/1327
 [1290]: https://github.com/jdunkerley/enso/pull/1290
-[1325]: https://github.com/jdunkerley/enso/pull/1325
 [1234]: https://github.com/jdunkerley/enso/pull/1234
 [1157]: https://github.com/jdunkerley/enso/pull/1157
 [1247]: https://github.com/jdunkerley/enso/pull/1247
@@ -889,6 +888,7 @@
 [977]: https://github.com/jdunkerley/enso/pull/977
 [1305]: https://github.com/jdunkerley/enso/pull/1305
 [1171]: https://github.com/jdunkerley/enso/pull/1171
+[1325]: https://github.com/jdunkerley/enso/pull/1325
 [1231]: https://github.com/jdunkerley/enso/pull/1231
 [976]: https://github.com/jdunkerley/enso/pull/976
 [1222]: https://github.com/jdunkerley/enso/pull/1222
