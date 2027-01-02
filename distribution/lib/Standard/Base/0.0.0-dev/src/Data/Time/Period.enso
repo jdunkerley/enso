@@ -58,8 +58,11 @@ type Period
        start = Date.new 2022 9 12
        end = Date.new 2022 10 21
        period = Period.between start end
-       # → 1M 9D
        ```
+
+       Returns a Period
+
+             1M 9D
 
        ### The months between a later and an earlier date
        ```
@@ -67,8 +70,12 @@ type Period
        end = Date.new 2022 9 12
        period = Period.between start end
        months = period.total_months
-       # → -1
        ```
+
+       Returns an Integer
+
+             -1
+
     between (start_date_inclusive : Date) (end_date_exclusive : Date) -> Period =
         Period.Value (Java_Period.between start_date_inclusive end_date_exclusive)
 
@@ -91,20 +98,30 @@ type Period
        ### A period of years and days
        ```
        period = Period.new 2 0 5
-       # → 2Y 0M 5D
        ```
+
+       Returns a Period
+
+             2Y 0M 5D
 
        ### A period of months only
        ```
        period = Period.new months=18
-       # → 1Y 6M
        ```
+
+       Returns a Period
+
+             1Y 6M
 
        ### An empty period
        ```
        period = Period.new
-       # → 0D
        ```
+
+       Returns a Period
+
+             0D
+
     new (years : Integer = 0) (months : Integer = 0) (days : Integer = 0) -> Period =
         Period.Value (Java_Period.of years months days)
 
@@ -131,8 +148,12 @@ type Period
        ```
        period = Period.new years=2 months=3 days=4
        years = period.years
-       # → 2
        ```
+
+       Returns an Integer
+
+             2
+
     years self -> Integer = self.internal_period.getYears
 
     ## ---
@@ -146,15 +167,22 @@ type Period
        ```
        period = Period.new years=2 months=3 days=4
        months = period.months
-       # → 3
        ```
+
+       Returns an Integer
+
+             3
 
        ### Months that do not roll over into years
        ```
        period = Period.new months=18
        months = period.months
-       # → 18
        ```
+
+       Returns an Integer
+
+             18
+
     months self -> Integer = self.internal_period.getMonths
 
     ## ---
@@ -170,8 +198,12 @@ type Period
        ```
        period = Period.new years=2 months=3 days=4
        total = period.total_months
-       # → 27
        ```
+
+       Returns an Integer
+
+             27
+
     total_months self -> Integer = self.internal_period.toTotalMonths
 
     ## ---
@@ -185,8 +217,12 @@ type Period
        ```
        period = Period.new years=2 months=3 days=4
        days = period.days
-       # → 4
        ```
+
+       Returns an Integer
+
+             4
+
     days self -> Integer = self.internal_period.getDays
 
     ## ---
@@ -208,16 +244,22 @@ type Period
        period = Period.new months=1
        other = Period.new days=1
        total = period + other
-       # → 1M 1D
        ```
+
+       Returns a Period
+
+             1M 1D
 
        ### Add months to months
        ```
        period = Period.new months=8
        other = Period.new months=5
        total = period + other
-       # → 1Y 1M
        ```
+
+       Returns a Period
+
+             1Y 1M
 
        ## Remarks
 
@@ -250,8 +292,11 @@ type Period
        period = Period.new years=1 months=6
        other = Period.new months=3
        result = period - other
-       # → 1Y 3M
        ```
+
+       Returns a Period
+
+             1Y 3M
 
        ## Remarks
 
@@ -283,15 +328,22 @@ type Period
        ```
        period = Period.new years=1 months=2
        doubled = period * 2
-       # → 2Y 4M
        ```
+
+       Returns a Period
+
+             2Y 4M
 
        ### Triple a number of days
        ```
        period = Period.new days=10
        tripled = period * 3
-       # → 30D
        ```
+
+       Returns a Period
+
+             30D
+
     * self (factor : Integer) -> Period ! Time_Error =
         catch_java_exceptions "Period.*" <|
             Period.Value (self.internal_period.multipliedBy factor)
@@ -316,16 +368,22 @@ type Period
        period = Period.new months=1
        other = Period.new days=30
        result = (period > other).is_error
-       # → True
        ```
+
+       Returns a Boolean
+
+             True
 
        ### A period compared with an equal one
        ```
        period = Period.new months=1
        other = Period.new months=1
        result = period > other
-       # → False
        ```
+
+       Returns a Boolean
+
+             False
 
        ## Remarks
 
@@ -355,16 +413,22 @@ type Period
        period = Period.new months=1
        other = Period.new months=1
        result = period >= other
-       # → True
        ```
+
+       Returns a Boolean
+
+             True
 
        ### Periods that cannot be ordered
        ```
        period = Period.new months=1
        other = Period.new days=30
        result = (period >= other).is_error
-       # → True
        ```
+
+       Returns a Boolean
+
+             True
 
        ## Remarks
 
@@ -394,16 +458,22 @@ type Period
        period = Period.new days=1
        other = Period.new months=1
        result = (period < other).is_error
-       # → True
        ```
+
+       Returns a Boolean
+
+             True
 
        ### A period compared with an equal one
        ```
        period = Period.new days=1
        other = Period.new days=1
        result = period < other
-       # → False
        ```
+
+       Returns a Boolean
+
+             False
 
        ## Remarks
 
@@ -433,16 +503,22 @@ type Period
        period = Period.new days=1
        other = Period.new days=1
        result = period <= other
-       # → True
        ```
+
+       Returns a Boolean
+
+             True
 
        ### Periods that cannot be ordered
        ```
        period = Period.new days=1
        other = Period.new months=1
        result = (period <= other).is_error
-       # → True
        ```
+
+       Returns a Boolean
+
+             True
 
        ## Remarks
 
@@ -467,8 +543,12 @@ type Period
        period = Period.new months=3 days=5
        negated = period.negate
        months = negated.months
-       # → -3
        ```
+
+       Returns an Integer
+
+             -3
+
     negate self -> Period = Period.Value (self.internal_period.negated)
 
     ## ---

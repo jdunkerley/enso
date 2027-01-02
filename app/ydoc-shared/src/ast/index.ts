@@ -10,6 +10,7 @@ export { repair } from './repair'
 export * from './text'
 export * from './token'
 export * from './tree'
+export * from './visualizationSettings'
 
 /** Returns the given IDs, and the IDs of all their ancestors. */
 export function subtrees(module: Module, ids: Iterable<AstId>) {

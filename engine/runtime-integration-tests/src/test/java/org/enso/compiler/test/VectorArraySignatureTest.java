@@ -147,16 +147,36 @@ public class VectorArraySignatureTest {
               var ad = documentation.get(head);
               assertNotNull("No documentation for Array." + name, ad);
               var exp =
-                  withoutArgumentDisplay(d.doc())
-                      .replace("]", "].to_array")
+                  arraysInCode(withoutArgumentDisplay(d.doc()))
                       .replace("a vector", "an array")
                       .replace("vector", "array");
-              assertEquals(
-                  "Bad documentation for Array." + name, exp, withoutArgumentDisplay(ad.doc()));
+              // `Array.pad` returns the array itself when it is long enough.
+              var actual =
+                  withoutArgumentDisplay(ad.doc()).replace("Returns an Array", "Returns a Vector");
+              assertEquals("Bad documentation for Array." + name, exp, actual);
             }
           }
           return null;
         });
+  }
+
+  /**
+   * Makes each vector an array, except in what an example returns (from "Returns …" to the next
+   * heading or code): a function of {@code Array} returns a vector too.
+   */
+  private static String arraysInCode(String doc) {
+    var result = new StringBuilder();
+    var inResult = false;
+    for (var line : doc.split("(?<=\n)")) {
+      var text = line.strip();
+      if (text.startsWith("Returns ")) {
+        inResult = true;
+      } else if (text.startsWith("#") || text.startsWith("```")) {
+        inResult = false;
+      }
+      result.append(inResult ? line : line.replace("]", "].to_array"));
+    }
+    return result.toString();
   }
 
   /**

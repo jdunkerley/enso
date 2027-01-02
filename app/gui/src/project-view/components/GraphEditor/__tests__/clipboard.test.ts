@@ -159,15 +159,18 @@ test('a copy does not carry where the user put the node among others, nor does a
     x: 0,
     y: 202,
     h: 60,
+    w: 480,
     home: true as const,
     contacts: [{ id: 'p' as ExternalId, gap: 10 }],
     earlier: { x: 0, y: 52 },
   }
-  expect(copiedNodeMetadata({ position })).toEqual({ position: { x: 0, y: 202, h: 60 } })
+  expect(copiedNodeMetadata({ position })).toEqual({ position: { x: 0, y: 202, h: 60, w: 480 } })
   expect(position.contacts).toHaveLength(1)
   // What another version of the IDE put on the clipboard.
   const displaced = { home: { x: 0, y: 52 }, at: { x: 0, y: 202 }, by: [] }
   const written = clipboardNodeData([{ expression: 'a', metadata: { position, displaced } }])
   const pasted = await nodesFromClipboardContent([clipboardItemFromTypes(written)])
-  expect(pasted).toEqual([{ expression: 'a', metadata: { position: { x: 0, y: 202, h: 60 } } }])
+  expect(pasted).toEqual([
+    { expression: 'a', metadata: { position: { x: 0, y: 202, h: 60, w: 480 } } },
+  ])
 })

@@ -39,6 +39,11 @@ import {
   type MutableAst,
   type NodeMetadataFields,
 } from './tree'
+import {
+  setVisualizationSettings,
+  visualizationSettingsOf,
+  type VisualizationSettings,
+} from './visualizationSettings'
 
 /**
  * Recursion helper for {@link syntaxHash}.
@@ -714,6 +719,7 @@ function syncTree(
     const expression = line.expression
     if (expression.externalId !== before.identity) expression.setExternalId(before.identity)
     syncNodeMetadata(expression.mutableNodeMetadata(), before.state)
+    setVisualizationSettings(expression, before.settings)
   }
   // The expression a line had may still be in the tree, now inside the new one (a call put in
   // parentheses, or given an argument). It is no longer the line's expression: with the line's id
@@ -727,6 +733,7 @@ function syncTree(
       // The state is the line's too. Left on the expression, it would put a node on top of this one
       // when a later edit makes a line of the expression.
       syncNodeMetadata(outgoing.mutableNodeMetadata(), {})
+      setVisualizationSettings(outgoing, {})
     }
   }
   // A statement without a name has its expression's id once it is loaded from a file, as the two
@@ -742,6 +749,7 @@ interface LineBefore {
   expression: AstId
   identity: ExternalId
   state: NodeMetadataFields
+  settings: VisualizationSettings
 }
 
 /**
@@ -762,6 +770,7 @@ function linesBeforeSync(
       expression: expression.id,
       identity: expression.externalId,
       state: nodeStateOf(expression.nodeMetadata),
+      settings: visualizationSettingsOf(expression),
     })
   }
   return lines
