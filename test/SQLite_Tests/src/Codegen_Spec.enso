@@ -118,7 +118,7 @@ add_specs suite_builder =
 
         group_builder.specify "should allow to limit the amount of returned results" <|
             t2 = data.t1.limit 5
-            t2.to_sql.prepare . should_equal ['SELECT "T1"."A" AS "A", "T1"."B" AS "B", "T1"."C" AS "C" FROM "T1" AS "T1" LIMIT 5', []]
+            t2.to_sql.prepare . should_equal ['SELECT "T1"."A" AS "A", "T1"."B" AS "B", "T1"."C" AS "C" FROM "T1" AS "T1" ORDER BY "T1"."A" ASC LIMIT 5', []]
 
     suite_builder.group "[Codegen] Masking Tables and Columns" group_builder->
         data = Data.setup

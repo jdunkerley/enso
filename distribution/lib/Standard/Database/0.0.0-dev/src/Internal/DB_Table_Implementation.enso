@@ -795,7 +795,8 @@ type DB_Table_Implementation
 
         limit = max_rows.rows_to_read
         # The table can have a limit of its own, as `limit` sets it.
-        preprocessed = if limit.is_nothing then this_table else this_table.updated_context (this_table.context.cap_limit limit)
+        ordered = (this_table:DB_Table).as_read
+        preprocessed = if limit.is_nothing then ordered else ordered.updated_context (ordered.context.cap_limit limit)
 
         sql = preprocessed.to_sql
         column_types = preprocessed.internal_columns.map .sql_type_reference

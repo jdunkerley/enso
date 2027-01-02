@@ -406,6 +406,7 @@ type SQLServer_Dialect
             Dialect_Flag.Enforces_Primary_Key_Uniqueness -> True
             Dialect_Flag.Rolls_Back_Reads_In_Design_Mode -> True
             Dialect_Flag.Plain_Tables_Have_Row_Id -> False
+            Dialect_Flag.Reads_Plain_Tables_In_Index_Order -> False
             Dialect_Flag.Table_Names_Follow_Search_Path -> False
             Dialect_Flag.Supports_Safe_Conversions -> True
 

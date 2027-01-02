@@ -271,6 +271,12 @@ type Dialect_Flag
        Specifies if a plain table has an id for each of its rows, `rowid`, which
        orders the rows where nothing else does. See `Row_Id_Helpers`.
     Plain_Tables_Have_Row_Id
+    ## ---
+       private: true
+       ---
+       Specifies if a plain table that nobody sorted may be read in the order of
+       an index that the query uses, so that reading it has to ask for the order.
+    Reads_Plain_Tables_In_Index_Order
 
     ## ---
        private: true

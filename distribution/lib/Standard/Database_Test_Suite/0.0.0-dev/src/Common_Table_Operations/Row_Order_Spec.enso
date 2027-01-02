@@ -90,6 +90,19 @@ private add_row_id_specs suite_builder setup =
                 Panic.with_finalizer (connection.execute_update 'DROP VIEW "'+view+'"') <|
                     connection.query view . running ..Sum "v" . should_fail_with Illegal_Argument
 
+        group_builder.specify "is what is shown, where an index holds another order" <|
+            with_table [["x", [30, 10, 20]], ["v", [1, 2, 3]]] Nothing connection-> name-> t->
+                connection.execute_update 'CREATE UNIQUE INDEX "'+name+'_x" ON "'+name+'" ("x")'
+                narrow = t.select_columns ["x"]
+                narrow.read . at "x" . to_vector . should_equal [30, 10, 20]
+                narrow.take 2 . at "x" . to_vector . should_equal [30, 10]
+                narrow.last_row . at "x" . should_equal 20
+                narrow.first_row . at "x" . should_equal 30
+                narrow.limit 2 . read . at "x" . to_vector . should_equal [30, 10]
+                some = narrow.filter "x" (..Greater than=5)
+                some.read . at "x" . to_vector . should_equal [30, 10, 20]
+                some.limit 2 . take 1 . at "x" . to_vector . should_equal [30]
+
         group_builder.specify "is not asked of a view by trying, which would spoil a transaction" <|
             with_table data Nothing connection-> name-> _->
                 view = name + "_view"

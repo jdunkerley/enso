@@ -25,6 +25,7 @@ from Standard.Table import Column, Table
 from Standard.Table.Errors import all
 
 import project.Connection.Connection.Connection
+import project.Dialects.Dialect_Flag.Dialect_Flag
 import project.DB_Column.DB_Column
 import project.Errors.Table_Not_Found
 import project.Internal.Aggregate_Helper
@@ -125,7 +126,7 @@ type DB_Table
 
     limit self max_rows:Integer=1000 -> Table & DB_Table | Any =
         # Most databases reject a negative `LIMIT`.
-        new_ctx = self.context.set_limit (if max_rows < 0 then Nothing else max_rows)
+        new_ctx = self.as_read.context.set_limit (if max_rows < 0 then Nothing else max_rows)
         self.updated_context new_ctx
 
     ## ---
@@ -161,6 +162,20 @@ type DB_Table
             ordering.if_not_error <|
                 self.stored_ordering.put ordering
                 ordering
+
+    ## ---
+       private: true
+       ---
+       The table with the order that its rows are read in, in a database that
+       would otherwise read a plain table in the order of whichever index it
+       uses, and so show rows in another order than `take` and `last_row` use.
+    as_read : Table & DB_Table | Any
+    as_read self =
+        needed = self.context.orders.is_empty && self.connection.dialect.flagged Dialect_Flag.Reads_Plain_Tables_In_Index_Order
+        if needed.not then self else
+            ordering = self.unsorted_ordering
+            if Nothing == ordering then self else
+                self.updated_context (self.context.set_orders ordering)
 
     ## ---
        private: true
