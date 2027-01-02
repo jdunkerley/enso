@@ -105,6 +105,10 @@ add_specs suite_builder =
             expect_number (box.st_area "g" "m2") "m2" 7725535575.8 1
             expect_number (box.st_perimeter "g" "m") "m" 361390.27 0.01
 
+        group_builder.specify "a shape over the whole world has no area" <|
+            world = sql "SELECT ST_GeomFromText('POLYGON ((-180 -90, 180 -90, 180 90, -180 90, -180 -90))') AS g"
+            expect_number (world.st_area "g" "m2") "m2" 0 0.5
+
         group_builder.specify "also for columns that say they are in longitude and latitude" <|
             ["EPSG:4326", "OGC:CRS84"].each system->
                 t = in_system system
