@@ -20,7 +20,7 @@ from project.Comparison.Standard_Data import all
    private: true
    ---
 all_groups -> Vector Case_Group =
-    columns = [arithmetic, division_by_zero, mathematics, decimal_numbers, conditions, missing_values, without_numbers, text_functions, text_comparisons, conversions, date_functions, time_functions, clock_functions]
+    columns = [arithmetic, division_by_zero, mathematics, decimal_numbers, conditions, missing_values, without_numbers, text_functions, text_comparisons, conversions, number_texts, date_texts, number_sizes, empty_numbers, date_functions, time_functions, clock_functions]
     tables = [filters, text_filters, sorting, text_sorting, distinct_rows, row_numbers, group_numbers, offsets, samples, generated_rows, column_selections, cleansing, constant_tables]
     combining = [joins, range_joins, cross_joins, unions, merges, replacements]
     reshaping = [pivots, pivots_by_text, pivots_by_date, pivots_by_number, pivots_by_time, unpivots, unpivots_of_texts, unpivots_of_dates]
@@ -189,6 +189,28 @@ conversions = Case_Group.build "conversions" texts_to_convert Feature.Column_Ope
     cases.column "text to a shorter text" (t-> t.at "float" . cast (..Char 2 True))
     cases.column "a Boolean to an integer" (t-> (t.at "id" == 2) . cast ..Integer)
 
+number_texts = Case_Group.build "texts with numbers" numbers_in_texts Feature.Column_Operations cases->
+    cases.column "texts to integers, some are none" (t-> t.at "whole" . parse ..Integer)
+    cases.column "texts to floats, some are none" (t-> t.at "fraction" . parse ..Float)
+    cases.column "negative numbers in brackets" (t-> t.at "account" . parse ..Integer)
+    cases.column "texts with NaN and infinity" (t-> t.at "no_number" . parse ..Float)
+    cases.column "texts to Booleans, some are none" (t-> t.at "truth" . parse ..Boolean)
+    cases.table "texts of two columns" (t-> t.parse ["whole", "account"] ..Integer)
+    cases.column "calculate with a parsed text" (t-> (t.at "whole" . parse ..Integer) + 1)
+
+date_texts = Case_Group.build "texts with dates" dates_in_texts Feature.Column_Operations cases->
+    cases.column "texts to dates, some are none" (t-> t.at "day" . parse ..Date)
+    cases.column "texts to times, some are none" (t-> t.at "time" . parse ..Time)
+    cases.column "texts to moments, some are none" (t-> t.at "moment" . parse ..Date_Time)
+
+number_sizes = Case_Group.build "numbers that are too large" extreme_numbers Feature.Column_Operations cases->
+    cases.column "a float too large for an integer" (t-> t.at "f" . cast ..Integer)
+    cases.column "an integer too large for 32 bits" (t-> t.at "i" . cast (..Integer ..Bits_32))
+    cases.column "an integer to a shorter text" (t-> t.at "i" . cast (..Char 2 True))
+
+empty_numbers = Case_Group.build "no numbers to integers" not_numbers Feature.Column_Operations cases->
+    cases.column "NaN and infinity to an integer" (t-> t.at "f" . cast ..Integer)
+
 date_functions = Case_Group.build "dates" dates Feature.Column_Operations cases->
     cases.formula "year([d])"
     cases.formula "quarter([d])"
@@ -236,6 +258,7 @@ clock_functions = Case_Group.build "when the clocks change" clock_changes Featur
     cases.column "hours between, over a change of clocks" (t-> t.at "dt" . date_diff (t.at "eu") ..Hour)
     cases.column "days between, over a change of clocks" (t-> t.at "dt" . date_diff (t.at "eu") ..Day)
     cases.column "a date with midnight, in summer time" (t-> t.at "d" . cast (..Date_Time True))
+    cases.column "a text with a moment in summer time" (t-> t.at "text" . parse ..Date_Time)
 
 filters = Case_Group.build "filters" numbers Feature.Filter cases->
     cases.table "filter, equal" (t-> t.filter "i" (..Equal 2))

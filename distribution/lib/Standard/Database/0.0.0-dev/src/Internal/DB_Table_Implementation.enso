@@ -86,7 +86,7 @@ import project.Internal.Type_Refinements.DB_Table_Refinements
 import project.SQL.SQL_Type
 from project.DB_Table import DB_Table, make_literal_table, MAX_LITERAL_ELEMENT_COUNT
 from project.Errors import Integrity_Error, SQL_Error, Unsupported_Database_Operation
-from project.Internal.DB_Column_Implementation import make_binary_op, make_unary_op
+from project.Internal.DB_Column_Implementation import convert_columns, make_binary_op, make_unary_op, prepare_cast, prepare_parse
 from project.Internal.Type_Refinements.DB_Table_Conversions import all
 
 type DB_Table_Implementation
@@ -729,12 +729,8 @@ type DB_Table_Implementation
 
     parse (this_table : Table & DB_Table) (columns : Vector (Text | Integer | Regex) | Text | Integer | Regex) (type : Value_Type | Auto) (format : Text | Data_Formatter) error_on_missing_columns:Boolean on_problems:Problem_Behavior =
         selected = this_table.columns_helper.select_columns columns Case_Sensitivity.Default reorder=False error_on_missing_columns=error_on_missing_columns on_problems=on_problems error_on_empty=False . map this_table.make_column
-        selected.fold this_table table-> column_to_parse->
-            column_value_type = column_to_parse.value_type
-            already_parsed = Auto != type && column_value_type.is_same_type type
-            if already_parsed then table else
-                new_column = column_to_parse.parse type format on_problems
-                table.set new_column as=column_to_parse.name set_mode=Set_Mode.Update
+        to_parse = selected.filter column-> Auto == type || column.value_type.is_same_type type . not
+        convert_columns this_table.context to_parse (prepare_parse _ type format on_problems) on_problems (_replace_columns this_table)
 
     format (this_table : Table & DB_Table) (columns : Vector (Text | Integer | Regex | By_Type) | Text | Integer | Regex | By_Type) (format : Text | Date_Time_Formatter | DB_Column) locale:Locale error_on_missing_columns:Boolean on_problems:Problem_Behavior =
         if format != "" || locale != Locale.default then Error.throw (Unsupported_Database_Operation.Error "Custom formatting")
@@ -773,9 +769,7 @@ type DB_Table_Implementation
 
     cast (this_table : Table & DB_Table) (columns : Vector (Text | Integer | Regex | By_Type) | Text | Integer | Regex | By_Type) (value_type:Value_Type) error_on_missing_columns:Boolean on_problems:Problem_Behavior = columns.if_not_error <|
         selected = this_table.columns_helper.select_columns columns Case_Sensitivity.Default reorder=False error_on_missing_columns=error_on_missing_columns on_problems=on_problems error_on_empty=False . map this_table.make_column
-        selected.fold this_table table-> column_to_cast->
-            new_column = column_to_cast.cast value_type on_problems
-            table.set new_column as=column_to_cast.name set_mode=Set_Mode.Update
+        convert_columns this_table.context selected (prepare_cast _ value_type on_problems) on_problems (_replace_columns this_table)
 
     auto_cast (this_table : Table & DB_Table) (columns : Vector (Text | Integer | Regex | By_Type) | Text | Integer | Regex | By_Type) shrink_types:Boolean error_on_missing_columns:Boolean on_problems:Problem_Behavior =
         _ = [this_table, columns, shrink_types, error_on_missing_columns, on_problems]
@@ -1264,3 +1258,7 @@ private _sql_function_column this_table:(Table & DB_Table) function:SQL_Function
 
     ## Create Column
     DB_Column.new function.function_name this_table.connection new_type_ref new_expr this_table.context
+
+private _replace_columns (this_table : Table & DB_Table) new_columns:Vector =
+    new_columns.fold this_table table-> new_column->
+        table.set new_column as=new_column.name set_mode=Set_Mode.Update

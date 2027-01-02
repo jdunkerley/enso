@@ -132,7 +132,7 @@ private add_transpose_specs suite_builder setup =
             result.at "Value" . value_type . is_text . should_be_true
             result.at "Value" . to_vector . should_equal ["x", "True", "7", Nothing, "False", "8"]
 
-        group_builder.specify "keeps the order of the rows, whatever the new columns are called" <|
+        group_builder.specify "the new columns can have any name, also one that the query uses itself" <|
             # Names that the query uses itself.
             table = setup.table_builder [["id", [1, 2, 3]], ["i", ["c", "a", "b"]], ["j", ["z", "y", "x"]]] . sort [..Name "id" ..Descending]
             [["row_order", "column_order"], ["column_order", "row_order"], ["i", "ROW_ORDER"]].each names-> Test.with_clue names.to_text+": " <|
