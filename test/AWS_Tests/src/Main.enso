@@ -5,6 +5,7 @@ from Standard.Test import all
 import project.Credentials_Spec
 import project.Inter_Backend_File_Operations_Spec
 import project.Redshift_Spec
+import project.S3_Copy_Spec
 import project.Secrets_Spec
 import project.Widgets_Spec
 import project.S3_Spec
@@ -12,6 +13,7 @@ import project.S3_Spec
 main filter=Nothing =
     suite = Test.build suite_builder->
         Credentials_Spec.add_specs suite_builder
+        S3_Copy_Spec.add_specs suite_builder
         S3_Spec.add_specs suite_builder
         Inter_Backend_File_Operations_Spec.add_specs suite_builder
         Redshift_Spec.add_specs suite_builder

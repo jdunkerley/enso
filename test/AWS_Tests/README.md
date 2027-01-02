@@ -2,7 +2,10 @@ This is a set of tests for the AWS integration for Enso.
 
 ## Testing AWS
 
-To run the tests, you need to set 3 environment variables
+`S3_Copy_Spec` needs no account: it points S3 at a fake on this computer
+(`data/FakeS3.java`) and uses made-up keys.
+
+To run the other tests, you need to set 3 environment variables
 
 Please set the following environment variables:
 

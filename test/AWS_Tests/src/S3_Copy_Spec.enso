@@ -1,0 +1,48 @@
+from Standard.Base import all
+
+from Standard.AWS import all
+
+from Standard.Test import all
+
+polyglot java import java.lang.ProcessBuilder
+polyglot java import java.lang.System as Java_System
+
+## Runs `action` with S3 pointed at a fake on this computer (`data/FakeS3.java`),
+   so that it needs no account and no network. `action` is given a function that
+   returns the writes which the fake was asked for.
+with_fake_s3 action =
+    log = File.create_temporary_file "fake-s3" ".log"
+    java = Java_System.getProperty "java.home" + "/bin/java"
+    server = ProcessBuilder.new [java, "-Xmx64m", (enso_project.data / "FakeS3.java") . path, log.path] . start
+    Panic.with_finalizer log.delete_if_exists <|
+        Panic.with_finalizer server.destroy <|
+            port = server.inputReader.readLine
+            # The AWS SDK reads this for each client that it makes.
+            Java_System.setProperty "aws.endpointUrlS3" "http://127.0.0.1:"+port
+            Panic.with_finalizer (Java_System.clearProperty "aws.endpointUrlS3") <|
+                action _-> log.read_text.lines
+
+add_specs suite_builder =
+    suite_builder.group "S3 copies, against a fake" group_builder->
+        # Made-up keys: nothing here may use those of whoever runs the tests.
+        credentials = AWS_Credential.Key "made-up-key" "made-up-secret"
+        source = S3_File.new "s3://source-bucket/source.txt" credentials
+        target = S3_File.new "s3://target-bucket/target.txt" credentials
+        copy = "PUT /target-bucket/target.txt from source-bucket/source.txt"
+
+        group_builder.specify "put_object with an S3_File as the body copies it to the bucket and key" <|
+            with_fake_s3 writes->
+                result = S3.put_object "target-bucket" "target.txt" source credentials
+                result . should_succeed
+                result.uri . should_equal target.uri
+                writes Nothing . should_equal [copy]
+
+        group_builder.specify "copy_to copies from the file to the destination" <|
+            with_fake_s3 writes->
+                source.copy_to target replace_existing=True . should_succeed
+                writes Nothing . should_equal [copy]
+
+        group_builder.specify "move_to deletes the file that it copied from" <|
+            with_fake_s3 writes->
+                source.move_to target replace_existing=True . should_succeed
+                writes Nothing . should_equal [copy, "DELETE /source-bucket/source.txt"]
