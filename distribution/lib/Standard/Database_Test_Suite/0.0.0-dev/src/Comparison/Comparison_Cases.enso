@@ -23,7 +23,7 @@ all_groups -> Vector Case_Group =
     columns = [arithmetic, division_by_zero, mathematics, decimal_numbers, conditions, missing_values, without_numbers, text_functions, text_comparisons, conversions, date_functions, time_functions, clock_functions]
     tables = [filters, text_filters, sorting, text_sorting, distinct_rows, row_numbers, group_numbers, offsets, samples, generated_rows, column_selections, cleansing, constant_tables]
     combining = [joins, range_joins, cross_joins, unions, merges, replacements]
-    reshaping = [pivots, pivots_by_text, pivots_by_date, unpivots, unpivots_of_texts, unpivots_of_dates]
+    reshaping = [pivots, pivots_by_text, pivots_by_date, pivots_by_number, pivots_by_time, unpivots, unpivots_of_texts, unpivots_of_dates]
     columns + tables + aggregates + combining + reshaping
 
 arithmetic = Case_Group.build "arithmetic" numbers Feature.Column_Operations cases->
@@ -430,6 +430,14 @@ pivots_by_text = Case_Group.build "cross_tab with texts as names" texts Feature.
 pivots_by_date = Case_Group.build "cross_tab with dates as names" dates Feature.Reshape cases->
     cases.table "cross_tab, by dates" (t-> t.filter "d" ..Not_Nothing . sort "id" . cross_tab [] "d" (..Maximum "n"))
     cases.table "cross_tab, of dates" (t-> t.filter "n" ..Not_Nothing . sort "id" . cross_tab [] "n" (..Maximum "d"))
+
+pivots_by_number = Case_Group.build "cross_tab with numbers and Booleans as names" numbers Feature.Reshape cases->
+    cases.table "cross_tab, by Booleans" (t-> t.filter "b" ..Not_Nothing . sort "id" . cross_tab [] "b" (..Maximum "id"))
+    cases.table "cross_tab, by large fractions" (t-> t.filter "f" ..Not_Nothing . sort "id" . cross_tab [] "f" (..Maximum "id"))
+
+pivots_by_time = Case_Group.build "cross_tab with times as names" times Feature.Reshape cases->
+    cases.table "cross_tab, by times" (t-> t.filter "time" ..Not_Nothing . sort "id" . cross_tab [] "time" (..Maximum "id"))
+    cases.table "cross_tab, by dates with a time" (t-> t.filter "dt" ..Not_Nothing . sort "id" . cross_tab [] "dt" (..Maximum "id") . rows . map .to_vector)
 
 unpivots = Case_Group.build "transpose" numbers Feature.Reshape cases->
     cases.table "transpose, whole numbers" (t-> t.select_columns ["id", "i", "j"] . sort "id" . transpose "id") ordered=True

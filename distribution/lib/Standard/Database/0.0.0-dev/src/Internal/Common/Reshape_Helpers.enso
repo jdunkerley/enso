@@ -66,7 +66,7 @@ cross_tab (table : Table & DB_Table) group_by names values on_problems:Problem_B
     name_columns = columns_helper.select_columns_helper name_selector Case_Sensitivity.Default True problem_builder
     grouping = columns_helper.select_columns_helper (_columns_to_group_by group_by) Case_Sensitivity.Default True problem_builder
 
-    source = Reshape_Source.prepare table
+    source = Reshape_Source.prepare table (Vector.unify_vector_or_element values . any Aggregate_Helper.is_concatenate)
     aggregates = Vector.unify_vector_or_element values . map on_problems=No_Wrap.Value value->
         Aggregate_Column_Helper.resolve_aggregate source.table problem_builder value
     checked_aggregates = if aggregates.any _is_group_by then Error.throw (Illegal_Argument.Error "Cannot use group_by for a cross_tab value.") else
@@ -139,15 +139,18 @@ has_columns_from_data (context : SQL_IR_Source) -> Boolean =
 type Reshape_Source
     private Value (table : DB_Table) (row_order : Internal_Column | Nothing)
 
-    prepare (table : Table & DB_Table) -> Reshape_Source =
+    prepare (table : Table & DB_Table) (keep_order : Boolean = False) -> Reshape_Source =
         orders = table.default_ordering
         naming = table.column_naming_helper.create_unique_name_strategy
         naming.mark_used table.column_names
         row_order = if orders.is_nothing then [] else
             integer_type = table.connection.type_mapping.value_type_to_sql Value_Type.Integer Problem_Behavior.Ignore
             [Internal_Column.Value (naming.make_unique "row_order") (SQL_Type_Reference.from_constant integer_type) (Row_Number_Helpers.make_row_number 1 1 orders [])]
-        # The order says which rows a limited table has.
-        context = if table.context.limit.is_nothing then table.context.set_orders [] else table.context
+        ## The order says which rows a limited table has, also where it is that of
+           the primary key. And `Concatenate` takes the rows as they come, where
+           the dialect cannot order them in the function.
+        context = if table.context.limit.is_nothing && keep_order.not then table.context.set_orders [] else
+            table.context.set_orders (orders.if_nothing [])
         setup = context.as_subquery table.name [table.internal_columns, row_order]
         source = DB_Table.new table.name table.connection setup.new_columns.first (SQL_IR_Source.for_subquery setup.subquery)
         Reshape_Source.Value source (setup.new_columns.second.get 0)
@@ -236,7 +239,7 @@ private _pivot source keys name_column names_found aggregates problem_builder =
         name_part = Pair.new name_alias (Aggregate_Column.Group_By name_column)
         value_parts = value_aliases.zip (aggregates.map (_in_row_order source)) Pair.new
         parts = key_parts + [name_part] + value_parts + inner_row_order
-        built = Aggregate_Helper.build_aggregates source.table (keys + [name_column]) parts problem_builder
+        built = Aggregate_Helper.build_aggregates source.table (keys + [name_column]) parts problem_builder source.row_order
         # One value that the database cannot aggregate fails the whole, as in memory.
         failed = built.second.find (_.is_a DB_Wrapped_Error) if_missing=Nothing
         if failed.is_nothing.not then Error.throw failed.value else
@@ -260,7 +263,7 @@ private _spread source keys names_found aggregates inner_naming built problem_bu
     unique.mark_used (keys.map .name)
     suffixes = _name_suffixes aggregates
     cells = names_found.flat_map pair->
-        is_name = SQL_IR_Expression.Operation "==" [inner_name.expression, SQL_IR_Expression.Constant pair.first]
+        is_name = _is_value source inner_name pair.first
         0.up_to aggregates.length . map i->
             suffix = suffixes.at i
             name = if suffix == "" then pair.second else pair.second + " " + suffix
@@ -289,7 +292,36 @@ private _in_row_order source aggregate =
     case aggregate of
         Aggregate_Column.First column as ignore_nothing Nothing -> Aggregate_Column.First column as ignore_nothing order
         Aggregate_Column.Last column as ignore_nothing Nothing -> Aggregate_Column.Last column as ignore_nothing order
+        Aggregate_Column.Array_Agg column as ignore_nothing Nothing -> Aggregate_Column.Array_Agg column as ignore_nothing order
         _ -> aggregate
+
+## ---
+   private: true
+   ---
+   The condition that `column` has `value`, which was read from it.
+
+   Enso has fewer types than a database: a `real` is read as a `Float`, a time
+   without a zone as one with the zone of the computer, and the value of an enum
+   as a text. Such a value is not equal to the one it was read from, before it
+   has the type of the column again.
+private _is_value source (column : Internal_Column) value -> SQL_IR_Expression =
+    connection = source.connection
+    mapping = connection.type_mapping
+    sql_type = column.sql_type_reference.get
+    value_type = mapping.sql_type_to_value_type sql_type
+    cast expression target = connection.dialect.make_cast (Internal_Column.Value "name" column.sql_type_reference expression) mapping target (_ -> SQL_Type_Reference.null) . expression
+    constant = SQL_IR_Expression.Constant value
+    operands = if value_type.is_date_or_time || value_type.is_floating_point then [column.expression, cast constant (SQL_Type.Value sql_type.typeid sql_type.name)] else
+        is_own_type = value_type.is_text && (known_text_types.contains (sql_type.name.to_case ..Lower) . not)
+        if is_own_type.not then [column.expression, constant] else
+            [cast column.expression (mapping.value_type_to_sql Value_Type.Char Problem_Behavior.Ignore), constant]
+    SQL_IR_Expression.Operation "==" operands
+
+## ---
+   private: true
+   ---
+   The types of texts that a database compares with a text as it is.
+private known_text_types = ["text", "varchar", "bpchar", "char", "nvarchar", "nchar", "name", "citext"]
 
 ## ---
    private: true

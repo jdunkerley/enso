@@ -649,7 +649,13 @@ concat_ops =
     make_raw_concat_expr expr separator =
         SQL_Builder.code "string_agg(" ++ expr ++ ", " ++ separator ++ ")"
     concat = Base_Generator.make_concat make_raw_concat_expr make_contains_expr
-    [["CONCAT", concat (has_quote=False)], ["CONCAT_QUOTE_IF_NEEDED", concat (has_quote=True)]]
+    ## The last argument is the order. That of a subquery is not enough: DuckDB
+       puts many rows together in several threads.
+    concat_in_order has_quote arguments =
+        make_ordered_expr expr separator =
+            SQL_Builder.code "string_agg(" ++ expr ++ ", " ++ separator ++ " ORDER BY " ++ arguments.last ++ ")"
+        Base_Generator.make_concat make_ordered_expr make_contains_expr has_quote (arguments.drop (..Last 1))
+    [["CONCAT", concat (has_quote=False)], ["CONCAT_QUOTE_IF_NEEDED", concat (has_quote=True)], ["CONCAT_IN_ORDER", concat_in_order False], ["CONCAT_QUOTE_IF_NEEDED_IN_ORDER", concat_in_order True]]
 
 ## ---
    private: true

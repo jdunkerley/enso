@@ -219,6 +219,14 @@ add_specs suite_builder =
                     flagged = t.set (expr "[a] > [b]") "c" . sort "o"
                     flagged.offset ["c"] -1 set_mode=..Update . at "c" . to_vector . should_equal [Nothing, True, Nothing]
 
+                group_builder.specify "should pivot by every type with a time" <|
+                    types = ["DATETIME2", "DATETIME2(3)", "DATETIME", "SMALLDATETIME", "DATETIMEOFFSET", "TIME", "REAL"]
+                    types.each type-> Test.with_clue type+": " <|
+                        value = if type == "REAL" then "0.1" else "'2024-07-01 10:00:00" + (if type.starts_with "SMALL" then "" else ".123") + "'"
+                        table = connection.query (..Raw_SQL ("SELECT CAST("+value+" AS "+type+") AS n, 1 AS v UNION ALL SELECT CAST("+value+" AS "+type+"), 2"))
+                        pivot = table.cross_tab [] "n" [..Count, ..Maximum "v"]
+                        pivot.read.rows.first.to_vector . should_equal [2, 2]
+
                 group_builder.specify "should not sort by the key to number groups that need no order" <|
                     grouped = (keyed Nothing).add_group_number (..Unique ["v"]) "g"
                     grouped.to_sql.prepare.first . split ")" . last . should_not_contain "ORDER BY"

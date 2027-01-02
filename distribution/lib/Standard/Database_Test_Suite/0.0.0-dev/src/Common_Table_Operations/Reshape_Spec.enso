@@ -39,6 +39,33 @@ private add_cross_tab_specs suite_builder setup =
                 pivot.column_names . should_equal expected.column_names
                 pivot.at "Region" . to_vector . should_equal (expected.at "Region" . to_vector)
 
+        group_builder.specify "takes the rows of a limited table by its primary key, for the names and for the values" <|
+            source = Table.new [["Id", [4, 3, 2, 1]], ["Kind", ["d", "c", "b", "a"]]]
+            connection = setup.default_connection.get
+            name = Name_Generator.random_name "pivot-limit"
+            table = source.select_into_database_table connection name primary_key=["Id"]
+            Panic.with_finalizer (connection.drop_table name if_exists=True) <|
+                pivot = table.limit 2 . cross_tab [] "Kind" (..Maximum "Id")
+                pivot.column_names . should_equal ["a", "b"]
+                pivot.read.rows.first.to_vector . should_equal [1, 2]
+                rows = table.limit 2 . transpose "Id"
+                rows.at "Value" . to_vector . should_equal ["a", "b"]
+
+        group_builder.specify "finds the values of the names again, whatever their type" <|
+            check type values =
+                table = setup.table_builder [["Id", 1.up_to values.length+1 . to_vector], ["N", values]] . sort "Id"
+                Test.with_clue type+": " <|
+                    pivot = table.cross_tab [] "N" (..Maximum "Id")
+                    pivot.read.rows.first.to_vector . should_equal (1.up_to values.length+1 . to_vector)
+            check "fractions" [0.1, 1 / 3, 123456.789, 10.0 ^ 22]
+            check "Booleans" [True, False]
+            if setup.flagged ..Supports_Decimal_Type then check "decimals" [Decimal.new "0.1", Decimal.new "123456789.25"]
+            if setup.flagged ..Date_Time then
+                check "dates" [Date.new 2024 7 1, Date.new 2024 1 1]
+                check "times" [Time_Of_Day.new 1 30, Time_Of_Day.new 23 59 59 250]
+                # Midnight in summer and in winter, in the computer's time zone and in another one.
+                check "dates with a time" [Date_Time.new 2024 7 1, Date_Time.new 2024 1 1, Date_Time.new 2024 7 1 12 30 15 500, Date_Time.new 2024 7 2 zone=Time_Zone.utc]
+
         group_builder.specify "sorts the names as Enso does, where the table has no order" <|
             table = setup.table_builder [["N", ["b", "a", "ą", "c"]], ["V", [1, 2, 3, 4]]]
             table.cross_tab [] "N" . column_names . should_equal (["b", "a", "ą", "c"].sort)
@@ -79,6 +106,11 @@ private add_cross_tab_specs suite_builder setup =
 
 private add_transpose_specs suite_builder setup =
     suite_builder.group setup.prefix+"Table.transpose in a database" group_builder->
+        if setup.flagged ..Supports_Decimal_Type then group_builder.specify "has room for whole numbers among numbers with few digits" <|
+            table = setup.table_builder [["Id", [1, 2]], ["A", [10000, -7]], ["B", [1.25, 2.5]]] . cast "B" (Value_Type.Decimal 6 2) . sort "Id"
+            values = table.transpose "Id" . at "Value"
+            values.to_vector.map .to_float . should_equal [10000.0, 1.25, -7.0, 2.5]
+
         group_builder.specify "makes text of columns of different types, with a warning" <|
             table = setup.table_builder [["Id", [1, 2]], ["A", ["x", Nothing]], ["B", [True, False]], ["C", [7, 8]]] . sort "Id"
             result = table.transpose "Id"

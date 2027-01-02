@@ -638,7 +638,9 @@ type DB_Table_Implementation
                 mapping = this_table.connection.type_mapping
                 merged_columns = matched_column_sets.map column_set->
                     sql_type_from_value_type value_type =
-                        mapping.value_type_to_sql value_type Problem_Behavior.Report_Error . catch Inexact_Type_Coercion error->
+                        # Decimals of two sizes may need more digits than the backend has: then it is its largest decimal.
+                        on_inexact_type = if value_type.is_decimal then Problem_Behavior.Ignore else Problem_Behavior.Report_Error
+                        mapping.value_type_to_sql value_type on_inexact_type . catch Inexact_Type_Coercion error->
                             Panic.throw <|
                                 Illegal_State.Error "Unexpected inexact type coercion in Union. The union logic should only operate in types supported by the given backend. This is a bug in the Database library. The coercion was: "+error.to_display_text cause=error
                     case Table_Helpers.unify_result_type_for_union column_set all_tables problem_builder_for_unification of
