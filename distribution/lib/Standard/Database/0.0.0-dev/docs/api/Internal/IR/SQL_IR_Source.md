@@ -20,3 +20,4 @@
     - traverse self f:(Standard.Base.Any.Any -> Standard.Base.Any.Any) -> Standard.Database.Internal.IR.SQL_IR_Source.SQL_IR_Source_Extension
 - type Subquery_Setup
     - Value subquery:Standard.Database.Internal.IR.SQL_IR_From_Part.SQL_IR_From_Part new_columns:(Standard.Base.Data.Vector.Vector (Standard.Base.Data.Vector.Vector Standard.Database.Internal.IR.Internal_Column.Internal_Column)) remap_column:(Standard.Database.Internal.IR.Internal_Column.Internal_Column -> Standard.Database.Internal.IR.Internal_Column.Internal_Column)
+- name_in_subquery name:Standard.Base.Data.Text.Text -> Standard.Base.Data.Text.Text
