@@ -14,12 +14,12 @@ public class Regression {
       throws IllegalArgumentException, FitError {
     CorrelationStatistics stats = CorrelationStatistics.compute(known_xs, known_ys);
 
-    double denominator = denominator(stats);
+    double denominator = stats.sumOfSquaresX();
     if (denominator == 0) {
       throw new FitError("Singular X value.");
     }
 
-    double slope = slope(stats, denominator);
+    double slope = stats.sumOfProducts() / denominator;
     return new LinearModel(slope, intercept(stats, slope), stats.rSquared());
   }
 
@@ -37,15 +37,6 @@ public class Regression {
       throws IllegalArgumentException {
     CorrelationStatistics stats = CorrelationStatistics.compute(known_xs, known_ys);
     return new LinearModel(slopeWithIntercept(stats, intercept), intercept, stats.rSquared());
-  }
-
-  private static double denominator(CorrelationStatistics stats) {
-    return stats.getTotalXX() - stats.getTotalX() * stats.getTotalX() / stats.getCount();
-  }
-
-  private static double slope(CorrelationStatistics stats, double denominator) {
-    return (stats.getTotalXY() - stats.getTotalX() * stats.getTotalY() / stats.getCount())
-        / denominator;
   }
 
   private static double slopeWithIntercept(CorrelationStatistics stats, double intercept) {

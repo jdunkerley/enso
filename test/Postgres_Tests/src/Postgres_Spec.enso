@@ -281,6 +281,9 @@ postgres_specific_spec suite_builder create_connection_fn db_name setup =
                 check "varchar(10)" "'open'"
                 check "char(10)" "'open'"
                 check '"'+pivot_type+'"' "'open'"
+                # An enum and a text do not go into one column as they are.
+                mixed = data.connection.query (..Raw_SQL ("SELECT 1 AS id, CAST('open' AS " + '"' + pivot_type + '"' + ") AS state, CAST('x' AS text) AS note"))
+                mixed.transpose ["id"] . at "Value" . to_vector . should_equal ["open", "x"]
 
         ## Aggregate
         group_builder.specify "should return Table information, also for aggregated results" <|

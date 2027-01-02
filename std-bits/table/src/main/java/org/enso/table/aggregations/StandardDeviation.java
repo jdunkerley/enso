@@ -12,15 +12,27 @@ import org.graalvm.polyglot.Context;
 
 /** Aggregate Column computing the standard deviation of a group. */
 public class StandardDeviation extends KnownTypeAggregator {
+  /**
+   * The sums are of the deviations from the first value: of the values themselves, large numbers
+   * that lie close together would have no digits left for the difference between them.
+   */
   private static class Calculation {
+    private final double origin;
     public long count;
     public double total;
     public double total_sqr;
 
     public Calculation(double value) {
-      count = 1;
-      total = value;
-      total_sqr = value * value;
+      origin = value;
+      count = 0;
+      add(value);
+    }
+
+    public void add(double value) {
+      double deviation = value - origin;
+      count++;
+      total += deviation;
+      total_sqr += deviation * deviation;
     }
   }
 
@@ -52,9 +64,7 @@ public class StandardDeviation extends KnownTypeAggregator {
         if (current == null) {
           current = new Calculation(dValue);
         } else {
-          current.count++;
-          current.total += dValue;
-          current.total_sqr += dValue * dValue;
+          current.add(dValue);
         }
       }
 

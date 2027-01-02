@@ -385,6 +385,12 @@ aggregates =
         cases.table "shortest and longest" (t-> t.filter "g" (..Is_In ["b", "c"]) . aggregate ["g"] on_problems=..Report_Error [..Shortest "t", ..Longest "t"])
         cases.table "concatenate" (t-> t.sort "id" . aggregate ["g"] on_problems=..Report_Error [..Concatenate "t" separator=", "])
         cases.table "concatenate with quotes" (t-> t.sort "id" . aggregate ["g"] on_problems=..Report_Error [..Concatenate "t" separator="," prefix="<" suffix=">" quote_char="'"])
+        cases.table "median of an expression" (t-> t.aggregate ["g"] on_problems=..Report_Error [..Median (expr "[h] * 2") as="median"])
+        cases.table "first of the key as an expression" (t-> t.aggregate ["g"] on_problems=..Report_Error [..First (expr "[g]") order_by="id" as="first"])
+        cases.table "first of an expression" (t-> t.aggregate ["g"] on_problems=..Report_Error [..First (expr "[i] * 2") order_by="id" as="first"])
+        cases.table "aggregates of expressions beside a first" (t-> t.aggregate ["g"] on_problems=..Report_Error [..Sum (expr "[i] * 2") as="sum", ..Median (expr "[h] * 2") as="median", ..First "i" order_by="id" as="first"])
+        cases.table "expression named like a column, beside a first" (t-> t.set (expr "[i] * 100") "[h] * 2" . aggregate ["g"] on_problems=..Report_Error [..Maximum (expr "[h] * 2") as="expression", ..Maximum "[h] * 2" as="column", ..First "i" order_by="id" as="first"])
+        cases.table "grouped by an expression, beside a first" (t-> t.set (expr "[h] > 1") "large" . aggregate ["large"] on_problems=..Report_Error [..Sum (expr "[i] * 2") as="sum", ..First "id" order_by="id" as="first"])
     [counts, statistics, values]
 
 ## The description of the columns that a database gives too. The type says how
