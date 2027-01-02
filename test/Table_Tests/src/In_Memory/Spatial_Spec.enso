@@ -79,7 +79,7 @@ add_specs suite_builder = suite_builder.group "Spatial functions in memory" grou
         [(_.st_area "g"), (_.st_centroid "g"), (_.st_longitude "g" ..Maximum)].each calculate->
             Problems.assume_no_problems (calculate (shapes [box]))
 
-    group_builder.specify "an edge between opposite points of the earth gives Nothing, and a warning" <|
+    group_builder.specify "an edge between opposite or nearly opposite points of the earth gives Nothing, and a warning" <|
         shapes texts = Table.new [["w", texts]] . st_from_wkt "w" "g"
         box = "POLYGON ((0 0, 10 0, 10 10, 0 10, 0 0))"
         long_box = "POLYGON ((-170 0, 170 0, 170 10, -170 10, -170 0))"
@@ -93,6 +93,13 @@ add_specs suite_builder = suite_builder.group "Spatial functions in memory" grou
             r.at "r" . to_vector . map .is_nothing . should_equal [False, True, True, True, True]
             r.at "r" . to_vector . first . should_equal ((measure (shapes [box])).at "r" . to_vector . first)
             Problems.expect_only_warning (Wide_Geometry.Opposite_Ends "g" 3 1) r
+        # Two lines are equally short here, over the north and over the south: one box would be 8 times the other.
+        nearly = shapes ["POLYGON ((0 0, 179.8 0, 179.8 10, 0 10, 0 0))", "POLYGON ((0 0, 179.8 0, 179.8 -10, 0 -10, 0 0))", "POLYGON ((0 0, 179.3 0, 179.3 10, 0 10, 0 0))", "POLYGON ((0 0, 179.3 0, 179.3 -10, 0 -10, 0 0))"]
+        nearly_areas = nearly.st_area "g" "r"
+        Problems.expect_only_warning (Wide_Geometry.Opposite_Ends "g" 2 0) nearly_areas
+        nearly_areas.at "r" . to_vector . take 2 . should_equal [Nothing, Nothing]
+        nearly_areas.at "r" . to_vector . at 2 . should_equal (nearly_areas.at "r" . to_vector . at 3) epsilon=1
+
         # An edge that is only wide keeps its number, and both are told.
         both = (shapes [long_box, half]).st_area "g" "r"
         both.at "r" . to_vector . map .is_nothing . should_equal [False, True]
@@ -100,13 +107,13 @@ add_specs suite_builder = suite_builder.group "Spatial functions in memory" grou
         Problems.expect_warning (Wide_Geometry.Opposite_Ends "g" 1 1) both
 
         length line = (shapes [line]).st_length "g" "r"
-        opposite = ["0 0, 180 0", "-90 0, 90 0", "-0.1276 51.5072, 179.8724 -51.5072", "10 90, 10 -90", "10 90, 47 -90", "0 0, 179.99999999999997 0", "1 1, 2 2, -178 -2, 5 5"]
+        opposite = ["0 0, 180 0", "-90 0, 90 0", "-0.1276 51.5072, 179.8724 -51.5072", "10 90, 10 -90", "10 90, 47 -90", "0 0, 179.99999999999997 0", "1 1, 2 2, -178 -2, 5 5", "0 0, 179.4 0", "-179.9 10, 0 -10", "0 51.5, 179.8 -51.5"]
         opposite.each points-> Test.with_clue (points+": ") <|
             r = length "LINESTRING ("+points+")"
             r.at "r" . to_vector . should_equal [Nothing]
             Problems.expect_only_warning (Wide_Geometry.Opposite_Ends "g" 1 0) r
-        # Nearly opposite, along a pole, and over one.
-        ["0 0, 179.9999 0", "0 1, 179.9999 -1", "0 90, 179 90", "0 80, 180 80", "0 10, 180 -10.0001"].each points-> Test.with_clue (points+": ") <|
+        # A single shortest line: not wide enough, not at opposite latitudes, along a pole, and over one.
+        ["0 0, 179.39 0", "0 10, 179.4 -10", "0 1, 179.9999 -1.0001", "0 90, 179 90", "0 80, 180 80", "0 10, 180 -10.0001"].each points-> Test.with_clue (points+": ") <|
             length "LINESTRING ("+points+")" . at "r" . to_vector . first . is_nothing . should_be_false
 
         # The distance is the same over each of the shortest lines.

@@ -314,7 +314,7 @@ type Spatial_Table
        the other way around. Add points along it, or split the shape.
 
        Between opposite points of the earth, such as the two poles, there is no
-       single shortest line. In memory, a shape with such an edge, as in a box
+       single shortest line, and often none between nearly opposite points. In memory, a shape with such an edge, as in a box
        around the whole world, gives Nothing and a warning. DuckDB gives a number
        that means nothing, such as an area of 0.
     @column _spatial_widget single_choice=True
@@ -347,7 +347,7 @@ type Spatial_Table
        the other way around. Add points along it, or split the shape.
 
        Between opposite points of the earth, such as the two poles, there is no
-       single shortest line. In memory, a shape with such an edge, as in a box
+       single shortest line, and often none between nearly opposite points. In memory, a shape with such an edge, as in a box
        around the whole world, gives Nothing and a warning. DuckDB gives a number
        that means nothing, such as an area of 0.
     @column _spatial_widget single_choice=True
@@ -404,7 +404,7 @@ type Spatial_Table
        the other way around. Add points along it, or split the shape.
 
        Between opposite points of the earth, such as the two poles, there is no
-       single shortest line. In memory, a shape with such an edge, as in a box
+       single shortest line, and often none between nearly opposite points. In memory, a shape with such an edge, as in a box
        around the whole world, gives Nothing and a warning. DuckDB gives a number
        that means nothing, such as an area of 0.
     @column _spatial_widget single_choice=True

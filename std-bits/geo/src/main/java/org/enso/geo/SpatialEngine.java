@@ -45,7 +45,8 @@ public final class SpatialEngine {
   /**
    * @param storage the new column
    * @param wide the rows with a shape that is so wide that the result may surprise
-   * @param opposite the rows with an edge between opposite points of the earth, which give Nothing
+   * @param opposite the rows with an edge between (nearly) opposite points of the earth, which has
+   *     no single shortest line: they give Nothing
    */
   public record Result(ColumnStorage<?> storage, Rows wide, Rows opposite) {}
 
@@ -208,7 +209,7 @@ public final class SpatialEngine {
     JtsGeometries.forEachEdge(
         geometry,
         (x1, y1, x2, y2) -> {
-          if (Ellipsoid.areOpposite(x1, y1, x2, y2)) {
+          if (Ellipsoid.haveManyShortestLines(x1, y1, x2, y2)) {
             widest[0] = Width.OPPOSITE;
           } else if (widest[0] == Width.NORMAL && Math.abs(x2 - x1) >= 180) {
             widest[0] = Width.WIDE;
