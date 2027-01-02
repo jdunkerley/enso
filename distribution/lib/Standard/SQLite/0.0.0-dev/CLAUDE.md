@@ -31,6 +31,11 @@ result = t.read
   they must never be written into a file (a view, an index). An index on
   `upper(name)` does not help `Column.upper`, which is `enso_upper`.
 - `src/SQLite_Format.enso` — file format.
+- `src/Internal/SQLite_Dates.enso` — dates and times, which are text here: which
+  columns of a table are dates, comparing forms and zones, casts. Its SQL types
+  have numbers of their own, so raw SQL results stay text. See
+  `std-bits/sqlite/CLAUDE.md`.
+- `src/Errors.enso` — the warnings of dates that are none.
 - `src/Internal/` — dialect, type mapping, error mapper, entity naming and the
   SPI registrations (`SQLite_Services`).
 

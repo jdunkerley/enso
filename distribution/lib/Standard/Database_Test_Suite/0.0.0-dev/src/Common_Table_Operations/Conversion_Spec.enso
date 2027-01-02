@@ -10,6 +10,8 @@ import Standard.Database.Dialects.Feature.Feature
 
 from Standard.Test import all
 
+from project.Common_Table_Operations.Util import has_date_functions
+
 from project.Common_Table_Operations.Util import run_default_backend, build_sorted_table
 
 polyglot java import java.lang.Long as Java_Long
@@ -31,7 +33,8 @@ add_specs suite_builder setup =
 add_conversion_specs suite_builder setup =
     prefix = setup.prefix
     materialize = setup.materialize
-    supports_dates = setup.flagged ..Date_Time
+    supports_dates = has_date_functions setup
+    date_pending = if supports_dates.not then "This backend has no date functions or conversions yet."
     supports_conversion_failure_reporting = setup.is_database.not || setup.flagged ..Supports_Safe_Conversions
     table_builder = build_sorted_table setup
     suite_builder.group prefix+"(Conversion_Spec) Table/Column.cast - to text" group_builder->
@@ -330,19 +333,19 @@ add_conversion_specs suite_builder setup =
 
     if supports_dates then
         suite_builder.group prefix+"(Conversion_Spec) Table/Column.cast - date/time" group_builder->
-            group_builder.specify "should allow to get the Date part from a Date_Time" <|
+            group_builder.specify "should allow to get the Date part from a Date_Time" pending=date_pending <|
                 t = table_builder [["X", [Date_Time.new 2015 1 2 3 4 5, Date_Time.new 2023 12 31 23 56 59]]]
                 c = t.at "X" . cast Value_Type.Date
                 c.value_type . should_equal Value_Type.Date
                 c.to_vector . should_equal [Date.new 2015 1 2, Date.new 2023 12 31]
 
-            group_builder.specify "should allow to get the Time_Of_Day part from a Date_Time" <|
+            group_builder.specify "should allow to get the Time_Of_Day part from a Date_Time" pending=date_pending <|
                 t = table_builder [["X", [Date_Time.new 2015 1 2 3 4 5, Date_Time.new 2023 12 31 23 56 59]]]
                 c = t.at "X" . cast Value_Type.Time
                 c.value_type . should_equal Value_Type.Time
                 c.to_vector . should_equal [Time_Of_Day.new 3 4 5, Time_Of_Day.new 23 56 59]
 
-            group_builder.specify "should allow to convert a Date into Date_Time" <|
+            group_builder.specify "should allow to convert a Date into Date_Time" pending=date_pending <|
                 day1 = Date.new 2015 1 2
                 day2 = Date.new 2023 12 31
                 t = table_builder [["X", [day1, day2]]]
@@ -634,12 +637,14 @@ add_conversion_specs suite_builder setup =
         if supports_dates.not then
             group_builder.specify "should report that date parsing is unsupported" <|
                 t = table_builder [["X", ["2018-01-01", "2023-12-31"]]]
+                # A backend with dates lacks only the conversion.
+                expected = if setup.flagged ..Date_Time then Unsupported_Database_Operation else Unsupported_Database_Type
 
                 r1 = t.at "X" . parse Value_Type.Date
-                r1.should_fail_with Unsupported_Database_Type
+                r1.should_fail_with expected
 
                 r2 = t.parse ["X"] Value_Type.Date
-                r2.should_fail_with Unsupported_Database_Type
+                r2.should_fail_with expected
 
         group_builder.specify "should be able to parse booleans with default format" <|
             t = table_builder [["X", ["true", "false", "true"]]]

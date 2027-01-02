@@ -9,7 +9,9 @@ import Standard.Table.In_Memory_Table.In_Memory_Table
 from Standard.Table import Table, Value_Type
 from Standard.Table.Errors import Column_Type_Mismatch, Inexact_Type_Coercion, Missing_Input_Columns, Unmatched_Columns
 
+import project.DB_Column.DB_Column
 import project.DB_Table.DB_Table
+import project.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
 import project.Update_Action.Update_Action
 
 ## ---
@@ -29,7 +31,25 @@ check_delete_rows_arguments target_table:Table key_values_to_delete key_columns 
         if missing_source_key_columns.not_empty then
             Error.throw (Missing_Input_Columns.Error missing_source_key_columns.to_vector "the key values to delete table")
 
-        continuation
+        check_keys_can_be_matched target_table key_columns <|
+            continuation
+
+## ---
+   private: true
+   ---
+   Rows are matched by the values as they are stored. Where a dialect brings a
+   column's values into one form to read them (dates of another program in
+   SQLite), the same value may be stored in two forms, and rows would be missed.
+check_keys_can_be_matched target_table key_columns ~action =
+    changed = key_columns.filter name->
+        column = target_table.get name
+        case column of
+            Nothing -> False
+            _ -> case (column:DB_Column).expression of
+                SQL_IR_Expression.Column _ _ -> False
+                _ -> True
+    if changed.is_empty then action else
+        Error.throw (Illegal_Argument.Error "Rows cannot be matched by the column ["+changed.first+"] of the target table: it holds dates or times written in more than one form, or in another form than Enso's.")
 
 ## ---
    private: true
@@ -98,10 +118,11 @@ check_update_arguments_structure_match source_table:Table (target_table : Table 
     if (update_action != Update_Action.Insert) && key_columns.is_empty then
         Error.throw (Illegal_Argument.Error "For the `update_action = "+update_action.to_text+"`, the `key_columns` must be specified to define how to match the records.")
 
-    # Verify type matching
-    problems = source_table.columns.flat_map on_problems=No_Wrap.Value check_source_column
-    problems.if_not_error <|
-        on_problems.attach_problems_before problems action
+    check_keys_can_be_matched target_table key_columns <|
+        # Verify type matching
+        problems = source_table.columns.flat_map on_problems=No_Wrap.Value check_source_column
+        problems.if_not_error <|
+            on_problems.attach_problems_before problems action
 
 ## Special case(s) for certain widenings
 private _warning_for_widening source_type target_type =

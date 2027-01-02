@@ -739,6 +739,14 @@
   multiplies the values of a column. Weights that add up to 0 give `Nothing`,
   with a warning on an in-memory table. Database tables support
   `Weighted_Average`; only DuckDB can compute a `Product`.
+- [SQLite has dates, times and date-times: such columns upload, are read back
+  with their type, and can be filtered, sorted, compared, grouped and joined. A
+  column declared `DATE`, `TIME`, `DATETIME`, `TIMESTAMP` or `TIMESTAMPTZ` in an
+  existing database is now of that type, not text, if all its values are dates
+  or times written as `2024-02-29`, `10:11:12.5` or
+  `2024-02-29 10:11:12.5+00:00` (a `T`, a `Z` or no seconds are read too).
+  Otherwise it stays text, and a column of numbers is read as numbers, with a
+  warning. Date parts and date arithmetic are not in SQLite yet.][NNNN]
 - [In PostgreSQL, DuckDB, SQL Server and SQLite, a value that `cast` or `parse`
   cannot convert becomes empty, with a warning that counts such values. Before,
   one bad value stopped the whole query, and SQLite turned it into 0. In SQL
@@ -867,6 +875,7 @@
 [1314]: https://github.com/jdunkerley/enso/pull/1314
 [1211]: https://github.com/jdunkerley/enso/pull/1211
 [1201]: https://github.com/jdunkerley/enso/pull/1201
+[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
 [1307]: https://github.com/jdunkerley/enso/pull/1307
 [1327]: https://github.com/jdunkerley/enso/pull/1327
 [1290]: https://github.com/jdunkerley/enso/pull/1290

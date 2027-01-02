@@ -316,6 +316,7 @@ type DuckDB_Dialect
             Dialect_Flag.Rolls_Back_Reads_In_Design_Mode -> True
             Dialect_Flag.Table_Names_Follow_Search_Path -> False
             Dialect_Flag.Supports_Safe_Conversions -> True
+            Dialect_Flag.Stores_Date_Times_As_Text -> False
 
     ## ---
        private: true

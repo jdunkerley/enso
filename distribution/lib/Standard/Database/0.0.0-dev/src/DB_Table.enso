@@ -362,7 +362,11 @@ make_table connection table_name columns ctx on_problems =
             # We ensure that the name used in the Enso table is a valid name for Enso column and is unique, possibly changing the input name slightly.
             enso_name = column_names_validator.make_unique raw_name
             # The expression keeps the original 'raw' name coming from the database.
-            expression = SQL_IR_Expression.Column table_name raw_name
+            column_expression = SQL_IR_Expression.Column table_name raw_name
+            # A dialect may bring the values of a column into one form.
+            expression = if p.length < 3 then column_expression else
+                wrap = p.at 2
+                wrap column_expression
             Internal_Column.Value enso_name (SQL_Type_Reference.from_constant sql_type) expression
         problem_builder.report_unique_name_strategy column_names_validator
         # We do not want to stop the table from being fetched, so we report the issues as warnings.

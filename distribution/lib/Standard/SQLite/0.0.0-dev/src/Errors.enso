@@ -1,0 +1,32 @@
+from Standard.Base import all
+
+type Unreadable_Date_Values
+    ## ---
+       private: true
+       ---
+       Values of a column of dates or times are none, so they were read as
+       missing.
+    Warning (column : Text) (count : Integer) (examples : Vector Text)
+
+    ## ---
+       private: true
+       ---
+    to_display_text : Text
+    to_display_text self =
+        examples = Vector.from_polyglot_array self.examples . map (x-> "`"+x+"`") . join ", "
+        "Column ["+self.column+"] has "+self.count.to_text+" values that are no date or time, such as "+examples+". They are read as missing."
+
+type Date_Column_Not_Used
+    ## ---
+       private: true
+       ---
+       A column declared as a date or time holds other values, so it is not
+       read as one.
+    Warning (table : Text) (column : Text) (declared : Text) (reason : Text)
+
+    ## ---
+       private: true
+       ---
+    to_display_text : Text
+    to_display_text self =
+        "Column ["+self.column+"] of table ["+self.table+"] is declared "+self.declared+", but "+self.reason

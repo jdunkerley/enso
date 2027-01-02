@@ -50,6 +50,24 @@ answers:
   in-memory functions through raw SQL; `SQLiteFunctionsTest` in `std-bits/tests`
   checks that a closed connection is freed.
 
+## Dates and times
+
+SQLite has no type for them; a column declared as one holds text, in the form of
+`SQLiteDates` (`2024-02-29`, `10:11:12.5`, and UTC with `+00:00` for a zone), so
+that text order is time order.
+
+- `SQLiteDates.survey` reads the date-declared columns of a table when it is
+  queried (`SQLite_Dates.adapt_columns`), every row until a value is no date: a
+  column is a date only if all values are. Where some are in another form (`T`,
+  `Z`, an offset, no seconds), the column's expression is
+  `enso_date_text(column, kind)`, which no index serves.
+- `SQLiteJDBCValueSetter` binds dates as that text: the driver would write
+  `2024-02-29T10:00`, and a date as milliseconds.
+- `SQLiteColumnFetcherFactory` parses the text: the driver reads `10:11:12.5` as
+  5 ms and fails on a date.
+- Never `CAST` to a date type: SQLite gives the year, as a number. And its
+  `date('2024-02-30')` is 1 March; `SQLiteDates` rejects such a value.
+
 ## Reading whole numbers
 
 Where whole numbers overflow, SQLite goes on with a float.

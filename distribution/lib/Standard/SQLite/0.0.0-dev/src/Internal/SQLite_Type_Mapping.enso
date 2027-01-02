@@ -14,9 +14,11 @@ import project.Internal.SQLite_Error_Mapper.SQLite_Error_Mapper
 import Standard.Database.Internal.Statement_Setter.Statement_Setter
 import Standard.Database.SQL.SQL_Type
 from Standard.Database.Errors import Unsupported_Database_Type
+import project.Internal.SQLite_Dates
 
 polyglot java import java.sql.Types
 polyglot java import org.enso.sqlite.SQLiteColumnFetcherFactory
+polyglot java import org.enso.sqlite.SQLiteJDBCValueSetter
 ## ---
    private: true
    ---
@@ -57,9 +59,9 @@ type SQLite_Type_Mapping
             Value_Type.Float _ -> SQLite_Types.real
             Value_Type.Decimal _ _ -> SQLite_Types.numeric
             Value_Type.Char _ _ -> SQLite_Types.text
-            Value_Type.Time -> unsupported_date_time
-            Value_Type.Date -> unsupported_date_time
-            Value_Type.Date_Time _ -> unsupported_date_time
+            Value_Type.Time -> SQLite_Dates.sql_type_of value_type
+            Value_Type.Date -> SQLite_Dates.sql_type_of value_type
+            Value_Type.Date_Time _ -> SQLite_Dates.sql_type_of value_type
             Value_Type.Binary _ _ -> SQLite_Types.blob
             Value_Type.Null -> SQLite_Types.null
             Value_Type.Mixed ->
@@ -85,7 +87,9 @@ type SQLite_Type_Mapping
         _ = json_as_text
         do_simple_mapping =
             simple_types_map.get sql_type.typeid if_missing=(Value_Type.Unsupported_Data_Type sql_type.name sql_type)
-        name_based_workarounds.get sql_type.name if_missing=do_simple_mapping
+        date_type = SQLite_Dates.value_type_of sql_type
+        if date_type.is_nothing.not then date_type else
+            name_based_workarounds.get sql_type.name if_missing=do_simple_mapping
 
     ## ---
        private: true
@@ -164,7 +168,7 @@ type SQLite_Type_Mapping
        private: true
        ---
     value_setter =
-        SQL_Type_Mapping.default_value_setter
+        SQLiteJDBCValueSetter.new
 
     ## ---
        private: true
@@ -180,8 +184,8 @@ type SQLite_Type_Mapping
    VARCHAR, BINARY, BLOB, CLOB.
    We map the types to how they are actually stored, with the exception of
    boolean which is mapped as boolean type as explained above.
-   For types like dates - we map them to unsupported type, because date
-   operations in SQLite are currently not supported due to their weird storage.
+   A column declared as a date or time is text here, as the result of raw SQL
+   is; `SQLite_Dates` gives the columns of a table their types.
 simple_types_map = Dictionary.from_vector <|
     ints = [Types.TINYINT, Types.SMALLINT, Types.BIGINT, Types.INTEGER] . map x-> [x, default_integer]
     floats = [Types.DOUBLE, Types.REAL, Types.FLOAT] . map x-> [x, default_float]
@@ -214,10 +218,24 @@ operations_dict =
             SQLite_Type_Mapping.sql_type_to_value_type internal_column.sql_type_reference.get
         enso_value -> Value_Type_Helpers.most_specific_value_type enso_value use_smallest=True
 
+    ## A column without a zone holds local times, and stays one where the only
+       other moments are values: see `SQLite_Dates.adapt_operands`.
+    without_zone_of_values arguments types =
+        is_column argument = case argument of
+            _ : Column -> True
+            _ : Internal_Column -> True
+            _ -> False
+        columns = arguments.zip types . filter pair-> is_column pair.first
+        local = Value_Type.Date_Time with_timezone=False
+        has_local = columns.any pair-> pair.second == local
+        has_zoned = columns.any pair-> pair.second == (Value_Type.Date_Time with_timezone=True)
+        if (has_local && has_zoned.not).not then types else
+            types.map type-> if type == (Value_Type.Date_Time with_timezone=True) then local else type
+
     ## We actually re-use the logic from the in-memory backend, since the
        SQLite types essentially implement a very simple subset of our types.
     find_a_common_type arguments =
-        types = arguments.map find_type
+        types = without_zone_of_values arguments (arguments.map find_type)
         unified = Value_Type_Helpers.find_common_type types strict=False
         # We remap Mixed to Char, to be consistent with our main mapping.
         result = if unified == Value_Type.Mixed then default_text else unified
@@ -259,7 +277,7 @@ operations_dict =
     same_as_first = ["TRUNCATE", "CEIL", "FLOOR", "FIRST", "LAST", "MODE", "ABS"]
     arithmetic_ops = ["ADD_NUMBER", "-", "*", "%", "SUM", "PRODUCT"]
     merge_input_types_ops = ["ROW_MAX", "ROW_MIN", "MAX", "MIN", "FILL_NULL", "COALESCE", "LEAD", "LAG", "LEAD_CLOSEST", "LAG_CLOSEST"]
-    others = [["IIF", handle_iif], ["CAST", handle_cast], ["SAFE_CAST", handle_cast], ["CASE", handle_case], ["RUNTIME_ERROR", handle_runtime_error], ["CUSTOM_SQL", handle_custom_sql]]
+    others = [["IIF", handle_iif], ["CAST", handle_cast], ["SAFE_CAST", handle_cast], ["CASE", handle_case], ["RUNTIME_ERROR", handle_runtime_error], ["ENSO_DATE_TEXT", same_as_first_argument], ["CUSTOM_SQL", handle_custom_sql]]
     Dictionary.from_vector <|
         v1 = always_boolean_ops.map [_, const SQLite_Types.boolean]
         v2 = always_floating_ops.map [_, const SQLite_Types.real]
@@ -324,9 +342,3 @@ default_float = Value_Type.Float Bits.Bits_64
    private: true
    ---
 default_integer = Value_Type.Integer Bits.Bits_64
-
-## ---
-   private: true
-   ---
-unsupported_date_time =
-    Error.throw (Unsupported_Database_Type.Error "Date/time" "SQLite")

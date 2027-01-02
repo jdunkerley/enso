@@ -279,3 +279,10 @@ type Dialect_Flag
        `Nothing`, with a warning, as in memory. The dialect then has the
        operation `SAFE_CAST`. If `False`, such a value fails the query.
     Supports_Safe_Conversions
+    ## ---
+       private: true
+       ---
+       Specifies if dates and times are text that only a column's declared type
+       marks as such. The dialect then has the methods `adapt_table_columns`,
+       `adapt_date_operands` and `check_conversion`.
+    Stores_Date_Times_As_Text

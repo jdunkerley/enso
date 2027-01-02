@@ -1,0 +1,166 @@
+from Standard.Base import all
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
+import Standard.Base.Runtime.Context
+
+from Standard.Table import Table, Value_Type
+
+from Standard.Database import all
+from Standard.SQLite import all
+import Standard.Database.Errors.SQL_Error
+import Standard.SQLite.Errors.Date_Column_Not_Used
+import Standard.SQLite.Errors.Unreadable_Date_Values
+
+from Standard.Test import all
+
+## A new table in a database of its own, filled by raw SQL as another program
+   would fill it.
+private written_elsewhere declared:Vector values:Text =
+    connection = Database.connect SQLite.In_Memory
+    columns = declared.map column-> column.first + " " + column.second
+    connection.execute_update ("CREATE TABLE f (" + (columns.join ", ") + ")")
+    connection.execute_update ("INSERT INTO f VALUES " + values)
+    connection
+
+private ids table = table.at "id" . to_vector
+
+private warnings_of table type =
+    Warning.get_all table . map .value . filter w-> w.is_a type
+
+add_specs suite_builder =
+    suite_builder.group "[SQLite] Dates and times Enso writes" group_builder->
+        date = [Date.new 2024 2 29, Date.new 1815 12 10, Date.new 1 1 1, Date.new 9999 12 31, Nothing]
+        time = [Time_Of_Day.new 10 0 0, Time_Of_Day.new 10 0 0 millisecond=500, Time_Of_Day.new 10 0 0 nanosecond=1, Time_Of_Day.new 9 59 59 millisecond=999, Nothing]
+        moment = [Date_Time.new 2024 2 29 10 0 0, Date_Time.new 2024 2 29 10 0 0 millisecond=500, Date_Time.new 1960 1 1, Date_Time.new 2024 3 31 2 0, Nothing]
+        memory = Table.new [["id", [1, 2, 3, 4, 5]], ["d", date], ["t", time], ["m", moment]]
+
+        connection = Database.connect SQLite.In_Memory
+        uploaded = memory.select_into_database_table connection "t" temporary=False
+
+        group_builder.specify "are stored as text whose order is that of time" <|
+            raw = connection.query (..Raw_SQL "SELECT d, t, m FROM t WHERE id IN (1, 2, 3) ORDER BY id") . read
+            raw.at "d" . to_vector . should_equal ["2024-02-29", "1815-12-10", "0001-01-01"]
+            raw.at "t" . to_vector . should_equal ["10:00:00", "10:00:00.5", "10:00:00.000000001"]
+            raw.at "m" . to_vector . should_equal ["2024-02-29 10:00:00+00:00", "2024-02-29 10:00:00.5+00:00", "1960-01-01 00:00:00+00:00"]
+
+        group_builder.specify "come back with their types and values" <|
+            uploaded.columns.map .value_type . drop 1 . should_equal [Value_Type.Date, Value_Type.Time, Value_Type.Date_Time with_timezone=True]
+            result = uploaded.read
+            ["d", "t", "m"].each name->
+                result.at name . to_vector . should_equal (memory.at name . to_vector)
+
+        group_builder.specify "sort, compare and group as in memory, also with fractions of a second" <|
+            ["d", "t", "m"].each name->
+                ids (uploaded.sort name) . should_equal (ids (memory.sort name))
+                value = memory.at name . at 0
+                [..Equal value, ..Less value, ..Greater value, ..Not_Equal value].each condition->
+                    ids (uploaded.filter name condition . sort "id") . should_equal (ids (memory.filter name condition))
+            ids (uploaded.filter "t" (..Between (Time_Of_Day.new 10) (Time_Of_Day.new 10 0 0 millisecond=400)) . sort "id") . should_equal [1, 3]
+            ids (uploaded.filter "d" (..Is_In [Date.new 1 1 1, Date.new 9999 12 31]) . sort "id") . should_equal [3, 4]
+            smallest = uploaded.aggregate [] [..Minimum "d", ..Maximum "d", ..Minimum "t", ..Maximum "m"] . read
+            smallest.rows.first.to_vector . should_equal [Date.new 1 1 1, Date.new 9999 12 31, Time_Of_Day.new 9 59 59 millisecond=999, Date_Time.new 2024 3 31 2 0]
+            ids (uploaded.join uploaded on=["d", "t", "m"] . sort "id") . should_equal (ids (memory.join memory on=["d", "t", "m"] . sort "id"))
+
+        group_builder.specify "refuse a year that the text form cannot hold" <|
+            connection = Database.connect SQLite.In_Memory
+            late = Table.new [["d", [Date.new 12000 1 1]]]
+            late.select_into_database_table connection "late" primary_key=[] . should_fail_with SQL_Error
+
+        group_builder.specify "use an index on the column for a comparison with a constant" <|
+            connection.execute_update "CREATE INDEX t_d ON t (d)"
+            query = uploaded.filter "d" (..Equal (Date.new 2024 2 29)) . to_sql . prepare
+            plan = connection.execute_query ("EXPLAIN QUERY PLAN " + (query.first.replace "?" "'2024-02-29'")) write_operation=False
+            plan.at "detail" . to_vector . join " " . should_contain "USING INDEX t_d"
+
+        group_builder.specify "are also kept by a dry run, with their types" <|
+            connection = Database.connect SQLite.In_Memory
+            Context.Output.with_disabled <|
+                table = memory.select_into_database_table connection "dry" temporary=False
+                table.columns.map .value_type . drop 1 . should_equal [Value_Type.Date, Value_Type.Time, Value_Type.Date_Time with_timezone=True]
+                table.filter "d" (..Equal (Date.new 2024 2 29)) . at "id" . to_vector . should_equal [1]
+
+    suite_builder.group "[SQLite] Dates and times other programs write" group_builder->
+        group_builder.specify "are compared by their moments, in whichever form each is written" <|
+            connection = written_elsewhere [["id", "INTEGER"], ["d", "DATETIME"], ["z", "TIMESTAMP"], ["t", "TIME"]] "(1, '2024-01-01T10:00', '2024-06-01T12:00:00+02:00', '10:00'), (2, '2024-01-01 09:59:59.500', '2024-06-01 10:30:00Z', '09:00:00.000'), (3, '2024-01-01 11:00:00', '2024-06-01 09:00:00+00:00', NULL)"
+            table = connection.query "f"
+            table.columns.map .value_type . drop 1 . should_equal [Value_Type.Date_Time with_timezone=False, Value_Type.Date_Time with_timezone=True, Value_Type.Time]
+            Warning.get_all table . should_equal []
+            ids (table.sort "d") . should_equal [2, 1, 3]
+            ids (table.sort "z") . should_equal [3, 1, 2]
+            ids (table.filter "d" (..Equal (Date_Time.new 2024 1 1 10 0)) . sort "id") . should_equal [1]
+            ids (table.filter "d" (..Less (Date_Time.new 2024 1 1 10 0)) . sort "id") . should_equal [2]
+            ids (table.filter "z" (..Equal (Date_Time.new 2024 6 1 10 0 zone=Time_Zone.utc)) . sort "id") . should_equal [1]
+            ids (table.filter "t" (..Equal (Time_Of_Day.new 9)) . sort "id") . should_equal [2]
+            table.sort "id" . at "d" . to_vector . should_equal [Date_Time.new 2024 1 1 10 0, Date_Time.new 2024 1 1 9 59 59 millisecond=500, Date_Time.new 2024 1 1 11 0]
+
+        group_builder.specify "are compared with a column that has a zone, as times of the system's zone" <|
+            utc = (Date_Time.new 2024 6 1 12).at_time_zone Time_Zone.utc . format "yyyy-MM-dd HH:mm:ss"
+            connection = written_elsewhere [["id", "INTEGER"], ["d", "DATETIME"], ["z", "TIMESTAMPTZ"]] ("(1, '2024-06-01 12:00:00', '" + utc + "+00:00'), (2, '2024-06-01 15:00:00', '" + utc + "+00:00')")
+            table = connection.query "f"
+            ids (table.filter (table.at "d" == table.at "z")) . should_equal [1]
+            ids (table.filter (table.at "z" < table.at "d")) . should_equal [2]
+
+        group_builder.specify "that are no date leave the column as text, with a warning that names one" <|
+            ["'2024-02-30'", "'29/02/2024'", "'2024-1-1'", "'2024-01-01 00:00:00'", "' 2024-01-01'", "x'00'"].each bad->
+                Test.with_clue bad+" " <|
+                    table = written_elsewhere [["id", "INTEGER"], ["d", "DATE"]] ("(1, '2024-01-01'), (2, "+bad+")") . query "f"
+                    table.at "d" . value_type . should_equal Value_Type.Char
+                    (warnings_of table Date_Column_Not_Used).length . should_equal 1
+
+        group_builder.specify "are told apart from Enso's form at the edges of it" <|
+            is_date declared value = written_elsewhere [["d", declared]] ("('"+value+"')") . query "f" . at "d" . value_type . is_date_or_time
+            ["2024-02-29", "2024-12-31", "0000-01-01"].each value->
+                Test.with_clue value+" " <| (is_date "DATE" value) . should_be_true
+            ["2023-02-29", "2024-04-31", "2024-13-01", "2024-00-10", "2024-01-00"].each value->
+                Test.with_clue value+" " <| (is_date "DATE" value) . should_be_false
+            ["24:00:00", "10:60:00", "10:00:00.", "10:00:00.1234567890", "10:00:00.5x"].each value->
+                Test.with_clue value+" " <| (is_date "TIME" value) . should_be_false
+            trailing = written_elsewhere [["id", "INTEGER"], ["t", "TIME"]] "(1, '10:00:00.50'), (2, '10:00:00.5')" . query "f"
+            ids (trailing.filter "t" (..Equal (Time_Of_Day.new 10 0 0 millisecond=500)) . sort "id") . should_equal [1, 2]
+
+        group_builder.specify "are not guessed from numbers" <|
+            table = written_elsewhere [["id", "INTEGER"], ["d", "DATE"], ["j", "DATETIME"]] "(1, 1700000000, 2460000.5), (2, 5, 2460001)" . query "f"
+            table.at "d" . value_type . should_equal Value_Type.Integer
+            table.at "j" . value_type . should_equal Value_Type.Float
+            table.at "d" . to_vector . should_equal [1700000000, 5]
+            (warnings_of table Date_Column_Not_Used).length . should_equal 2
+            mixed = written_elsewhere [["id", "INTEGER"], ["d", "DATE"]] "(1, '2024-01-01'), (2, 5)" . query "f"
+            mixed.at "d" . value_type . should_equal Value_Type.Char
+
+        group_builder.specify "that mix times with and without an offset are left as text" <|
+            table = written_elsewhere [["id", "INTEGER"], ["d", "DATETIME"]] "(1, '2024-01-01 10:00:00'), (2, '2024-01-01 10:00:00Z')" . query "f"
+            table.at "d" . value_type . should_equal Value_Type.Char
+
+        group_builder.specify "are looked at all, not only the first" <|
+            connection = written_elsewhere [["id", "INTEGER"], ["d", "DATE"]] "(0, '2024-01-01')"
+            connection.execute_update "INSERT INTO f WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000) SELECT i, '2024-01-02' FROM n"
+            connection.execute_update "INSERT INTO f VALUES (5001, 'soon')"
+            connection.query "f" . at "d" . value_type . should_equal Value_Type.Char
+
+        group_builder.specify "written after the table was queried are missing where they are no date, with a warning" <|
+            connection = written_elsewhere [["id", "INTEGER"], ["d", "DATE"]] "(1, '2024-01-01')"
+            table = connection.query "f"
+            connection.execute_update "INSERT INTO f VALUES (2, 'soon'), (3, 20240101)"
+            result = table.sort "id" . read
+            result.at "d" . to_vector . should_equal [Date.new 2024 1 1, Nothing, Nothing]
+            (warnings_of result Unreadable_Date_Values).length . should_equal 1
+
+        group_builder.specify "give a column of an empty table the type it is declared with" <|
+            connection = Database.connect SQLite.In_Memory
+            connection.execute_update "CREATE TABLE f (a date, b Time, c DATETIME, d timestamp, e TIMESTAMPTZ, f TIMESTAMP WITH TIME ZONE)"
+            types = connection.query "f" . columns . map .value_type
+            types.take 5 . should_equal [Value_Type.Date, Value_Type.Time, Value_Type.Date_Time with_timezone=False, Value_Type.Date_Time with_timezone=False, Value_Type.Date_Time with_timezone=True]
+            types.at 5 . is_date_or_time . should_be_false
+
+        group_builder.specify "stay text in the result of raw SQL" <|
+            connection = written_elsewhere [["d", "DATE"]] "('2024-01-01')"
+            result = connection.query (..Raw_SQL "SELECT d FROM f") . read
+            result.at "d" . value_type . should_equal Value_Type.Char
+
+        group_builder.specify "in two forms cannot be the key that rows are matched by" <|
+            connection = written_elsewhere [["d", "DATETIME"], ["v", "INTEGER"]] "('2024-01-01T10:00', 1)"
+            table = connection.query "f"
+            change = Table.new [["d", [Date_Time.new 2024 1 1 10 0]], ["v", [2]]]
+            upload = connection.query "f" . select_columns ["d"]
+            upload.should_succeed
+            table.delete_rows change key_columns=["d"] . should_fail_with Illegal_Argument
+            connection.execute_query "SELECT v FROM f" write_operation=False . at "v" . to_vector . should_equal [1]

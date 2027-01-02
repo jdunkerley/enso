@@ -1,0 +1,194 @@
+## ---
+   private: true
+   ---
+   Dates and times in SQLite, which has no type for them. A column declared
+   `DATE`, `TIME`, `DATETIME`, `TIMESTAMP` or `TIMESTAMPTZ` holds text, in the
+   form that `org.enso.sqlite.SQLiteDates` describes.
+
+   The types have numbers of their own, which the driver never reports. So only
+   a column that `adapt_columns` has looked at is a date: the result of raw SQL
+   stays text, as its declared type alone says nothing about its values.
+private
+
+from Standard.Base import all
+import Standard.Base.Errors.Illegal_State.Illegal_State
+
+from Standard.Table import Column, Value_Type
+
+import Standard.Database.Errors.Unsupported_Database_Operation
+import Standard.Database.Internal.Base_Generator
+import Standard.Database.Internal.IR.Internal_Column.Internal_Column
+import Standard.Database.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
+import Standard.Database.Internal.SQL_Type_Reference.SQL_Type_Reference
+import Standard.Database.SQL.SQL_Type
+
+import project.Errors.Date_Column_Not_Used
+
+polyglot java import java.sql.Types
+polyglot java import org.enso.sqlite.SQLiteDates
+
+## Numbers that `java.sql.Types` has no type for.
+private DATE_ID = -90001
+private TIME_ID = -90002
+private LOCAL_ID = -90003
+private ZONED_ID = -90004
+
+## ---
+   private: true
+   ---
+sql_type_of value_type:Value_Type -> SQL_Type = case value_type of
+    Value_Type.Date -> SQL_Type.Value DATE_ID "DATE"
+    Value_Type.Time -> SQL_Type.Value TIME_ID "TIME"
+    Value_Type.Date_Time with_timezone ->
+        if with_timezone then SQL_Type.Value ZONED_ID "TIMESTAMPTZ" else
+            SQL_Type.Value LOCAL_ID "DATETIME"
+
+## ---
+   private: true
+   ---
+   The type of a column of dates or times, or `Nothing` for any other column.
+value_type_of sql_type:SQL_Type -> Value_Type | Nothing =
+    id = sql_type.typeid
+    if id == DATE_ID then Value_Type.Date else
+        if id == TIME_ID then Value_Type.Time else
+            if id == LOCAL_ID then Value_Type.Date_Time with_timezone=False else
+                if id == ZONED_ID then Value_Type.Date_Time with_timezone=True else Nothing
+
+private _kind_of value_type:Value_Type -> Text | Nothing = case value_type of
+    Value_Type.Date -> SQLiteDates.DATE
+    Value_Type.Time -> SQLiteDates.TIME
+    Value_Type.Date_Time with_timezone -> if with_timezone then SQLiteDates.ZONED else SQLiteDates.LOCAL
+    _ -> Nothing
+
+private _value_type_of_kind kind:Text -> Value_Type =
+    if kind == SQLiteDates.DATE then Value_Type.Date else
+        if kind == SQLiteDates.TIME then Value_Type.Time else
+            Value_Type.Date_Time with_timezone=(kind == SQLiteDates.ZONED)
+
+## The kind that a declared type of a table's column stands for, if any.
+private _declared_kind sql_type:SQL_Type -> Text | Nothing =
+    name = sql_type.name.to_case ..Upper . split "(" . first . trim
+    case name of
+        "DATE" -> SQLiteDates.DATE
+        "TIME" -> SQLiteDates.TIME
+        "DATETIME" -> SQLiteDates.LOCAL
+        "TIMESTAMP" -> SQLiteDates.LOCAL
+        "TIMESTAMPTZ" -> SQLiteDates.ZONED
+        _ -> Nothing
+
+## ---
+   private: true
+   ---
+   The columns of a table with those declared as dates or times given their
+   types, by what all their values are, which this reads.
+
+   It returns the columns, each as `[name, sql_type]` or, where its values have
+   to be brought into one form, `[name, sql_type, wrap]`, and the warnings.
+
+   ## Arguments
+    - `connection`: The connection.
+    - `name`, `schema`: The table.
+    - `columns`: Its columns as `[name, sql_type]`, as the driver reports them.
+    - `text_type`: The type of a column that is left as text.
+adapt_columns connection name:Text schema:Text columns:Vector text_type:SQL_Type -> Vector =
+    declared = columns.filter column-> _declared_kind column.second . is_nothing . not
+    if declared.is_empty then [columns, []] else
+        dialect = connection.dialect
+        quoted identifier = identifier.build.prepare.first
+        table = quoted (Base_Generator.wrap_table_name dialect name schema)
+        identifiers = declared.map column-> quoted (dialect.wrap_identifier column.first)
+        kinds = declared.map column-> _declared_kind column.second
+        results = connection.base_connection.jdbc_connection.with_connection java_connection->
+            Vector.from_polyglot_array (SQLiteDates.survey java_connection table identifiers kinds)
+        results.if_not_error <|
+            found = Dictionary.from_vector (declared.zip results column-> result-> [column.first, [column.second, result]])
+            adapted = columns.map column-> case found.get column.first of
+                Nothing -> [column, Nothing]
+                pair -> _adapt_column name column.first pair.first pair.second text_type
+            [adapted.map .first, adapted.map .second . filter ..Not_Nothing]
+
+private _adapt_column table:Text column:Text old_type:SQL_Type result:Text text_type:SQL_Type =
+    declared = old_type.name.to_case ..Upper
+    warning reason = Date_Column_Not_Used.Warning table column declared reason
+    if result.starts_with "!" then
+        reason = "`" + (result.drop 1) + "` is no " + (_described (_declared_kind old_type)) + ". It is read as text."
+        [[column, text_type], warning reason]
+    else
+        is_number = result == "integers" || result == "numbers"
+        if is_number.not then _adapt_dates column result else
+            number_type = if result == "integers" then SQL_Type.Value Types.INTEGER "INTEGER" else SQL_Type.Value Types.REAL "REAL"
+            [[column, number_type], warning "it holds numbers, which are not taken for dates. It is read as numbers."]
+
+private _adapt_dates column:Text result:Text =
+    other_forms = result.ends_with "?"
+    kind = if other_forms then result.drop (..Last 1) else result
+    sql_type = sql_type_of (_value_type_of_kind kind)
+    if other_forms.not then [[column, sql_type], Nothing] else
+        [[column, sql_type, expression-> _in_one_form expression kind], Nothing]
+
+private _described kind:Text -> Text =
+    if kind == SQLiteDates.DATE then "date such as 2024-02-29" else
+        if kind == SQLiteDates.TIME then "time such as 10:11:12.5" else
+            if kind == SQLiteDates.ZONED then "date and time with an offset, such as 2024-02-29 10:11:12+00:00" else
+                "date and time such as 2024-02-29 10:11:12 (all with an offset from UTC, or none)"
+
+private _in_one_form expression:SQL_IR_Expression kind:Text -> SQL_IR_Expression =
+    SQL_IR_Expression.Operation "ENSO_DATE_TEXT" [expression, SQL_IR_Expression.Text_Literal kind]
+
+## ---
+   private: true
+   ---
+   Brings the dates of an operation into forms that can be compared.
+
+   A column without a zone holds local times, and one with a zone holds UTC. So
+   where both are used, the local ones are taken in the system zone, as
+   PostgreSQL takes them. Where only a column without a zone is used, the values
+   given to the operation are written as local times too.
+
+   It returns the expression of `this_column` and those of the operands.
+adapt_operands this_column this_expression operands:Vector expressions:Vector -> Vector =
+    is_local operand = case operand of
+        column : Column -> column.value_type == (Value_Type.Date_Time with_timezone=False)
+        _ -> False
+    is_zoned operand = case operand of
+        column : Column -> column.value_type == (Value_Type.Date_Time with_timezone=True)
+        _ -> False
+    all = [this_column] + operands
+    all_expressions = [this_expression] + expressions
+    if all.any is_local . not then [this_expression, expressions] else
+        if all.any is_zoned then
+            adapted = all.zip all_expressions operand-> expression->
+                if is_local operand then _in_one_form expression SQLiteDates.LOCAL_AS_ZONED else expression
+            [adapted.first, adapted.drop 1]
+        else
+            constants = operands.zip expressions operand-> expression-> case operand of
+                moment : Date_Time -> SQL_IR_Expression.Constant (SQLiteDates.localText moment)
+                _ -> expression
+            [this_expression, constants]
+
+## ---
+   private: true
+   ---
+   Fails for a conversion to dates or times that there is no SQL for here.
+check_conversion source:Value_Type target:Value_Type =
+    if _kind_of target . is_nothing then Nothing else
+        from_moment = source.is_date_or_time && case target of
+            Value_Type.Date_Time _ -> case source of
+                Value_Type.Date_Time _ -> True
+                _ -> False
+            _ -> source == target
+        if from_moment || source == Value_Type.Null then Nothing else
+            Error.throw (Unsupported_Database_Operation.Error "Converting "+source.to_display_text+" to "+target.to_display_text)
+
+## ---
+   private: true
+   ---
+   `column` as a column of the dates or times `target`, or `Nothing` if it is to
+   be converted in another way. Nothing is ever cast to a date: `CAST` of SQLite
+   would give the year as a number.
+cast column:Internal_Column source:Value_Type target:Value_Type -> Internal_Column | Nothing =
+    if _kind_of target . is_nothing then Nothing else
+        check_conversion source target . if_not_error <|
+            expression = if source == target || source == Value_Type.Null then column.expression else
+                _in_one_form column.expression (if target == (Value_Type.Date_Time with_timezone=True) then SQLiteDates.LOCAL_AS_ZONED else SQLiteDates.ZONED_AS_LOCAL)
+            Internal_Column.Value column.name (SQL_Type_Reference.from_constant (sql_type_of target)) expression

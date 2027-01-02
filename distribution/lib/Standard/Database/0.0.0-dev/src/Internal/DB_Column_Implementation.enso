@@ -687,8 +687,12 @@ make_op this_column op_kind operands new_name metadata=Nothing =
         sql_expression : SQL_IR_Expression -> sql_expression
         constant -> SQL_IR_Expression.Constant constant
 
-    expressions = operands.map prepare_operand
-    new_expr = SQL_IR_Expression.Operation op_kind ([this_column.expression] + expressions) metadata
+    prepared = operands.map prepare_operand
+    dialect = this_column.connection.dialect
+    adapted = prepared.if_not_error <|
+        if dialect.flagged ..Stores_Date_Times_As_Text . not then [this_column.expression, prepared] else
+            dialect.adapt_date_operands this_column this_column.expression operands prepared
+    new_expr = SQL_IR_Expression.Operation op_kind ([adapted.first] + adapted.second) metadata
 
     mapping = this_column.connection.type_mapping
     infer_from_database_callback expression =

@@ -1259,7 +1259,7 @@ add_column_operation_specs suite_builder setup =
                 x.round . to_vector . should_equal [1, -2, 4]
                 x.truncate . to_vector . should_equal [1, -2, 3]
 
-    suite_builder.group prefix+"(Column_Operations_Spec) Date truncation" pending=pending_datetime group_builder->
+    suite_builder.group prefix+"(Column_Operations_Spec) Date truncation" pending=(if has_date_functions setup . not then "This backend has no date functions yet.") group_builder->
         table_builder = build_sorted_table table_builder=setup.light_table_builder
         group_builder.specify "should be able to truncate a column of Date_Times" <|
             dates = [Date_Time.new 2020 10 24 1 2 3, Date_Time.new 2020 10 24 1 2 3]

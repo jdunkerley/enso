@@ -1,5 +1,4 @@
 from Standard.Base import all
-import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 
 from Standard.Table import Aggregate_Column, Value_Type, Table, Bits
 from Standard.Table.Errors import Invalid_Value_Type, Inexact_Type_Coercion
@@ -115,19 +114,13 @@ add_specs suite_builder =
             t2.at "b" . value_type . should_equal Value_Type.Integer
             Problems.expect_warning Inexact_Type_Coercion t2
 
-        group_builder.specify "will coerce date/time columns to Text in existing tables" <|
-            t = make_table "datetime-table" [["a", "DATE"], ["b", "TIME"], ["c", "DATETIME"], ["d", "TIMESTAMP"]]
-            t.at "a" . value_type . should_equal Value_Type.Char
-            t.at "b" . value_type . should_equal Value_Type.Char
-            t.at "c" . value_type . should_equal Value_Type.Char
-            t.at "d" . value_type . should_equal Value_Type.Char
-
-        group_builder.specify "does not support creating tables with date/time values" <|
-            t = Table.new [["a", [Date.today]], ["b", [Time_Of_Day.now]], ["c", [Date_Time.now]]]
-            r1 = t.select_into_database_table data.connection table_name=(Name_Generator.random_name "date-time-table") temporary=True
-            r1.should_fail_with Illegal_Argument
-            r1.to_display_text . should_contain "Definition for column [a] is invalid"
-            r1.to_display_text . should_contain "do not support Date/time types"
+        group_builder.specify "reads columns declared as dates or times as such" <|
+            t = make_table "datetime-table" [["a", "DATE"], ["b", "TIME"], ["c", "DATETIME"], ["d", "TIMESTAMP"], ["e", "TIMESTAMPTZ"]]
+            t.at "a" . value_type . should_equal Value_Type.Date
+            t.at "b" . value_type . should_equal Value_Type.Time
+            t.at "c" . value_type . should_equal (Value_Type.Date_Time with_timezone=False)
+            t.at "d" . value_type . should_equal (Value_Type.Date_Time with_timezone=False)
+            t.at "e" . value_type . should_equal (Value_Type.Date_Time with_timezone=True)
 
         group_builder.specify "should be able to infer types for all supported operations" <|
             internal_mapping = SQLite_Connection.get_dialect.get_dialect_operations.operations_dict

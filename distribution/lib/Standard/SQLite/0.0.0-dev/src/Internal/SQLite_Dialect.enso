@@ -37,6 +37,7 @@ import Standard.Database.Internal.SQL_Type_Reference.SQL_Type_Reference
 import Standard.Database.SQL.SQL_Builder
 import Standard.Database.SQL.SQL_Statement
 import Standard.Database.SQL.SQL_Type
+import project.Internal.SQLite_Dates
 import project.Internal.SQLite_Type_Mapping.SQLite_Type_Mapping
 
 ## ---
@@ -205,11 +206,14 @@ type SQLite_Dialect
     make_cast self (column : Internal_Column) mapping (target_type : SQL_Type) (infer_result_type_from_database_callback : SQL_IR_Expression -> SQL_Type_Reference) =
         _ = [infer_result_type_from_database_callback]
         target_value_type = mapping.sql_type_to_value_type target_type
-        custom_cast = make_custom_cast column target_value_type mapping
-        new_expression = custom_cast.if_nothing <|
-            self.make_cast_expression column mapping target_type
-        new_sql_type_reference = SQL_Type_Reference.from_constant target_type
-        Internal_Column.Value column.name new_sql_type_reference new_expression
+        source_value_type = mapping.sql_type_to_value_type column.sql_type_reference.get
+        date = SQLite_Dates.cast column source_value_type target_value_type
+        date.if_not_error <| if date.is_nothing.not then date else
+            custom_cast = make_custom_cast column target_value_type mapping
+            new_expression = custom_cast.if_nothing <|
+                self.make_cast_expression column mapping target_type
+            new_sql_type_reference = SQL_Type_Reference.from_constant target_type
+            Internal_Column.Value column.name new_sql_type_reference new_expression
 
     ## ---
        private: true
@@ -241,12 +245,19 @@ type SQLite_Dialect
     adapt_unified_column : Internal_Column -> Value_Type -> (SQL_IR_Expression -> SQL_Type_Reference) -> SQL_Type_Mapping -> Internal_Column
     adapt_unified_column self column approximate_result_type infer_result_type_from_database_callback mapping =
         _ = infer_result_type_from_database_callback
-        needs_cast = approximate_result_type != Value_Type.Null
-        if needs_cast.not then column else
+        ## Dates are brought into one form where they are combined (`make_cast`
+           and `adapt_date_operands`), and are never cast. The type of `column`
+           may not be known here, as for a column of a union.
+        if approximate_result_type.is_date_or_time then
             sql_type = mapping.value_type_to_sql approximate_result_type Problem_Behavior.Ignore
-            new_expression = self.make_cast_expression column mapping sql_type
-            new_sql_type_reference = SQL_Type_Reference.from_constant sql_type
-            Internal_Column.Value column.name new_sql_type_reference new_expression
+            Internal_Column.Value column.name (SQL_Type_Reference.from_constant sql_type) column.expression
+        else
+            needs_cast = approximate_result_type != Value_Type.Null
+            if needs_cast.not then column else
+                sql_type = mapping.value_type_to_sql approximate_result_type Problem_Behavior.Ignore
+                new_expression = self.make_cast_expression column mapping sql_type
+                new_sql_type_reference = SQL_Type_Reference.from_constant sql_type
+                Internal_Column.Value column.name new_sql_type_reference new_expression
 
     ## ---
        private: true
@@ -381,7 +392,7 @@ type SQLite_Dialect
             Dialect_Flag.Supports_Proper_Casing -> True
             Dialect_Flag.NaN_Non_Comparable -> True
             Dialect_Flag.Distinct_Returns_First_Row_From_Group_If_Ordered -> True
-            Dialect_Flag.Date_Time -> False
+            Dialect_Flag.Date_Time -> True
             Dialect_Flag.Text_Length_Limited_Columns -> False
             Dialect_Flag.Fixed_Length_Text_Columns -> False
             Dialect_Flag.Length_Restricted_Text_Columns -> False
@@ -391,9 +402,9 @@ type SQLite_Dialect
             Dialect_Flag.Supports_8bit_Integer -> False
             Dialect_Flag.Supports_Decimal_Type -> False
             Dialect_Flag.Supports_Time_Duration -> False
-            Dialect_Flag.Supports_Nanoseconds_In_Time -> False
+            Dialect_Flag.Supports_Nanoseconds_In_Time -> True
             Dialect_Flag.Supports_Mixed_Columns -> False
-            Dialect_Flag.Supports_Date_Time_Without_Timezone -> False
+            Dialect_Flag.Supports_Date_Time_Without_Timezone -> True
             Dialect_Flag.Supports_Regex_Match -> True
             Dialect_Flag.First_Last_Respects_Row_Order -> False
             Dialect_Flag.Reports_Aggregation_Problems -> False
@@ -406,6 +417,29 @@ type SQLite_Dialect
             Dialect_Flag.Rolls_Back_Reads_In_Design_Mode -> True
             Dialect_Flag.Table_Names_Follow_Search_Path -> False
             Dialect_Flag.Supports_Safe_Conversions -> True
+            Dialect_Flag.Stores_Date_Times_As_Text -> True
+
+    ## ---
+       private: true
+       ---
+       The columns of a table of the database, those declared as dates or times
+       with their types. See `SQLite_Dates.adapt_columns`.
+    adapt_table_columns self connection name:Text schema:Text columns:Vector -> Vector =
+        text_type = connection.type_mapping.value_type_to_sql Value_Type.Char Problem_Behavior.Ignore
+        SQLite_Dates.adapt_columns connection name schema columns text_type
+
+    ## ---
+       private: true
+       ---
+       See `SQLite_Dates.adapt_operands`.
+    adapt_date_operands self this_column this_expression operands:Vector expressions:Vector -> Vector =
+        SQLite_Dates.adapt_operands this_column this_expression operands expressions
+
+    ## ---
+       private: true
+       ---
+    check_conversion self source:Value_Type target:Value_Type =
+        SQLite_Dates.check_conversion source target
 
     ## ---
        private: true
@@ -541,7 +575,7 @@ make_dialect_operations =
     counts = [agg_count_is_null, agg_count_empty, agg_count_not_empty, ["COUNT_DISTINCT", agg_count_distinct], ["COUNT_DISTINCT_INCLUDE_NULL", agg_count_distinct_include_null]]
     stats = [agg_stddev_pop, agg_stddev_samp, ["GROUP_NUMBER_STANDARD_DEVIATION_POPULATION", make_group_number_standard_deviation True], ["GROUP_NUMBER_STANDARD_DEVIATION_SAMPLE", make_group_number_standard_deviation False]]
     arith_extensions = [is_inf, is_finite, floating_point_div, mod_op, ["DECIMAL_DIV", floating_point_div.second], ["DECIMAL_MOD", mod_op.second], ["ROW_MIN", _make_row_extreme "min"], ["ROW_MAX", _make_row_extreme "max"]]
-    other = [["RUNTIME_ERROR", make_runtime_error_op], ["SAFE_CAST", safe_cast]]
+    other = [["RUNTIME_ERROR", make_runtime_error_op], ["SAFE_CAST", safe_cast], ["ENSO_DATE_TEXT", Base_Generator.make_function "enso_date_text"]]
 
     bool = [bool_or]
     my_mappings = text + counts + stats + arith_extensions + bool + other + first_last_aggregators + enso_aggregates

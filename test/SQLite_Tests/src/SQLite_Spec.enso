@@ -12,7 +12,7 @@ from Standard.Table.Errors import Duplicate_Output_Column_Names, Invalid_Column_
 
 from Standard.Database import all
 from Standard.SQLite import all
-from Standard.Database.Errors import SQL_Error, SQL_Timeout, Unsupported_Database_Type
+from Standard.Database.Errors import SQL_Error, SQL_Timeout
 import Standard.Database.Internal.JDBC_Connection as JDBC_Module
 import Standard.Database.Internal.Data_Link_Setup.Data_Link_Setup
 from Standard.Database.Internal.Data_Link_Setup import with_data_link_extension
@@ -349,9 +349,11 @@ sqlite_specific_spec suite_builder prefix create_connection_func setup =
         group_builder.teardown <|
             data.teardown
 
-        group_builder.specify "Does not support making a constant column from a Date" <|
+        group_builder.specify "makes a constant column from a Date" <|
             t = table_builder [["x", ["1", "2", "3"]]] connection=data.connection
-            t.at "x" . const (Date.new 12 4 12) . should_fail_with Unsupported_Database_Type
+            c = t.at "x" . const (Date.new 12 4 12)
+            c.value_type . should_equal Value_Type.Date
+            c.to_vector . should_equal (Vector.fill 3 (Date.new 12 4 12))
 
 sqlite_spec suite_builder name create_connection_func persistent_connector =
     # A file gives the same results as memory: the comparison runs once.

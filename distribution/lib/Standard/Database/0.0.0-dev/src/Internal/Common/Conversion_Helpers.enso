@@ -65,6 +65,9 @@ convert connection (context : SQL_IR_Source) (column : Internal_Column) (target_
     source_value_type = mapping.sql_type_to_value_type column.sql_type_reference.get
     target_value_type = mapping.sql_type_to_value_type target_type
     is_safe = dialect.flagged Dialect_Flag.Supports_Safe_Conversions
+    # Where no SQL converts to dates, the conversion fails now, not when it is read.
+    if dialect.flagged Dialect_Flag.Stores_Date_Times_As_Text then
+        Error.return_if_error (dialect.check_conversion source_value_type target_value_type)
     if is_safe && _can_be_too_long source_value_type target_value_type then
         text_type = mapping.value_type_to_sql Value_Type.Char Problem_Behavior.Ignore
         _shorten column target_value_type (plain_cast column text_type) (plain_cast _ target_type)

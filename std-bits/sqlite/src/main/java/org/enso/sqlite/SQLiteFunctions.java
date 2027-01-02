@@ -84,6 +84,12 @@ public final class SQLiteFunctions {
     add(sqlite, "enso_to_float", 1, SQLiteFunctions::toFloat);
     add(sqlite, "enso_to_boolean", 1, SQLiteFunctions::toBoolean);
 
+    add(
+        sqlite,
+        "enso_date_text",
+        2,
+        call -> SQLiteDates.canonical(call.value(0), call.text(1)));
+
     add(sqlite, "enso_format_number", 2, formatNumber());
     add(sqlite, "enso_format_number", 3, formatNumber());
 
