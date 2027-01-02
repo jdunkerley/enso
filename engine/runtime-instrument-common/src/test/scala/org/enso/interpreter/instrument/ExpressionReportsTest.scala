@@ -155,6 +155,26 @@ class ExpressionReportsTest extends AnyFlatSpec with Matchers {
     reports.isStopped(second) shouldBe false
   }
 
+  it should "not take what an earlier program computes for the value of a node" in {
+    val reports = newReport
+    val earlier = new Run(reports)
+    earlier.begin(first, writes)
+    reports.setInvalidated(nodes, isHeld = false)
+    reports.setValued(earlier.program, first)
+    earlier.evaluate(second, writes)
+    earlier.evaluate(third)
+    earlier.ends()
+    reports.runStarts(Some(nodeOf))
+    val run = new Run(reports)
+    run.evaluate(first)
+    run.isInterrupted()
+    reports.stop(nodes) shouldEqual Map(
+      // but what it has written is written
+      second -> Stopped(false, None, canWrite = true),
+      third  -> waits
+    )
+  }
+
   it should "take the part of a node, or what is around it, for no node" in {
     val reports = newReport
     val run     = new Run(reports)

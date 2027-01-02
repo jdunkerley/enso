@@ -38,7 +38,9 @@ final class ExpressionReports {
   /** The program of the run under way, or of the last one. */
   private var current: Program = _
 
-  /** What the programs that were interrupted were evaluating, until it is told. */
+  /** What the programs that were interrupted were evaluating, until it is told,
+    * and the nodes that may have been written by one whose values do not count.
+    */
   private val interrupted = mutable.Map[ExpressionId, Stopped]()
 
   /** The nodes that asked whether they may write when they were evaluated
@@ -95,6 +97,19 @@ final class ExpressionReports {
       }
     }
 
+  /** The expressions have lost their values, and the client was told that they are
+    * pending. What a program computes of them that has begun before is not kept
+    * (Note [A Run Writes Nothing That Changed Since It Started] in
+    * CallSampleGuard). The client is sent it, but it is not their value.
+    *
+    * @param isHeld as for `setPending`
+    */
+  def setInvalidated(ids: Iterable[ExpressionId], isHeld: Boolean): Unit =
+    synchronized {
+      programs.foreach(_.outdated ++= ids)
+      setPending(ids, isHeld)
+    }
+
   /** The nodes that the client takes to be pending, and that are not stopped. */
   def pendingNodes: Set[ExpressionId] =
     synchronized(pending.flatMap(nodeOf.get).filterNot(stopped.contains).toSet)
@@ -129,10 +144,9 @@ final class ExpressionReports {
       if (program.node != null) {
         if (program.log.hasAsked) writing += program.node
         if (isInterrupted) {
-          val written = Option(program.log.hasWritten).map(_.booleanValue)
           interrupted.update(
             program.node,
-            Stopped(true, written, canWrite = writing(program.node))
+            Stopped(true, program.written, canWrite = writing(program.node))
           )
         }
         program.node = null
@@ -155,10 +169,15 @@ final class ExpressionReports {
     * @param program the program that has evaluated it, or taken it from the cache
     */
   def setValued(program: Program, id: ExpressionId): Unit = synchronized {
-    pending -= id
-    stopped -= id
     interrupted -= id
-    valued += id
+    if (program == null || !program.outdated(id)) {
+      pending -= id
+      stopped -= id
+      valued += id
+    } else if (id == program.node && program.log.hasAsked) {
+      // it can have written for all that
+      interrupted.update(id, Stopped(false, program.written, canWrite = true))
+    }
     if (program != null) {
       program.finished += id
       if (id == program.node) {
@@ -269,6 +288,13 @@ object ExpressionReports {
 
     /** The node whose evaluation has begun and not ended, or `null`. */
     private[ExpressionReports] var node: ExpressionId = _
+
+    /** Whether the node has written something, if that is known. */
+    private[ExpressionReports] def written: Option[Boolean] =
+      Option(log.hasWritten).map(_.booleanValue)
+
+    /** The expressions that have lost their values since it began. */
+    private[ExpressionReports] val outdated = mutable.Set[ExpressionId]()
 
     /** The expressions that it has evaluated, or taken from the cache. */
     private[ExpressionReports] val finished = mutable.Set[ExpressionId]()

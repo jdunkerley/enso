@@ -1425,6 +1425,52 @@ class RuntimeStopTest
     output.filter(_.endsWith(":live")) shouldBe empty
   }
 
+  it should "not take what a run that was given up computes for the values of the next one" in {
+    val contextId = start(simple)
+    receive(contextId)(runEnds)
+    hold("second")
+    refresh(contextId)
+    context.out.reset()
+    awaitOutput("second:design")
+    // the program goes on, and the run of this request waits for it
+    refresh(contextId)
+    receiveForAWhile(contextId)
+    context.out.reset()
+    hold("first")
+    awaitOutput("first:design")
+    stop(contextId)
+    val known = lastOf(receive(contextId)(runEnds))
+    letGo()
+    known("first") should startWith("stopped running")
+    Seq("second", "third", "last")
+      .map(known)
+      .distinct shouldEqual Seq("stopped waiting written=false writes")
+    context.out.reset()
+    once(contextId, "second", Api.ExecutionEnvironment.Design())
+    receive(contextId)(runEnds)
+    output shouldEqual Seq("first:design", "second:design")
+  }
+
+  it should "not run what is stopped in a caller for a component of an entered function" in {
+    val contextId = start(withFunction)
+    receive(contextId)(runEnds)
+    enter(contextId, "call", execute = true)
+    receive(contextId)(runEnds)
+    live(contextId)
+    hold("written")
+    context.out.reset()
+    edit("'written' 2", "'written' 3")
+    awaitOutput("written:live")
+    stop(contextId)
+    receive(contextId)(runEnds)
+    letGo()
+    context.out.reset()
+    // all components of the function have their values
+    once(contextId, "inner_two", Api.ExecutionEnvironment.Live())
+    receive(contextId)(runEnds)
+    output shouldEqual Seq("two:live")
+  }
+
   it should "run both of two components that are asked for one after the other" in {
     val contextId = stoppedLive(twoChains, "base")
     hold("base")

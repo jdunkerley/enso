@@ -346,7 +346,7 @@ object RecomputeContextCmd {
       ctx.contextManager
         .getExpressionReports(contextId)
         .foreach(
-          _.setPending(
+          _.setInvalidated(
             updates.map(_.expressionId),
             ctx.contextManager.isHeld(contextId)
           )

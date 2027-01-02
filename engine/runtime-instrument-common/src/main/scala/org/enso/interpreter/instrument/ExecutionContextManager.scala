@@ -216,8 +216,8 @@ class ExecutionContextManager {
     state.resumedAfter = Math.max(state.resumedAfter, interruptsBefore)
 
   /** The client asks for some nodes of a context to be run alone. If the context
-    * is held, and something is stopped, the rest stays so. Otherwise it is a run
-    * like any other.
+    * is held, and something is stopped or can be, the rest stays so. Otherwise it
+    * is a run like any other.
     *
     * @param id the context id.
     * @param requests the nodes that were found, with the environment of each, if
@@ -234,7 +234,9 @@ class ExecutionContextManager {
   ): Boolean =
     synchronized {
       contexts.get(id).exists { state =>
-        val isHeldBack = isHeld(state) && state.expressionReports.isAnyStopped
+        // what is stopped in the callers of the shown function is not reported
+        val isHeldBack = isHeld(state) &&
+          (state.expressionReports.isAnyStopped || state.stack.size > 1)
         def add(
           node: ExpressionId,
           isRequest: Boolean,
