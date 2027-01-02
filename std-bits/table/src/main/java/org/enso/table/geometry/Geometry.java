@@ -130,7 +130,15 @@ public final class Geometry implements ValueWithEquality {
    * so in a member {@code crs}, as GeoJSON did before RFC 7946.
    */
   public String toGeoJson() {
-    return GeometryWriter.toGeoJson(reader(), crs);
+    return isPlaced() ? GeometryWriter.toGeoJson(reader(), crs) : "null";
+  }
+
+  /**
+   * Whether each of its points has a longitude and a latitude, or it is empty. One with NaN or
+   * infinity there has no GeoJSON: it is {@code null}.
+   */
+  public boolean isPlaced() {
+    return GeometryWriter.isPlaced(reader());
   }
 
   /** The same geometry with bytes of its own, so that it does not hold on to those of a column. */

@@ -11,6 +11,7 @@ import static org.junit.Assert.assertTrue;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Random;
 import org.enso.table.data.column.builder.Builder;
 import org.enso.table.data.column.storage.ColumnStorage;
@@ -150,6 +151,23 @@ public class GeometryTest {
     assertEquals("{\"type\":\"Point\",\"coordinates\":[1,2]}", withMeasure.toGeoJson());
     assertNotEquals(withHeight, withMeasure);
     assertEquals("POINT ZM (1 2 3 4)", wkb().start(3001).numbers(1, 2, 3, 4).geometry().toWkt());
+  }
+
+  @Test
+  public void coordinatesThatAreNoNumberGiveValidJson() {
+    var noHeight = wkb().start(1001).numbers(1, 2, Double.NaN).geometry();
+    assertTrue(noHeight.isPlaced());
+    assertEquals("{\"type\":\"Point\",\"coordinates\":[1,2]}", noHeight.toGeoJson());
+    for (var wrong : new double[] {Double.NaN, Double.POSITIVE_INFINITY}) {
+      var inALine = wkb().start(2).count(2).numbers(0, 0, 1, wrong);
+      var inAPolygon = wkb().start(3).count(1).count(1).numbers(wrong, 1);
+      var inACollection = wkb().start(7).count(2).start(1).numbers(1, 2).start(1).numbers(wrong, 2);
+      for (var geometry : List.of(inALine, inAPolygon, inACollection)) {
+        assertFalse(geometry.geometry().isPlaced());
+        assertEquals("null", geometry.geometry().toGeoJson());
+      }
+    }
+    assertTrue(wkb().start(7).count(0).geometry().isPlaced());
   }
 
   @Test

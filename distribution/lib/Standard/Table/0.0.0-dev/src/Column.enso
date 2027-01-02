@@ -3099,6 +3099,13 @@ type Column
     ## ---
        private: true
        ---
+       Whether this is a column of geometries. Unlike `value_type`, it asks nothing
+       of a database that has no geometries.
+    holds_geometries self -> Boolean = self.implementation.holds_geometries self
+
+    ## ---
+       private: true
+       ---
        Returns a possibly more precise `Value_Type` based on the data in the
        column.
        Most columns will return their type without changes. A mixed column may

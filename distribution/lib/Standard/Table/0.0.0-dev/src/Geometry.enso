@@ -1,6 +1,5 @@
 from Standard.Base import all
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
-import Standard.Base.Errors.Illegal_State.Illegal_State
 
 polyglot java import org.enso.table.geometry.Geometry as Java_Geometry
 
@@ -114,6 +113,10 @@ type Geometry
        GeoJSON is in longitude and latitude. A geometry in another system keeps
        its coordinates, and says its system in the member `crs`, which not every
        reader looks at.
+
+       ### Coordinates that are no number
+       JSON has no `NaN` and no infinity. A geometry with such a longitude or
+       latitude is `null`, and such a height is left out.
     to_geojson self -> Text = self.java_geometry.toGeoJson
 
     ## ---
@@ -135,10 +138,7 @@ type Geometry
     ## ---
        private: true
        ---
-    to_js_object self -> JS_Object =
-        case Json.parse self.to_geojson of
-            geojson : JS_Object -> geojson
-            _ -> Panic.throw (Illegal_State.Error "The GeoJSON of a geometry is an object.")
+    to_js_object self -> JS_Object | Nothing = Json.parse self.to_geojson
 
     ## ---
        private: true

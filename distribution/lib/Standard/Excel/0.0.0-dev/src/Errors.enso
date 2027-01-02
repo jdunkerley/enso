@@ -28,3 +28,21 @@ type Range_Exceeded
        Create a human-readable version of the error.
     to_display_text : Text
     to_display_text self = "Range exceeded: " + self.message
+
+## A warning that some geometries were written as their kind and size, such as
+   `POLYGON (9000 points)`, because a cell has room for 32,767 characters only.
+
+   ## Arguments
+    - `column`: The name of the column.
+type Geometry_Too_Long
+    ## ---
+       private: true
+       ---
+    Warning column:Text
+
+    ## ---
+       private: true
+       ---
+       Create a human-readable version of the warning.
+    to_display_text self -> Text =
+        "Some geometries in the column '"+self.column+"' are too long for a cell of Excel, and only their kind and size were written. To keep them whole, write a Parquet or CSV file."
