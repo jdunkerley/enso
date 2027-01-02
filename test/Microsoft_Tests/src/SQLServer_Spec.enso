@@ -456,6 +456,8 @@ add_sqlserver_specs suite_builder create_connection_fn =
         builder.append (Pending.Value "(Upload_Spec) Output Execution Context for Database operations" listed spec="will not show dry-run tables in the list by default")
         bounded = "A text column of a primary key is limited to 450 characters, so adding unbounded text to it warns"
         builder.append (Pending.Value "(Upload_Spec) Creating an empty table" bounded spec="should re-use the same temporary table name across dry runs but re-create it each time")
+        spaces = "`CAST` of SQL Server takes only spaces around a value, and not the end of a line"
+        builder.append (Pending.Value "(Same_As_In_Memory) conversions" spaces spec="parse should take the ends of lines and other spaces around a value")
     backend = Backend.Value "SQLServer" create_connection_fn known_failures=[Known_Issue.No_Literal_Tables] extra_pending=extra_pending parts=[Suite_Part.Common, Suite_Part.Table_Operations, Suite_Part.Upload, Suite_Part.Transactions, Suite_Part.Comparison] known_differences=(Known_Differences.of "SQL Server")
     Database_Test_Suite.add_specs suite_builder backend
 

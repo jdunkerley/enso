@@ -524,7 +524,7 @@ make_dialect_operations =
     text = [starts_with, contains, ends_with, like, make_case_sensitive, ["REPLACE", replace], left, right, index_of, _make_pad "PAD_LEFT", _make_pad "PAD_RIGHT"]+concat_ops+cases+trim_ops
     counts = [agg_count_is_null, agg_count_empty, agg_count_not_empty, ["COUNT_DISTINCT", agg_count_distinct], ["COUNT_DISTINCT_INCLUDE_NULL", agg_count_distinct_include_null]]
     stats = [agg_stddev_pop, agg_stddev_samp, ["GROUP_NUMBER_STANDARD_DEVIATION_POPULATION", make_group_number_standard_deviation True], ["GROUP_NUMBER_STANDARD_DEVIATION_SAMPLE", make_group_number_standard_deviation False]]
-    arith_extensions = [is_inf, is_finite, floating_point_div, mod_op, ["ROW_MIN", _make_row_extreme "min"], ["ROW_MAX", _make_row_extreme "max"]]
+    arith_extensions = [is_inf, is_finite, floating_point_div, mod_op, ["DECIMAL_DIV", floating_point_div.second], ["DECIMAL_MOD", mod_op.second], ["ROW_MIN", _make_row_extreme "min"], ["ROW_MAX", _make_row_extreme "max"]]
     other = [["RUNTIME_ERROR", make_runtime_error_op]]
 
     bool = [bool_or]
@@ -794,20 +794,18 @@ floating_point_div = Base_Generator.lift_binary_op "/" x-> y->
    private: true
    ---
 mod_op = Base_Generator.lift_binary_op "MOD" x-> y->
-    SQL_Builder.code "mod(" ++ x ++ ", " ++ y ++ ")"
+    SQL_Builder.code "mod(CAST(" ++ x ++ " AS REAL), CAST(" ++ y ++ " AS REAL))"
 
 ## ---
    private: true
    ---
    The `min` and `max` of several values are `NULL` if one of them is, unlike
-   those of a column.
+   those of a column. Each argument is written only once: it may be such a `min`
+   itself, and a chain of them would double with each one.
 private _make_row_extreme function_name:Text =
     generator arguments:Vector = case arguments.length of
         1 -> arguments.first
-        2 ->
-            a = arguments.first
-            b = arguments.second
-            SQL_Builder.code function_name+"(COALESCE(" ++ a ++ ", " ++ b ++ "), COALESCE(" ++ b ++ ", " ++ a ++ "))"
+        2 -> SQL_Builder.code "(SELECT "+function_name+"(COALESCE(x, y), COALESCE(y, x)) FROM (SELECT " ++ arguments.first ++ " AS x, " ++ arguments.second ++ " AS y))"
         # A query may have at most 500 parts, so more values are taken in groups.
         length -> if length > 250 then @Tail_Call generator ([generator (arguments.take 250)] + arguments.drop 250) else
             rows = SQL_Builder.join " UNION ALL SELECT " ([arguments.first ++ " AS x"] + arguments.drop 1)
