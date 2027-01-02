@@ -3,10 +3,12 @@ import Standard.Base.Enso_Cloud.Data_Link.Data_Link
 import Standard.Base.Errors.File_Error.File_Error
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 import Standard.Base.Errors.Illegal_State.Illegal_State
+import Standard.Base.Runtime.Context
 import Standard.Base.System.File.Data_Link_Access.Data_Link_Access
 
 from Standard.Table import Table, Value_Type, Aggregate_Column, Bits, expr
 from Standard.Table.Errors import Inexact_Type_Coercion, Duplicate_Output_Column_Names
+import Standard.Table.SQL_Function.SQL_Function
 
 from Standard.Database import all
 from Standard.Postgres import all
@@ -259,6 +261,26 @@ postgres_specific_spec suite_builder create_connection_fn db_name setup =
             table = data.connection.query (..Raw_SQL "SELECT CAST(unnest(ARRAY[16777216, 1, 1]) AS real) AS x")
             table.at "x" . compute ..Sum . should_equal 16777218.0
             table.at "x" . compute ..Mean . should_equal (16777218 / 3) epsilon=0.0001
+
+        group_builder.specify "should pivot by every type, also of the user's own" <|
+            pivot_type = Name_Generator.random_name "pivot_status" . replace "-" "_"
+            data.connection.execute ('CREATE TYPE "' + pivot_type + '"' + " AS ENUM ('open', 'done')")
+            Panic.with_finalizer (data.connection.execute ('DROP TYPE "' + pivot_type + '"')) <|
+                check type value = Test.with_clue type+": " <|
+                    cast = "CAST(" + value + " AS " + type + ")"
+                    table = data.connection.query (..Raw_SQL ("SELECT " + cast + " AS n, 1 AS v UNION ALL SELECT " + cast + ", 2"))
+                    table.cross_tab [] "n" [..Count, ..Maximum "v"] . read . rows . first . to_vector . should_equal [2, 2]
+                check "real" "0.1"
+                check "double precision" "0.1"
+                check "numeric" "0.1"
+                check "numeric(6, 2)" "0.25"
+                check "timestamp" "'2024-07-01 10:00:00.123'"
+                check "timestamptz" "'2024-07-01 10:00:00.123+02'"
+                check "time" "'10:00:00.123'"
+                check "date" "'2024-07-01'"
+                check "varchar(10)" "'open'"
+                check "char(10)" "'open'"
+                check '"'+pivot_type+'"' "'open'"
 
         ## Aggregate
         group_builder.specify "should return Table information, also for aggregated results" <|
@@ -778,6 +800,84 @@ postgres_specific_spec suite_builder create_connection_fn db_name setup =
             do_round data 231 . should_be_a Float
             do_round data 231 -1 . should_be_a Decimal
 
+    suite_builder.group "[PostgreSQL] Reads while writing is disabled" group_builder->
+        data = Basic_Test_Data.setup create_connection_fn
+
+        group_builder.teardown <|
+            data.teardown
+
+        with_wiping_function ~action =
+            name = Name_Generator.random_name "design-mode-function"
+            data.connection.execute 'CREATE TABLE "'+name+'" ("x" int)'
+            data.connection.execute 'INSERT INTO "'+name+'" VALUES (1)'
+            function = '"'+name+'-wipe"'
+            data.connection.execute ('CREATE FUNCTION '+function+'() RETURNS int LANGUAGE sql AS $body$DELETE FROM "'+name+'"; SELECT 1$body$')
+            Panic.with_finalizer (data.connection.execute 'DROP FUNCTION '+function+'(); DROP TABLE "'+name+'" CASCADE') <|
+                count = data.connection.read (..Raw_SQL 'SELECT * FROM "'+name+'"') . row_count
+                count . should_equal 1
+                action name function
+
+        rows name = data.connection.read (..Raw_SQL 'SELECT * FROM "'+name+'"') . row_count
+
+        group_builder.specify "should keep nothing that raw SQL writes" <|
+            with_wiping_function name-> function->
+                sql = "SELECT " + function + '() AS "n"'
+                Context.Output.with_disabled <|
+                    data.connection.read (..Raw_SQL sql) . at "n" . to_vector . should_equal [1]
+                    data.connection.query (..Raw_SQL sql) . read . at "n" . to_vector . should_equal [1]
+                rows name . should_equal 1
+
+                # Nothing is different while writing is enabled.
+                data.connection.read (..Raw_SQL sql) . at "n" . to_vector . should_equal [1]
+                rows name . should_equal 0
+
+        group_builder.specify "should keep nothing written by what is built on raw SQL" <|
+            with_wiping_function name-> function->
+                table = data.connection.query (..Raw_SQL ("SELECT " + function + '() AS "n"'))
+                Context.Output.with_disabled <|
+                    table.filter "n" (..Equal 1) . read . row_count . should_equal 1
+                    table.row_count . should_equal 1
+                rows name . should_equal 1
+
+        group_builder.specify "should keep nothing written by a function given as SQL" <|
+            with_wiping_function name-> function->
+                table = data.connection.query (..Table_Name name)
+                Context.Output.with_disabled <|
+                    table.set (SQL_Function.SQL function []) "n" . read . at "n" . to_vector . should_equal [1]
+                rows name . should_equal 1
+
+        group_builder.specify "should read a table or view as it is" <|
+            name = Name_Generator.random_name "design-mode-view"
+            data.connection.execute ('CREATE VIEW "'+name+'" AS SELECT set_config(' + "'enso.view_read', 'on', false) AS v") . should_succeed
+            Panic.with_finalizer (data.connection.execute ('DROP VIEW "'+name+'"')) <|
+                Context.Output.with_disabled <|
+                    data.connection.read (..Table_Name name) . row_count . should_equal 1
+                # No transaction was rolled back around it: the setting stayed.
+                data.connection.read (..Raw_SQL "SELECT current_setting('enso.view_read') AS v") . at "v" . to_vector . should_equal ["on"]
+
+        group_builder.specify "should still read what a read-only transaction would refuse" <|
+            with_wiping_function name-> _->
+                sequence = '"' + name + '-sequence"'
+                temporary = '"' + name + '-temporary"'
+                data.connection.execute ("CREATE SEQUENCE " + sequence) . should_succeed
+                data.connection.execute ('CREATE FUNCTION ' + temporary + '() RETURNS int LANGUAGE plpgsql AS $body$BEGIN CREATE TEMPORARY TABLE "design_mode_tmp" (x int) ON COMMIT DROP; RETURN 1; END$body$') . should_succeed
+                Panic.with_finalizer (data.connection.execute ("DROP SEQUENCE " + sequence + "; DROP FUNCTION " + temporary + "()")) <|
+                    Context.Output.with_disabled <|
+                        data.connection.read (..Raw_SQL ("SELECT nextval('" + sequence + "') AS n")) . at "n" . to_vector . should_equal [1]
+                        data.connection.read (..Raw_SQL ('SELECT * FROM "' + name + '" FOR SHARE')) . row_count . should_equal 1
+                        data.connection.read (..Raw_SQL ("SELECT " + temporary + "() AS n")) . at "n" . to_vector . should_equal [1]
+
+        group_builder.specify "should undo a setting made by a read, and keep one made by execute_query" <|
+            sql = "SELECT set_config('enso.design_mode', 'on', false) AS v"
+            setting _ = data.connection.read (..Raw_SQL "SELECT coalesce(current_setting('enso.design_mode', true), '') AS v") . at "v" . to_vector . first
+            setting Nothing . should_equal ""
+            Context.Output.with_disabled <|
+                data.connection.read (..Raw_SQL sql) . row_count . should_equal 1
+            setting Nothing . should_equal ""
+            Context.Output.with_disabled <|
+                data.connection.execute_query sql write_operation=False . row_count . should_equal 1
+            setting Nothing . should_equal "on"
+
 add_postgres_specs suite_builder create_connection_fn db_name =
     backend = Backend.Value "PostgreSQL" create_connection_fn known_differences=(Known_Differences.of "PostgreSQL")
     setup = Database_Test_Suite.add_specs suite_builder backend
@@ -894,6 +994,14 @@ add_table_specs suite_builder =
                                 table_link.should_succeed
                                 table_data = Data.read (temp_dir / "pg-table.datalink")
                                 table_data.at "B" . to_vector . should_equal [2]
+                                Problems.assume_no_problems table_link
+
+                                # The columns of a cross_tab are those of the data at that time.
+                                names = connection.query (..Raw_SQL 'SELECT \'x\' AS "N" UNION ALL SELECT \'y\'')
+                                pivot_link = (names.cross_tab [] "N").save_as_data_link (temp_dir / "pg-pivot")
+                                pivot_link.should_succeed
+                                Problems.expect_only_warning Illegal_State pivot_link . to_display_text . should_contain "leaves out what is added later"
+                                (Data.read (temp_dir / "pg-pivot.datalink")).column_names . should_equal ["x", "y"]
 
 with_secret name value callback =
     secret = Enso_Secret.create name+Random.uuid value

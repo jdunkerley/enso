@@ -13,6 +13,7 @@ from Standard.Table import Aggregate_Column, Column, Table, Value_Type
 import project.DB_Column.DB_Column
 import project.DB_Table.DB_Table
 import project.Dialects.Feature.Feature
+import project.Internal.Common.Text_Type_Helpers
 import project.Internal.IR.Internal_Column.Internal_Column
 import project.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
 import project.Internal.IR.SQL_IR_Source.SQL_IR_Source
@@ -92,16 +93,9 @@ private _as_plain_text (table : DB_Table) (column : Internal_Column) -> Internal
     mapping = table.connection.type_mapping
     sql_type = column.sql_type_reference.get
     is_read_as_text = mapping.sql_type_to_value_type sql_type . is_text
-    is_text = known_text_types.contains (sql_type.name.split "(" . first . trim . to_case ..Lower)
-    if is_read_as_text.not || is_text then column else
+    if is_read_as_text.not || (Text_Type_Helpers.is_plain_text sql_type) then column else
         text_type = mapping.value_type_to_sql Value_Type.Char Problem_Behavior.Ignore
         table.connection.dialect.make_cast column mapping text_type (_ -> SQL_Type_Reference.from_constant text_type)
-
-## ---
-   private: true
-   ---
-   The types of texts that a database compares with a text as it is.
-private known_text_types = ["text", "varchar", "bpchar", "char", "nvarchar", "nchar", "name", "citext"]
 
 ## ---
    private: true

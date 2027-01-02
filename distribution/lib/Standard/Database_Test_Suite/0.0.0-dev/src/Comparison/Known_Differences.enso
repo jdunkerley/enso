@@ -27,6 +27,7 @@ type Known_Differences
         list.append (Known_Difference.Value "sum without groups" ["DuckDB", "PostgreSQL"] types "Sum i: Integer" "Sum i: Decimal")
         list.append (Known_Difference.Value "sum of no rows" ["DuckDB", "PostgreSQL"] types "Sum i: Integer" "Sum i: Decimal")
         list.append (Known_Difference.Value "filter the groups" ["DuckDB", "PostgreSQL"] types "Sum i: Integer" "Sum i: Decimal")
+        list.append (Known_Difference.Value "cross_tab, sum" ["DuckDB", "PostgreSQL"] types "1: Integer; 2: Integer" "1: Decimal; 2: Decimal")
         list.append (Known_Difference.Value "round([i], -1)" ["SQLite"] types "result: Integer" "result: Float")
         list.append (Known_Difference.Value "round([i], -1)" ["PostgreSQL"] types "result: Integer" "result: Decimal")
         list.append (Known_Difference.Value "signum([f])" ["PostgreSQL", "SQL Server"] types "result: Integer" "result: Float")
@@ -164,6 +165,7 @@ type Known_Differences
         not_yet = "Not built for this database."
         list.append_vector_range (Known_Difference.refused ["is_nan([f])", "replace a pattern", "replace by a group of the pattern", "matches one of two patterns", "matches a pattern", "count distinct rows", "median", "percentile", "mode", "first", "first but Nothing", "last", "shortest and longest"] ["SQLite", "SQL Server"] not_yet)
         list.append_vector_range (Known_Difference.refused ["replace a text, ignoring case", "replace by a column", "reverse([t])", "last_index_of([t], 'p')", "text_cleanse, spaces around", "text_cleanse, letters"] ["SQLite"] not_yet)
+        list.append_vector_range (Known_Difference.refused ["cross_tab, median", "cross_tab, longest", "cross_tab, first by a column", "cross_tab, first and last of the rows", "cross_tab, first Boolean"] ["SQLite", "SQL Server"] not_yet)
         list.append_vector_range (Known_Difference.refused ["product", "compute, product"] ["PostgreSQL", "SQLite", "SQL Server"] not_yet)
         list.append_vector_range (Known_Difference.refused ["compute, skew", "compute, kurtosis", "compute, correlation"] ["DuckDB", "PostgreSQL", "SQLite", "SQL Server"] not_yet)
 
@@ -213,5 +215,13 @@ type Known_Differences
 
         wrap = "Not built for databases."
         list.append_vector_range (Known_Difference.refused ["the second row of each", "offset, around"] ["DuckDB", "PostgreSQL", "SQLite", "SQL Server"] wrap)
+
+        one_type = "A column of a database has one type, so columns of different types become text, with a warning."
+        list.append (Known_Difference.Value "transpose, columns of different types" ["DuckDB", "PostgreSQL", "SQLite", "SQL Server"] one_type "Value: Mixed; 1 | 'i' | 7; 1 | 'b' | True; 2 | 'i' | -7; 2 | 'b' | False; warnings: none" "Value: Char; 1 | 'i' | '7'; 1 | 'b' | 'True'; 2 | 'i' | '-7'; 2 | 'b' | 'False'; warnings: No_Common_Type")
+
+        two_cases = "The names of columns ignore case, so two names that differ only in it cannot both be columns."
+        list.append (Known_Difference.Value "cross_tab, by texts in two cases" ["DuckDB", "SQLite"] two_cases "a result" "error: Clashing_Column_Name")
+        ms_equal = "SQL Server takes texts for equal that differ only in case: they are one name, with the values of both."
+        list.append (Known_Difference.Value "cross_tab, by texts in two cases" ["SQL Server"] ms_equal "APPLE: Integer; 1 | 2" "2")
 
         list.append (Known_Difference.claimed "Text_Cleanse" ["SQLite"])

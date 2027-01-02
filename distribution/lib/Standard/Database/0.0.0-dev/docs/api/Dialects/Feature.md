@@ -17,6 +17,7 @@
     - Merge
     - Offset
     - Replace
+    - Reshape
     - Sample
     - Select_Columns
     - Sort

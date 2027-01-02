@@ -1,0 +1,17 @@
+private
+
+from Standard.Base import all
+
+import project.SQL.SQL_Type
+
+## ---
+   private: true
+   ---
+   Whether a database compares a value of the type with a text as it is. Of the
+   types that Enso reads as a text, an enum of PostgreSQL and a
+   `uniqueidentifier` of SQL Server are none.
+is_plain_text (sql_type : SQL_Type) -> Boolean =
+    # SQLite gives the type as it was declared: `VARCHAR(20)`.
+    plain_text_types.contains (sql_type.name.split "(" . first . trim . to_case ..Lower)
+
+private plain_text_types = ["text", "varchar", "bpchar", "char", "nvarchar", "nchar", "name", "citext"]

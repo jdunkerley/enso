@@ -669,10 +669,6 @@
 - [Uploading to PostgreSQL is much faster: `select_into_database_table`,
   `update_rows` and the new `bulk_load` use `COPY`. Times are now cut to the
   microsecond, with a warning, rather than rounded.][1317]
-- [`Column.compute` and `Table.use_first_row_as_names` work on tables in
-  PostgreSQL, DuckDB, SQLite and SQL Server, and `Table.column_info` gives
-  missing and distinct values, minimum and maximum there too, without reading
-  the table.][NNNN]
 - [`REGEXP` works in your own SQL on a SQLite database][1314]:
   `name REGEXP '^A'` finds a regular expression anywhere in the text.
 - [Operations on database tables give the same results as in memory in many
@@ -736,6 +732,10 @@
   multiplies the values of a column. Weights that add up to 0 give `Nothing`,
   with a warning on an in-memory table. Database tables support
   `Weighted_Average`; only DuckDB can compute a `Product`.
+- [`Column.compute` and `Table.use_first_row_as_names` work on tables in
+  PostgreSQL, DuckDB, SQLite and SQL Server, and `Table.column_info` gives
+  missing and distinct values, minimum and maximum there too, without reading
+  the table.][NNNN]
 - [`update_rows` and `delete_rows` on a database table of another schema change
   that table. Before, they changed the table of the same name in the
   connection's own schema.][1307]
@@ -785,6 +785,9 @@
   tests as the built-in ones. The suite is not in the IDE installer; for now it
   can be used only from a source build of the repository, and publishing it for
   libraries outside the repository is tracked in #502.][492]
+- [`cross_tab` and `transpose` work on tables in PostgreSQL, DuckDB, SQLite and
+  SQL Server, without reading the table first. The names of the new columns are
+  read when the component runs, up to 250 of them.][1325]
 - [Connection, file format, return type and e-mail dropdowns list the installed
   libraries' choices, even those not imported yet][465]
 - [SQL Server tables support `distinct`, row numbers, `take`, `drop` and
@@ -890,6 +893,7 @@
 [977]: https://github.com/jdunkerley/enso/pull/977
 [1305]: https://github.com/jdunkerley/enso/pull/1305
 [1171]: https://github.com/jdunkerley/enso/pull/1171
+[1325]: https://github.com/jdunkerley/enso/pull/1325
 [1231]: https://github.com/jdunkerley/enso/pull/1231
 [976]: https://github.com/jdunkerley/enso/pull/976
 [1222]: https://github.com/jdunkerley/enso/pull/1222

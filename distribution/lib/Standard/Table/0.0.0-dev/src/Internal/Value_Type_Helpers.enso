@@ -67,7 +67,7 @@ reconcile_types current:Value_Type new:Value_Type -> Value_Type =
             Value_Type.Byte    -> current
             # If we unify integers with floats, we select the default Float 64 regardless of the input sizes.
             Value_Type.Float _     -> Value_Type.Float
-            Value_Type.Decimal _ _ -> new
+            Value_Type.Decimal precision scale -> _decimal_with_whole_numbers precision scale (_whole_digits current)
             _                      -> Value_Type.Mixed
         Value_Type.Float size -> case new of
             Value_Type.Float new_size ->
@@ -81,15 +81,17 @@ reconcile_types current:Value_Type new:Value_Type -> Value_Type =
             Value_Type.Byte        -> Value_Type.Byte
             Value_Type.Integer _   -> new
             Value_Type.Float _     -> Value_Type.Float
-            Value_Type.Decimal _ _ -> new
+            Value_Type.Decimal precision scale -> _decimal_with_whole_numbers precision scale (_whole_digits current)
             _                      -> Value_Type.Mixed
         Value_Type.Decimal precision scale -> case new of
             Value_Type.Decimal new_precision new_scale ->
                 if (precision == new_precision) && (scale == new_scale) then new else
-                    # TODO at some point we may want a more clever merging of precision and scale, for now we don't use them too much anyway so we just default to Nothing if they do not agree
-                    Value_Type.Decimal
-            Value_Type.Integer _ -> Value_Type.Decimal precision scale
-            Value_Type.Byte      -> Value_Type.Decimal precision scale
+                    if precision.is_nothing || new_precision.is_nothing then Value_Type.Decimal else
+                        places = scale.if_nothing 0
+                        new_places = new_scale.if_nothing 0
+                        _decimal_with_room ((precision-places).max new_precision-new_places) (places.max new_places)
+            Value_Type.Integer _ -> _decimal_with_whole_numbers precision scale (_whole_digits new)
+            Value_Type.Byte      -> _decimal_with_whole_numbers precision scale (_whole_digits new)
             Value_Type.Float _   -> Value_Type.Float
             _                    -> Value_Type.Mixed
         Value_Type.Char current_size current_variable -> case new of
@@ -106,6 +108,26 @@ reconcile_types current:Value_Type new:Value_Type -> Value_Type =
             _ -> Value_Type.Mixed
         _ ->
             if current == new then current else Value_Type.Mixed
+
+## The most digits that a whole number of the type has.
+private _whole_digits value_type -> Integer = case value_type of
+    Value_Type.Byte -> 3
+    Value_Type.Integer Bits.Bits_16 -> 5
+    Value_Type.Integer Bits.Bits_32 -> 10
+    Value_Type.Integer _ -> 19
+
+## The decimal type with room for whole numbers of `digits` digits, too: 10000
+   does not fit into `Decimal 6 2`.
+private _decimal_with_whole_numbers precision scale digits:Integer -> Value_Type =
+    places = scale.if_nothing 0
+    if precision.is_nothing || (precision - places >= digits) then Value_Type.Decimal precision scale else
+        _decimal_with_room digits places
+
+## The decimal type with so many digits before and after the point. Above the 38
+   digits that databases have in common, the size is left open.
+private _decimal_with_room whole_digits:Integer places:Integer -> Value_Type =
+    precision = whole_digits + places
+    if precision <= 38 then Value_Type.Decimal precision places else Value_Type.Decimal
 
 ## ---
    private: true

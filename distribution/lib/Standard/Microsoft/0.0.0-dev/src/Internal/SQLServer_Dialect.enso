@@ -337,6 +337,7 @@ type SQLServer_Dialect
             Feature.Replace -> True
             Feature.Merge -> True
             Feature.Cross_Join -> True
+            Feature.Reshape -> True
             Feature.Column_Operations -> True
             Feature.Distinct -> True
             # Off: it replaces by regular expression, and SQL Server 2022 has no `REGEXP_REPLACE`.
@@ -398,6 +399,7 @@ type SQLServer_Dialect
             Dialect_Flag.Text_Reverse_Keeps_Grapheme_Clusters -> False
             Dialect_Flag.Reads_Rows_In_Insertion_Order -> True
             Dialect_Flag.Enforces_Primary_Key_Uniqueness -> True
+            Dialect_Flag.Rolls_Back_Reads_In_Design_Mode -> True
             Dialect_Flag.Table_Names_Follow_Search_Path -> False
 
     ## ---

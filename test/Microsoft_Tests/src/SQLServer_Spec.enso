@@ -232,6 +232,14 @@ add_specs suite_builder =
                     flagged = t.set (expr "[a] > [b]") "c" . sort "o"
                     flagged.offset ["c"] -1 set_mode=..Update . at "c" . to_vector . should_equal [Nothing, True, Nothing]
 
+                group_builder.specify "should pivot by every type with a time" <|
+                    types = ["DATETIME2", "DATETIME2(3)", "DATETIME", "SMALLDATETIME", "DATETIMEOFFSET", "TIME", "REAL"]
+                    types.each type-> Test.with_clue type+": " <|
+                        value = if type == "REAL" then "0.1" else "'2024-07-01 10:00:00" + (if type.starts_with "SMALL" then "" else ".123") + "'"
+                        table = connection.query (..Raw_SQL ("SELECT CAST("+value+" AS "+type+") AS n, 1 AS v UNION ALL SELECT CAST("+value+" AS "+type+"), 2"))
+                        pivot = table.cross_tab [] "n" [..Count, ..Maximum "v"]
+                        pivot.read.rows.first.to_vector . should_equal [2, 2]
+
                 group_builder.specify "should give missing values to the user's own SQL function, and check its result" <|
                     source = Table.new [["Id", [1, 2, 3]], ["X", [10, Nothing, Nothing]], ["Y", [7, 8, Nothing]]]
                     table = source.select_into_database_table connection (Name_Generator.random_name "own-function") primary_key=Nothing temporary=True
@@ -457,6 +465,8 @@ add_sqlserver_specs suite_builder create_connection_fn =
         builder.append (Pending.Value "(Upload_Spec) Output Execution Context for Database operations" listed spec="will not show dry-run tables in the list by default")
         bounded = "A text column of a primary key is limited to 450 characters, so adding unbounded text to it warns"
         builder.append (Pending.Value "(Upload_Spec) Creating an empty table" bounded spec="should re-use the same temporary table name across dry runs but re-create it each time")
+        spaces = "`CAST` of SQL Server takes only spaces around a value, and not the end of a line"
+        builder.append (Pending.Value "(Same_As_In_Memory) conversions" spaces spec="parse should take the ends of lines and other spaces around a value")
     backend = Backend.Value "SQLServer" create_connection_fn known_failures=[Known_Issue.No_Literal_Tables] extra_pending=extra_pending parts=[Suite_Part.Common, Suite_Part.Table_Operations, Suite_Part.Upload, Suite_Part.Transactions, Suite_Part.Comparison] known_differences=(Known_Differences.of "SQL Server")
     Database_Test_Suite.add_specs suite_builder backend
 

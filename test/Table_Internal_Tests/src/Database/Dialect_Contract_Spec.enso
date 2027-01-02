@@ -56,6 +56,7 @@ private operation feature:Feature = case feature of
     Feature.Generate_Rows -> (_.generate_rows (..Integer_Range 0 2))
     Feature.Column_Statistics -> (table-> table.at "i" . compute ..Sum)
     Feature.First_Row_As_Names -> _.use_first_row_as_names
+    Feature.Reshape -> _.transpose
     _ -> Nothing
 
 private features -> Vector Feature = Meta.meta Feature . constructors . map (_.new [])
