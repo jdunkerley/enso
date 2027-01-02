@@ -211,7 +211,10 @@ type DB_Column_Implementation
             op_result = make_op this_column "IIF" [when_true, when_false] new_name
             adapt_unified_column op_result common_type
 
-    const (this_column : Column & DB_Column) value = this_column.to_table.make_constant_column value
+    const (this_column : Column & DB_Column) value =
+        ## Not `to_table`, which wraps a window: the constant would not be of the same rows.
+        rows = DB_Table.new this_column.name this_column.connection [Internal_Column.from this_column] this_column.context
+        rows.make_constant_column value
 
     round (this_column : Column & DB_Column) decimal_places:Integer (rounding_mode : Rounding_Mode) =
         Value_Type_Checks.is_numeric this_column

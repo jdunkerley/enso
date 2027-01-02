@@ -2917,6 +2917,7 @@ type Table
        Returns the last row of the table.
        In a database, only the last row is read if the rows have an order (a sort
        or a primary key), and the whole table otherwise.
+       Rows that tie in a sort come in no fixed order, unless the table has a primary key.
     last_row self -> Row ! Index_Out_Of_Bounds =
         self.implementation.last_row self.underlying
 
@@ -3599,6 +3600,7 @@ type Table
        Returns a table containing the rows of `self` table with their order
        reversed.
        In a database, the rows need an order: sort the table, or give it a primary key.
+       Rows that tie in a sort come in no fixed order, unless the table has a primary key.
 
        ## Examples
        ### Reverse the rows in a table.

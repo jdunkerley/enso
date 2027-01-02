@@ -13,6 +13,7 @@
 private
 
 from Standard.Base import all
+import Standard.Base.Data.Vector.No_Wrap
 import Standard.Base.Errors.Common.Floating_Point_Equality
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 from Standard.Base.Data.Statistics import check_running_support
@@ -30,6 +31,7 @@ import project.Dialects.Dialect_Flag.Dialect_Flag
 import project.Dialects.Feature.Feature
 import project.Internal.Common.Offset_Helpers
 import project.Internal.Common.Ordering_Helpers
+import project.Internal.Helpers
 import project.Internal.IR.Internal_Column.Internal_Column
 import project.Internal.IR.Operation_Metadata
 import project.Internal.IR.Order_Descriptor.Order_Descriptor
@@ -37,7 +39,7 @@ import project.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
 import project.Internal.IR.SQL_IR_From_Part.SQL_IR_From_Part
 import project.Internal.IR.SQL_IR_Source.SQL_IR_Source
 import project.Internal.SQL_Type_Reference.SQL_Type_Reference
-from project.Errors import Unsupported_Database_Operation
+from project.Errors import Integrity_Error, Unsupported_Database_Operation
 from project.Internal.Common.Database_Distinct_Helper import make_distinct_expression
 
 ## ---
@@ -96,6 +98,14 @@ _rewrite (expression : Any) (replace : Any -> Any) -> Any =
             Order_Descriptor.Value (_rewrite inner replace) direction nulls_order collation
         _ -> expression
 
+## A `Let` is written as a subquery over the one row, where a window would see
+   that row alone. So each use of the name gets the expression itself.
+_without_window_lets (expression : Any) -> Any =
+    if has_window expression . not then expression else
+        _rewrite expression node-> case node of
+            SQL_IR_Expression.Let _ _ _ body -> _without_window_lets body
+            _ -> Nothing
+
 ## ---
    private: true
    ---
@@ -104,7 +114,8 @@ _rewrite (expression : Any) (replace : Any -> Any) -> Any =
    A window also sees every row that a `LIMIT` beside it would leave out, so a
    limit goes into the subquery as well. Returns the columns and the context to
    generate.
-lower_nested (columns : Vector) (context : SQL_IR_Source) (depth : Integer = 0) -> Pair =
+lower_nested (given : Vector) (context : SQL_IR_Source) (depth : Integer = 0) -> Pair =
+    columns = given.map pair-> Pair.new pair.first (_without_window_lets pair.second)
     inner = columns.flat_map pair-> _inner_windows pair.second False
     limited = Nothing != context.limit && columns.any (pair-> has_window pair.second)
     if inner.is_empty && limited.not then Pair.new columns context else
@@ -174,6 +185,11 @@ _integer_column source (name : Text) (expression : SQL_IR_Expression) =
     type_reference = mapping.infer_return_type infer "ROW_NUMBER" [] expression
     DB_Column.new name source.connection type_reference expression source.context
 
+## A column of the type the database says the expression has.
+_inferred_column source (name : Text) (expression : SQL_IR_Expression) =
+    type_reference = SQL_Type_Reference.new source.connection source.context expression
+    DB_Column.new name source.connection type_reference expression source.context
+
 _call (function : Text) (arguments : Vector) -> SQL_IR_Expression =
     SQL_IR_Expression.Operation "WINDOW_CALL" [SQL_IR_Expression.Literal function]+arguments
 
@@ -222,16 +238,18 @@ _running of statistic:Statistic (name : Text) (partition : Vector) (orders : Vec
                     of_one = if (sample && has_nan) . not then result else
                         _if (_operation "==" [counted floats, _literal 1]) nan result
                     _column_like floats name (nan_before_first floats of_one)
+            ## A sum or a mean of decimals has more digits than the column.
+            numbers expression = if of.value_type.is_decimal then _inferred_column as_number name expression else
+                _column_like as_number name expression
             case statistic of
                 Statistic.Sum ->
-                    total = over as_number "SUM"
-                    if of_column.not then _column_like as_number name total else
-                        sum = _column_like as_number name (_operation "FILL_NULL" [total, _literal 0])
-                        ## A column in memory sums integers to integers.
-                        if of.value_type.is_integer.not then sum else
+                    if of_column.not then numbers (over as_number "SUM") else
+                        if of.value_type.is_integer.not then numbers (_operation "FILL_NULL" [over as_number "SUM", _literal 0]) else
+                            ## A column in memory sums integers exactly, which a float does not.
+                            whole = of.cast Value_Type.Integer
+                            sum = _column_like whole name (_operation "FILL_NULL" [over whole "SUM", _literal 0])
                             sum.cast Value_Type.Integer on_problems=Problem_Behavior.Ignore
-                Statistic.Mean ->
-                    _column_like as_number name (nan_before_first as_number (over as_number "AVG"))
+                Statistic.Mean -> numbers (nan_before_first as_number (over as_number "AVG"))
                 Statistic.Minimum -> _column_like of name (over of "MIN")
                 Statistic.Maximum -> _column_like of name (over of "MAX")
                 Statistic.Variance population ->
@@ -246,7 +264,10 @@ _running of statistic:Statistic (name : Text) (partition : Vector) (orders : Vec
 running_column column statistic:Statistic (name : Text) =
     _supported column.connection "running" <|
         check_running_support [statistic] <|
-            _running column statistic name [] (_column_order column "running") True
+            ## The default name is shortened where the database takes no longer.
+            fitting = if name != statistic.to_text+" "+column.name then name else
+                column.connection.base_connection.column_naming_helper.concat [statistic.to_text, column.name]
+            _running column statistic fitting [] (_column_order column "running") True
 
 ## ---
    private: true
@@ -257,7 +278,8 @@ running_table table statistic:Statistic (of : Text | Integer) (as : Text) (set_m
             of_column = table.at of
             of_column.if_not_error <|
                 new_name = if as.is_empty.not then as else
-                    if set_mode == Set_Mode.Update then of_column.name else "Running " + statistic.to_text + " of " + of_column.name
+                    if set_mode == Set_Mode.Update then of_column.name else
+                        table.column_naming_helper.concat ["Running", statistic.to_text, "of", of_column.name]
                 problem_builder = Problem_Builder.new error_on_missing_columns=True
                 partition = _group_expressions table group_by problem_builder
                 ordering = Table_Helpers.resolve_order_by table.columns order_by problem_builder
@@ -270,18 +292,36 @@ running_table table statistic:Statistic (of : Text | Integer) (as : Text) (set_m
 ## Adds or replaces several window columns at once: `set` would wrap the table
    after the first, and the others would no longer belong to it.
 _put_columns table (new_columns : Vector Internal_Column) (set_mode : Set_Mode) =
+    naming = table.column_naming_helper
     result = new_columns.fold table.internal_columns columns-> new_column->
-        index = columns.index_of (c-> c.name == new_column.name)
-        case set_mode of
-            Set_Mode.Add ->
-                if Nothing != index then Error.throw (Existing_Column.Error new_column.name) else columns + [new_column]
-            Set_Mode.Update ->
-                if Nothing == index then Error.throw (Missing_Column.Error new_column.name) else _replace_at columns index new_column
-            _ -> if Nothing == index then columns + [new_column] else _replace_at columns index new_column
+        name = new_column.name
+        naming.ensure_name_is_valid name <| naming.check_ambiguity (columns.map .name) name <|
+            index = columns.index_of (c-> c.name == name)
+            case set_mode of
+                Set_Mode.Add ->
+                    if Nothing != index then Error.throw (Existing_Column.Error name) else columns + [new_column]
+                Set_Mode.Update ->
+                    if Nothing == index then Error.throw (Missing_Column.Error name) else _replace_at columns index new_column
+                _ -> if Nothing == index then columns + [new_column] else _replace_at columns index new_column
     wrap_windows (table.updated_columns result)
 
 _replace_at (columns : Vector) (index : Integer) (value : Internal_Column) -> Vector =
     Vector.new columns.length i-> if i == index then value else columns.at i
+
+## ---
+   private: true
+   ---
+   `Table_Helpers.replace_columns_with_transformed_columns`, all at once: the
+   new columns may hold windows, and the table is wrapped after the first `set`.
+replace_columns table selectors (transformer : Any -> Any) =
+    selected = table.columns_helper.select_columns selectors Case_Sensitivity.Default reorder=False error_on_missing_columns=True on_problems=Problem_Behavior.Report_Warning
+    old_columns = selected.map table.columns_helper.make_column
+    new_columns = old_columns.map on_problems=No_Wrap.Value transformer
+    replaced = old_columns.zip new_columns old-> new->
+        if Helpers.check_integrity table new then Internal_Column.from (new.rename old.name) else
+            Error.throw (Integrity_Error.Error "Column "+new.name)
+    replaced.if_not_error <|
+        _put_columns table replaced Set_Mode.Update
 
 ## ==== Filling from the previous value ====
 
@@ -422,6 +462,14 @@ duplicates table columns (case_sensitivity : Case_Sensitivity) (on_problems : Pr
 
 ## ==== The order of rows ====
 
+## Rows that tie in a sort are told apart by the primary key, where there is one.
+_primary_key_orders table -> Vector Order_Descriptor =
+    key = table.get_primary_key
+    if Nothing == key then [] else case table.context.from_spec of
+        SQL_IR_From_Part.Table _ _ alias _ -> key.map name->
+            Order_Descriptor.Value (SQL_IR_Expression.Column alias name) Sort_Direction.Ascending
+        _ -> []
+
 ## ---
    private: true
    ---
@@ -430,8 +478,9 @@ reverse table =
         Ordering_Helpers.require_ordering table "reverse" <|
             ## A limit picks its rows by the order, so it stays inside.
             base = if Nothing == table.context.limit then table else table.as_ordered_subquery
-            reversed = base.default_ordering.map .reverse
-            base.updated_context (base.context.set_orders reversed)
+            orders = base.default_ordering
+            ties = _primary_key_orders base . filter (key-> orders.any (o-> o.expression == key.expression) . not)
+            base.updated_context (base.context.set_orders ((orders + ties).map .reverse))
 
 ## ---
    private: true

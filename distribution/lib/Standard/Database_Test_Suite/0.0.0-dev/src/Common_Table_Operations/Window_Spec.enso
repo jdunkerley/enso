@@ -5,6 +5,8 @@ import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 
 from Standard.Table import all
 
+from Standard.Database import all
+
 import Standard.Database.Dialects.Dialect_Flag.Dialect_Flag
 import Standard.Database.Dialects.Feature.Feature
 from Standard.Database.Errors import Unsupported_Database_Operation
@@ -21,7 +23,10 @@ main filter=Nothing = run_default_backend add_specs filter
    The operations that look at other rows. Each is run on the backend's table and
    on the same table in memory, and they are to give the same.
 add_specs suite_builder setup =
-    if setup.is_feature_supported Feature.Window_Operations then add_window_specs suite_builder setup else
+    if setup.is_feature_supported Feature.Window_Operations then
+        add_window_specs suite_builder setup
+        add_once_wrong_specs suite_builder setup
+    else
         suite_builder.group setup.prefix+"Operations over the order of rows" group_builder->
             group_builder.specify "are reported as unsupported" <|
                 t = setup.light_table_builder [["ix", [1, 2, 3]], ["v", [1, 2, 3]]] . sort "ix"
@@ -240,6 +245,83 @@ private add_window_specs suite_builder setup =
                 unsorted = setup.table_builder data
                 unsorted.reverse . should_fail_with Illegal_Argument
                 unsorted.slice 1 3 . should_fail_with Illegal_Argument
+
+## ---
+   private: true
+   ---
+   Results that were once wrong.
+private add_once_wrong_specs suite_builder setup =
+    suite_builder.group setup.prefix+"running, offsets and what is made of them" group_builder->
+        data = [["ix", [1, 2, 3]], ["v", [1, 2, 6]], ["f", [4, 5, 6]], ["t", ["a", "b", "c"]]]
+        both columns=data =
+            Pair.new (setup.table_builder columns . sort "ix") (Table.new columns . sort "ix")
+        pair = both
+        has_nan = setup.flagged Dialect_Flag.Supports_Separate_NaN
+        same (rows : Pair) operation = expect_same (operation rows.first) (operation rows.second) has_nan
+
+        group_builder.specify "a window that a later operation names more than once" <|
+            same pair (t-> t.set (t.at "v" . running ..Mean . round 2) "r")
+            same pair (t-> t.set (t.at "v" . offset -1 . round 0) "r")
+
+        group_builder.specify "a comparison with a row that has no value" <|
+            same pair (t-> t.set (t.at "v" > (t.at "v" . offset -1)) "r")
+            same pair (t-> t.set (t.at "v" == (t.at "v" . offset 1)) "r")
+            same pair (t-> t.set (t.at "v" + (t.at "v" . offset -1)) "r")
+
+        group_builder.specify "a new column is checked as `set` checks it" <|
+            [pair.first, pair.second].each t->
+                check name =
+                    by_set = t.set (t.at "v") name
+                    by_running = t.running ..Sum "v" as=name
+                    if by_set.is_error then by_running.is_error . should_be_true else
+                        by_running.column_names . should_contain name
+                check "V"
+                check "a"*1000
+
+        group_builder.specify "the default name of a long column fits" <|
+            long = "x"*60
+            rows = both [["ix", [1, 2]], [long, [1, 2]]]
+            rows.first.running ..Sum long . column_count . should_equal 3
+            rows.first.set (rows.first.at long . running ..Sum) . column_count . should_equal 3
+
+        group_builder.specify "a long sum of integers is exact in a column" <|
+            rows = both [["ix", [1, 2]], ["v", [9007199254740993, 1]]]
+            same rows (t-> t.set (t.at "v" . running ..Sum) "r")
+
+        if setup.is_database && setup.flagged Dialect_Flag.Supports_Decimal_Type then group_builder.specify "sums and means of decimals are not cut to the type of the column" <|
+            narrow = Value_Type.Decimal 4 2
+            connection = setup.default_connection.get
+            rows = setup.table_builder [["ix", [1, 2, 3]], ["v", [Decimal.new "99.99", Decimal.new "99.99", Decimal.new "0.01"], narrow]] connection=connection . sort "ix"
+            result = rows.running ..Sum "v" as="sum" . running ..Mean "v" as="mean"
+            uploaded = result.select_into_database_table connection ("windows_"+(Random.uuid.replace "-" "" . take 8)) primary_key=Nothing temporary=True
+            read = uploaded.sort "ix" . read
+            read.at "sum" . to_vector . map (x-> x.to_float . round 2) . should_equal [99.99, 199.98, 199.99]
+            read.at "mean" . to_vector . map (x-> x.to_float . round 2) . should_equal [99.99, 99.99, 66.66]
+
+        group_builder.specify "a constant beside a window" <|
+            same pair (t-> t.set (t.at "v" . offset -1 . const 5) "r")
+
+        if setup.flagged Dialect_Flag.Date_Time then group_builder.specify "a date of another row" <|
+            rows = both [["ix", [1, 2, 3]], ["d", [Date.new 2024 1 3, Date.new 2024 2 14, Date.new 2024 3 1]]]
+            same rows (t-> t.set (t.at "d" . offset -1 . first_of_week) "r")
+
+        group_builder.specify "a window as the value for several columns" <|
+            rows = both [["ix", [1, 2, 3]], ["a", [Nothing, 2, Nothing]], ["b", [1, Nothing, Nothing]]]
+            same rows (t-> t.fill_nothing ["a", "b"] (t.at "ix" . offset -1))
+            texts = both [["ix", [1, 2, 3]], ["a", ["", "x", ""]], ["b", ["y", "", ""]], ["c", ["p", "q", "r"]]]
+            same texts (t-> t.fill_empty ["a", "b"] (t.at "c" . offset -1 ..Closest_Value))
+            replaced t = t.text_replace ["a", "b"] "x" (t.at "c" . offset -1 ..Closest_Value)
+            if replaced texts.first . is_error then replaced texts.first . should_fail_with Unsupported_Database_Operation else
+                same texts replaced
+
+        if setup.is_database then group_builder.specify "the last of the rows that tie is the last by the primary key" <|
+            rows = Table.new [["id", [3, 1, 2]], ["k", [1, 1, 1]]]
+            name = "windows_"+(Random.uuid.replace "-" "" . take 8)
+            keyed = rows.select_into_database_table setup.default_connection.get name primary_key=["id"] temporary=True
+            sorted = keyed.sort "k"
+            sorted.last_row.to_vector . should_equal [3, 1]
+            sorted.reverse . at "id" . to_vector . should_equal [3, 2, 1]
+            sorted.at "id" . last . should_equal 3
 
 private expect_same actual expected has_nan =
     read = actual.read

@@ -871,25 +871,25 @@ type DB_Table_Implementation
         if Previous_Value == default then Window_Helpers.fill_previous_table this_table columns empty=False else
             resolved_default = (this_table:Table_Ref).resolve default
             transformer col = col.fill_nothing resolved_default
-            Table_Helpers.replace_columns_with_transformed_columns this_table columns transformer
+            Window_Helpers.replace_columns this_table columns transformer
 
     fill_empty (this_table : Table & DB_Table) (columns : Vector (Integer | Text | Regex | By_Type) | Text | Integer | Regex | By_Type) (default : DB_Column | Column_Ref | Expression | Previous_Value | Any) =
         if Previous_Value == default then Window_Helpers.fill_previous_table this_table columns empty=True else
             resolved_default = (this_table:Table_Ref).resolve default
             transformer col = col.fill_empty resolved_default
-            Table_Helpers.replace_columns_with_transformed_columns this_table columns transformer
+            Window_Helpers.replace_columns this_table columns transformer
 
     text_replace (this_table : Table & DB_Table) (columns : Vector (Integer | Text | Regex | By_Type) | Text | Integer | Regex | By_Type) (term : Text | Column | Column_Ref | Expression | Regex) (new_text : Text | Column | Column_Ref | Expression) case_sensitivity:Case_Sensitivity only_first:Boolean =
         table_ref = Table_Ref.from this_table
         resolved_term = table_ref.resolve term
         resolved_new_text = table_ref.resolve new_text
         transformer col = col.text_replace resolved_term resolved_new_text case_sensitivity only_first
-        Table_Helpers.replace_columns_with_transformed_columns this_table columns transformer
+        Window_Helpers.replace_columns this_table columns transformer
 
     text_cleanse (this_table : Table & DB_Table) (columns : Vector (Integer | Text | Regex | By_Type)) (remove : Vector Named_Pattern) =
         Feature.Text_Cleanse.if_supported_else_throw this_table.connection.dialect "text_cleanse" <|
             transformer col = col.text_cleanse remove
-            Table_Helpers.replace_columns_with_transformed_columns this_table columns transformer
+            Window_Helpers.replace_columns this_table columns transformer
 
     running (this_table : Table & DB_Table) statistic:Statistic (of : Text | Integer) as:Text set_mode:Set_Mode (group_by : Vector (Text | Integer | Regex) | Text | Integer | Regex) (order_by : Vector (Text | Sort_Column) | Text) on_problems:Problem_Behavior =
         Window_Helpers.running_table this_table statistic of as set_mode group_by order_by on_problems

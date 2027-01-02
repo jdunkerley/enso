@@ -560,6 +560,13 @@ private _generate_expression dialect base_gen expr expression_kind:Expression_Ki
             ## The user's own function decides what a `NULL` gives. It may be an
                aggregate, which a check of its columns next to it would break.
             "CUSTOM_SQL" -> pair converted_expr [converted_expr]
+            ## A row of a window can be `NULL` whatever its columns hold, so an
+               operation around it has to check the window itself.
+            "WINDOW" -> pair converted_expr [_align_type expr_result has_kind Expression_Kind.Value]
+            "LEAD" -> pair converted_expr [_align_type expr_result has_kind Expression_Kind.Value]
+            "LAG" -> pair converted_expr [_align_type expr_result has_kind Expression_Kind.Value]
+            "LEAD_CLOSEST" -> pair converted_expr [_align_type expr_result has_kind Expression_Kind.Value]
+            "LAG_CLOSEST" -> pair converted_expr [_align_type expr_result has_kind Expression_Kind.Value]
             # Each result has checked itself, but an operation around the `CASE` has to check it.
             "CASE" -> pair converted_expr [_align_type expr_result has_kind Expression_Kind.Value]
             _ ->
