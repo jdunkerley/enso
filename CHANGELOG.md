@@ -2,6 +2,8 @@
 
 #### Enso IDE
 
+- [A component set with `write_operation=False` shows a repeat badge, as it runs
+  on every change, even with writing off.][BBBB]
 - [The examples in a component's help say what they return, shown apart from the
   code, and are copied without it.][1312]
 - [A component that something open moves aside keeps the place you gave it, and
@@ -872,6 +874,7 @@
   respectively). Strava's `stats` function keeps its own `statistics` tag, which
   now has a real bar-chart icon rather than falling back to the logo too.
 
+[BBBB]: https://github.com/jdunkerley/enso/pull/BBBB
 [NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
 [1344]: https://github.com/jdunkerley/enso/pull/1344
 [1323]: https://github.com/jdunkerley/enso/pull/1323

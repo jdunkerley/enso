@@ -60,6 +60,7 @@ import { providePopoverRoot } from '@/providers/popoverRoot'
 import { provideWidgetControlledActions } from '@/providers/widgetActions'
 import { Ast } from '@/util/ast'
 import { prefixes } from '@/util/ast/node'
+import { writesOnEachRun } from '@/util/ast/writeOnEachRun'
 import { onWindowBlur } from '@/util/autoBlur'
 import type { Opt } from '@/util/data/opt'
 import { methodPointerEquals } from '@/util/methodPointer'
@@ -544,6 +545,8 @@ const isRecordingOverridden = computed({
   },
 })
 
+const writesEveryRun = computed(() => writesOnEachRun(props.node.innerExpr))
+
 const expressionInfo = computed(() => graph.db.getExpressionInfo(props.node.innerExpr.externalId))
 
 const nodeEditHandler = nodeEditBindings.handler({
@@ -884,6 +887,15 @@ resizeHandles.onResizingChange((sides) =>
     >
       <SvgIcon name="workflow_play" />
     </button>
+    <div
+      v-if="!menuVisible && writesEveryRun"
+      class="writesEveryRunBadge"
+      :class="{ besideRecordButton: isRecordingOverridden && !inFrame }"
+      data-testid="writesEveryRunBadge"
+      title="Runs on every change, even with writing off (write_operation=False)"
+    >
+      <SvgIcon name="repeat" />
+    </div>
     <ComponentMenu
       v-if="menuVisible"
       :colorPickerOpened="colorPickerOpened"
@@ -1062,7 +1074,8 @@ resizeHandles.onResizingChange((sides) =>
 .inRows {
   > .binding,
   > .statuses,
-  > .overrideRecordButton {
+  > .overrideRecordButton,
+  > .writesEveryRunBadge {
     bottom: auto;
     height: var(--node-base-height);
   }
@@ -1151,7 +1164,8 @@ resizeHandles.onResizingChange((sides) =>
   }
 }
 
-.overrideRecordButton {
+.overrideRecordButton,
+.writesEveryRunBadge {
   position: absolute;
   display: flex;
   align-items: center;
@@ -1163,6 +1177,11 @@ resizeHandles.onResizingChange((sides) =>
   height: 100%;
   right: 100%;
   margin-right: 4px;
+}
+
+/* Left of the Write button where a node has both: its icon, its padding and the gap. */
+.writesEveryRunBadge.besideRecordButton {
+  margin-right: 40px;
 }
 
 .dragged {
