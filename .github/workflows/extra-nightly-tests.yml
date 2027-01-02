@@ -75,7 +75,7 @@ jobs:
             heap-dumps: true
     services:
       postgres:
-        image: ${{ matrix.postgres && 'postgres:18' || '' }}
+        image: ${{ matrix.postgres && 'postgis/postgis:18-3.6' || '' }}
         env:
           POSTGRES_DB: enso_test_db
           POSTGRES_USER: enso_test_user

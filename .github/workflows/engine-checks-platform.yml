@@ -607,9 +607,10 @@ jobs:
   #   is not possible: a Windows runner cannot start the Linux containers, so that job is the same
   #   steps without them. A suite gets a database when its matrix entry asks (`postgres`, `mssql`);
   #   an empty image starts no container, and the runner drops the connection variables that are
-  #   empty, since Enso reads an empty variable as "". Images: `postgres:18` (the retired build CLI
-  #   took `latest`, 18.6 when this moved) and SQL Server `2022-latest`, as before. Postgres must be
-  #   on localhost:5432: `Generic_JDBC_Tests` connects to `jdbc:postgresql:<db>`.
+  #   empty, since Enso reads an empty variable as "". Images: `postgis/postgis:18-3.6`, which is
+  #   the `postgres:18` image with PostGIS, created in `POSTGRES_DB`, for the spatial specs, and SQL
+  #   Server `2022-latest`. Postgres must be on localhost:5432: `Generic_JDBC_Tests` connects to
+  #   `jdbc:postgresql:<db>`.
   # - The JVM suite's small JDK has its own step (`small-jdk`), at `target/small-jdk` as before.
   # - GraalPy comes from `setup-jvm` (`graalpy`), for `Examples_Tests`' Python spec.
   # - `ENSO_TEST_JUNIT_DIR` is set here; the retired build CLI wrote it to `GITHUB_ENV` for the
@@ -637,7 +638,7 @@ jobs:
         include: ${{ fromJSON(needs.stdlib-plan.outputs.matrix) }}
     services:
       postgres:
-        image: ${{ matrix.postgres && 'postgres:18' || '' }}
+        image: ${{ matrix.postgres && 'postgis/postgis:18-3.6' || '' }}
         env:
           POSTGRES_DB: enso_test_db
           POSTGRES_USER: enso_test_user
