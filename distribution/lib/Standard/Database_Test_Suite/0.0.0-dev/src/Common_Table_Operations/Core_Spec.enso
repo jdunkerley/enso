@@ -332,6 +332,34 @@ add_core_specs suite_builder setup =
             last_row.at "Y" . should_equal 8
             last_row.at "Z" . should_equal "D"
 
+        group_builder.specify "the last row has the same values as when all rows are read, for every type" <|
+            # A database does not read its last row as it reads a table. Each value is in the last row once.
+            check label values =
+                table = setup.table_builder [["id", [1, 2]], ["value", values]] . sort "id"
+                table.should_succeed
+                expected = setup.materialize table . at "value" . to_vector . last
+                last = table.last_row . at "value"
+                Test.with_clue label+": " <|
+                    last.should_equal expected
+                    Meta.type_of last . should_equal (Meta.type_of expected)
+            ends_with label other values = values+[Nothing] . each value-> check label [other, value]
+
+            ends_with "Integer" 1 [0, -7, 9007199254740993, -9007199254740993, 9223372036854775807, -9223372036854775808]
+            ends_with "Float" 1.5 [0.1, -2.0, 10.0^300, 9007199254740992.0]
+            ends_with "Boolean" True [True, False]
+            ends_with "Text" "a" ["", "b", "12"]
+            if setup.flagged ..Supports_Decimal_Type then
+                ends_with "Decimal" (Decimal.new "1.5") [Decimal.new "0.1", Decimal.new "123456789012345678.25"]
+            if setup.flagged ..Date_Time then
+                ends_with "Date" (Date.new 2020) [Date.new 1970, Date.new 2024 2 29]
+                ends_with "Time" (Time_Of_Day.new 1) [Time_Of_Day.new, Time_Of_Day.new 23 59 59]
+                ends_with "Date_Time" (Date_Time.new 2020) [Date_Time.new 1999 12 31 23 59 59, Date_Time.new 2024 7 1 12 30]
+
+        group_builder.specify "an empty table has no last row" <|
+            empty = data.table.filter "X" (..Greater 100)
+            empty.last_row . should_fail_with Index_Out_Of_Bounds
+            empty.first_row . should_fail_with Index_Out_Of_Bounds
+
         if setup.is_feature_supported Feature.Sample then group_builder.specify "should let you get an indexed row using get_row" <|
             row = data.table.get_row 0
             row . length . should_equal 3

@@ -26,7 +26,7 @@ final class LongColumnFetcher extends BaseColumnFetcher {
 
   @Override
   public Object getValue(java.sql.ResultSet resultSet) throws java.sql.SQLException {
-    double longValue = resultSet.getLong(index());
+    long longValue = resultSet.getLong(index());
     return resultSet.wasNull() ? null : longValue;
   }
 }

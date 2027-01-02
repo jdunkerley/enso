@@ -81,14 +81,18 @@ public interface ColumnFetcher {
       }
     } else {
       var lastValues = new Object[fetchers.length];
+      boolean hasRows = false;
       while (rs.next()) {
+        hasRows = true;
         for (int i = 0; i < fetchers.length; i++) {
           lastValues[i] = fetchers[i].getValue(rs);
         }
       }
 
-      for (int i = 0; i < fetchers.length; i++) {
-        fetchers[i].appendValue(lastValues[i]);
+      if (hasRows) {
+        for (int i = 0; i < fetchers.length; i++) {
+          fetchers[i].appendValue(lastValues[i]);
+        }
       }
     }
 
@@ -119,7 +123,10 @@ public interface ColumnFetcher {
    */
   Column seal();
 
-  /** Fetches a value from the ResultSet at the fetcher's index. */
+  /**
+   * Fetches a value from the ResultSet at the fetcher's index. Given to {@link #appendValue}, it
+   * must make the same value as {@link #append}: the last row is read so.
+   */
   Object getValue(ResultSet resultSet) throws SQLException;
 
   /** Appends a value directly to the fetcher. */
