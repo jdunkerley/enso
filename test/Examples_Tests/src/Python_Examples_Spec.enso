@@ -17,7 +17,7 @@ graalpy_bin = "graalpy"
 
 is_graalpy_on_path =
     Panic.catch Java_IOException handler=_->False <|
-        res = Process.run graalpy_bin [ "--version" ] redirect_out_err=True
+        res = Process.run graalpy_bin [ "--version" ] redirect_out_err=True write_operation=False
         res.exit_code == Exit_Code.Success
 
 should_run_test =
