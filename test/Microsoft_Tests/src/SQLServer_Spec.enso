@@ -252,6 +252,10 @@ add_specs suite_builder =
                     version = connection.execute_query "SELECT CAST(SERVERPROPERTY('ProductMajorVersion') AS INT) AS v" . at "v" . at 0
                     if version < 17 then result.should_fail_with No_Output_Columns else
                         result.read . at "Product x" . to_vector . should_equal [Decimal.new "226800"]
+                        ## Decimals with six places would make 0 of this one.
+                        small = Table.new [["d", [Decimal.new "0.001", Decimal.new "0.001", Decimal.new "0.001"]]]
+                        product = (small.select_into_database_table connection (Name_Generator.random_name "product") temporary=True primary_key=Nothing) . aggregate columns=[..Product "d" as="p"]
+                        product.read . at "p" . at 0 . should_equal (10.0 ^ -9) epsilon=(10.0 ^ -20)
 
             suite_builder.group "[SQLServer] Keys, limits and dry runs" group_builder->
                 connection = Database.connect connection_details
