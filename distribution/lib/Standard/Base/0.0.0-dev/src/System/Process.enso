@@ -3,7 +3,7 @@ import project.Data.Vector.Vector
 import project.Runtime.Context
 import project.System.Process.Process_Builder.Process_Builder
 import project.System.Process.Process_Builder.Process_Result
-from project.Data.Boolean import Boolean, False
+from project.Data.Boolean import Boolean, False, True
 from project.Metadata.Widget import Text_Input, Vector_Editor
 
 polyglot java import org.enso.base.file_system.File_Utils
@@ -20,9 +20,10 @@ polyglot java import org.enso.base.file_system.File_Utils
     - `arguments`: The arguments to pass to `command`.
     - `stdin`: Any content to pass to the standard input for `command`.
     - `redirect_out_err`: Redirect stdout/stderr to `Process_Result`.
-    - `write_operation`: Whether this operation requires write permissions. If
-      `True`, the`Output` context must be enabled for the process to run.
-      Defaults to `False`.
+    - `write_operation`: a program can change anything, so by default (`True`)
+      it is run only while writing is enabled: in design mode, press the Write
+      button ▶. Set it to `False` for a command that only reads, to run it in
+      design mode too, each time the component runs.
 
    ## Examples
    ### Call the "echo" command.
@@ -32,16 +33,16 @@ polyglot java import org.enso.base.file_system.File_Utils
          import Standard.Base.System.Process
 
          example_run = case Platform.os of
-             Platform.OS.Windows -> Process.run "PowerShell" ["-Command", "exit 42"]
-             _ -> Process.run "bash" ["-c", "exit 42"]
+             Platform.OS.Windows -> Process.run "PowerShell" ["-Command", "exit 42"] write_operation=False
+             _ -> Process.run "bash" ["-c", "exit 42"] write_operation=False
    ```
 
    Returns a Process_Result
 
 @arguments (Vector_Editor item_editor=Text_Input item_default='""')
 run : Text -> Vector Text -> Text -> Boolean -> Boolean -> Process_Result
-run command:Text arguments=[] stdin:Text="" redirect_out_err:Boolean=False write_operation:Boolean=False =
-    if write_operation then Context.Output.check_enabled disabled_message="Cannot run this process when writing is disabled. Press the Write button ▶ to perform the operation."
+run command:Text arguments=[] stdin:Text="" redirect_out_err:Boolean=False write_operation:Boolean=True =
+    if write_operation then Context.Output.check_enabled disabled_message="As writing is disabled, cannot run a process. Press the Write button ▶ to run it, or set `write_operation=False` if the command only reads."
     new_builder command arguments stdin . create redirect_out_err
 
 ## ---

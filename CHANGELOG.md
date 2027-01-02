@@ -662,6 +662,10 @@
 
 #### Enso Standard Library
 
+- [`Process.run` now runs only while writing is enabled: in design mode, press
+  the Write button, or set `write_operation=False` for a command that only
+  reads. Existing projects that read through `Process.run` need the option to
+  run at once.][NNNN]
 - [PostgreSQL tables of other schemas can be picked, queried and uploaded to:
   `query (..Table_Name "orders" "sales")`. `update_rows` also takes whole
   numbers into smaller integer columns, and the server refuses a number that
@@ -860,6 +864,7 @@
   respectively). Strava's `stats` function keeps its own `statistics` tag, which
   now has a real bar-chart icon rather than falling back to the logo too.
 
+[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
 [1323]: https://github.com/jdunkerley/enso/pull/1323
 [1317]: https://github.com/jdunkerley/enso/pull/1317
 [1246]: https://github.com/jdunkerley/enso/pull/1246
