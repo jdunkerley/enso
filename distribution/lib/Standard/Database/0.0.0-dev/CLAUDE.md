@@ -95,6 +95,12 @@ raw = conn.query (..Raw_SQL "SELECT id, name FROM users WHERE active = true")
     keeps its `ORDER BY` there, or each query could take other rows.
   - Inner columns have neutral names: SQLite cannot read a column named `True`
     or `False` from a subquery.
+- `src/Internal/Common/Conversion_Helpers.enso` — `cast` and `parse`. A value
+  that cannot be converted is `Nothing` where the dialect has
+  `Supports_Safe_Conversions` and the operation `SAFE_CAST`, and one query for
+  all columns counts such values for the warning. Which texts are a number or a
+  date is decided there (`text_pattern`), not by the database. `make_cast`, the
+  plain cast, is for where the library itself needs another type.
 - **Reads while writing is disabled** may run SQL that writes: a user's raw SQL,
   which some backends also run to learn its columns, or a function or condition
   given as SQL. The SQL built from them is marked

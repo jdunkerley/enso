@@ -159,7 +159,12 @@ max_size a b =
       only returned if any of the input types was already `Mixed`.
 find_common_type (types : Vector Value_Type) (strict : Boolean) -> Value_Type | Nothing =
     if types.is_empty then Value_Type.Null else
-        most_generic_type = (types.drop 1).fold types.first reconcile_types
+        ## The whole numbers come last, as the order would count otherwise: two
+           decimals may need all the digits there are, with no more room for a
+           whole number, and a decimal widened before has other digits.
+        parts = types.partition (typ-> typ.is_integer || typ == Value_Type.Byte)
+        ordered = parts.second + parts.first
+        most_generic_type = (ordered.drop 1).fold ordered.first reconcile_types
         if strict.not || most_generic_type != Value_Type.Mixed then most_generic_type else
             ## We return the Mixed type only if the input contained Mixed.
                Otherwise we report failure to find common type.
