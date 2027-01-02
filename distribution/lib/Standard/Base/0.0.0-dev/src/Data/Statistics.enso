@@ -421,6 +421,21 @@ calculate_correlation_statistics_matrix data =
 ## ---
    private: true
    ---
+   The number `value` is from `origin`, as a number to take powers of, or
+   `Nothing` for a value that is no number. The subtraction is exact between
+   two integers and between two decimals.
+deviation_from origin value =
+    if (is_numeric value).not then Nothing else case value of
+        _ : Decimal -> case origin of
+            _ : Decimal -> (value - origin).to_float
+            _ -> value.to_float - origin
+        _ -> case origin of
+            _ : Decimal -> value - origin.to_float
+            _ -> value - origin
+
+## ---
+   private: true
+   ---
 compute_fold current value = if is_valid value then current.increment value else current
 
 ## ---
@@ -474,25 +489,37 @@ type Accumulator
        private: true
        ---
     new : Boolean -> Integer -> Boolean -> Accumulator
-    new min_max=True moments=0 calc_product=False = Accumulator.Value 0 min_max Nothing Nothing (Vector.fill moments 0) calc_product Nothing
+    new min_max=True moments=0 calc_product=False = Accumulator.Value 0 min_max Nothing Nothing (Vector.fill moments 0) calc_product Nothing Nothing 0
+
+    ## Note [Moments Are Of Deviations]
+       The variance, skew and kurtosis are differences of sums of powers. Taken
+       of the values, the sums of large numbers that lie close together have no
+       digits left for the difference. So `moments` holds the exact sum of the
+       values, and then the sums of the squares, cubes and fourth powers of
+       their deviations from `origin`, the first value, of which
+       `deviation_sum` is the sum. A value is within the spread of the data
+       from `origin`, so the differences keep their digits.
 
     ## ---
        private: true
        ---
-    Value count:Integer min_max:Boolean minimum:Any maximum:Any (moments:Vector|Nothing) calc_product:Boolean product:Any
+    Value count:Integer min_max:Boolean minimum:Any maximum:Any (moments:Vector|Nothing) calc_product:Boolean product:Any origin:Any deviation_sum:Any
 
     ## ---
        private: true
        ---
        Add a single value to the accumulator.
-    increment self value = case self.count of
-        0 -> Accumulator.Value 1 self.min_max value value (self.update_moments value) self.calc_product value
-        _ ->
+    increment self value =
+        origin = if self.count == 0 then value else self.origin
+        deviation = if self.moments.is_nothing || self.moments.length < 2 then Nothing else deviation_from origin value
+        moments = self.update_moments value deviation
+        deviation_sum = if moments.is_nothing || deviation.is_nothing then self.deviation_sum else self.deviation_sum + deviation
+        if self.count == 0 then Accumulator.Value 1 self.min_max value value moments self.calc_product value origin deviation_sum else
             minimum = if self.min_max then Accumulator.perform_comparison self.minimum value Ordering.Less else Nothing
             maximum = if self.min_max then Accumulator.perform_comparison self.maximum value Ordering.Greater else Nothing
             product = if self.calc_product.not then Nothing else
                 if is_numeric value then self.product * value else Nothing
-            Accumulator.Value self.count+1 self.min_max minimum maximum (self.update_moments value) self.calc_product product
+            Accumulator.Value self.count+1 self.min_max minimum maximum moments self.calc_product product origin deviation_sum
 
     ## ---
        private: true
@@ -505,27 +532,10 @@ type Accumulator
        private: true
        ---
        The sum of decimals is exact. Their higher moments are floats, as only
-       statistics that are floats are made of them.
-    update_moments self value = if self.moments.is_nothing then Nothing else
-        case value of
-            _ : Number -> self.moments.map_with_index on_problems=No_Wrap.Value i->v-> v + value^(i+1)
-            _ : Decimal ->
-                float = value.to_float
-                self.moments.map_with_index on_problems=No_Wrap.Value i->v-> if i == 0 then v + value else v + float^(i+1)
-            _ -> Nothing
-
-    ## ---
-       private: true
-       ---
-       The sum and the mean for the statistics that are floats.
-    float_total self = case self.moments.first of
-        total : Decimal -> total.to_float
-        total -> total
-
-    ## ---
-       private: true
-       ---
-    float_mean self = self.float_total / self.count
+       statistics that are floats are made of them. See Note [Moments Are Of
+       Deviations].
+    update_moments self value deviation = if self.moments.is_nothing then Nothing else
+        if is_numeric value then self.moments.map_with_index on_problems=No_Wrap.Value i->v-> if i == 0 then v + value else v + deviation^(i+1) else Nothing
 
     ## ---
        private: true
@@ -551,18 +561,18 @@ type Accumulator
         min_points = if population then 1 else 2
         if self.count < min_points then Number.nan else
             denominator = if population then self.count else self.count-1
-            (self.moments.second - self.float_total^2 / self.count) / denominator
+            (self.moments.second - self.deviation_sum^2 / self.count) / denominator
 
     ## ---
        private: true
        ---
     skew self population =
         if self.count < 3 then Number.nan else
-            mean = self.float_mean
+            mean = self.deviation_sum / self.count
             standard_deviation = self.compute (Statistic.Standard_Deviation population)
             denominator = if population then self.count else ((self.count-1)*(self.count-2)/self.count)
             scale = 1.0 / (standard_deviation^3) / denominator
-            ((self.moments.at 2) - 3 * mean * self.moments.second + 2 * mean * mean * self.float_total) * scale
+            ((self.moments.at 2) - 3 * mean * self.moments.second + 2 * mean * mean * self.deviation_sum) * scale
 
     ## ---
        private: true
@@ -570,11 +580,11 @@ type Accumulator
     kurtosis self =
         if self.count < 4 then Number.nan else
             n = self.count
-            mean = self.float_mean
+            mean = self.deviation_sum / self.count
             variance = self.compute (Statistic.Variance False)
             scale = n * (n+1) / ((n-1)*(n-2)*(n-3)*variance*variance)
             shift = 3*(n-1)*(n-1)/((n-2)*(n-3))
-            ((self.moments.at 3) - 4 * mean * (self.moments.at 2) + 6 * mean * mean * self.moments.second - 3 * mean * mean * mean * self.float_total) * scale - shift
+            ((self.moments.at 3) - 4 * mean * (self.moments.at 2) + 6 * mean * mean * self.moments.second - 3 * mean * mean * mean * self.deviation_sum) * scale - shift
 
     ## ---
        private: true

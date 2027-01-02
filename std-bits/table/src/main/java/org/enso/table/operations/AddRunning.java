@@ -494,7 +494,13 @@ public class AddRunning {
     }
   }
 
+  /**
+   * The sums of powers are of the deviations from the first value: of the values themselves, large
+   * numbers that lie close together would have no digits left for the differences between them.
+   */
   private static class RunningVarianceIterator extends RunningMeanIterator {
+    private double origin;
+    protected double deviationSum;
     protected double sumSquares;
     protected boolean isPopulation;
 
@@ -502,23 +508,32 @@ public class AddRunning {
       this.isPopulation = isPopulation;
     }
 
+    protected double deviation(double value) {
+      return value - origin;
+    }
+
     @Override
     public void increment(double value) {
       super.increment(value);
-      sumSquares += value * value;
+      double deviation = deviation(value);
+      deviationSum += deviation;
+      sumSquares += deviation * deviation;
     }
 
     @Override
     public void initialize(double value) {
       super.initialize(value);
-      sumSquares = value * value;
+      origin = value;
+      // Not zero where the first value is infinite or not a number.
+      deviationSum = deviation(value);
+      sumSquares = deviationSum * deviationSum;
     }
 
     @Override
     public double getCurrent() {
-      double mean = super.getCurrent();
+      double mean = deviationSum / currentCount;
       double denominator = isPopulation ? currentCount : currentCount - 1;
-      return (sumSquares - 2 * mean * sum + currentCount * mean * mean) / denominator;
+      return (sumSquares - 2 * mean * deviationSum + currentCount * mean * mean) / denominator;
     }
   }
 
@@ -543,13 +558,15 @@ public class AddRunning {
     @Override
     public void increment(double value) {
       super.increment(value);
-      sumCubes += value * value * value;
+      double deviation = deviation(value);
+      sumCubes += deviation * deviation * deviation;
     }
 
     @Override
     public void initialize(double value) {
       super.initialize(value);
-      sumCubes = value * value * value;
+      double deviation = deviation(value);
+      sumCubes = deviation * deviation * deviation;
     }
 
     @Override
@@ -557,7 +574,7 @@ public class AddRunning {
       if (currentCount <= 2) {
         return Double.NaN;
       }
-      double mean = sum / currentCount;
+      double mean = deviationSum / currentCount;
       double standardDeviation = super.getCurrent();
       double denominator =
           isPopulation
@@ -565,7 +582,7 @@ public class AddRunning {
               : ((double) ((currentCount - 1) * (currentCount - 2)) / (double) currentCount);
       double scale =
           1.0 / (standardDeviation * standardDeviation * standardDeviation) / denominator;
-      return (sumCubes - 3 * mean * sumSquares + 2 * mean * mean * sum) * scale;
+      return (sumCubes - 3 * mean * sumSquares + 2 * mean * mean * deviationSum) * scale;
     }
   }
 
@@ -580,15 +597,17 @@ public class AddRunning {
     @Override
     public void increment(double value) {
       super.increment(value);
-      sumCubes += value * value * value;
-      sumQuads += value * value * value * value;
+      double deviation = deviation(value);
+      sumCubes += deviation * deviation * deviation;
+      sumQuads += deviation * deviation * deviation * deviation;
     }
 
     @Override
     public void initialize(double value) {
       super.initialize(value);
-      sumCubes = value * value * value;
-      sumQuads = value * value * value * value;
+      double deviation = deviation(value);
+      sumCubes = deviation * deviation * deviation;
+      sumQuads = deviation * deviation * deviation * deviation;
       currentCount = 1;
     }
 
@@ -597,7 +616,7 @@ public class AddRunning {
       if (currentCount <= 3) {
         return Double.NaN;
       }
-      double mean = sum / currentCount;
+      double mean = deviationSum / currentCount;
       double variance = super.getCurrent();
       double scale =
           (double) (currentCount * (currentCount + 1))
@@ -614,7 +633,7 @@ public class AddRunning {
           (sumQuads
                       - 4 * mean * sumCubes
                       + 6 * mean * mean * sumSquares
-                      - 3 * mean * mean * mean * sum)
+                      - 3 * mean * mean * mean * deviationSum)
                   * scale
               - shift;
       return kurtosis;
