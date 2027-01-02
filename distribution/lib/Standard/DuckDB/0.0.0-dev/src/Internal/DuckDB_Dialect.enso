@@ -897,7 +897,7 @@ private _split_list arguments =
 ## The texts that the group of each match has.
 private _group_list arguments number =
     # A `.` is any character in memory, also the end of a line.
-    pattern = Regex_Translation.map_text (arguments.at 1) ("(?s)"+_) (x-> x)
+    pattern = Regex_Translation.map_text (arguments.at 1) (any_character+_) (x-> x)
     SQL_Builder.code "regexp_extract_all(" ++ arguments.at 0 ++ ", " ++ pattern ++ ", " ++ number ++ ")"
 
 private _for_each_match arguments make_value =
