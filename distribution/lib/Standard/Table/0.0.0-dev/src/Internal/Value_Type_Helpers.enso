@@ -116,18 +116,25 @@ private _whole_digits value_type -> Integer = case value_type of
     Value_Type.Integer Bits.Bits_32 -> 10
     Value_Type.Integer _ -> 19
 
+## The most digits of a decimal that databases have in common.
+private _most_digits = 38
+
 ## The decimal type with room for whole numbers of `digits` digits, too: 10000
-   does not fit into `Decimal 6 2`.
+   does not fit into `Decimal 6 2`. It keeps the decimal places, so nothing is
+   rounded: if there are too few digits for both, a whole number that does not
+   fit fails.
 private _decimal_with_whole_numbers precision scale digits:Integer -> Value_Type =
     places = scale.if_nothing 0
     if precision.is_nothing || (precision - places >= digits) then Value_Type.Decimal precision scale else
-        _decimal_with_room digits places
+        needed = digits + places
+        if needed <= _most_digits then Value_Type.Decimal needed places else
+            Value_Type.Decimal (precision.max _most_digits) places
 
-## The decimal type with so many digits before and after the point. Above the 38
-   digits that databases have in common, the size is left open.
+## The decimal type with so many digits before and after the point. If that is
+   more than databases have in common, the size is left open.
 private _decimal_with_room whole_digits:Integer places:Integer -> Value_Type =
     precision = whole_digits + places
-    if precision <= 38 then Value_Type.Decimal precision places else Value_Type.Decimal
+    if precision <= _most_digits then Value_Type.Decimal precision places else Value_Type.Decimal
 
 ## ---
    private: true

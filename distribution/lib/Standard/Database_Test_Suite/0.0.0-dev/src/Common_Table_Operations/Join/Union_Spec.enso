@@ -608,6 +608,33 @@ run_union_tests group_builder setup call_union =
             expected = tables.flat_map t-> t.at "A" . to_vector
             result.at "A" . to_vector . map .to_float . should_equal_ignoring_order (expected.map .to_float)
 
+    if setup.is_database && (setup.flagged ..Supports_Decimal_Type) then
+        decimal number type = setup.default_connection.get.query (..Raw_SQL ("SELECT CAST('"+number+"' AS "+type+') AS "A"'))
+        many_places = "0.12345678901234567891"
+
+        group_builder.specify "should round no decimal to make room for whole numbers" <|
+            exact = decimal many_places "DECIMAL(38,20)"
+            [[exact, table_builder [["A", [10000]]]], [table_builder [["A", [10000]]], exact]].each tables->
+                result = tables.first.union (tables.drop 1)
+                Problems.assume_no_problems result
+                result.at "A" . to_vector . should_contain (Decimal.new many_places)
+            # A number that has no room fails, and is not cut.
+            too_large = exact.union (table_builder [["A", [5000000000000000000]]])
+            too_large.read.should_fail_with SQL_Error
+
+        group_builder.specify "should report that decimals which do not both fit lose places" <|
+            exact = decimal many_places "DECIMAL(38,20)"
+            large = decimal "12345678901234567890" "DECIMAL(38,0)"
+            action = exact.union large on_problems=_
+            result = action ..Report_Warning
+            if result.at "A" . value_type == Value_Type.Decimal then
+                # The database has decimals of any size.
+                Problems.assume_no_problems result
+                result.at "A" . to_vector . should_contain (Decimal.new many_places)
+            else
+                Problems.expect_only_warning Inexact_Type_Coercion result . to_display_text . should_contain "'A' are rounded to 12 decimal places"
+                action ..Report_Error . should_fail_with Inexact_Type_Coercion
+
     group_builder.specify "will use the _output_ column name in the warnings when matching by position (so input names may differ)" <|
         t1 = table_builder [["A", [1]]]
         t2 = table_builder [["B", ["a"]]]
