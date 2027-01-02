@@ -30,8 +30,13 @@ polyglot java import java.sql.Types as Java_Types
    The results are those of the in-memory table, where "the first row" is the
    first in the order of the table: its sort, or else its primary key.
 build dialect base_table key_columns resolved_aggregates problem_builder =
+    ## An input that is an expression arrives as a column of the table, whose SQL
+       only this conversion may read.
+    as_internal column = (column:Internal_Column)
+    aggregates = resolved_aggregates.map p->
+        Pair.new p.first (Aggregate_Helper.map_column_inputs as_internal p.second)
     ordered = _with_table_order base_table
-    prepared = _with_mode_columns ordered.first ordered.second key_columns resolved_aggregates
+    prepared = _with_mode_columns ordered.first ordered.second key_columns aggregates
     table = prepared.table
     row_order = prepared.row_order
 
@@ -59,7 +64,7 @@ build dialect base_table key_columns resolved_aggregates problem_builder =
             Aggregate_Column.Concatenate _ _ _ _ _ _ -> if row_order.is_empty then [] else row_number row_order
             Aggregate_Column.Count_Distinct columns _ _ -> if columns.length < 2 then [] else
                 any_order = [_ascending (SQL_IR_Expression.Literal "(SELECT NULL)")]
-                [Pair.new "distinct-number" (Row_Number_Helpers.make_row_number 1 1 any_order partitions+(_expressions columns))]
+                [Pair.new "distinct-number" (Row_Number_Helpers.make_row_number 1 1 any_order partitions+(columns.map .expression))]
             _ -> []
 
     make_aggregate aggregate as helper_columns source infer_return_type problem_builder =
@@ -142,16 +147,12 @@ private _value_where_first column row_number =
         cast expression type_name = SQL_IR_Expression.Operation "CAST" [expression, SQL_IR_Expression.Literal type_name]
         cast (SQL_IR_Expression.Operation "MAX" [cast value "TINYINT"]) "BIT"
 
-## Several columns may arrive as the table's own, whose SQL only this
-   conversion may read.
-private _expressions columns = columns.map column-> (column:Internal_Column).expression
-
 ## The number of rows numbered 1 in their tuple of values, which is the number of
    distinct tuples.
 private _count_of_first_rows columns row_number ignore_nothing =
     is_first = SQL_IR_Expression.Operation "==" [row_number, SQL_IR_Expression.Literal "1"]
     counted = if ignore_nothing.not then is_first else
-        all_missing = (_expressions columns).map (expression-> SQL_IR_Expression.Operation "IS_NULL" [expression]) . reduce a-> b->
+        all_missing = columns.map (column-> SQL_IR_Expression.Operation "IS_NULL" [column.expression]) . reduce a-> b->
             SQL_IR_Expression.Operation "AND" [a, b]
         SQL_IR_Expression.Operation "AND" [is_first, SQL_IR_Expression.Operation "NOT" [all_missing]]
     one = SQL_IR_Expression.Operation "IIF" [counted, SQL_IR_Expression.Literal "1", SQL_IR_Expression.Literal "0"]

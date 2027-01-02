@@ -168,6 +168,7 @@ type Known_Differences
         list.append (Known_Difference.Value "mode of texts in a sorted table" ["PostgreSQL"] mode_tie "'a' | 'xxxx' | 3; Nothing | 'w' | 4" "'a' | '' | 3; Nothing | 'w' | 1")
         ties = "bug: of rows that are as early, the database does not take the one the table has first."
         list.append (Known_Difference.Value "first and last of ties" ["PostgreSQL"] ties "Nothing | 9 | 4" "Nothing | 4 | 9")
+        list.append (Known_Difference.Value "first and last of a sort with ties" ["PostgreSQL"] ties "4 | 8" "9 | 8")
         unordered = "bug: beside a median, the texts are not joined in the order of the table."
         list.append (Known_Difference.Value "concatenate beside a median" ["PostgreSQL"] unordered "'a' | 'x,,,xxxx' | 3; Nothing | 'zzz,w' | 2.5" "'a' | 'xxxx,,,x' | 3; Nothing | 'w,zzz' | 2.5")
         list.append_vector_range (Known_Difference.refused ["replace a text, ignoring case", "replace by a column", "last_index_of([t], 'p')", "text_cleanse, spaces around", "text_cleanse, letters"] ["SQLite"] not_yet)

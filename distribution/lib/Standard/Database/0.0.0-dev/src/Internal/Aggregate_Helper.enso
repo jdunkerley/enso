@@ -192,7 +192,7 @@ aggregate table:DB_Table group_by:(Vector | Text | Integer | Regex) columns:Vect
                             Warning.attach (Deprecated.Warning "Standard.Table.Aggregate_Column.Aggregate_Column" "Group_By" "Deprecated: `Group_By` constructor has been deprecated, use the `group_by` argument instead.") result
 
 ## Whether the result depends on the order of the rows of a group.
-private _depends_on_order column -> Boolean = case column of
+private _depends_on_order column:Aggregate_Column -> Boolean = case column of
     Aggregate_Column.First _ _ _ _ -> True
     Aggregate_Column.Last _ _ _ _ -> True
     Aggregate_Column.Mode _ _ -> True
