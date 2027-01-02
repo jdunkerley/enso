@@ -505,6 +505,7 @@ type Redshift_Dialect
             Dialect_Flag.Reads_Rows_In_Insertion_Order -> True
             Dialect_Flag.Enforces_Primary_Key_Uniqueness -> True
             Dialect_Flag.Server_Checks_Integer_Range -> False
+            Dialect_Flag.Table_Names_Follow_Search_Path -> False
 
     ## ---
        private: true

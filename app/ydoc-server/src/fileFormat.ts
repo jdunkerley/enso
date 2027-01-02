@@ -97,6 +97,14 @@ const nodeMetadata = z
           .positive()
           .optional()
           .catch(() => undefined),
+        // The width the user gave the node; one out of range is dropped, as in `frameSize`.
+        w: z
+          .number()
+          .int()
+          .positive()
+          .max(20000)
+          .optional()
+          .catch(() => undefined),
       })
       .catch((ctx) => {
         printError(ctx)

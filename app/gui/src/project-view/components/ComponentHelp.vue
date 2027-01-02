@@ -13,7 +13,11 @@ import { useHelpArgumentsExpanded } from '@/components/ComponentHelp/expanded'
 import { HistoryStack } from '@/components/ComponentHelp/history'
 import type { Docs, FunctionDocs, TypeDocs } from '@/components/ComponentHelp/ir'
 import { lookupDocumentation, placeholder } from '@/components/ComponentHelp/ir'
-import { exampleCodeText, exampleToNodes } from '@/components/ComponentHelp/examples'
+import {
+  dedentFencedCode,
+  exampleCodeText,
+  exampleToNodes,
+} from '@/components/ComponentHelp/examples'
 import { panelText, withoutFrontMatterIdeKeys } from '@/components/ComponentHelp/sections'
 import { resultTablesAsTables } from '@/components/ComponentHelp/resultTables'
 import { entrySignature } from '@/components/ComponentHelp/signature'
@@ -49,7 +53,8 @@ const text = computed(() => {
   if (docs.kind === 'Placeholder') return { main: '', remarks: '' }
   const names = signature.value?.params.map((p) => p.name) ?? []
   const { main, remarks } = panelText(withoutFrontMatterIdeKeys(docs.documentation), names)
-  return { main: resultTablesAsTables(main), remarks: resultTablesAsTables(remarks) }
+  const shown = (text: string) => resultTablesAsTables(dedentFencedCode(text))
+  return { main: shown(main), remarks: shown(remarks) }
 })
 
 /** An example's Copy: its nodes as the Enso clipboard type, and its text without the result line. */

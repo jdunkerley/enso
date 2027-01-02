@@ -48,6 +48,11 @@ export interface PlacesNode {
   bare: Vec2 | undefined
   /** The height the user gave it; `undefined` also while its arguments are in rows. */
   height?: number | undefined
+  /**
+   * The width the user gave it, or what it needs, where that is more: open on its line, as the height
+   * is. Of no account with its frame open or its arguments in rows.
+   */
+  width?: number | undefined
   /** Its measured size while its arguments are in rows: what is open on it hangs below that. */
   rows?: Vec2 | undefined
   vis: Opt<VisualizationMetadata>
@@ -78,8 +83,9 @@ export interface PlacesChange {
   frame?: Vec2 | undefined
   /** Its size in rows; `undefined`: on one line. */
   rows?: Vec2 | undefined
-  /** Its height as the user gives it. */
+  /** Its height and width as the user gives it. */
   height?: number | undefined
+  width?: number | undefined
   /** It is going to have another size, which is not known yet. */
   resizes?: boolean
   /** Its new left edge, as drawn: the left handle of a visualization. It is not moved by hand. */
@@ -107,45 +113,63 @@ interface Size {
   bare: Point
   size: Point
   open: boolean
+  /** Taller than a row with nothing open on it (see `PushNode.covers`). */
+  covers?: boolean | undefined
   /** Of these, its frame or its rows, without the visualization under them. */
   extent?: Point | undefined
 }
 const UNPLACED: Point = { x: Infinity, y: Infinity }
 const UNMEASURED: Size = { bare: Vec2.Zero, size: Vec2.Zero, open: false }
 
-/** A node with a height given by hand has a line of the usual height, and the rest is open on it. */
+/** The size the user gave a node. */
+type Given = Pick<PlacesNode, 'height' | 'width'>
+
+/**
+ * A node with a height given by hand has a line of the usual height, and the rest is open on it. So has
+ * one with a width: its line is as wide as without it.
+ */
 function sizeOf(
   measured: Point | undefined,
   vis: Opt<VisualizationMetadata>,
   frame: Vec2 | undefined,
   rows?: Vec2 | undefined,
-  height?: number | undefined,
+  { height, width }: Given = {},
 ): Size {
   if (!measured) return UNMEASURED
   const bare = height == null ? measured : new Vec2(measured.x, BODY_ROW_HEIGHT)
-  const tall = height != null && height > BODY_ROW_HEIGHT ? new Vec2(bare.x, height) : undefined
+  const given = larger(bare, { x: width ?? 0, y: height ?? 0 })
+  const isLarger = !isSame(given, bare)
   // (A frame hangs from one line: a node has no rows with it, and its extent has the height.)
-  const node = frame ? Vec2.FromXY(bare) : (rows ?? tall ?? Vec2.FromXY(bare))
+  const node = frame ? Vec2.FromXY(bare) : (rows ?? Vec2.FromXY(given))
   const box = nodeBox(Vec2.Zero, node, vis, frame)
+  const open = vis?.visible === true || frame != null || rows != null || isLarger
   return {
     bare,
     size: { x: box.right - box.left, y: box.bottom - box.top },
-    open: vis?.visible === true || frame != null || rows != null || tall != null,
+    open,
+    // By its own widgets alone: a table that is typed in, a text of several lines.
+    covers: !open && height == null && bare.y > BODY_ROW_HEIGHT + 1,
     extent: frame ?? rows,
   }
 }
 
+/** As a layout saved with the places of nodes was made: nothing moved for a node merely tall. */
+const uncovered = <T extends { covers?: boolean | undefined }>(node: T) => ({
+  ...node,
+  covers: false,
+})
+
 /** The size as it was saved, for a node that is not measured; `undefined` when it does not say. */
 function savedSizeOf(node: PlacesNode): Size | undefined {
-  const { bare: measured, cached, vis, frame, inRows, height } = node
+  const { bare: measured, cached, vis, frame, inRows } = node
   if (!cached?.bareSize) return undefined
   const bare = measured ?? pointOfSize(cached.bareSize)
   // The size of a visualization and the height are in their own metadata, which may have changed.
-  if (!frame && !inRows) return sizeOf(bare, vis, undefined, undefined, height)
+  if (!frame && !inRows) return sizeOf(bare, vis, undefined, undefined, node)
   const extent = cached.openSize && Vec2.FromXY(pointOfSize(cached.openSize))
   return (
     extent &&
-    (frame ? sizeOf(bare, vis, extent, undefined, height) : sizeOf(bare, vis, undefined, extent))
+    (frame ? sizeOf(bare, vis, extent, undefined, node) : sizeOf(bare, vis, undefined, extent))
   )
 }
 const pointOfSize = ({ width, height }: CachedSize): Point => ({ x: width, y: height })
@@ -227,7 +251,7 @@ export function useNodePlaces(
     const now = Date.now()
     let next = Infinity
     for (const node of input.value) {
-      const { id, bare, vis, frame, rows, height, isMeasured, isChanging, savedSize } = node
+      const { id, bare, vis, frame, rows, isMeasured, isChanging, savedSize } = node
       const last = used.get(id)
       // Not measured (any more, when it was away): as it was last.
       if (!isMeasured && last?.savedSize === savedSize && isKnown(last)) {
@@ -243,7 +267,7 @@ export function useNodePlaces(
       }
       let size = sizeOf(
         bare ?? (last && isKnown(last) ? last.bare : undefined),
-        ...([vis, frame, rows, height] as const),
+        ...([vis, frame, rows, node] as const),
       )
       const lastFloor = isMeasured && last?.savedSize === savedSize ? last.floor : undefined
       const measuredAt = lastFloor?.measuredAt ?? now
@@ -254,7 +278,7 @@ export function useNodePlaces(
         if (!isSame(extent, size.extent)) {
           size =
             frame ?
-              sizeOf(bare, vis, extent, undefined, height)
+              sizeOf(bare, vis, extent, undefined, node)
             : sizeOf(bare, vis, undefined, extent)
           next = Math.min(next, end)
         }
@@ -275,7 +299,7 @@ export function useNodePlaces(
       if (waits) next = Math.min(next, shrinkAt)
       used.set(id, {
         ...size,
-        ...(waits ? largest : {}),
+        ...(waits ? { ...largest, covers: size.covers === true || old?.covers === true } : {}),
         savedSize,
         shrinkAt: waits ? shrinkAt : undefined,
         isCached: !isMeasured && old?.isCached === true,
@@ -305,9 +329,9 @@ export function useNodePlaces(
   const MAX_SOLUTIONS = 20
 
   const isUnmarked = ({ home }: PlacesNode) => home != null && !home.home
-  /** (Not the height a node was given: that says nothing of its place.) */
+  /** (Not the size a node was given: that says nothing of its place.) */
   const savedOf = ({ home, displaced }: PlacesNode) =>
-    JSON.stringify([{ ...home, h: undefined }, displaced])
+    JSON.stringify([{ ...home, h: undefined, w: undefined }, displaced])
 
   /** The homes found before, if the same is saved now. (A node that is deleted takes nothing along.) */
   function solvedBefore(nodes: readonly PlacesNode[]): Solution | undefined {
@@ -345,7 +369,7 @@ export function useNodePlaces(
   }
 
   function looksAsSaved(nodes: readonly PlacesNode[], homes: ReadonlyMap<string, NodePlace>) {
-    const { places } = derivePushes(withHomes(nodes, homes))
+    const { places } = derivePushes(withHomes(nodes, homes).map(uncovered))
     return nodes.every(
       (node) => !isUnmarked(node) || isSamePlace(places.get(node.id), pointOf(node.home!)),
     )
@@ -391,27 +415,34 @@ export function useNodePlaces(
         contacts: home?.contacts ?? [],
         earlier: home?.earlier,
       }
-      const { bare, size, open } = used.get(id)!
-      return { id, bare, size, open, fixed: fixed || (!solved && isUnmarked(node)), ...place }
+      const { bare, size, open, covers } = used.get(id)!
+      const isFixed = fixed || (!solved && isUnmarked(node))
+      return { id, bare, size, open, covers, fixed: isFixed, ...place }
     })
   }
 
   // === Saved sizes ===
 
   /**
-   * The sizes to save of each node, for the next first picture: of what is open, and of what is
-   * pushed. `undefined` while they are not known: before all is measured, during a drag, and in a
+   * The sizes to save of each node, for the next first picture: of what is open, of what covers
+   * another, and of what is pushed. `undefined` while they are not known: before all is measured, during a drag, and in a
    * method that is saved with places, whose first picture is these.
    */
   const sizes = shallowRef<ReadonlyMap<NodeId, CachedSizes>>()
 
-  function sizesOf(nodes: readonly PlacedNode[], places: ReadonlyMap<string, Point>) {
+  function sizesOf(
+    nodes: readonly PlacedNode[],
+    { places, pushes }: ReturnType<typeof derivePushes>,
+  ) {
+    const covering = new Set(pushes.flatMap((push) => (push.covering ? [push.by] : [])))
     return new Map(
       nodes.map((node): [NodeId, CachedSizes] => {
         const isPushed = !isSamePlace(places.get(node.id), node.home)
         return [
           node.id as NodeId,
-          node.open || isPushed ? sizesToSave(used.get(node.id as NodeId)!) : {},
+          node.open || isPushed || covering.has(node.id) ?
+            sizesToSave(used.get(node.id as NodeId)!)
+          : {},
         ]
       }),
     )
@@ -425,7 +456,14 @@ export function useNodePlaces(
     const placed = input.value.filter(({ home }) => home)
     return (
       !placed.some(
-        ({ vis, frame, inRows, height }) => vis?.visible || frame || inRows || height != null,
+        ({ vis, frame, inRows, height, width, cached }) =>
+          vis?.visible ||
+          frame ||
+          inRows ||
+          height != null ||
+          width != null ||
+          // Saved only of a node that is open, covers another or was pushed.
+          (cached?.bareSize?.height ?? 0) > BODY_ROW_HEIGHT,
       ) || placed.every((node) => node.isMeasured || savedSizeOf(node) != null)
     )
   })
@@ -437,14 +475,17 @@ export function useNodePlaces(
     takeSizes()
     // What the user drags is drawn at its draft size, which nothing else takes for its size.
     const drafts = new Map<string, Size>()
-    for (const { id, vis, draftFrame, height } of input.value)
-      if (draftFrame) drafts.set(id, sizeOf(used.get(id)!.bare, vis, draftFrame, undefined, height))
+    for (const node of input.value) {
+      const { id, vis, draftFrame } = node
+      if (draftFrame) drafts.set(id, sizeOf(used.get(id)!.bare, vis, draftFrame, undefined, node))
+    }
     const nodes = placedNodes(false).map((node) => ({ ...node, ...drafts.get(node.id) }))
-    const derived = derivePushes(nodes).places
+    const picture = derivePushes(nodes)
+    const derived = picture.places
     if (drafts.size === 0)
       sizes.value =
         isAllMeasured(input.value) && !input.value.some(isUnmarked) ?
-          sizesOf(nodes, derived)
+          sizesOf(nodes, picture)
         : undefined
     const places = new Map<NodeId, Vec2>()
     for (const [id, { x, y }] of derived)
@@ -476,13 +517,16 @@ export function useNodePlaces(
       if (removed?.has(id)) return []
       const change = changed?.get(id)
       if (!change) return [node]
-      const { vis, frame, rows, height } = nodes.get(id)!
+      const { vis, frame, rows, height, width } = nodes.get(id)!
       const size = sizeOf(
         isKnown(node) ? node.bare : undefined,
         'vis' in change ? change.vis : vis,
         'frame' in change ? change.frame : frame,
         'rows' in change ? change.rows : rows,
-        'height' in change ? change.height : height,
+        {
+          height: 'height' in change ? change.height : height,
+          width: 'width' in change ? change.width : width,
+        },
       )
       const by = change.left != null ? change.left - drawn.get(id)!.x : 0
       if (by === 0) return [{ ...node, ...size }]

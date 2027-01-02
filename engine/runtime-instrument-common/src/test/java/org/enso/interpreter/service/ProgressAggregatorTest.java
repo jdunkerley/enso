@@ -55,6 +55,31 @@ public class ProgressAggregatorTest implements BiConsumer<Double, String> {
     assertEquals("All done", 1.0, current, 0.001);
   }
 
+  /** Nothing closes a progress when its work is done: only its steps are reported. */
+  @Test
+  public void oneAfterTheOtherStaysWithinTheStepOfTheOuterOne() {
+    var agg = new ProgressAggregator(this);
+    var half = create(agg, 2);
+    create(agg, 3).advance(3);
+    assertEquals("1/2", 0.5, current, 0.001);
+
+    create(agg, 4).advance(4);
+    assertEquals("Still 1/2", 0.5, current, 0.001);
+
+    half.advance(1);
+    create(agg, 2).advance(1);
+    assertEquals("3/4", 0.75, current, 0.001);
+  }
+
+  @Test
+  public void aProgressAfterAFinishedOneDoesNotExceedOne() {
+    var agg = new ProgressAggregator(this);
+    create(agg, 2).advance(2);
+    create(agg, 4).advance(1);
+    create(agg, 4).advance(4);
+    assertEquals("All done", 1.0, current, 0.0);
+  }
+
   @Override
   public void accept(Double t, String msg) {
     this.current = t;

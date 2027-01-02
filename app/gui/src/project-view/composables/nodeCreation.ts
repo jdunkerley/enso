@@ -12,6 +12,7 @@ import {
 } from '$/providers/openedProjects/graph/frameInsertion'
 import { functionFrameOf } from '$/providers/openedProjects/graph/functionFrame'
 import { asNodeId, sameBlock, type NodeBlock } from '$/providers/openedProjects/graph/graphDatabase'
+import { givenSize } from '$/providers/openedProjects/graph/lastPlaces'
 import type { ModuleStore } from '$/providers/openedProjects/module'
 import type { RequiredImport } from '$/providers/openedProjects/module/imports'
 import type { Typename } from '$/providers/openedProjects/suggestionDatabase/entry'
@@ -33,7 +34,7 @@ import { qnLastSegment, tryQualifiedName } from '@/util/qualifiedName'
 import * as iter from 'enso-common/src/utilities/data/iter'
 import { Err, Ok } from 'enso-common/src/utilities/data/result'
 import { nextTick, toValue } from 'vue'
-import type { NodePositionMetadata } from 'ydoc-shared/ast'
+import { normalizePosition, type NodePositionMetadata } from 'ydoc-shared/ast'
 import { assert, assertNever } from 'ydoc-shared/util/assert'
 import { mustExtend } from 'ydoc-shared/util/types'
 
@@ -68,6 +69,15 @@ export interface NodeCreationOptions<Placement extends PlacementStrategy = Place
   type?: Typename | undefined
   documentation?: string | undefined
   metadata?: Ast.NodeMetadataFields | undefined
+  /**
+   * What the other nodes created with this one call it in their code, until every node has its name.
+   * Unlike `binding` it says nothing of the name this node is given.
+   */
+  placeholder?: Identifier | undefined
+  /** Whether the node is selected once created; it is by default. */
+  select?: boolean | undefined
+  /** What was chosen in the visualizations of the node this one is a copy of. */
+  visualizationSettings?: Ast.VisualizationSettings | undefined
   requiredImports?: RequiredImport[] | undefined
 }
 
@@ -121,6 +131,16 @@ export function useNodeCreation(
   /** Where a new node of `block` is put (see {@link placeNodes}). */
   function placeNode(placement: PlacementStrategy, block: NodeBlock): Vec2 {
     return positionsIn([placement], block)[0]!
+  }
+
+  /**
+   * Where a group of new nodes of size `size`, made from the value of `source`, is put: as one new
+   * node is, below the source where the whole group is clear of what is there.
+   */
+  function placeGroup(source: NodeId, size: Vec2, block: NodeBlock): Vec2 {
+    const seek = block.kind === 'frame' ? 'down' : 'right'
+    const { place } = usePlacement([...obstacles(block)], viewport, seek)
+    return place(iter.filterDefined([toValue(graphStore).visibleArea(source)]), size)
   }
 
   /**
@@ -244,7 +264,14 @@ export function useNodeCreation(
     )
     return [...independentIndices, ...dependentIndices].map((index) => ({
       ...options[index]!,
-      metadata: { ...options[index]!.metadata, position: positions[index]!.xy() },
+      metadata: {
+        ...options[index]!.metadata,
+        // A copied node keeps the size that the user gave it.
+        position: normalizePosition({
+          ...positions[index]!.xy(),
+          ...givenSize(options[index]!.metadata?.position),
+        }),
+      },
     }))
   }
 
@@ -324,6 +351,7 @@ export function useNodeCreation(
     }
     const host = target.block.kind === 'frame' ? target.block.host : undefined
     const created = new Set<NodeId>()
+    const unselected = new Set<NodeId>()
     const createdIdentifiers = new Set<Identifier>()
     const identifiersRenameMap = new Map<Identifier, Identifier>()
     const result = attempt(() =>
@@ -409,25 +437,37 @@ export function useNodeCreation(
           identifiers.push(ident)
           if (options.binding && isIdentifier(options.binding) && options.binding !== ident)
             identifiersRenameMap.set(options.binding, ident)
+          if (options.placeholder) identifiersRenameMap.set(options.placeholder, ident)
           return ident
         })
         // For the same reason the lines are written so that each stands below those it reads.
         const order = inDependencyOrder(copiedNodesRead(parsed))
         const createdAt: [Ast.MutableExpression, NodePositionMetadata][] = []
         const lines = parsed.map(({ options: placed, rhs }, index) => {
-          const place = places?.[index]
-          const options =
-            place ? { ...placed, metadata: { ...placed.metadata, position: place } } : placed
           assert(placed.metadata?.position != null, 'Node should already be placed')
+          const place = places?.[index]
+          const size = givenSize(placed.metadata.position)
+          const options =
+            place ?
+              {
+                ...placed,
+                metadata: {
+                  ...placed.metadata,
+                  position: normalizePosition({ ...place, ...size }),
+                },
+              }
+            : placed
           const id = asNodeId(rhs.externalId)
           const ident = names[index]!
           const { position, ...metadata } = options.metadata!
           rhs.setNodeMetadata(metadata)
+          Ast.setVisualizationSettings(rhs, options.visualizationSettings ?? {})
           createdAt.push([rhs, position!])
           const { documentation } = options
           const statement = Ast.Assignment.new(ident, rhs, { edit, documentation })
           afterCreation(edit, statement, options, identifiersRenameMap)
           created.add(id)
+          if (placed.select === false) unselected.add(id)
           graph.nodeRects.set(id, new Rect(Vec2.FromXY(placed.metadata.position), Vec2.Zero))
           return statement
         })
@@ -467,7 +507,7 @@ export function useNodeCreation(
       if (result.error.payload !== NOTHING_PARSED) onRefused?.(`${result.error.payload}`)
       return new Set()
     }
-    graph.doAfterUpdate(() => onCreated(created))
+    graph.doAfterUpdate(() => onCreated(new Set([...created].filter((id) => !unselected.has(id)))))
   }
 
   /**
@@ -591,7 +631,7 @@ export function useNodeCreation(
     return ident
   }
 
-  return { scheduleCreateNode, createNodes, placeNode, targetFrom, targetAt }
+  return { scheduleCreateNode, createNodes, placeNode, placeGroup, targetFrom, targetAt }
 }
 
 const CREATION_EDIT = { logLevel: 'warn', logPreamble: 'The components were not created.' } as const
@@ -611,6 +651,7 @@ function copiedNodesRead(
   const copiedAs = new Map<string, number>()
   nodes.forEach(({ options }, index) => {
     if (options.binding) copiedAs.set(options.binding, index)
+    if (options.placeholder) copiedAs.set(options.placeholder, index)
   })
   return nodes.map(({ rhs }, index) => {
     const read = new Set<number>()

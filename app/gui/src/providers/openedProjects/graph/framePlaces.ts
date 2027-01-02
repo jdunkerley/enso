@@ -7,8 +7,9 @@
  * the line returns to that frame and was not moved in between, by anyone.
  */
 import type { NodeId } from '$/providers/openedProjects/graph/graphDatabase'
-import type { SavedPosition } from '$/providers/openedProjects/graph/lastPlaces'
+import { givenSize, type SavedPosition } from '$/providers/openedProjects/graph/lastPlaces'
 import { reactive } from 'vue'
+import { normalizePosition } from 'ydoc-shared/ast'
 
 /** Of so many lines at most: the ones that left their frames last. */
 const MAX_LINES = 100
@@ -67,8 +68,7 @@ export class FramePlaces {
     if (line?.host !== host || !line.replaced || !isSamePlace(position, line.replaced.by))
       return position
     // It may have been resized meanwhile.
-    const { h: _, ...place } = line.replaced.place
-    const back = position?.h != null ? { ...place, h: position.h } : place
+    const back = normalizePosition({ ...line.replaced.place, ...givenSize(position) })
     this.toSave.set(id, back)
     return back
   }

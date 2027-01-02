@@ -240,7 +240,10 @@ const SERIES_DOMAIN = { x: [-0.2, 2.2], y: [-1.9, 32.9] } as const
 const createFromSelection = (page: Page) =>
   page.getByRole('button', { name: 'Create component of selected points' })
 
-/** The line of the module's code that filters. */
+/**
+ * The filters the module's code makes, joined as one chain would write them. Each is a component of
+ * its own, which reads the one before it, the first the visualized `aggregated`.
+ */
 async function filterCode(page: Page) {
   await locate.exitFullscreenButton(page).click()
   await page.keyboard.press('ControlOrMeta+`')
@@ -248,7 +251,13 @@ async function filterCode(page: Page) {
   const read = () =>
     page.evaluate<string>(() => (window as any).__codeEditorApi.textContent() as string)
   await expect.poll(read).toContain('Between')
-  return (await read()).split('\n').find((line) => line.includes('Between'))!
+  const lines = (await read()).split('\n').filter((line) => line.includes('Between'))
+  const parts = lines.map((line) => /^\s*(\w+) = (\w+)\.(.*)$/.exec(line)!)
+  expect(parts.map((part) => part[2])).toEqual([
+    'aggregated',
+    ...parts.slice(0, -1).map((part) => part[1]),
+  ])
+  return parts.map((part) => part[3]).join(' . ')
 }
 
 /** Scenario: the component made of a selection filters to the points the rectangle holds. */
@@ -715,3 +724,113 @@ for (const { type, data } of AXES) {
     await expectRoom()
   })
 }
+
+const yPicker = (page: Page) => page.getByRole('button', { name: 'Choose Y Axis Label' })
+
+/** Two series, and a choice of x. */
+const SAVED_DATA = { ...SERIES_DATA, x_column: 'x', x_columns: ['x', 'a', 'b'] }
+
+/** Choose `a` as the y axis' label and `b` as x. */
+async function chooseBoth(page: Page, localApi: MockLocalApi) {
+  await yPicker(page).click()
+  await page.getByRole('button', { name: 'a', exact: true }).click()
+  await expect(page.locator('.label-y')).toHaveText('a')
+  // Choices made within a moment of each other are one undo step, as other edits are.
+  await page.waitForTimeout(700)
+  await chooseX(page, localApi, 'b', SAVED_DATA)
+  await expect(xPicker(page)).toContainText('b')
+}
+
+/** Scenario: a choice is an edit like any other: undone and redone one at a time. */
+test('The choices of the axes are undone and redone', async ({ editorPage, page, localApi }) => {
+  await showScatterplot(page, editorPage, localApi, SAVED_DATA)
+  await chooseBoth(page, localApi)
+  await page.keyboard.press('ControlOrMeta+Z')
+  await expect(xPicker(page)).toContainText('Automatic')
+  await expect(yPicker(page)).toContainText('a')
+  await page.keyboard.press('ControlOrMeta+Z')
+  await expect(yPicker(page)).toContainText('No Label')
+  await page.keyboard.press('ControlOrMeta+Shift+Z')
+  await page.keyboard.press('ControlOrMeta+Shift+Z')
+  await expect(xPicker(page)).toContainText('b')
+  await expect(yPicker(page)).toContainText('a')
+})
+
+/** Scenario: a copy of a node shows what the node shows. */
+test('A pasted node has the choices of the copied one', async ({ editorPage, page, localApi }) => {
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await showScatterplot(page, editorPage, localApi, SAVED_DATA)
+  await chooseBoth(page, localApi)
+  await locate.exitFullscreenButton(page).click()
+  await locate.graphNodeByBinding(page, 'aggregated').click({ position: { x: 8, y: 8 } })
+  const nodeCount = await locate.graphNode(page).count()
+  const mark = visualizationRequestMark()
+  await page.keyboard.press('ControlOrMeta+C')
+  await page.keyboard.press('ControlOrMeta+V')
+  await expect(locate.graphNode(page)).toHaveCount(nodeCount + 1)
+  // The copy's visualization is open, as the original's, and asks for the chosen column.
+  await expect.poll(() => visualizationRequestsSince(mark, SCATTER_PLOT).at(-1)).toContain("'b'")
+})
+
+/** Scenario: choices that had not reached the file survive a new server session. */
+test('The choices are kept when the server session is replaced', async ({
+  editorPage,
+  page,
+  localApi,
+}) => {
+  await showScatterplot(page, editorPage, localApi, SAVED_DATA)
+  await chooseBoth(page, localApi)
+  await locate.exitFullscreenButton(page).click()
+  const mark = visualizationRequestMark()
+  localApi.replaceServerSession()
+  await expect.poll(() => visualizationRequestsSince(mark, SCATTER_PLOT).at(-1)).toContain("'b'")
+})
+
+/** Scenario: the filters of a selection are components of their own, made together. */
+test('The filters of a selection stand in a column and are undone together', async ({
+  editorPage,
+  page,
+  localApi,
+}) => {
+  await showScatterplot(page, editorPage, localApi, SERIES_DATA)
+  const nodeCount = await locate.graphNode(page).count()
+  await selectRanges(page, SERIES_DOMAIN, [0.5, 1.5], [0, 25])
+  await createFromSelection(page).click()
+  await expect(locate.graphNode(page)).toHaveCount(nodeCount + 3)
+  await locate.exitFullscreenButton(page).click()
+  // The last, which has the result of them all, is the selected one.
+  await expect(locate.selectedNodes(page)).toHaveCount(1)
+  await expect(locate.selectedNodes(page)).toContainText(/filter.b./)
+
+  const filters = locate
+    .graphNode(page)
+    .filter({ hasText: 'filter' })
+    .filter({ hasText: 'Between' })
+  await expect(filters).toHaveCount(3)
+  const boxes = async () => {
+    const all = await Promise.all((await locate.graphNode(page).all()).map((n) => n.boundingBox()))
+    return all.map((box) => box!)
+  }
+  await expect
+    .poll(async () => {
+      const all = await boxes()
+      return all.some((a, i) =>
+        all
+          .slice(i + 1)
+          .some(
+            (b) =>
+              a.x < b.x + b.width &&
+              b.x < a.x + a.width &&
+              a.y < b.y + b.height &&
+              b.y < a.y + a.height,
+          ),
+      )
+    })
+    .toBe(false)
+  const column = await Promise.all((await filters.all()).map((n) => n.boundingBox()))
+  expect(new Set(column.map((box) => Math.round(box!.x))).size).toBe(1)
+  expect(column.map((box) => box!.y)).toEqual(column.map((box) => box!.y).sort((a, b) => a - b))
+
+  await page.keyboard.press('ControlOrMeta+Z')
+  await expect(locate.graphNode(page)).toHaveCount(nodeCount)
+})

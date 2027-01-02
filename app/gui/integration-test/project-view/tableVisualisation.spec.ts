@@ -960,3 +960,54 @@ test.describe('Cell menu dismissal', () => {
     await expect(menu).toBeHidden()
   })
 })
+
+/** Scenario: a filtered and sorted grid becomes a filter component and a sort component after it. */
+test('A filter and a sort become two components, one reading the other', async ({
+  editorPage,
+  page,
+  localApi,
+}) => {
+  await initGraph(editorPage)
+  await graphNodeByBinding(page, 'aggregated').click()
+  await editorPage.press('Space')
+  const tableVisualization = locate.tableVisualization(page)
+  await expect(tableVisualization).toExist()
+  await localApi.updateVisualization(
+    'Standard.Visualization.Table.Visualization.prepare_visualization',
+    {
+      ...SORTABLE_TABLE,
+      actions: [
+        ...SORTABLE_TABLE.actions,
+        {
+          id: 'filter',
+          label: 'Filter',
+          icon: 'filter',
+          kind: 'chain',
+          template: 'filter {{@column}} {{condition}}',
+        },
+      ],
+    },
+  )
+  const header = tableVisualization.locator('.ag-header-cell[col-id="b"]')
+  await header.hover()
+  await header.locator('.ag-header-cell-filter-button').click()
+  await page.getByPlaceholder('Filter...').fill('a')
+  await page.keyboard.press('Escape')
+  await tableVisualization.locator('.ag-header-cell-text', { hasText: /^a$/ }).click()
+
+  const nodeCount = await locate.graphNode(page).count()
+  await page.getByRole('button', { name: CREATE_COMPONENTS }).click()
+  await expect(locate.graphNode(page)).toHaveCount(nodeCount + 2)
+  await expect(locate.selectedNodes(page)).toHaveCount(1)
+  await expect(locate.selectedNodes(page)).toContainText('sort')
+  await page.keyboard.press('ControlOrMeta+`')
+  await expect(locate.codeEditor(page)).toBeVisible()
+  const code = await page.evaluate<string>(() => (window as any).__codeEditorApi.textContent())
+  const made = code.split('\n').filter((line) => /(filter 'b'|sort \[)/.test(line))
+  expect(made).toHaveLength(2)
+  const [, filtered] = /^\s*(\w+) = aggregated\.filter 'b'/.exec(made[0]!)!
+  expect(made[1]).toContain(`= ${filtered}.sort [`)
+
+  await page.keyboard.press('ControlOrMeta+Z')
+  await expect(locate.graphNode(page)).toHaveCount(nodeCount)
+})

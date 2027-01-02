@@ -61,6 +61,12 @@ export function opened(node: PushNode, content: Point): PushNode {
   return { ...node, size, open: true }
 }
 
+/** The node taller than its row with nothing open on it, as a table being typed in. */
+export function tall(node: PushNode): PushNode {
+  const bare = { x: node.bare.x, y: 158 }
+  return { ...node, bare, size: bare, covers: true }
+}
+
 /** The size of a visualization or a small frame. */
 export function randomContent({ int }: SeededRandom): Point {
   return { x: int(200, 600), y: int(120, 420) }
