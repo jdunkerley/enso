@@ -205,8 +205,8 @@ type Known_Differences
         list.append (Known_Difference.Value "upper([t])" ["DuckDB"] eszett "17 | 'STRASSE'" "17 | 'STRAẞE'")
         list.append (Known_Difference.Value "upper([t])" ["PostgreSQL", "SQL Server"] eszett "17 | 'STRASSE'" "17 | 'STRAßE'")
 
-        shared_signs = "bug: memory reads the second column by the minus sign that it found in the first, and then no number in brackets."
-        list.append (Known_Difference.Value "texts of two columns" ["DuckDB", "PostgreSQL", "SQLite", "SQL Server"] shared_signs "1 | 12 | '1.5' | Nothing | 'NaN' | 'True'; 2 | 5 | '+.5' | Nothing | 'nan' | 'true'; 8 | -1234 | '-0.25' | Nothing | '2' | 'FALSE'" "1 | 12 | '1.5' | -5 | 'NaN' | 'True'; 2 | 5 | '+.5' | -1234 | 'nan' | 'true'; 8 | -1234 | '-0.25' | -12 | '2' | 'FALSE'")
+        own_infinity = "DuckDB writes infinity as `inf`, and reads it again."
+        list.append (Known_Difference.Value "texts with NaN and infinity" ["DuckDB"] own_infinity "6 | Nothing; warnings: Invalid_Format" "6 | Infinity; warnings: none")
 
         wrap = "Not built for databases."
         list.append_vector_range (Known_Difference.refused ["the second row of each", "offset, around"] ["DuckDB", "PostgreSQL", "SQLite", "SQL Server"] wrap)
