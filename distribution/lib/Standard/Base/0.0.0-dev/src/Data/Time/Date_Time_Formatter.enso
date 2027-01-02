@@ -47,37 +47,75 @@ type Date_Time_Formatter
        of `M/m' and 'H/h'.
 
        ## Examples
-       ### Parsing date/time values
+       ### Parse a date and time with a zone offset.
 
        ```
-             Date_Time.parse "2021-10-12T12:34:56.789+0200" "yyyy-MM-dd'T'HH:mm:ss.fZ" == (Date_Time.new 2021 10 12 12 34 56 millisecond=789 zone=(Time_Zone.new hours=2))
-             Date.parse "Tue, 12 Oct 2021" "ddd, d MMM yyyy" == (Date.new 2021 10 12)
-             Date_Time.parse "12/10/2021 5:34 PM" "d/M/Y h:mm a" == (Date_Time.new 2021 10 12 17 34 00)
+             Date_Time.parse "2021-10-12T12:34:56.789+0200" "yyyy-MM-dd'T'HH:mm:ss.fZ"
        ```
+
+       Returns a Date_Time
+
+             2021-10-12 12:34:56.789[+02:00]
+
+       ### Parse a date with the name of its day.
+
+       ```
+             Date.parse "Tue, 12 Oct 2021" "ddd, d MMM yyyy"
+       ```
+
+       Returns a Date
+
+             2021-10-12
+
+       ### Parse a date and a time of the day.
+
+       ```
+             Date_Time.parse "12/10/2021 5:34 PM" "d/M/Y h:mm a"
+       ```
+
+       Returns a Date_Time
+
+             2021-10-12 17:34:00
 
        ### Note that the default locale may not support full-length day/month names, so you may need to set a specific locale for this to work.
 
        ```
-             Date.parse "Thursday, 1 October '98" (Date_Time_Formatter.from "dddd, d MMMM ''yy" Locale.uk) == (Date.new 1998 10 01)
+             Date.parse "Thursday, 1 October '98" (Date_Time_Formatter.from "dddd, d MMMM ''yy" Locale.uk)
        ```
+
+       Returns a Date
+
+             1998-10-01
 
        ### Omitting the day will yield the first day of the month.
 
        ```
-             Date.parse "2021-10" "yyyy-MM" == (Date.new 2021 10 01)
+             Date.parse "2021-10" "yyyy-MM"
        ```
+
+       Returns a Date
+
+             2021-10-01
 
        ### Omitting the year will yield the current year.
 
        ```
-             Date.parse "10-12" "MM-dd" == (Date.new (Date.today.year) 10 12)
+             Date.parse "10-12" "MM-dd"
        ```
+
+       Returns a Date, such as
+
+             2027-10-12
 
        ### Parsing a two-digit year with a custom base year.
 
        ```
-             Date.parse "1 Nov '95" "d MMM ''yy{2099}" == (Date.new 2095 11 01)
+             Date.parse "1 Nov '95" "d MMM ''yy{2099}"
        ```
+
+       Returns a Date
+
+             2095-11-01
 
        ## Remarks
 
@@ -175,19 +213,46 @@ type Date_Time_Formatter
        optional sections.
 
        ## Examples
-       ### Parsing a date in the ISO week date format
+       ### Parse a date given by its week and the number of its day.
 
        ```
-             Date.parse "1976-W53-6" (Date_Time_Formatter.from_iso_week_date_pattern "YYYY-'W'WW-d") == (Date.new 1977 01 01)
-             Date.parse "1978-W01, Mon" (Date_Time_Formatter.from_iso_week_date_pattern "YYYY-'W'WW, eee") == (Date.new 1978 01 02)
-             Date_Time.parse "1978-W01-4 12:34:56" (Date_Time_Formatter.from_iso_week_date_pattern "YYYY-'W'WW-d HH:mm:ss") == (Date_Time.new 1978 01 05 12 34 56)
+             Date.parse "1976-W53-6" (Date_Time_Formatter.from_iso_week_date_pattern "YYYY-'W'WW-d")
        ```
+
+       Returns a Date
+
+             1977-01-01
+
+       ### Parse a date given by its week and the name of its day.
+
+       ```
+             Date.parse "1978-W01, Mon" (Date_Time_Formatter.from_iso_week_date_pattern "YYYY-'W'WW, ddd")
+       ```
+
+       Returns a Date
+
+             1978-01-02
+
+       ### Parse a date and time given by the week.
+
+       ```
+             Date_Time.parse "1978-W01-4 12:34:56" (Date_Time_Formatter.from_iso_week_date_pattern "YYYY-'W'WW-d HH:mm:ss")
+       ```
+
+       Returns a Date_Time
+
+             1978-01-05 12:34:56
 
        ### Omitting the day of the week will result in the first day of that week.
 
        ```
-             Date.parse "1978-W01" (Date_Time_Formatter.from_iso_week_date_pattern "YYYY-'W'WW") == (Date.new 1978 01 02)
+             Date.parse "1978-W01" (Date_Time_Formatter.from_iso_week_date_pattern "YYYY-'W'WW")
        ```
+
+       Returns a Date
+
+             1978-01-02
+
     from_iso_week_date_pattern : Text -> Locale -> Date_Time_Formatter ! Date_Time_Format_Parse_Error
     from_iso_week_date_pattern pattern:Text locale:Locale=Locale.default =
         used_locale = if locale == Locale.default then Locale.us else locale

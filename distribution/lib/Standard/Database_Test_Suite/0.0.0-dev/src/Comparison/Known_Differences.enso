@@ -218,7 +218,7 @@ type Known_Differences
         list.append (Known_Difference.Value "[i] * 4" ["SQLite"] overflow_cut "5 | Nothing; warnings: Arithmetic_Overflow" "5 | 9223372036854775807; warnings: none")
 
         domain = "A number that has no result stops the query."
-        list.append (Known_Difference.Value "asin([g])" ["DuckDB", "PostgreSQL"] domain "a result" "error: SQL_Error")
+        list.append (Known_Difference.Value "asin([g])" ["PostgreSQL"] domain "a result" "error: SQL_Error")
 
         ms_scale = "SQL Server keeps 38 digits of a result, and cuts decimal places to have room for larger numbers."
         list.append (Known_Difference.Value "[x] * [y]" ["SQL Server"] ms_scale "1 | 2.46913578" "1 | 2.469136")

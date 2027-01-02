@@ -31,11 +31,12 @@ type Project_Description
              Project_Description.new
        ```
 
-       ### Get the project description for the `Standard.Visualizations` project.
+       ### Get the project description for the `Standard.Visualization` project.
 
        ```
-             Project_Description.new Standard.Visualizations
+             import Standard.Visualization
 
+             Project_Description.new Standard.Visualization
        ```
 
        ### Get the project description for the `Standard.Base` project from the
@@ -69,6 +70,11 @@ type Project_Description
        ```
              enso_project.root
        ```
+
+       Returns a File, such as
+
+             (File.Value /home/user/projects/Demo)
+
     root : File
     root self = File.new self.root_path
 
@@ -85,6 +91,11 @@ type Project_Description
        ```
              enso_project.data
        ```
+
+       Returns a File, such as
+
+             (File.Value /home/user/projects/Demo/data)
+
     data : File
     data self = self.root / "data"
 
@@ -100,6 +111,11 @@ type Project_Description
        ```
              enso_project.name
        ```
+
+       Returns a Text, such as
+
+             "Demo"
+
     name : Text
     name self = self.n
 
@@ -115,6 +131,11 @@ type Project_Description
        ```
              enso_project.namespace
        ```
+
+       Returns a Text, such as
+
+             "local"
+
     namespace : Text
     namespace self = self.ns
 
@@ -139,5 +160,10 @@ type Project_Description
    ```
          enso_project
    ```
+
+   Returns a Project_Description, such as
+
+         (Project_Description.Value /home/user/projects/Demo local Demo)
+
 enso_project -> Project_Description ! Module_Not_In_Package_Error =
     Runtime_Helpers.enso_project_builtin Nothing

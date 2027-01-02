@@ -1,8 +1,6 @@
 import type { CopiedNode } from '@/components/GraphEditor/copiedNode'
 import * as Ast from 'ydoc-shared/ast'
-
-/** A `# → value` line: an example's stated result, shown but never pasted. */
-export const RESULT_LINE = /^\s*#\s*→/
+import { ensoMarkdownParser } from 'ydoc-shared/ast/ensoMarkdown'
 
 /**
  * Vertical distance between the pasted nodes of an example: `DEFAULT_NODE_SIZE.y` (32, in
@@ -11,13 +9,43 @@ export const RESULT_LINE = /^\s*#\s*→/
  */
 const NODE_STEP = 56
 
-/** The example's code without its result line(s). */
+/** The lines without `most` of the indentation that all the non-blank ones share. */
+function withoutSharedIndent(lines: string[], most = 0): string[] {
+  const indents = lines.filter((line) => line.trim()).map((line) => line.search(/\S/))
+  const cut = indents.length ? Math.min(...indents) - most : 0
+  return cut > 0 ? lines.map((line) => line.slice(cut)) : lines
+}
+
+/** The example's code, as it is copied. */
 export function exampleCodeText(code: string): string {
-  return code
-    .split('\n')
-    .filter((line) => !RESULT_LINE.test(line))
-    .join('\n')
-    .trim()
+  return withoutSharedIndent(code.split('\n')).join('\n').trim()
+}
+
+/**
+ * Documentation Markdown with the code of each fenced block flush with its fence: doc comments
+ * indent it by however much their source happens to. The help panel and the docs site both show it
+ * so.
+ */
+export function dedentFencedCode(markdown: string): string {
+  const replacements: { from: number; to: number; text: string }[] = []
+  ensoMarkdownParser.parse(markdown).iterate({
+    enter: (node) => {
+      if (node.name !== 'FencedCode') return
+      const column = node.from - (markdown.lastIndexOf('\n', node.from - 1) + 1)
+      const code = node.node.getChild('CodeText')
+      if (!code) return false
+      // `CodeText` starts after its first line's indentation; take that line whole.
+      const from = markdown.lastIndexOf('\n', code.from - 1) + 1
+      const lines = markdown.slice(from, code.to).split('\n')
+      replacements.push({ from, to: code.to, text: withoutSharedIndent(lines, column).join('\n') })
+      return false
+    },
+  })
+  let result = markdown
+  for (const { from, to, text } of replacements.reverse()) {
+    result = result.slice(0, from) + text + result.slice(to)
+  }
+  return result
 }
 
 function hasInvalid(ast: Ast.Ast): boolean {

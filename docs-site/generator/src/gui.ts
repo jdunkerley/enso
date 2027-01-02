@@ -11,7 +11,7 @@ export {
   type DocumentationData,
 } from '$/providers/openedProjects/suggestionDatabase/documentation'
 export type { GroupInfo } from '$/providers/openedProjects/suggestionDatabase/groupInfo'
-export { RESULT_LINE, exampleToNodes } from '@/components/ComponentHelp/examples'
+export { dedentFencedCode, exampleToNodes } from '@/components/ComponentHelp/examples'
 export { extractMetadata, type DocumentationMetadata } from '@/components/ComponentHelp/metadata'
 export {
   KNOWN_SECTIONS,
@@ -33,6 +33,7 @@ export {
   memberSegment,
   type ApiPathEntry,
 } from 'enso-common/src/docsSite/apiPath'
+export * as Ast from 'ydoc-shared/ast'
 export { ensoMarkdownParser } from 'ydoc-shared/ast/ensoMarkdown'
 export { prerenderMarkdown } from 'ydoc-shared/ast/prerenderMarkdown'
 export type {
