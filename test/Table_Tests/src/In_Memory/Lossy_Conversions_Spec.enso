@@ -113,6 +113,14 @@ add_specs suite_builder =
             with_a_decimal.value_type . should_equal Value_Type.Float
             with_a_decimal.to_vector . should_equal [1.5, Number.positive_infinity, 2.5]
 
+        group_builder.specify "should keep whole numbers exact when a Float column becomes Decimal" <|
+            max = 9223372036854775807
+            column = Column.from_vector "X" [1.5, 2^70, max, 7, Nothing, Decimal.new "2.5"]
+            column.value_type . is_decimal . should_be_true
+            column.to_vector . should_equal [1.5, 2^70, max, 7, Nothing, 2.5]
+            # Nothing is lost, so what was said of it as a Float column no longer holds.
+            Problems.assume_no_problems column
+
         group_builder.specify "should not be reported when numeric operation mixes Float and Integer" <|
             t = table_builder [["A", [y]], ["B", [1.0]]]
             a = t.at "A"

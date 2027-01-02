@@ -64,6 +64,12 @@ add_specs suite_builder =
             t1.parse type=Value_Type.Float on_problems=..Ignore . at "x" . to_vector . should_equal [Nothing, Nothing, 1]
             Data_Formatter.Value.parse huge Value_Type.Float on_problems=..Ignore . should_equal Nothing
 
+        group_builder.specify "should not count a number it refuses when choosing the separators" <|
+            huge = "1" + ",000".repeat 103
+            t = Table.new [["x", [huge, "1,5"]]] . parse type=Value_Type.Float
+            t.at "x" . to_vector . should_equal [Nothing, 1.5]
+            Problems.expect_only_warning Invalid_Format t
+
         group_builder.specify "should warn of lost precision exactly when no Float is the number" <|
             parse text = Table.new [["x", [text]]] . parse type=Value_Type.Float
             check text value lossy =
