@@ -1,0 +1,12 @@
+Enso
+Copyright 2020 - 2027 New Byte Order sp. z o. o.
+
+'GeographicLib-Java', licensed under the MIT, is distributed with the Geo.
+The license file can be found at `licenses/MIT`.
+Copyright notices related to this dependency can be found in the directory `net.sf.geographiclib.GeographicLib-Java-2.2`.
+
+
+'jts-core', licensed under the Eclipse Public License, Version 2.0, is distributed with the Geo.
+The license information can be found along with the copyright notices.
+Copyright notices related to this dependency can be found in the directory `org.locationtech.jts.jts-core-1.20.0`.
+

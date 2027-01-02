@@ -85,35 +85,20 @@ type AWS
           request. Defaults to the region and service parsed from the URI.
 
        ## Returns
-       - A new table with the group_by columns as well as any aggregate columns.
+       - The response, decoded as `response_format` says.
 
        ## Examples
-       ### Count all the rows
+       ### Invoke a Lambda function with a JSON body.
 
        ```
-             table = Table.from_rows ["Name","Location"] [["John", "Massachusetts"],["Paul","London"]]
-             grouped = table.aggregate columns=[Aggregate_Column.Count]
+             from Standard.AWS import AWS
+
+             uri = "https://lambda.eu-west-2.amazonaws.com/2015-03-31/functions/my_function/invocations"
+             response = AWS.signed_post uri (..Json (JS_Object.from_pairs [["name", "John"]]))
        ```
 
-       Returns a Table
+       Returns a Response
 
-                | Count |
-                |-------|
-                | 2     |
-
-       ### Group by the Key column, count the rows
-
-       ```
-             table = Table.from_rows ["Name","Location"] [["John", "Massachusetts"],["Paul","London"]]
-             grouped = table.aggregate ["Name"] [Aggregate_Column.Count]
-       ```
-
-       Returns a Table
-
-                | Name | Count |
-                |------|-------|
-                | John | 1     |
-                | Paul | 1     |
     @uri (Text_Input)
     @method HTTP_Method.default_post_widget
     @headers (Widget.from Header)

@@ -70,6 +70,11 @@ type Header
 
              example_new = Header.new "My_Header" "my header's value"
        ```
+
+       Returns a Header
+
+             (Header.Value "My_Header" "my header's value")
+
     new : Text -> Text | Enso_Secret | Derived_Secret_Value -> Header
     new name:Text value:(Text | Enso_Secret | Derived_Secret_Value) =
         Header.Value name value
@@ -90,6 +95,11 @@ type Header
 
              example_accept = Header.accept "my_field"
        ```
+
+       Returns a Header
+
+             (Header.Value "Accept" "my_field")
+
     accept : Text -> Header
     accept value = Header.Value "Accept" value
 
@@ -106,6 +116,11 @@ type Header
 
              example_accept_all = Header.accept_all
        ```
+
+       Returns a Header
+
+             (Header.Value "Accept" "*/*")
+
     accept_all : Header
     accept_all = Header.accept "*/*"
 
@@ -126,6 +141,11 @@ type Header
 
              example_auth = Header.authorization "foo"
        ```
+
+       Returns a Header
+
+             (Header.Value "Authorization" "foo")
+
     authorization : Text | Enso_Secret | Derived_Secret_Value -> Header
     authorization (value : Text | Enso_Secret | Derived_Secret_Value) = Header.Value "Authorization" value
 
@@ -146,6 +166,11 @@ type Header
 
              example_auth_basic = Header.authorization_basic "user" "pass"
        ```
+
+       Returns a Header
+
+             (Header.Value "Authorization" "Basic dXNlcjpwYXNz")
+
     authorization_basic : Text | Enso_Secret | Derived_Secret_Value -> Text | Enso_Secret | Derived_Secret_Value -> Header
     authorization_basic (user : Text | Enso_Secret | Derived_Secret_Value) (pass : Text | Enso_Secret | Derived_Secret_Value) =
         pair = (Derived_Secret_Value.from user) + (Derived_Secret_Value.from ":") + (Derived_Secret_Value.from pass)
@@ -183,6 +208,11 @@ type Header
 
              example_content_type = Header.content_type "my_type"
        ```
+
+       Returns a Header
+
+             (Header.Value "Content-Type" "my_type")
+
     @value content_type_widget
     content_type : Text -> Encoding | Nothing -> Header
     content_type value:Text encoding:(Encoding | Nothing)=Nothing =
@@ -202,6 +232,11 @@ type Header
 
              example_app_json = Header.application_json
        ```
+
+       Returns a Header
+
+             (Header.Value "Content-Type" "application/json")
+
     application_json : Header
     application_json = Header.content_type "application/json"
 
@@ -218,6 +253,11 @@ type Header
 
              example_app_octet = Header.application_octet_stream
        ```
+
+       Returns a Header
+
+             (Header.Value "Content-Type" "application/octet-stream")
+
     application_octet_stream : Header
     application_octet_stream = Header.content_type "application/octet-stream"
 
@@ -234,6 +274,11 @@ type Header
 
              example_app_x_www = Header.application_x_www_form_urlencoded
        ```
+
+       Returns a Header
+
+             (Header.Value "Content-Type" "application/x-www-form-urlencoded")
+
     application_x_www_form_urlencoded : Header
     application_x_www_form_urlencoded = Header.content_type "application/x-www-form-urlencoded"
 
@@ -254,6 +299,11 @@ type Header
 
              example_multipart = Header.multipart_form_data
        ```
+
+       Returns a Header
+
+             (Header.Value "Content-Type" "multipart/form-data")
+
     multipart_form_data : Text -> Header
     multipart_form_data (boundary:Text="") =
         if boundary == "" then Header.content_type "multipart/form-data" else
@@ -272,6 +322,11 @@ type Header
 
              example_header_text_plain = Header.text_plain
        ```
+
+       Returns a Header
+
+             (Header.Value "Content-Type" "text/plain")
+
     text_plain : Header
     text_plain = Header.content_type "text/plain"
 

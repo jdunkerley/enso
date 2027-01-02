@@ -34,6 +34,8 @@ breakpoint -> Nothing = @Builtin_Method "Debug.breakpoint"
    ### Evaluating the expression 1 + 1 and assigning it to a value.
 
    ```
+         import Standard.Base.Runtime.Debug
+
          result = Debug.eval "1 + 1"
    ```
 
