@@ -99,8 +99,9 @@ A saved choice is kept while something further out keeps it from showing.
 - It is never `… +1`: when only one item would be left over, that one is shown.
   This goes for the rows and the pop-up too.
 - The user can make the node wider by dragging its right edge. The line then
-  shows as many items as fit. The width is kept with the node's height, and
-  applies on one line only, as the height does.
+  shows as many items as fit, and as much of a long text that is cut. The width
+  is kept with the node's height, and applies on one line only, as the height
+  does.
 - Only vector literals are cut. A variable or `0.up_to 10` is one value, and is
   shown as today.
 
@@ -123,10 +124,10 @@ In an open node a list has at most 16 rows (200 until the owner tried it). A
 longer one ends with a `… +N` row, which opens the pop-up at the first item
 after them. "Add item" and "Paste" add after the last item of the list, and an
 item dropped at the end of the rows goes after the last row; when that is not
-drawn, the pop-up opens at it. The pop-up draws 200 at a time, with a "Show 200
-more" row at its end and a "Show 200 before" row at its start: the page it is on
-is local to it and not saved. So the size of a node never depends on how far
-someone has paged. No widget is created for an item that is not drawn.
+drawn, the pop-up opens at it. The pop-up scrolls through the whole list, and
+draws only the rows near those in sight (it drew 200 at a time, with buttons for
+the others, until the owner tried it). No widget is created for an item that is
+not drawn.
 
 ### Pasting many values
 

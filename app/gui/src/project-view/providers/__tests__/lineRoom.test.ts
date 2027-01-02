@@ -1,6 +1,6 @@
 /** @file How many items the lists on one line draw in a node that the user made wider. */
 import { ITEMS_ON_ONE_LINE, itemsDrawn } from '$/providers/openedProjects/graph/argumentRows'
-import { useLineRoom, type FittedWidths, type LineList } from '@/providers/lineRoom'
+import { useLineRoom, type FittedWidths, type LineList, type LineText } from '@/providers/lineRoom'
 import { expect, onTestFinished, test } from 'vitest'
 import { effectScope, nextTick, reactive, ref, shallowRef } from 'vue'
 
@@ -165,4 +165,130 @@ test('an item known to have no room is not drawn to find that out again', async 
   const before = timesMeasured()
   await give(901)
   expect(timesMeasured() - before).toBe(1)
+})
+
+/** A line that starts with `HEAD`, then has these parts in order: a list of items, or a text's full width. */
+function lineOfTexts(...parts: (number[] | number)[]) {
+  const width = ref<number>()
+  const line = document.createElement('div')
+  const fitted = shallowRef<FittedWidths>()
+  const scope = effectScope()
+  onTestFinished(() => scope.stop())
+  const texts: LineText[] = []
+  const lists: LineList[] = []
+  for (const part of parts) {
+    const element = line.appendChild(document.createElement('span'))
+    if (typeof part === 'number') {
+      const text: LineText = {
+        atLeast: 300,
+        full: ref(part),
+        limit: ref(),
+        measure: () => Math.min(text.full.value, text.limit.value ?? 300),
+        element: () => element,
+      }
+      texts.push(text)
+    } else {
+      const limit = ref(ITEMS_ON_ONE_LINE)
+      const drawn = () => itemsDrawn(part.length, limit.value)
+      lists.push({
+        ids: () => part.map((_, i) => `${i}`),
+        limit,
+        keyOf: (i) => `${i}`,
+        element: () => element,
+        measure: () => ({
+          items: part.slice(0, drawn()),
+          separator: SEPARATOR,
+          count: drawn() < part.length ? COUNT : undefined,
+          buttons: 0,
+        }),
+      })
+    }
+  }
+  const measure = () => {
+    let sum = HEAD
+    for (const text of texts) sum += text.measure()
+    for (const list of lists) {
+      const { items, count } = list.measure()!
+      sum += items.reduce((a, b) => a + b, 0) + SEPARATOR * (items.length - 1) + (count ?? 0)
+    }
+    return sum
+  }
+  const room = scope.run(() =>
+    useLineRoom({
+      width: () => width.value,
+      measure,
+      measured: () => undefined,
+      isSelected: () => false,
+      onFitted: (widths) => (fitted.value = widths),
+    }),
+  )!
+  for (const list of lists) room.add(list)
+  for (const text of texts) room.addText(text)
+  return {
+    room,
+    measure,
+    fitted,
+    texts,
+    give: async (to: number | undefined) => {
+      width.value = to
+      await nextTick()
+      await room.settled()
+      return [
+        ...texts.map((text) => text.measure()),
+        ...lists.map((list) => list.measure()!.items.length),
+      ]
+    },
+  }
+}
+
+test('a long text shows as much as there is room for, and never less than before', async () => {
+  const { give, room, measure, fitted } = lineOfTexts(800)
+  const line = measure()
+  expect(room.canShowMore.value).toBe(true)
+  expect(await give(600)).toEqual([550])
+  expect(measure()).toBe(600)
+  expect(fitted.value).toEqual({ given: 600, content: 600, line })
+  expect(await give(2000)).toEqual([800])
+  expect(fitted.value).toEqual({ given: 2000, content: 850, line })
+  expect(await give(100)).toEqual([300])
+  expect(await give(600)).toEqual([550])
+  expect(await give(undefined)).toEqual([300])
+  expect(fitted.value).toBeUndefined()
+})
+
+test('a text that is not cut has nothing more to show', async () => {
+  const { give, room } = lineOfTexts(200)
+  expect(room.canShowMore.value).toBe(false)
+  expect(await give(600)).toEqual([200])
+})
+
+test('of two texts, the first gets the room first', async () => {
+  const { give } = lineOfTexts(500, 500)
+  expect(await give(750)).toEqual([400, 300])
+  expect(await give(950)).toEqual([500, 400])
+  expect(await give(750)).toEqual([400, 300])
+})
+
+test('a text before a list gets the room before it, and one after it what the list leaves', async () => {
+  const before = lineOfTexts(400, even(6))
+  const line = before.measure()
+  expect(await before.give(line + 90)).toEqual([390, 3])
+  expect(await before.give(line + 110)).toEqual([400, 3])
+  expect(await before.give(line + 1000)).toEqual([400, 6])
+  const after = lineOfTexts(even(6), 400)
+  expect(await after.give(line + 65)).toEqual([305, 4])
+  expect(await after.give(line + 1000)).toEqual([400, 6])
+  expect(await after.give(line + 65)).toEqual([305, 4])
+})
+
+test('a text that is typed in, and so drawn wider, is not taken for a longer line', async () => {
+  const { give, texts, fitted, measure } = lineOfTexts(800)
+  const line = measure()
+  await give(360)
+  const text = texts[0]!
+  const { measure: drawn } = text
+  text.measure = () => Math.max(400, drawn())
+  await give(370)
+  expect(text.limit.value).toBe(320)
+  expect(fitted.value).toEqual({ given: 370, content: 370, line })
 })

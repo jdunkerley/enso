@@ -1,16 +1,20 @@
 <script setup lang="ts">
 /**
  * @file The pop-up of a list that has no place for rows in its node (the node, or the call that holds
- * the list, is on one line): the same rows, eight of them in sight, below the list. Each edit in it
- * applies at once. It closes on Escape and on a press outside it, and keeps the keyboard focus. What
+ * the list, is on one line): the same rows, eight of them in sight, below the list. It scrolls through
+ * the whole list, and draws only what is near (see `listWindow.ts`). Each edit in it applies at once. It closes on Escape and on a press outside it, and keeps the keyboard focus. What
  * is drawn in it takes no edges.
  */
 import { useCurrentProject } from '$/components/WithCurrentProject.vue'
-import { itemsDrawn, POPUP_PAGE } from '$/providers/openedProjects/graph/argumentRows'
 import { WidgetEditHandler } from '$/providers/openedProjects/widgetRegistry/editHandler'
 import { isEditableElement, isTextControl, isTextControlShortcut } from '$/utils/event'
 import { APART_FROM_NODE_ATTRIBUTE, graphBindings } from '@/bindings'
 import ListRows from '@/components/GraphEditor/widgets/WidgetVector/ListRows.vue'
+import {
+  MAX_WHOLE,
+  ROW_INDEX_ATTRIBUTE,
+  useListWindow,
+} from '@/components/GraphEditor/widgets/WidgetVector/listWindow'
 import { isListPaste } from '@/components/GraphEditor/widgets/WidgetVector/listPaste'
 import { popupStyles } from '@/components/GraphEditor/widgets/WidgetSelection/styles'
 import { modKey, useEvent } from '@/composables/events'
@@ -21,7 +25,17 @@ import { providePopoverRoot, usePopoverRoot } from '@/providers/popoverRoot'
 import type { PortId } from '@/providers/portInfo'
 import type { Ast } from '@/util/ast'
 import { targetIsOutside } from '@/util/autoBlur'
-import { computed, nextTick, onMounted, ref, shallowRef, toRef, useTemplateRef, watch } from 'vue'
+import {
+  computed,
+  nextTick,
+  onMounted,
+  ref,
+  shallowRef,
+  toRef,
+  useTemplateRef,
+  watch,
+  type ComponentPublicInstance,
+} from 'vue'
 
 const props = defineProps<{
   port: PortId
@@ -43,13 +57,11 @@ const emit = defineEmits<{
   dropInsert: [index: number, payload: string]
 }>()
 
-/** Drawn around the last item when the end of a long list is shown: fewer than a page, as each costs. */
-const TAIL = 40
-
 const popoverRoot = usePopoverRoot()
 const { module } = useCurrentProject()
 const navigator = injectGraphNavigator(true)
 const root = useTemplateRef<HTMLElement>('root')
+const rows = useTemplateRef<ComponentPublicInstance>('rows')
 const availableHeight = ref<number>()
 const { floatingStyles } = popupStyles(
   toRef(props, 'anchor'),
@@ -62,47 +74,38 @@ const maxHeight = computed(() =>
   : {},
 )
 
-// === The items drawn: a window of `POPUP_PAGE`, which "Show 200 more" and "before" move ===
+// === The items drawn ===
 
-const scroller = () => root.value?.querySelector<HTMLElement>('.DraggableList')
-const tailStart = () => Math.max(0, props.items.length - TAIL)
-// (A few items more than asked for are drawn rather than left behind a button.)
-const first = ref(props.startAt <= TAIL ? 0 : Math.min(props.startAt, tailStart()))
-/** The index of the first item drawn. Items may be removed from under the window. */
-const start = computed(() => {
-  const from = first.value < props.items.length ? first.value : tailStart()
-  // Never only one before it.
-  return from === 1 ? 0 : from
+const scroller = computed(() =>
+  (rows.value?.$el as HTMLElement | undefined)?.querySelector<HTMLElement>(
+    ':scope > .DraggableList',
+  ),
+)
+/** As wide as the widest item so far: it does not get wider and narrower as the list is scrolled. */
+const minWidth = ref<string>()
+const ids = computed(() => props.items.map(({ id }) => id))
+const list = useListWindow({
+  ids: () => ids.value,
+  scroller,
+  startAt: props.startAt,
 })
 
-/** Draw the items from `index` on, then bring the item `inSight` to the top or the bottom. */
-async function showFrom(index: number, inSight: number, edge: 'top' | 'bottom') {
-  first.value = index
-  await nextTick()
-  // Only the list is scrolled, never what the pop-up is in: `scrollIntoView` would.
-  const list = scroller()
-  const row = list?.querySelectorAll<HTMLElement>(':scope > li')[inSight - start.value]
-  if (!list || !row) return
-  const top = row.offsetTop - list.offsetTop
-  list.scrollTop = edge === 'top' ? top : top + row.offsetHeight - list.clientHeight + 8
-}
-function showMore() {
-  const next = start.value + POPUP_PAGE
-  void showFrom(next, next, 'top')
-}
-function showBefore() {
-  void showFrom(Math.max(0, start.value - POPUP_PAGE), start.value - 1, 'bottom')
-}
+watch(
+  list.drawn,
+  () => {
+    if (root.value && props.items.length > MAX_WHOLE)
+      minWidth.value = `${Math.max(parseFloat(minWidth.value ?? '0'), root.value.offsetWidth)}px`
+  },
+  { flush: 'post' },
+)
 
 /**
  * The user has just added items after the last: bring them into sight. (Not for those that another
- * client adds: the item that is being edited would go out of sight, and what was typed with it.)
+ * client adds: the list stays where the user is.)
  */
 async function showLast() {
   await nextTick()
-  const { length } = props.items
-  const isDrawn = itemsDrawn(length - start.value, POPUP_PAGE) === length - start.value
-  await showFrom(isDrawn ? start.value : tailStart(), length - 1, 'bottom')
+  await list.show(props.items.length - 1, 'bottom')
 }
 
 // === Editing ===
@@ -154,7 +157,7 @@ onMounted(async () => {
   interaction.value.start()
   await nextTick()
   focusRoot()
-  if (props.startAt > 0) await showFrom(first.value, props.startAt, 'top')
+  if (props.startAt > 0) await list.show(props.startAt, 'top')
 })
 
 // === The keyboard ===
@@ -173,15 +176,74 @@ function keepFocus(event?: FocusEvent) {
   })
 }
 watch(
-  () => [props.items, start.value],
+  () => props.items,
   () => keepFocus(),
 )
 
-function focusControl(which: 'first' | 'last') {
-  const controls = [
-    ...(root.value?.querySelectorAll<HTMLElement>('button, input, [contenteditable="true"]') ?? []),
+const controlsOf = (element: HTMLElement | null | undefined) =>
+  [
+    ...(element?.querySelectorAll<HTMLElement>('button, input, [contenteditable="true"]') ?? []),
   ].filter((control) => control.checkVisibility({ visibilityProperty: true }))
+/** The first is that of the first item in sight: those before it may not be drawn. */
+function focusControl(which: 'first' | 'last') {
+  const controls = which === 'first' ? controlsOf(list.elementOf(list.firstInSight())) : []
+  if (controls.length === 0) controls.push(...controlsOf(root.value))
   controls.at(which === 'first' ? 0 : -1)?.focus()
+}
+
+const rowElementAt = (target: EventTarget | null) =>
+  target instanceof Element ?
+    target.closest<HTMLElement>(`.DraggableList > [${ROW_INDEX_ATTRIBUTE}]`)
+  : null
+const rowOf = (target: EventTarget | null) => {
+  const element = rowElementAt(target)
+  return element && root.value?.contains(element) ?
+      Number(element.getAttribute(ROW_INDEX_ATTRIBUTE))
+    : undefined
+}
+/** What the user works in stays drawn when it is scrolled out of sight, with what is typed in it. */
+function keepRow(event: Event) {
+  const row = rowOf(event.target)
+  if (row != null) list.keep(row)
+}
+
+/**
+ * The arrows, Page Up and Down, Home and End: on a button of an item they go to that of another item,
+ * and elsewhere they scroll the list. Returns whether the key was one of them.
+ */
+function moveByKey(event: KeyboardEvent): boolean {
+  if (event.defaultPrevented || event.shiftKey || event.altKey || modKey(event)) return false
+  const element = scroller.value
+  if (!element || isEditableElement(event.target)) return false
+  const page = Math.max(1, Math.floor(element.clientHeight / list.rowPitch) - 1)
+  const { length } = props.items
+  const by: Record<string, number> = {
+    ArrowDown: 1,
+    ArrowUp: -1,
+    PageDown: page,
+    PageUp: -page,
+    End: length,
+    Home: -length,
+  }
+  const rows = by[event.key]
+  if (rows == null) return false
+  event.preventDefault()
+  const row = rowOf(document.activeElement)
+  if (row != null) void focusRow(Math.min(Math.max(row + rows, 0), length - 1))
+  else if (event.key === 'End') void list.show(length - 1, 'bottom')
+  else if (event.key === 'Home') void list.show(0, 'top')
+  else element.scrollTop += rows * list.rowPitch
+  return true
+}
+/** Go on to the same control of another item, which may not be drawn yet. */
+async function focusRow(row: number) {
+  const from = rowElementAt(document.activeElement)
+  const at = controlsOf(from).indexOf(document.activeElement as HTMLElement)
+  await list.show(row, 'nearest')
+  const controls = controlsOf(list.elementOf(row))
+  // (An item may have fewer of them: the last is the one that removes it.)
+  const isLast = at === controlsOf(from).length - 1
+  ;(isLast ? controls.at(-1) : (controls[at] ?? controls.at(-1)))?.focus({ preventScroll: true })
 }
 
 /** Tab goes round in the pop-up: before its first control and after its last there is a stop. */
@@ -212,6 +274,7 @@ function onKeydown(event: KeyboardEvent) {
   // An `input` has its own undo.
   if (isTextControl(event.target) && isTextControlShortcut(event)) return
   if (undoAndRedo(event)) return
+  if (moveByKey(event)) return
   // "Select all" would select the text of the whole page.
   if (modKey(event) && event.key.toLowerCase() === 'a' && !isEditableElement(event.target))
     event.preventDefault()
@@ -248,7 +311,7 @@ useEvent(
       role="dialog"
       :aria-label="name ? `Items of ${name}` : 'Items of the list'"
       tabindex="-1"
-      :style="[floatingStyles, maxHeight]"
+      :style="[floatingStyles, maxHeight, { minWidth }]"
       @keydown="onKeydown"
       @focusout="keepFocus"
       @pointerdown.stop
@@ -260,11 +323,16 @@ useEvent(
         <template v-if="name">{{ name }}: </template
         >{{ items.length === 1 ? '1 item' : `${items.length} items` }}
       </div>
-      <div class="body">
+      <div
+        class="body"
+        @scroll.capture.passive="list.scrolled()"
+        @focusin="keepRow"
+        @pointerdown.capture="keepRow"
+      >
         <ListRows
+          ref="rows"
           :items="items"
-          :start="start"
-          :limit="POPUP_PAGE"
+          :window="list.drawn.value"
           showHandles
           inPopup
           @addItem="emit('addItem')"
@@ -275,28 +343,6 @@ useEvent(
         >
           <template #default="{ item }">
             <slot :item="item" :interaction="interaction" />
-          </template>
-          <template #first>
-            <button
-              v-if="start > 0"
-              key="before"
-              type="button"
-              class="showMore clickable"
-              @click="showBefore"
-            >
-              Show {{ Math.min(start, POPUP_PAGE) }} before
-            </button>
-          </template>
-          <template #more="{ hidden }">
-            <button
-              v-if="hidden > 0"
-              key="more"
-              type="button"
-              class="showMore clickable"
-              @click="showMore"
-            >
-              Show {{ Math.min(hidden, POPUP_PAGE) }} more
-            </button>
           </template>
         </ListRows>
       </div>
@@ -356,17 +402,5 @@ useEvent(
   align-self: stretch;
   padding-top: 4px;
   border-top: 1px solid rgb(0 0 0 / 0.12);
-}
-
-.showMore {
-  height: var(--node-port-height);
-  padding: 0 8px;
-  border-radius: var(--node-port-border-radius);
-  color: inherit;
-  font-family: var(--font-sans);
-  font-size: 12px;
-  &:hover {
-    background-color: rgb(0 0 0 / 0.06);
-  }
 }
 </style>

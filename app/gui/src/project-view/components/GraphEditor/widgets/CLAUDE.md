@@ -586,11 +586,28 @@ as fit on a node made wider), in rows, or in a pop-up below it (see
   (`APART_FROM_NODE_ATTRIBUTE`): `isNodeClick` is false in it.
 - A new item of a list of unknown type is like the others, a text or a number
   (`itemLikeOthers`), since `_` cannot be typed into.
-- It draws `POPUP_PAGE` items at a time, from `start` on, with "Show 200 before"
-  and "more". `ListRows.vue` takes and emits indexes of the whole list. It goes
-  to what this user adds at the end (`showLast`, called after the edit), never
-  to what another client adds: an item that is being edited would go out of it,
-  and what was typed with it.
+- **It scrolls through the whole list and draws only the rows near those in
+  sight** (`listWindow.ts`; up to `MAX_WHOLE` items are drawn whole). What is
+  not drawn is left free by `.space` elements, from the heights that were
+  measured, or that of one line. `ListRows.vue` takes the window, and emits
+  indexes of the whole list: never use the index of an element.
+  - The row last used (`keep`) stays drawn with those beside it, wherever the
+    list is scrolled to: what is typed in it, its menu and the focus live in it.
+  - The browser keeps what is in sight in place when rows above change
+    (`overflow-anchor`, off while an item is dragged). Do not set `scrollTop`
+    for that: it ends a smooth scroll.
+  - Rows in a part of a list come and go without a transition, also in a drag:
+    one that leaves with a transition still takes its room.
+  - Each row says which it is, and of how many (`aria-posinset`,
+    `aria-setsize`), since most are not on the page.
+  - The arrows, Page Up and Down, Home and End scroll it, or go from a button of
+    an item to that of another (`moveByKey`). A list has its item scrolled to
+    with `show`, which puts it right once it is measured.
+  - It goes to what this user adds at the end (`showLast`, called after the
+    edit), never to what another client adds.
+- **A list of more than `MAX_ITEM_ROWS` items is never left to the plain
+  widgets**, also while its widget is asked for (`isLong`): they draw every
+  item, which took minutes for ten thousand.
 - **An edge over a list** is for the item it is over (`data-port-area`, on all
   of the item's line) or for none (`data-refuses-edges`, on the list): dropped
   on a bracket, the count or a button it would replace the whole list. An empty

@@ -13,8 +13,6 @@ export const ARGUMENT_ROWS_KEY = 'ArgumentRows'
 export const ITEMS_ON_ONE_LINE = 3
 /** The items of a list drawn in rows in the node. The others are in the pop-up. */
 export const MAX_ITEM_ROWS = 16
-/** The items that the pop-up of a list draws at a time. */
-export const POPUP_PAGE = 200
 
 /**
  * How many of `count` items are drawn where there is place for `limit`. Never all but one: that one takes

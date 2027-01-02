@@ -1,4 +1,4 @@
-/** @file How many items of a list a node shows, and how to get to the others: on its line, which the user can make longer, and in rows. */
+/** @file How many items of a list a node shows, and how to get to the others: on its line, which the user can make longer, and in rows; and how much of a long text. */
 import type EditorPageActions from 'integration-test/actions/EditorPageActions'
 import { expect, test, type Locator, type Page } from 'integration-test/base'
 import {
@@ -447,5 +447,103 @@ test.describe('A node made wider', () => {
     await expect(itemsOf(node).first()).toContainText('status')
     expect(await itemsOf(node).count()).toBeGreaterThanOrEqual(items)
     await expect(arrowOf(node)).toHaveCount(1)
+  })
+})
+
+test.describe('A long text in a node made wider', () => {
+  const URL = `https://example.org/${NAMES.join('/')}/customers.csv`
+  useMain(
+    `    text = Data.read '${URL}'
+    beside = 12
+    whole = Data.read '${URL}'
+    short = Data.read 'a.csv'
+    both = Data.read '${URL}' [${quoted(NAMES)}]
+    wide = Data.read '${URL}'
+`,
+    {
+      text: { position: { x: -16, y: 0 }, isCollapsed: true },
+      beside: { position: { x: 560, y: 0 } },
+      whole: { position: { x: 0, y: 100 } },
+      short: { position: { x: 0, y: 200 }, isCollapsed: true },
+      both: { position: { x: 0, y: 300 }, isCollapsed: true },
+      wide: { position: { x: 0, y: 400 }, isCollapsed: true, width: 600 },
+    },
+  )
+  const textOf = (node: Locator) => node.locator('.textValue').first()
+  const isCut = (node: Locator) =>
+    textOf(node).evaluate((element) => element.scrollWidth > element.clientWidth + 1)
+
+  test('shows as much as fits, makes room, and is as before when it is dragged back', async ({
+    page,
+    editorPage,
+  }) => {
+    await answer(page, 'text', 'whole', 'short')
+    const node = nodeAt(editorPage, 'text')
+    const beside = nodeAt(editorPage, 'beside')
+    // All of it shows already.
+    for (const name of ['whole', 'short']) {
+      await expect(rightHandle(nodeAt(editorPage, name))).toHaveCount(0)
+      expect(await isCut(nodeAt(editorPage, name))).toBe(false)
+    }
+    await expect.poll(() => widthOf(textOf(node))).toBeCloseTo(300, 0)
+    const [before, besideBefore] = [await widthOf(node), (await box(beside)).x]
+    await dragEdge(page, node, 200)
+    await expect.poll(() => widthOf(node)).toBeCloseTo(before + 200, 0)
+    await page.mouse.up()
+    await expect.poll(() => widthOf(textOf(node))).toBeCloseTo(500, -1)
+    expect(await isCut(node)).toBe(true)
+    await expect.poll(async () => (await box(beside)).x).toBeGreaterThan(besideBefore + 50)
+
+    await actions.clickAtBackground(page)
+    await resize(page, node, 600)
+    await expect.poll(() => isCut(node)).toBe(false)
+    await page.getByTestId('action:graph.undo').click()
+    await expect.poll(() => widthOf(textOf(node))).toBeCloseTo(500, -1)
+
+    await resize(page, node, -700)
+    await expect.poll(() => widthOf(textOf(node))).toBeCloseTo(300, 0)
+    await actions.clickAtBackground(page)
+    await expect.poll(() => widthOf(node)).toBeCloseTo(before, 0)
+    // It can be made wider again.
+    await expect(rightHandle(node)).toHaveCount(1)
+  })
+
+  test('selected and edited it keeps its width', async ({ page, editorPage }) => {
+    await answer(page, 'wide')
+    const node = nodeAt(editorPage, 'wide')
+    await expect.poll(() => widthOf(node)).toBeCloseTo(600, 0)
+    const shown = await widthOf(textOf(node))
+    expect(shown).toBeGreaterThan(400)
+    await node.click(ICON)
+    await page.waitForTimeout(800)
+    expect(await widthOf(textOf(node))).toBeCloseTo(shown, 0)
+    await textOf(node).click()
+    await page.keyboard.press('End')
+    await page.keyboard.insertText('?all')
+    await page.keyboard.press('Enter')
+    await actions.clickAtBackground(page)
+    await expect(node).toContainText('customers.csv?all')
+    await expect.poll(() => widthOf(textOf(node))).toBeCloseTo(shown, 0)
+    await expect.poll(() => widthOf(node)).toBeCloseTo(600, 0)
+    // A short one is drawn as it is.
+    await textOf(node).click()
+    await page.keyboard.press('ControlOrMeta+A')
+    await page.keyboard.insertText('a.csv')
+    await page.keyboard.press('Enter')
+    await actions.clickAtBackground(page)
+    await expect.poll(() => widthOf(textOf(node))).toBeLessThan(100)
+    await expect.poll(() => widthOf(node)).toBeCloseTo(600, 0)
+  })
+
+  test('gets the room before a list that comes after it', async ({ page, editorPage }) => {
+    await editorPage
+    const node = nodeAt(editorPage, 'both')
+    await expect(countOf(node)).toHaveCount(1)
+    await resize(page, node, 150)
+    await expect.poll(() => widthOf(textOf(node))).toBeCloseTo(450, -1)
+    await expect(itemsOf(node)).toHaveCount(3)
+    await resize(page, node, 900)
+    await expect.poll(() => isCut(node)).toBe(false)
+    await expect(itemsOf(node)).not.toHaveCount(3)
   })
 })

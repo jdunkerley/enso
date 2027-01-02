@@ -799,18 +799,23 @@ node's menu, `Mod+Alt+E`), and a list its items. The design is
   `ListRows.vue`. What is added, pasted or dropped where it is not drawn opens
   the pop-up at it (`showAdded`).
 - **A node made wider.** The right edge of a node can be dragged where that
-  shows more (`lineRoom.canShowMore`: a list on its line that is cut), and where
-  it was before. The width is saved as `position.w`, beside the height and under
-  the same rules (`setNodeWidth`, one undo step for a drag, kept in copies);
-  dragged to the width of its line or less, it is removed. A node is as wide as
-  it needs where that is more, and an open visualization may make it wider. In
-  rows, and with a function frame open, the width does not apply, and stays
-  saved. An older version of the IDE opens the file, and drops the width when it
-  saves it.
+  shows more (`lineRoom.canShowMore`: a list on its line that is cut, or a long
+  text, which is cut in a collapsed component only), and where it was before.
+  The width is saved as `position.w`, beside the height and under the same rules
+  (`setNodeWidth`, one undo step for a drag, kept in copies); dragged to the
+  width of its line or less, it is removed. A node is as wide as it needs where
+  that is more, and an open visualization may make it wider. In rows, and with a
+  function frame open, the width does not apply, and stays saved. An older
+  version of the IDE opens the file, and drops the width when it saves it.
   - `providers/lineRoom.ts` decides how many items each list draws: it adds and
     takes away items and measures the node, all before the browser paints. The
     first list on the line gets the room first. What only selecting the node
     adds to its line takes no item away.
+  - It also decides how much of each long text shows (`addText`, used by
+    `WidgetText`). A text before the lists gets the room first; one after a
+    list, or in an item of one, gets what the lists leave. A text knows its full
+    width, so nothing is tried out: what the texts are drawn wider is taken off
+    what is measured.
   - On such a node the handle and the remove button of an item are drawn over
     the separators beside it, while the pointer or the focus is on it
     (`DraggableList`'s `handlesOver`): they would take a third of the width.
