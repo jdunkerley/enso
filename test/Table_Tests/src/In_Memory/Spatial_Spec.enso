@@ -28,6 +28,10 @@ add_specs suite_builder = suite_builder.group "Spatial functions in memory" grou
         # The only column of geometries need not be named.
         points.st_geometry_type as="t" . at "t" . to_vector . should_equal ["POINT", "POINT"]
 
+    group_builder.specify "a shape over the whole world has no area" <|
+        world = Table.new [["w", ["POLYGON ((-180 -90, 180 -90, 180 90, -180 90, -180 -90))"]]] . st_from_wkt "w" "g"
+        world.st_area "g" "m2" . at "m2" . to_vector . should_equal [0]
+
     group_builder.specify "points go everywhere that geometries go" <|
         points = cities.st_point "lon" "lat" as="place"
         points.filter "city" (..Equal "Paris") . at "place" . to_vector . should_equal [Geometry.point 2.3522 48.8566]

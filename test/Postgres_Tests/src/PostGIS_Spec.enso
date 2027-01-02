@@ -7,6 +7,7 @@ import Standard.Table.Spatial_Table.Spatial_Table
 from Standard.Table.Errors import Coordinate_System_Mismatch
 
 from Standard.Database import all
+from Standard.Database.Errors import SQL_Error
 
 from Standard.Postgres import all
 
@@ -123,6 +124,14 @@ add_postgis_specs suite_builder details pending =
             both = (table.st_point "x" "y" "a" : Spatial_Table).st_point "x" "z" "b" : Spatial_Table
             [both.st_distance "a" "b" "m", table.st_area "g" "m", table.st_perimeter "g" "m"].each measured->
                 (measured:Table).at "m" . to_vector . map .is_nan . should_equal [True]
+
+        # DuckDB and memory give no area: PostGIS takes no edge of 180 degrees.
+        group_builder.specify "cannot measure a shape over the whole world, and says so" <|
+            world = connection.query (..Raw_SQL "SELECT ST_GeomFromText('POLYGON ((-180 -90, 180 -90, 180 90, -180 90, -180 -90))', 4326) AS g") : Spatial_Table
+            area = world.st_area "g" "m2"
+            r = if area.is_error then area else (area:Table).read
+            r.should_fail_with SQL_Error
+            r.catch.to_display_text . should_contain "Antipodal"
 
         group_builder.specify "says how to have PostGIS searched for" <|
             other = Database.connect details

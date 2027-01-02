@@ -11,7 +11,6 @@ import Standard.Table.Internal.Java_Exports
 
 from Standard.Database import all
 import Standard.Database.Dialects.Feature.Feature
-from Standard.Database.Errors import SQL_Error
 
 import Standard.Visualization.Geo_Map
 
@@ -130,16 +129,9 @@ add_specs suite_builder setup = if setup.is_feature_supported Feature.Spatial th
             areas.at 2 . should_equal 2455754.38 epsilon=0.1
             expect_numbers (wide.st_longitude "g" as="x") "x" [0, 0, 0] 0.000001
 
-        group_builder.specify "a shape over the whole world" <|
+        # Its area differs: see the specs of each engine.
+        group_builder.specify "the middle of a shape over the whole world" <|
             world = build [["wkt", ["POLYGON ((-180 -90, 180 -90, 180 90, -180 90, -180 -90))"]]] . st_from_wkt "wkt" "g" : Spatial_Table
-            area = world.st_area "g" "km2" ..Square_Kilometers
-            # Nothing of it is measured. PostGIS refuses an edge of 180 degrees of
-            # longitude, and says so.
-            if setup.prefix.contains "PostgreSQL" then
-                r = if area.is_error then area else (area:Table).read
-                r.should_fail_with SQL_Error
-                r.catch.to_display_text . should_contain "Antipodal"
-            else values area "km2" . should_equal [0]
             expect_numbers (world.st_longitude "g" as="x") "x" [0] 0.000001
 
         group_builder.specify "text that is missing everywhere gives geometries that are missing" <|

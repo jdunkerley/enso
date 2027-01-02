@@ -21,7 +21,7 @@ libraries:
   AWS: { stdBits: [aws], dependsOn: [Base, Database, Table, Visualization] }
   Base: { stdBits: [base], dependsOn: [] }
   Database: { stdBits: [database], dependsOn: [Base, Table, Visualization] }
-  Database_Test_Suite: { stdBits: [database-test-suite], dependsOn: [Base, Database, SQLite, Table, Test] }
+  Database_Test_Suite: { stdBits: [database-test-suite], dependsOn: [Base, Database, SQLite, Table, Test, Visualization] }
   DuckDB: { stdBits: [duckdb], dependsOn: [Base, Database, Table, Visualization] }
   EDI: { stdBits: [edi], dependsOn: [Base, Table] }
   Examples: { stdBits: [], dependsOn: [Base, Table] }
