@@ -167,6 +167,9 @@ type Known_Differences
         list.append_vector_range (Known_Difference.refused ["is_nan([f])", "replace a pattern", "replace by a group of the pattern", "count distinct rows"] ["SQLite", "SQL Server"] not_yet)
         list.append_vector_range (Known_Difference.refused ["matches one of two patterns", "matches a pattern", "median", "percentile", "mode", "first", "first but Nothing", "last", "shortest and longest"] ["SQL Server"] not_yet)
         list.append_vector_range (Known_Difference.refused ["replace a text, ignoring case", "replace by a column", "last_index_of([t], 'p')", "text_cleanse, spaces around", "text_cleanse, letters"] ["SQLite"] not_yet)
+        list.append (Known_Difference.Value "aggregates of expressions beside a first" ["DuckDB", "PostgreSQL"] types "sum: Integer" "sum: Decimal")
+        list.append (Known_Difference.Value "grouped by an expression, beside a first" ["DuckDB", "PostgreSQL"] types "sum: Integer" "sum: Decimal")
+        list.append_vector_range (Known_Difference.refused ["median of an expression", "first of an expression", "first of the key as an expression", "aggregates of expressions beside a first", "expression named like a column, beside a first", "grouped by an expression, beside a first"] ["SQL Server"] not_yet)
         list.append_vector_range (Known_Difference.refused ["product"] ["PostgreSQL", "SQL Server"] not_yet)
         list.append_vector_range (Known_Difference.refused ["cross_tab, median", "cross_tab, longest", "cross_tab, first by a column", "cross_tab, first and last of the rows", "cross_tab, first Boolean"] ["SQL Server"] not_yet)
 
