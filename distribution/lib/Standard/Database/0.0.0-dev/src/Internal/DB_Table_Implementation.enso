@@ -278,6 +278,8 @@ type DB_Table_Implementation
                     Take_Drop_Helpers.take_drop_helper ..Drop this_table range
             else Take_Drop_Helpers.drop_first_rows_unordered this_table count
 
+    limit (this_table : Table & DB_Table) (max_rows : Integer) = (this_table:DB_Table).limit max_rows
+
     remove_all_rows (this_table : Table & DB_Table) =
         Feature.Filter.if_supported_else_throw this_table.connection.dialect "remove_all_rows" <|
             this_table.filter (Expression.Value "0==1")

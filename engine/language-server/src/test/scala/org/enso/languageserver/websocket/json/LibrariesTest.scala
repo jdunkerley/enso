@@ -497,25 +497,23 @@ class LibrariesTest extends BaseServerTest with ReportLogsOnFailure {
           }
           """)
 
-        var found = false
-        while (!found) {
-          val rawResponse = client.expectSomeJson(timeout = 8.seconds.dilated)
-          val response    = rawResponse.asObject.value
-          val idMatches = response("id")
+        // The upload reports its progress too, before its response or after it.
+        def expectResponse(id: Int): Json = {
+          val message = client.expectSomeJson(timeout = 8.seconds.dilated)
+          val isResponse = message.asObject
+            .value("id")
             .flatMap(_.asNumber)
             .flatMap(_.toInt)
-            .contains(uploadRequestId)
-          if (idMatches) {
-            rawResponse shouldEqual json"""
-              { "jsonrpc": "2.0",
-                "id": $uploadRequestId,
-                "result": null
-              }
-              """
-
-            found = true
-          }
+            .contains(id)
+          if (isResponse) message else expectResponse(id)
         }
+
+        expectResponse(uploadRequestId) shouldEqual json"""
+          { "jsonrpc": "2.0",
+            "id": $uploadRequestId,
+            "result": null
+          }
+          """
 
         val libraryRoot = repoRoot
           .resolve("libraries")
@@ -560,8 +558,7 @@ class LibrariesTest extends BaseServerTest with ReportLogsOnFailure {
             }
           }
           """)
-        client.expectJson(
-          json"""
+        expectResponse(3) shouldEqual json"""
           { "jsonrpc": "2.0",
             "id": 3,
             "result": {
@@ -569,9 +566,7 @@ class LibrariesTest extends BaseServerTest with ReportLogsOnFailure {
               "tagLine": "published-lib"
             }
           }
-          """,
-          timeout = defaultTimeout
-        )
+          """
       }
 
       // Once the server is down, the metadata request should fail, especially as the published version is not cached.
