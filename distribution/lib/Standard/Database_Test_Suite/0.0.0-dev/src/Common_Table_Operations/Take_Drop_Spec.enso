@@ -348,6 +348,15 @@ add_take_drop_specs suite_builder setup =
                 t.sort "alpha" . limit -1 . take 3 . at "alpha" . to_vector . should_equal [1, 2, 3]
                 t.sort "alpha" . limit -1 . drop 5 . at "alpha" . to_vector . should_equal [6, 7, 8]
 
+        group_builder.specify "an aggregate should see only the rows of a limit" <|
+            t = table_builder [["g", ["a", "a", "a"]], ["v", [1, 1, 1]]]
+            totals table = table.aggregate [] [..Count, ..Sum "v"] . rows . first . to_vector
+            totals (t.limit 2) . should_equal [2, 2]
+            totals (t.limit 2 . filter "v" (..Greater than=0)) . should_equal [2, 2]
+            t.limit 2 . aggregate ["g"] [..Count] . rows . map .to_vector . should_equal [["a", 2]]
+            totals (t.sort "v" . limit 2) . should_equal [2, 2]
+            totals (t.limit -1) . should_equal [3, 3]
+
         group_builder.specify "Should work correctly after aggregation" <|
             t0 = table_builder [["X", ["a", "b", "a", "c"]], ["Y", [1, 2, 4, 8]]]
             t1 = t0.aggregate ["X"] [Aggregate_Column.Sum "Y"]
