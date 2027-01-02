@@ -288,6 +288,8 @@ date_format_texts = Case_Group.build "texts in a format to dates" formatted_text
     cases.column "read d/M/yyyy" (t-> t.at "short" . parse ..Date "d/M/yyyy")
     cases.column "read ddMMyy" (t-> t.at "century" . parse ..Date "ddMMyy")
     cases.column "read ddMMyy until 2000" (t-> t.at "century" . parse ..Date "ddMMyy{2000}")
+    cases.column "read M/d/y" (t-> t.at "short" . parse ..Date "M/d/y")
+    cases.column "read yyMMdd" (t-> t.at "century" . parse ..Date "yyMMdd")
     cases.column "read d MMMM yyyy" (t-> t.at "named" . parse ..Date "d MMMM yyyy")
     cases.column "read d MMM yyyy" (t-> t.at "named" . parse ..Date "d MMM yyyy")
     cases.column "read Russian" (t-> t.at "russian" . parse ..Date (_date_formatter "d MMMM yyyy" "ru-RU"))

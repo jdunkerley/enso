@@ -67,39 +67,32 @@ format connection (value : SQL_IR_Expression) (value_type : Value_Type) (format 
 ## ---
    private: true
    ---
-   The conversion that `parse` makes of a column of texts with a formatter.
+   How `parse` reads texts with a formatter: the formats to try, one after the
+   other, as in memory. `Nothing` among them is how it reads without a format.
+   It is the same for all columns, and takes some time to make.
 
    ## Arguments
-    - `connection`: The connection.
-    - `context`: The context of the table.
-    - `column`: The column of texts.
-    - `target_type`: The SQL type to read the texts as.
+    - `dialect`: The dialect.
+    - `target`: The type to read.
     - `formatter`: The formats of every type.
-convert connection (context : SQL_IR_Source) (column : Internal_Column) (target_type : SQL_Type) (formatter : Data_Formatter) -> Conversion =
-    dialect = connection.dialect
-    mapping = connection.type_mapping
-    target = mapping.sql_type_to_value_type target_type
-    type_name = SQL_IR_Expression.Literal (mapping.sql_type_to_text target_type)
-    usual = Conversion_Helpers.convert connection context column target_type
-    read_with parse_format = SQL_IR_Expression.Operation "PARSE_WITH_FORMAT" [column.expression, type_name] parse_format
+parse_formats dialect (target : Value_Type) (formatter : Data_Formatter) -> Vector (Parse_Format | Nothing) =
     has_patterns = dialect.flagged Dialect_Flag.Supports_Regex_Match
-    ## As in memory, the first format that a text has reads it.
     read_moments (texts_or_formats : Vector) usual_name =
         formats = texts_or_formats.map on_problems=No_Wrap.Value (format-> (format : Date_Time_Formatter))
-        expressions = formats.if_not_error <| formats.map on_problems=No_Wrap.Value format->
+        parse_formats = formats.if_not_error <| formats.map on_problems=No_Wrap.Value format->
             pattern = Moment_Pattern.read format usual_name
-            pattern.if_not_error <| if pattern.is_nothing then usual.column.expression else
+            pattern.if_not_error <| if pattern.is_nothing then Nothing else
                 variants = _read_variants pattern target has_patterns
-                variants.if_not_error <| read_with (Parse_Format.Moment target variants)
-        expressions.if_not_error <|
+                variants.if_not_error <| Parse_Format.Moment target variants
+        parse_formats.if_not_error <|
             # A formatter warns, for example, of an hour up to 12 without AM or PM.
             warnings = formats.flat_map .deferred_parsing_warnings
-            Problem_Behavior.Report_Warning.attach_problems_after (_conversion column target target_type expressions) warnings
+            Problem_Behavior.Report_Warning.attach_problems_after parse_formats warnings
 
     if formatter.trim_values.not then _refuse "A `Data_Formatter` that keeps the spaces around a text is" else
         if target.is_numeric then
             is_usual = formatter.decimal_point == Auto && formatter.thousand_separator == "" && formatter.allow_exponential_notation.not
-            if is_usual then usual else _refuse "A format to read numbers is"
+            if is_usual then [Nothing] else _refuse "A format to read numbers is"
         else
             _if_supported dialect Dialect_Flag.Supports_Date_Formats <| case target of
                 Value_Type.Date -> read_moments formatter.date_formats "iso_date"
@@ -107,11 +100,28 @@ convert connection (context : SQL_IR_Source) (column : Internal_Column) (target_
                 Value_Type.Date_Time _ -> read_moments formatter.datetime_formats+formatter.date_formats "default_enso_zoned_date_time"
                 Value_Type.Boolean ->
                     shapes values = values.map (_exact_shape _ has_patterns)
-                    _conversion column target target_type [read_with (Parse_Format.Truth (shapes formatter.true_values) (shapes formatter.false_values))]
+                    [Parse_Format.Truth (shapes formatter.true_values) (shapes formatter.false_values)]
                 _ -> Error.throw (Illegal_Argument.Error "Unsupported value type: "+target.to_display_text)
 
-private _conversion column:Internal_Column target:Value_Type target_type:SQL_Type expressions:Vector -> Conversion =
+## ---
+   private: true
+   ---
+   The conversion that `parse` makes of a column of texts.
+
+   ## Arguments
+    - `connection`: The connection.
+    - `context`: The context of the table.
+    - `column`: The column of texts.
+    - `target_type`: The SQL type to read the texts as.
+    - `formats`: The formats, from `parse_formats`.
+convert connection (context : SQL_IR_Source) (column : Internal_Column) (target_type : SQL_Type) (formats : Vector) -> Conversion =
+    mapping = connection.type_mapping
+    target = mapping.sql_type_to_value_type target_type
+    type_name = SQL_IR_Expression.Literal (mapping.sql_type_to_text target_type)
     operation = SQL_IR_Expression.Operation
+    expressions = formats.map format->
+        if format.is_nothing then (Conversion_Helpers.convert connection context column target_type).column.expression else
+            operation "PARSE_WITH_FORMAT" [column.expression, type_name] format
     converted = if expressions.length == 1 then expressions.first else operation "COALESCE" expressions
     was_bad = operation "AND" [operation "NOT" [operation "IS_NULL" [column.expression]], operation "IS_NULL" [converted]]
     bad_value = operation "CASE" [was_bad, column.expression, SQL_IR_Expression.Literal "NULL"]
@@ -224,20 +234,31 @@ private _read_variants pattern:Moment_Pattern target:Value_Type has_patterns:Boo
         Common_Nodes.Optional_Section inner ->
             inner_parts = parts_of inner
             inner_parts.if_not_error <| Format_Part.Optional inner_parts
-        _ -> pattern.to_part node
+        _ -> _in_any_case (pattern.to_part node)
     parts = parts_of pattern.nodes
     parts.if_not_error <| _check_readable pattern.pattern parts target . if_not_error <|
-        ## SQL Server checks the hour when it reads the result, but a date has none.
+        # SQL Server checks the hour when it reads the result, but a date has none.
         checks_hour = has_patterns.not && target == Value_Type.Date
         variants = _variants_of parts has_patterns checks_hour True
         # Each makes the query longer, by all its parts.
         if variants.length <= 32 then variants else
             _refuse "The format `"+pattern.pattern+"`, in which many parts may be shorter or longer (as `d` instead of `dd`), is"
 
+private _in_any_case part -> Format_Part = case part of
+    Format_Part.Name field names ->
+        small character =
+            letter = character.to_case ..Lower Locale.us
+            if letter.codepoints.length == 1 then letter else character
+        characters = names.flat_map _characters . distinct
+        capitals = characters.flat_map Format_SQL.other_cases . distinct . filter (c-> small c != c)
+        small_names = names.map name-> _characters name . map small . join
+        Format_Part.Any_Case_Name field small_names capitals.join (capitals.map small . join)
+    _ -> part
+
 private _check_readable pattern:Text parts:Vector target:Value_Type =
     field_of part = case part of
         Format_Part.Number field _ -> field
-        Format_Part.Name field _ -> field
+        Format_Part.Any_Case_Name field _ _ _ -> field
         Format_Part.Year _ -> "year"
         Format_Part.Year_Of_Century _ -> "year"
         Format_Part.Fraction _ -> "fraction"
@@ -264,23 +285,18 @@ private _check_readable pattern:Text parts:Vector target:Value_Type =
 
 private _variants_of parts:Vector has_patterns:Boolean checks_hour:Boolean is_end:Boolean -> Vector (Vector Format_Piece) =
     last = parts.length - 1
-    ## One name may have any length, but then the others need one. That is no name in
-       a section, which may not be there.
-    lengths_of part = case part of
-        Format_Part.Name _ names -> names.map .length . distinct . length
-        _ -> 1
-    any_length = if is_end.not then Nothing else parts.index_of (part-> lengths_of part > 1)
+    ## The name of a month may have any length, but then the others need one. That is
+       no name in a section, which may not be there.
+    is_of_any_length part = case part of
+        Format_Part.Any_Case_Name "month" names _ _ -> names.map .length . distinct . length > 1
+        _ -> False
+    any_length = if is_end.not then Nothing else parts.index_of is_of_any_length
     parts.fold_with_index [[]] variants-> i-> part->
         # More than these are refused, so they are not all made.
         if variants.length > 32 then variants else
-            choices = if i == any_length then [[_name_of_any_length part has_patterns]] else
+            choices = if i == any_length then [[Format_Piece.Value (if has_patterns then ".+" else "%") Nothing part]] else
                 _choices part has_patterns checks_hour (is_end && i == last && any_length.is_nothing)
             variants.flat_map variant-> choices.map (variant + _)
-
-private _name_of_any_length part:Format_Part has_patterns:Boolean -> Format_Piece =
-    # Without patterns, only the names that are looked for show if it is one.
-    shape = if has_patterns.not then "%" else "(" + (part.names.map (_shape _ True) . join "|") + ")"
-    Format_Piece.Value shape Nothing part
 
 ## The ways in which a part can be written.
 
@@ -312,15 +328,23 @@ private _choices part:Format_Part has_patterns:Boolean checks_hour:Boolean is_la
             if width == 1 then two_digits + [piece one 1] else two_digits
         Format_Part.Year_Of_Century _ -> [piece (digits 2) 2]
         Format_Part.Year width ->
-            longest = if has_patterns then 6 else 4
-            if has_patterns && is_last && width == 4 then [piece "[0-9]{4,6}" 6] else
-                lengths = [4] + (5.up_to longest+1 . to_vector) + (width.up_to 4 . to_vector)
-                lengths.filter (>= width) . map length-> piece (digits length) length
-        Format_Part.Name _ names ->
-            names.map length_of . distinct . map length->
-                shape = if has_patterns.not then "_".repeat length else
-                    "(" + (names.filter (name-> length_of name == length) . map (_shape _ True) . join "|") + ")"
-                piece shape length
+            ## Years after 9999 are read at the end of a text. Elsewhere, they would make
+               every query longer.
+            exactly length = piece (digits length) length
+            if width > 4 then [exactly width] else
+                usual = if has_patterns && is_last then piece "[0-9]{4,6}" 6 else exactly 4
+                [usual] + (width.up_to 4 . map exactly)
+        Format_Part.Any_Case_Name field names _ _ ->
+            ## The shape of a month allows any text, as the query looks for the name and
+               gives `NULL` if there is none. But AM or PM may not be used: a date has no
+               hour.
+            lengths = names.map length_of . distinct
+            has_shapes = field == "half_day" && (has_patterns || checks_hour)
+            if has_shapes.not then lengths.map (length-> piece ((if has_patterns then "." else "_").repeat length) length) else
+                if has_patterns.not then names.map (name-> piece (_shape name False) (length_of name)) else
+                    lengths.map length->
+                        shapes = names.filter (name-> length_of name == length) . map (_shape _ True)
+                        piece "("+(shapes.join "|")+")" length
         Format_Part.Fraction max_digits ->
             exactly length = piece (digits length) length
             if is_last.not || max_digits == 1 then 1.up_to max_digits+1 . map exactly else

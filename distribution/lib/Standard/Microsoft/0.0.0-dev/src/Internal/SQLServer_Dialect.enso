@@ -1442,10 +1442,13 @@ private format_syntax -> Format_Syntax =
     fraction value = sql "RIGHT(N'00000000' + CAST(DATEPART(nanosecond, " ++ value ++ ") AS NVARCHAR(10)), 9)"
     is_negative_zero value = sql "(" ++ value ++ " = 0 AND CAST(" ++ value ++ " AS NVARCHAR(40)) = N'-0')"
     is_nan _ = Nothing
+    place_in_list text list =
+        choices = list.map_with_index index-> value-> " WHEN " + value + " THEN " + (index+1).to_text
+        sql "CASE " ++ text ++ (choices.join + " END")
     has_shape text shape = text ++ (" LIKE N'"+(shape.replace "'" "''")+"'")
     trimmed text = _trimmed_text text
     with_value value result = result value
-    Format_Syntax.Value "N" "+" "SUBSTRING" "LEN" "NVARCHAR(40)" ..Four_Digits pad pad_at_least drop_last_zeros drop_first_zero date_part fraction 9 _format_digits is_negative_zero is_nan True has_shape trimmed with_value _read_moment
+    Format_Syntax.Value "N" "+" "SUBSTRING" "LEN" "NVARCHAR(40)" ..Four_Digits pad pad_at_least drop_last_zeros drop_first_zero date_part fraction 9 _format_digits is_negative_zero is_nan True place_in_list has_shape trimmed with_value _read_moment
 
 private _read_moment text:SQL_Builder source:SQL_Builder target:Value_Type type:SQL_Builder -> SQL_Builder =
     sql = SQL_Builder.code

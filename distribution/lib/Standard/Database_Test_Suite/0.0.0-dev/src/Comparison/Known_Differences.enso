@@ -210,6 +210,7 @@ type Known_Differences
         years = "SQL Server has no year after 9999."
         ["read dd/MM/yyyy", "read d/M/yyyy", "read the first of two formats"].each name->
             list.append (Known_Difference.Value name ["SQL Server"] years "7 | +12024-12-01" "7 | Nothing")
+        list.append (Known_Difference.Value "read M/d/y" ["SQL Server"] years "7 | +12024-01-12" "7 | Nothing")
         list.append (Known_Difference.Value "read two columns" ["SQL Server"] years "7 | +12024-12-01 | +12024-12-01 | '0101' | '5 Maerz 2024' | '30 июня 2024' | '1:60 AM' | '10:11:60' | '05/03/2024 10:11:12' | 'True'" "7 | Nothing | Nothing | '0101' | '5 Maerz 2024' | '30 июня 2024' | '1:60 AM' | '10:11:60' | '05/03/2024 10:11:12' | 'True'")
         list.append (Known_Difference.Value "read and write another format" ["SQL Server"] years "7 | '12024-12-01 24'" "7 | Nothing")
         digits = "A float has about 17 digits. After them DuckDB writes those of its exact value, and memory zeros."

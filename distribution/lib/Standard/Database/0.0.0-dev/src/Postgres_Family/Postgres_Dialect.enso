@@ -1276,9 +1276,10 @@ private format_syntax -> Format_Syntax =
     fraction value = sql "LPAD(CAST(CAST(EXTRACT(MICROSECONDS FROM " ++ value ++ ") AS INTEGER) % 1000000 AS TEXT), 6, '0')"
     is_negative_zero value = sql "(" ++ value ++ " = 0 AND CAST(" ++ value ++ " AS TEXT) = '-0')"
     is_nan value = value ++ " = 'NaN'"
+    place_in_list text list = sql "ARRAY_POSITION(ARRAY["+(list.join ", ")+"], " ++ text ++ ")"
     has_shape text shape = text ++ (" ~ '^"+(shape.replace "'" "''")+"$'")
     trimmed text = sql "BTRIM(" ++ text ++ (", '"+Conversion_Helpers.white_space_text+"')")
-    Format_Syntax.Value "" "||" "SUBSTR" "LENGTH" "TEXT" ..Without_Zero pad pad_at_least drop_last_zeros drop_first_zero date_part fraction 6 _format_digits is_negative_zero is_nan False has_shape trimmed _with_short_name _read_moment
+    Format_Syntax.Value "" "||" "SUBSTR" "LENGTH" "TEXT" ..Without_Zero pad pad_at_least drop_last_zeros drop_first_zero date_part fraction 6 _format_digits is_negative_zero is_nan False place_in_list has_shape trimmed _with_short_name _read_moment
 
 ## A subquery names an expression that is used many times, but for a column it
    would only take time.

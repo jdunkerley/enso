@@ -891,11 +891,13 @@ private format_syntax -> Format_Syntax =
     fraction value = sql "LPAD(CAST(EXTRACT(MICROSECONDS FROM " ++ value ++ ") % 1000000 AS VARCHAR), 6, '0')"
     is_negative_zero value = sql "SIGNBIT(" ++ value ++ ")"
     is_nan value = sql "ISNAN(" ++ value ++ ")"
+    # It takes much less time to plan than a `CASE`, in which the text is written twelve times.
+    place_in_list text list = sql "NULLIF(LIST_POSITION(["+(list.join ", ")+"], " ++ text ++ "), 0)"
     has_shape text shape = sql "REGEXP_FULL_MATCH(" ++ text ++ (", '"+(shape.replace "'" "''")+"')")
     trimmed text = sql "TRIM(" ++ text ++ (", '"+Conversion_Helpers.white_space_text+"')")
     with_value value result = result value
     read_moment text _ _ type = sql "TRY_CAST(" ++ text ++ " AS " ++ type ++ ")"
-    Format_Syntax.Value "" "||" "SUBSTR" "LENGTH" "VARCHAR" ..With_Zero pad pad_at_least drop_last_zeros drop_first_zero date_part fraction 6 _format_digits is_negative_zero is_nan False has_shape trimmed with_value read_moment
+    Format_Syntax.Value "" "||" "SUBSTR" "LENGTH" "VARCHAR" ..With_Zero pad pad_at_least drop_last_zeros drop_first_zero date_part fraction 6 _format_digits is_negative_zero is_nan False place_in_list has_shape trimmed with_value read_moment
 
 ## The `digits` of a `Format_Syntax`.
 private _format_digits value:SQL_Builder source:Value_Type places:Integer shift:Integer is_grouped:Boolean -> SQL_Builder =

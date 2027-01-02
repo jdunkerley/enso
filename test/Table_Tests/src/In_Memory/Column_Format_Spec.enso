@@ -261,6 +261,15 @@ add_specs suite_builder =
             expected = Column.from_vector "values" ["100,000,000.00", "2,222.00", "3.00"]
             input.format "#,##0.00" . should_equal expected
 
+    suite_builder.group "Decimal and Byte" group_builder->
+        group_builder.specify "Decimal" <|
+            input = Column.from_vector "values" [Decimal.new "1234.565", Decimal.new "-2.5", Nothing]
+            input.format "#,##0.00" . should_equal (Column.from_vector "values" ["1,234.56", "-2.50", Nothing])
+
+        group_builder.specify "Byte" <|
+            input = Column.from_vector "values" [1, 100] . cast Value_Type.Byte
+            input.format "000" . should_equal (Column.from_vector "values" ["001", "100"])
+
     suite_builder.group "Numeric format, empty" group_builder->
         group_builder.specify "Integer" <|
             input = Column.from_vector "values" ["100000000", "2222", "3"] . parse (Value_Type.Integer Bits.Bits_64)

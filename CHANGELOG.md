@@ -731,6 +731,11 @@
   `union` does, instead of making a `Mixed` column.][1212]
 - [Delimited files can be read and written with a delimiter longer than one
   character][1249], such as `..Delimited "||"`.
+- [`format` and `parse` take formats on database tables too][NNNN]: dates and
+  times as `dd MMM yyyy`, in every language, in PostgreSQL, DuckDB and SQL
+  Server, and numbers as `#,##0.00` in SQLite as well. The result is that of
+  memory, and a part that is not built, such as a time zone, is an error that
+  names it. In memory, `format` takes `Decimal` and `Byte` columns too.
 - [Selecting a node shows the arguments you most often change: `format` on
   `Data.read`, `Data.read_many` and `File.read`, `name_filter` on `Data.list`
   and `as` on `Table.set`.][940]
@@ -863,6 +868,7 @@
 [1323]: https://github.com/jdunkerley/enso/pull/1323
 [1317]: https://github.com/jdunkerley/enso/pull/1317
 [1246]: https://github.com/jdunkerley/enso/pull/1246
+[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
 [1334]: https://github.com/jdunkerley/enso/pull/1334
 [1314]: https://github.com/jdunkerley/enso/pull/1314
 [1211]: https://github.com/jdunkerley/enso/pull/1211

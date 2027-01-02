@@ -1677,10 +1677,13 @@ type Table
        However, this can be overridden by providing a `Data_Formatter`.
 
        ### In Database Support
-       In a database the type has to be given, and a format cannot be. Numbers
-       are read as `1,234.5`, whatever the other values look like. A currency
-       symbol is not read, nor an exponent, as in `1e-05`, which a number that
-       was cast to text can have.
+       In a database the type has to be given. Numbers are read as `1,234.5`,
+       whatever the other values look like, and a format for them cannot be
+       given. A currency symbol is not read, nor an exponent, as in `1e-05`,
+       which a number that was cast to text can have.
+       Dates, times and Booleans are read in a format in PostgreSQL, DuckDB and
+       SQL Server, in every language. What is not built is an error that names
+       the part: a time zone, a week-based year, a quarter and a day of the week.
        One more query for all columns counts the values that are not of the
        type, and gives the smallest and the largest as examples. It reads the
        whole table; set `on_problems` to `..Ignore` to leave it out. In Snowflake
@@ -1814,9 +1817,10 @@ type Table
 
        ### Supported Types
        - `Value_Type.Date`  - `Value_Type.Date_Time`  - `Value_Type.Time`  -
-       `Value_Type.Integer`  - `Value_Type.Float`  - `Value_Type.Boolean`
+       `Value_Type.Byte`  - `Value_Type.Integer`  - `Value_Type.Float`  -
+       `Value_Type.Decimal`  - `Value_Type.Boolean`
 
-       ### `Value_Type.Integer`, `Value_Type.Float` formats
+       ### Format strings for numbers
        Numeric format strings are specified by the Java DecimalFormat class.
        See https://docs.oracle.com/javase/8/docs/api/java/text/DecimalFormat.html
        for a complete format specification.
@@ -1824,6 +1828,13 @@ type Table
        ### `Value_Type.Boolean` format strings
        Format strings for `Boolean` consist of two values that represent true and
        false, separated by a `|`.
+
+       ### In a database
+       Formats work in PostgreSQL, DuckDB and SQL Server, and for numbers in
+       SQLite, in every language. What is not built is an error that names the
+       part: a time zone, a week-based year, an ISO format other than
+       `iso_date`, a format taken from a column, and for numbers the scientific
+       notation (`0.00E0`), a currency sign (`¤`) and more than 14 decimal places.
     @columns (Widget.Column_Names regex=True by_type=True)
     @format Widget_Helpers.make_format_chooser_for_selection
     format self (columns : Table_Selector = Missing_Argument.throw "columns") (format : Text | Date_Time_Formatter | Column = "") locale:Locale=Locale.default error_on_missing_columns:Boolean=True on_problems:Problem_Behavior=..Report_Warning -> Table & Any ! Date_Time_Format_Parse_Error | Illegal_Argument = _profile_time_execution "Table.format" <|

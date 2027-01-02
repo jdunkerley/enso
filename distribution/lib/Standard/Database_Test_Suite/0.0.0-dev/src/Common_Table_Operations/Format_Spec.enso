@@ -87,6 +87,13 @@ add_specs suite_builder setup = if setup.is_feature_supported Feature.Column_Ope
                 year.should_equal (Date.new 12024 2 1)
                 read.format "dd MMM yyyy" . at 0 . should_equal "01 Feb 12024"
 
+        group_builder.specify "should check the time beside a date too" <|
+            s = build_sorted_table setup [["s", ["1:05 PM 5/3/2024", "1:05 pm 5/3/2024", "13:05 PM 5/3/2024", "1:05 XM 5/3/2024", "1:65 PM 5/3/2024"]]] . at "s"
+            s.parse Value_Type.Date "h:mm a d/M/yyyy" . to_vector . should_equal [Date.new 2024 3 5, Date.new 2024 3 5, Nothing, Nothing, Nothing]
+            moments = s.parse Value_Type.Date_Time "h:mm a d/M/yyyy" . to_vector
+            moments.take 2 . map (_.format "d/M/yyyy HH:mm") . should_equal ["5/3/2024 13:05", "5/3/2024 13:05"]
+            moments.drop 2 . should_equal [Nothing, Nothing, Nothing]
+
         group_builder.specify "should count the texts that it cannot read" <|
             read = dates.get.parse ["s"] Value_Type.Date "d/M/yyyy"
             read.at "s" . to_vector . should_equal [Date.new 2024 3 5, Nothing]

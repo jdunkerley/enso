@@ -75,6 +75,16 @@ raw = conn.query (..Raw_SQL "SELECT id, name FROM users WHERE active = true")
   all columns counts such values for the warning. Which texts are a number or a
   date is decided there (`text_pattern`), not by the database. `make_cast`, the
   plain cast, is for where the library itself needs another type.
+- `src/Internal/Common/Format_Helpers.enso` and `Format_SQL.enso` — custom
+  formats of `format` and `parse`. Enso's own parser takes a date pattern apart,
+  Java's `DecimalFormat` a number pattern; `Format_Helpers` refuses what is not
+  built, naming the part, and `Format_SQL` writes one SQL for every dialect from
+  the parts. What the databases write differently is in the `Format_Syntax` of
+  each dialect (Notes "Formats Are Built From Parts" and "Rounding As In
+  Memory"). The flags are `Supports_Date_Formats` and `Supports_Number_Formats`;
+  a new dialect needs a `Format_Syntax` and
+  `Format_SQL.operations format_syntax`. SQLite writes numbers with Enso's own
+  function and has no dates yet: once it has, its dialect needs the same.
 - **Reads while writing is disabled** may run SQL that writes: a user's raw SQL,
   which some backends also run to learn its columns, or a function or condition
   given as SQL. The SQL built from them is marked

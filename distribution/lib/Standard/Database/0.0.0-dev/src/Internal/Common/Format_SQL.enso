@@ -26,8 +26,13 @@ import project.SQL.SQL_Builder
    fixed place, counted from the start or the end of the text. Only one part, a
    name, has any length: what the others leave. The first variant whose shape the
    text has gives the date in the order of ISO, and the database reads that, or
-   gives `NULL` for a day that does not exist. (Groups of a regular expression would need no variants, but
-   PostgreSQL takes 14 µs for each text to find them, and SQL Server has none.)
+   gives `NULL` for a day that does not exist. (Groups of a regular expression
+   would need no variants, but PostgreSQL takes 14 µs for each text to find them,
+   and SQL Server has none.)
+
+   Memory reads a few more texts, which are `Nothing` here, and counted in the
+   warning: a year of five digits that is not at the end, one before the year 0,
+   `24:00`, and a number with more zeros before it than `dd` has, as `005`.
 
    What is written inline, and not sent as a parameter, is the text in a pattern
    and the names: SQL Server takes 2,100 parameters, and the twelve months of a
@@ -70,6 +75,18 @@ type Format_Part
        A name of a month (`month`), of a day of the week (`day_of_week`), or of a
        half of a day (`half_day`), which is counted from 1 too.
     Name field:Text (names : Vector Text)
+
+    ## ---
+       private: true
+       ---
+       A name that is read. Upper and lower case do not matter, as in memory.
+
+       ## Arguments
+        - `field`: As in `Name`.
+        - `small_names`: The names without capital letters.
+        - `capitals`: The capital letters of the names.
+        - `small_letters`: The small letters for `capitals`, in the same order.
+    Any_Case_Name field:Text (small_names : Vector Text) (capitals:Text) (small_letters:Text)
 
     ## ---
        private: true
@@ -175,6 +192,8 @@ type Format_Syntax
           number.
         - `checks_hours`: If an hour up to 12 has to be checked, as its shape says
           too little.
+        - `place_in_list`: The place of a text in a vector of literals, counted
+          from 1, and `NULL` if it is not there.
         - `has_shape`: If a text has a shape, as `Format_Piece` describes it.
         - `trimmed`: The text without the white space around it.
         - `with_value`: Calls a function with a short name for an expression, or
@@ -182,7 +201,7 @@ type Format_Syntax
         - `read_moment`: Reads a date, a time of day or both from a text in the
           order of ISO. It is given that, the text as it was, the type, and the
           SQL of the type.
-    Value (text_prefix:Text) (join_operator:Text) (substring_function:Text) (length_function:Text) (text_type:Text) (years:Known_Years) pad pad_at_least drop_last_zeros drop_first_zero date_part fraction (fraction_digits:Integer) digits is_negative_zero is_nan (checks_hours:Boolean) has_shape trimmed with_value read_moment
+    Value (text_prefix:Text) (join_operator:Text) (substring_function:Text) (length_function:Text) (text_type:Text) (years:Known_Years) pad pad_at_least drop_last_zeros drop_first_zero date_part fraction (fraction_digits:Integer) digits is_negative_zero is_nan (checks_hours:Boolean) place_in_list has_shape trimmed with_value read_moment
 
 ## ---
    private: true
@@ -242,8 +261,8 @@ private _write_part syntax:Format_Syntax value:SQL_Builder part:Format_Part -> S
             SQL_Builder.code "CASE" ++ when " < 12" names.first ++ when " >= 12" names.second ++ " END"
         Format_Part.Name field names ->
             choices = names.map_with_index i-> name->
-                SQL_Builder.code " WHEN "+(i+1).to_text+" THEN " ++ _quoted syntax name
-            SQL_Builder.code "CASE " ++ number field ++ SQL_Builder.join "" choices ++ " END"
+                " WHEN " + (i+1).to_text + " THEN " + _literal syntax name
+            SQL_Builder.code "CASE " ++ number field ++ (choices.join + " END")
         Format_Part.Fraction max_digits ->
             digits = max_digits.min syntax.fraction_digits
             first = _substring syntax (syntax.fraction value) 1 1
@@ -389,11 +408,9 @@ private _iso_text syntax:Format_Syntax text:SQL_Builder pieces:(Vector Format_Pi
         Format_Part.Number name _ -> name == field
         _ -> False
     is_name field part = case part of
-        Format_Part.Name name _ -> name == field
+        Format_Part.Any_Case_Name name _ _ _ -> name == field
         _ -> False
     two_digits field default = read (is_number field) (code default) piece-> value-> zeros_before piece value 2
-    choose value names results = _choose_by_name syntax value names results
-
     is_year part = case part of
         Format_Part.Year _ -> True
         Format_Part.Year_Of_Century _ -> True
@@ -405,8 +422,7 @@ private _iso_text syntax:Format_Syntax text:SQL_Builder pieces:(Vector Format_Pi
             last = (max_year % 100).to_text.pad 2 "0" ..Left
             _joined syntax [SQL_Builder.code "CASE WHEN " ++ value ++ " <= " ++ code last ++ " THEN " ++ code century.to_text ++ " ELSE " ++ code (century-1).to_text ++ " END", value]
     month = read (is_name "month") (two_digits "month" "01") piece-> value->
-        numbers = 1.up_to 13 . map number-> code (number.to_text.pad 2 "0" ..Left)
-        choose value piece.part.names numbers
+        _padded_number syntax (_place_of_name syntax value piece.part) 2
     date = _joined syntax [year, code "-", month, code "-", two_digits "day" "01"]
 
     hour = read (is_number "hour12") (two_digits "hour" "00") hour_piece-> value->
@@ -414,7 +430,7 @@ private _iso_text syntax:Format_Syntax text:SQL_Builder pieces:(Vector Format_Pi
         checked = if syntax.checks_hours.not || hour_piece.length == 1 then number else
             SQL_Builder.code "CASE WHEN " ++ value ++ " <= " ++ code "12" ++ " THEN " ++ number ++ " END"
         after_noon = read (is_name "half_day") (SQL_Builder.code "0") name_piece-> name->
-            choose name name_piece.part.names [SQL_Builder.code "0", SQL_Builder.code "12"]
+            SQL_Builder.code "(" ++ _place_of_name syntax name name_piece.part ++ " - 1) * 12"
         _padded_number syntax (SQL_Builder.code "(" ++ checked ++ " % 12 + " ++ after_noon ++ ")") 2
     is_fraction part = case part of
         Format_Part.Fraction _ -> True
@@ -431,20 +447,13 @@ private _iso_text syntax:Format_Syntax text:SQL_Builder pieces:(Vector Format_Pi
         Value_Type.Time -> time
         _ -> _joined syntax [date, code " ", time]
 
-## `names` and the text are compared without upper case, as a pattern is read in
-   memory. Only the letters of the names are changed: `LOWER` knows the others
-   only if the database has the right language.
-private _choose_by_name syntax:Format_Syntax text:SQL_Builder names:(Vector Text) results:Vector -> SQL_Builder =
-    capitals = names.flat_map .characters . flat_map other_cases . filter (c-> _small c != c) . distinct
-    small_text = if capitals.is_empty then text else
-        SQL_Builder.code "TRANSLATE(" ++ text ++ ", " ++ _quoted syntax capitals.join ++ ", " ++ _quoted syntax (capitals.map _small . join) ++ ")"
-    choices = names.zip results name-> result->
-        SQL_Builder.code " WHEN " ++ _quoted syntax (name.characters.map _small . join) ++ " THEN " ++ result
-    SQL_Builder.code "CASE " ++ small_text ++ SQL_Builder.join "" choices ++ " END"
-
-private _small character:Text -> Text =
-    small = character.to_case ..Lower Locale.us
-    if small.codepoints.length == 1 then small else character
+## The place of a name in the list, counted from 1, and `NULL` if it is not there.
+   Only the letters of the names are made small: `LOWER` knows the others only if
+   the database has the right language.
+private _place_of_name syntax:Format_Syntax text:SQL_Builder part:Format_Part -> SQL_Builder =
+    small_text = if part.capitals == "" then text else
+        SQL_Builder.code "TRANSLATE(" ++ text ++ ", " ++ _quoted syntax part.capitals ++ ", " ++ _quoted syntax part.small_letters ++ ")"
+    syntax.place_in_list small_text (part.small_names.map (_literal syntax))
 
 ## ---
    private: true
@@ -464,9 +473,13 @@ private _as_text syntax:Format_Syntax number:SQL_Builder -> SQL_Builder =
 private _substring syntax:Format_Syntax text:SQL_Builder start:Integer length:Integer -> SQL_Builder =
     SQL_Builder.code syntax.substring_function+"(" ++ text ++ (", "+start.to_text+", "+length.to_text+")")
 
-## A text of the pattern, or a name, as a literal.
+## A text of the pattern, or a name, as a literal. That is safe, as quotes are
+   doubled, and a question mark in quotes is no parameter for the drivers.
 private _quoted syntax:Format_Syntax text:Text -> SQL_Builder =
-    SQL_Builder.code (syntax.text_prefix + "'" + (text.replace "'" "''") + "'")
+    SQL_Builder.code (_literal syntax text)
+
+private _literal syntax:Format_Syntax text:Text -> Text =
+    syntax.text_prefix + "'" + (text.replace "'" "''") + "'"
 
 ## ---
    private: true

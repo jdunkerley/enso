@@ -1,0 +1,32 @@
+## Enso Signatures 1.0
+## module Standard.Database.Internal.Common.Format_SQL
+- type Format_Part
+    - Any_Case_Name field:Standard.Base.Data.Text.Text small_names:(Standard.Base.Data.Vector.Vector Standard.Base.Data.Text.Text) capitals:Standard.Base.Data.Text.Text small_letters:Standard.Base.Data.Text.Text
+    - Fraction max_digits:Standard.Base.Data.Numbers.Integer
+    - Literal text:Standard.Base.Data.Text.Text
+    - Name field:Standard.Base.Data.Text.Text names:(Standard.Base.Data.Vector.Vector Standard.Base.Data.Text.Text)
+    - Number field:Standard.Base.Data.Text.Text width:Standard.Base.Data.Numbers.Integer
+    - Optional parts:(Standard.Base.Data.Vector.Vector Standard.Database.Internal.Common.Format_SQL.Format_Part)
+    - Year width:Standard.Base.Data.Numbers.Integer
+    - Year_Of_Century max_year:Standard.Base.Data.Numbers.Integer
+- type Format_Piece
+    - Value shape:Standard.Base.Data.Text.Text length:(Standard.Base.Data.Numbers.Integer|Standard.Base.Nothing.Nothing) part:(Standard.Database.Internal.Common.Format_SQL.Format_Part|Standard.Base.Nothing.Nothing)
+- type Format_Syntax
+    - Value text_prefix:Standard.Base.Data.Text.Text join_operator:Standard.Base.Data.Text.Text substring_function:Standard.Base.Data.Text.Text length_function:Standard.Base.Data.Text.Text text_type:Standard.Base.Data.Text.Text years:Standard.Database.Internal.Common.Format_SQL.Known_Years pad:Standard.Base.Any.Any pad_at_least:Standard.Base.Any.Any drop_last_zeros:Standard.Base.Any.Any drop_first_zero:Standard.Base.Any.Any date_part:Standard.Base.Any.Any fraction:Standard.Base.Any.Any fraction_digits:Standard.Base.Data.Numbers.Integer digits:Standard.Base.Any.Any is_negative_zero:Standard.Base.Any.Any is_nan:Standard.Base.Any.Any checks_hours:Standard.Base.Data.Boolean.Boolean place_in_list:Standard.Base.Any.Any has_shape:Standard.Base.Any.Any trimmed:Standard.Base.Any.Any with_value:Standard.Base.Any.Any read_moment:Standard.Base.Any.Any
+- type Known_Years
+    - Four_Digits
+    - With_Zero
+    - Without_Zero
+- type Number_Format
+    - Value source:Standard.Table.Value_Type.Value_Type shift:Standard.Base.Data.Numbers.Integer min_integer:Standard.Base.Data.Numbers.Integer min_fraction:Standard.Base.Data.Numbers.Integer max_fraction:Standard.Base.Data.Numbers.Integer is_grouped:Standard.Base.Data.Boolean.Boolean ends_with_point:Standard.Base.Data.Boolean.Boolean positive:Standard.Base.Data.Pair.Pair negative:Standard.Base.Data.Pair.Pair symbols:Standard.Base.Data.Text.Text infinity:Standard.Base.Data.Text.Text not_a_number:Standard.Base.Data.Text.Text pattern:Standard.Base.Data.Text.Text language:Standard.Base.Data.Text.Text
+- type Parse_Format
+    - Moment target:Standard.Table.Value_Type.Value_Type variants:(Standard.Base.Data.Vector.Vector (Standard.Base.Data.Vector.Vector Standard.Database.Internal.Common.Format_SQL.Format_Piece))
+    - Truth true_shapes:(Standard.Base.Data.Vector.Vector Standard.Base.Data.Text.Text) false_shapes:(Standard.Base.Data.Vector.Vector Standard.Base.Data.Text.Text)
+- format_date_time syntax:Standard.Database.Internal.Common.Format_SQL.Format_Syntax arguments:Standard.Base.Data.Vector.Vector parts:(Standard.Base.Data.Vector.Vector Standard.Database.Internal.Common.Format_SQL.Format_Part) -> Standard.Database.SQL.SQL_Builder
+- format_number syntax:Standard.Database.Internal.Common.Format_SQL.Format_Syntax arguments:Standard.Base.Data.Vector.Vector format:Standard.Database.Internal.Common.Format_SQL.Number_Format -> Standard.Database.SQL.SQL_Builder
+- half_to_even_pattern places:Standard.Base.Data.Numbers.Integer -> Standard.Base.Data.Text.Text
+- operations syntax:Standard.Database.Internal.Common.Format_SQL.Format_Syntax -> Standard.Base.Data.Vector.Vector
+- other_cases character:Standard.Base.Data.Text.Text -> (Standard.Base.Data.Vector.Vector Standard.Base.Data.Text.Text)
+- parse_with_format syntax:Standard.Database.Internal.Common.Format_SQL.Format_Syntax arguments:Standard.Base.Data.Vector.Vector format:Standard.Database.Internal.Common.Format_SQL.Parse_Format -> Standard.Database.SQL.SQL_Builder
+- point_and_zeros places:Standard.Base.Data.Numbers.Integer -> Standard.Base.Data.Text.Text
+- usual_symbols -> Standard.Base.Any.Any
