@@ -29,7 +29,8 @@ check_cast_compatibility source_type target_type allow_unsupported:Boolean=False
         _ -> if source_type == target_type then True else
             target_storage_type = Storage.from_value_type target_type ..Ignore
             source_storage_type = Storage.from_value_type source_type ..Ignore
-            CastOperation.canApply source_storage_type target_storage_type
+            # Memory has one type for floats of both sizes, and no conversion from a type to itself.
+            source_storage_type == target_storage_type || (CastOperation.canApply source_storage_type target_storage_type)
 
     if are_compatible.not then Error.throw (Illegal_Argument.Error "Cannot cast "+source_type.to_display_text+" type into "+target_type.to_display_text+" type.")
     Nothing

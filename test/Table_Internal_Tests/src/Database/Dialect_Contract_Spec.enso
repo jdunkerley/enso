@@ -108,6 +108,12 @@ add_specs suite_builder =
                     run.should_not_equal Nothing
                     run table . should_fail_with Unsupported_Database_Operation
 
+        group_builder.specify "without the statistics of columns still counts the values" <|
+            without = dialects.filter dialect-> dialect.is_feature_supported Feature.Column_Statistics . not
+            without.map .name . should_contain Redshift_Dialect.redshift.name
+            without.each dialect-> Test.with_clue dialect.name+": " <|
+                (table_of dialect).column_info.column_names . should_equal ["Column", "Items Count", "Value Type"]
+
         check_claims dialect known =
             claimed = features.filter dialect.is_feature_supported . map .to_text
             claimed.sort . should_equal known.sort

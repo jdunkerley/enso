@@ -426,6 +426,24 @@ private add_database_statistics_specs suite_builder setup =
                 info.at "# Nothing" . to_vector . should_equal [0, 1]
                 info.at "# Empty" . to_vector . should_equal [Nothing, 1]
 
+            group_builder.specify "do not count a text of spaces as empty" <|
+                spaces = setup.table_builder [["T", ["   ", "", "a ", Nothing]]]
+                spaces.column_info.at "# Empty" . to_vector . should_equal [1]
+                counts = spaces.aggregate [] [..Count_Empty "T", ..Count_Not_Empty "T"] . read
+                # `Count_Empty` of an aggregate counts the missing value too, as in memory.
+                counts.rows.first.to_vector . should_equal [2, 2]
+
+            group_builder.specify "do not overflow with large whole numbers, nor lose their differences" <|
+                # Four seconds, as Unix timestamps.
+                seconds = setup.table_builder [["X", [1700000000, 1700000001, 1700000002, 1700000003]]]
+                expected = (5/3).sqrt
+                seconds.at "X" . compute ..Standard_Deviation . should_equal expected epsilon=0.000001
+                seconds.at "X" . compute (..Standard_Deviation True) . should_equal (5/4).sqrt epsilon=0.000001
+                seconds.aggregate [] [..Standard_Deviation "X"] . read . at 0 . at 0 . should_equal expected epsilon=0.000001
+                large = setup.table_builder [["X", [5000000000000000000, 5000000000000000000]]]
+                large.at "X" . compute ..Mean . should_equal 5000000000000000000.0
+                large.at "X" . compute ..Standard_Deviation . should_equal 0.0
+
             group_builder.specify "describe more columns than one query can" <|
                 names = 0.up_to 301 . map i-> "c" + i.to_text
                 wide = setup.table_builder (names.map_with_index i-> name-> [name, [i, i+1]])

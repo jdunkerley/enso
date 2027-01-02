@@ -115,6 +115,45 @@ add_specs suite_builder =
         group_builder.specify "Report the DuckDB version" <|
             connect.version.starts_with "v" . should_be_true
 
+        group_builder.specify "Statistics of every type of number" <|
+            ["TINYINT", "UTINYINT", "SMALLINT", "INTEGER", "UINTEGER", "BIGINT", "UBIGINT", "HUGEINT", "UHUGEINT", "FLOAT", "DOUBLE", "DECIMAL(6,2)"].each type-> Test.with_clue type+": " <|
+                table = connect.query (..Raw_SQL ("SELECT unnest([1, 2, 6])::"+type+" AS x"))
+                table.at "x" . value_type . is_numeric . should_be_true
+                table.at "x" . compute ..Mean . should_equal 3
+                table.at "x" . compute ..Sum . should_equal 9
+                info = table.column_info
+                info.at "Minimum" . to_vector . should_equal [1]
+                info.at "# Distinct" . to_vector . should_equal [3]
+
+        group_builder.specify "Where the statistics of the columns fail, the values are still counted" <|
+            # Enough memory to count the texts, and not to keep the distinct ones.
+            small = Database.connect DuckDB.In_Memory
+            Panic.with_finalizer small.close <|
+                small.execute "SET memory_limit='64MB'"
+                small.execute "SET max_temp_directory_size='0KB'"
+                info = small.query (..Raw_SQL "SELECT repeat('x', 200) || i AS t FROM range(1000000) s(i)") . column_info
+                info.column_names . should_equal ["Column", "Items Count", "Value Type"]
+                info.at "Items Count" . to_vector . should_equal [1000000]
+                Warning.get_all info . length . should_equal 1
+
+        group_builder.specify "A FLOAT can be cast, compared and uploaded again" <|
+            table = connect.query (..Raw_SQL "SELECT unnest([1.5, 2.25])::FLOAT AS x")
+            [Value_Type.Float, Value_Type.Char, Value_Type.Integer, Value_Type.Decimal].each type-> Test.with_clue type.to_text+": " <|
+                table.cast "x" type . at "x" . to_vector . length . should_equal 2
+            table.cast "x" Value_Type.Float . at "x" . value_type . should_equal Value_Type.Float
+            table.filter "x" (..Greater 2) . at "x" . to_vector . should_equal [2.25]
+            table.set (expr "[x] * 2") "y" . at "y" . to_vector . should_equal [3.0, 4.5]
+            copy = table.select_into_database_table connect "floats" temporary=True
+            copy.at "x" . value_type . should_equal (Value_Type.Float ..Bits_32)
+            copy.at "x" . to_vector . should_equal [1.5, 2.25]
+
+        group_builder.specify "A sum of whole numbers of 32 bits is a number to go on with" <|
+            sums = connect.query (..Raw_SQL "SELECT unnest([1, 2, 2])::INTEGER AS g, unnest([2000000000, 2000000000, 2000000000])::INTEGER AS x") . aggregate ["g"] [..Sum "x" as="s"]
+            sums.at "s" . value_type . is_numeric . should_be_true
+            sums.at "s" . compute ..Maximum . should_equal 4000000000
+            sums.set (expr "[s] + 1") "t" . sort "g" . at "t" . to_vector . should_equal [2000000001, 4000000001]
+            sums.union sums . row_count . should_equal 4
+
     suite_builder.group "DuckDB_Appender" group_builder->
         connect = Database.connect DuckDB.In_Memory
         connect.drop_table "test_table" if_exists=True

@@ -73,8 +73,9 @@ raw = conn.query (..Raw_SQL "SELECT id, name FROM users WHERE active = true")
   `compute_bulk`, for every dialect that answers yes to
   `Feature.Column_Statistics`. All statistics are aggregates of one query, read
   with `read_statement`: `DB_Table.read` asks for the type of each column with a
-  query of its own. Mean and variance are made in Enso of the sum and the
-  deviation, so that they are as in memory.
+  query of its own. A type that is only read as a text (an enum, a
+  `uniqueidentifier`) is cast to one first. If the query fails all the same,
+  `column_info` still gives the counts, with a warning.
 - `src/Internal/Common/First_Row_Helpers.enso` — `use_first_row_as_names`, which
   reads the first row at once and refuses a table without an order.
 - `src/Internal/DB_Viz_Source.enso` — the conversion of `DB_Table` to

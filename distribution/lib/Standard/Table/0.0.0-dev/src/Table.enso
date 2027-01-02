@@ -3538,14 +3538,16 @@ type Table
        ## Remarks
 
        ### In a Database
-       PostgreSQL, DuckDB, SQLite and SQL Server compute all of this in one query,
-       without reading the table. It goes through the whole table, which takes a
-       while for a large one.
+       PostgreSQL, DuckDB, SQLite and SQL Server compute all of this without
+       reading the table. They go through the whole table, which takes a while for
+       a large one. If that fails, you get the first three columns, with a warning
+       that says why.
 
        - There is no `# Untrimmed` and no `# Non-Trivial Whitespace`.
        - A column of a type that cannot be compared, such as JSON, has only its
          counts of values.
-       - The database compares: in SQL Server `a` and `A` are one distinct value.
+       - The database compares: in SQL Server `a` and `A` are one distinct value,
+         and so are two texts that differ only in the spaces after them.
        - Redshift and Snowflake give the first three columns only.
     column_info self -> Table & Any =
         self.implementation.column_info self.underlying
