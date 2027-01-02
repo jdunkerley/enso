@@ -228,7 +228,7 @@ add_specs suite_builder =
 
                 group_builder.specify "with an aggregate written in SQL beside them" <|
                     database = uploaded Nothing
-                    columns = [Aggregate_Column.Median "x" as="median", Aggregate_Column.SQL "COUNT_BIG([x])" ["x"] as="counted", Aggregate_Column.Mode "x" as="mode"]
+                    columns = [Aggregate_Column.Median "x" as="median", Aggregate_Column.SQL "COUNT_BIG" ["x"] as="counted", Aggregate_Column.Mode "x" as="mode"]
                     result = database.aggregate columns=columns . read
                     result.at "counted" . to_vector . should_equal [10]
                     result.at "median" . to_vector . should_equal [3.5]

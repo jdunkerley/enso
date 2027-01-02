@@ -59,7 +59,7 @@ build dialect base_table key_columns resolved_aggregates problem_builder =
             Aggregate_Column.Concatenate _ _ _ _ _ _ -> if row_order.is_empty then [] else row_number row_order
             Aggregate_Column.Count_Distinct columns _ _ -> if columns.length < 2 then [] else
                 any_order = [_ascending (SQL_IR_Expression.Literal "(SELECT NULL)")]
-                [Pair.new "distinct-number" (Row_Number_Helpers.make_row_number 1 1 any_order partitions+(columns.map .expression))]
+                [Pair.new "distinct-number" (Row_Number_Helpers.make_row_number 1 1 any_order partitions+(_expressions columns))]
             _ -> []
 
     ## The helper framework passes the dialect where its own signature has the
@@ -140,12 +140,16 @@ private _value_where_first column row_number =
         cast expression type_name = SQL_IR_Expression.Operation "CAST" [expression, SQL_IR_Expression.Literal type_name]
         cast (SQL_IR_Expression.Operation "MAX" [cast value "TINYINT"]) "BIT"
 
+## Several columns may arrive as the table's own, whose SQL only this
+   conversion may read.
+private _expressions columns = columns.map column-> (column:Internal_Column).expression
+
 ## The number of rows numbered 1 in their tuple of values, which is the number of
    distinct tuples.
 private _count_of_first_rows columns row_number ignore_nothing =
     is_first = SQL_IR_Expression.Operation "==" [row_number, SQL_IR_Expression.Literal "1"]
     counted = if ignore_nothing.not then is_first else
-        all_missing = columns.map (column-> SQL_IR_Expression.Operation "IS_NULL" [column.expression]) . reduce a-> b->
+        all_missing = (_expressions columns).map (expression-> SQL_IR_Expression.Operation "IS_NULL" [expression]) . reduce a-> b->
             SQL_IR_Expression.Operation "AND" [a, b]
         SQL_IR_Expression.Operation "AND" [is_first, SQL_IR_Expression.Operation "NOT" [all_missing]]
     one = SQL_IR_Expression.Operation "IIF" [counted, SQL_IR_Expression.Literal "1", SQL_IR_Expression.Literal "0"]
@@ -223,7 +227,7 @@ private _with_mode_columns (table : DB_Table) row_order key_columns resolved_agg
         above = lower.as_subquery table.name [lower_columns, lower_positions, flat_counts, below.new_columns.at 2]
         upper_columns = above.new_columns.first
         upper = SQL_IR_Source.for_subquery above.subquery
-        upper_table = table.updated_context_and_columns upper upper_columns subquery=True
+        upper_table = table.updated_context_and_columns upper upper_columns
 
         upper_positions = above.new_columns.second
         upper_counts = above.new_columns.at 2
