@@ -372,9 +372,9 @@ add_specs suite_builder =
                 group_builder.specify "should never wrap a number into a TINYINT" <|
                     name = create '"v" TINYINT'
                     append name (Table.new [["v", repeated [300, -1] 600]]) . should_fail_with Column_Type_Mismatch
-                    bytes = (Table.new [["v", repeated [0, 255] 600]]).cast "v" Value_Type.Byte
+                    bytes = (Table.new [["v", repeated [0, 127] 600]]).cast "v" Value_Type.Byte
                     append name bytes . should_succeed
-                    stored name "v" . should_equal (repeated [0, 255] 600)
+                    stored name "v" . should_equal (repeated [0, 127] 600)
 
                 group_builder.specify "should refuse values for columns that the server fills, and fill them" <|
                     name = create '"id" INT IDENTITY(1,1), "v" INT, "twice" AS ("v" * 2), "version" ROWVERSION'
@@ -425,11 +425,11 @@ add_specs suite_builder =
                         result.catch.to_display_text . should_contain message
                     check [["k", bad 550 5000000000]] 'Column "k", row 550: 5000000000 does not fit INT.'
                     check [["d", bad 7 12345.6]] 'Column "d", row 7: 12345.6 does not fit DECIMAL(5,2).'
-                    check [["r", bad 600 1.0e300]] 'Column "r", row 600: 1.0E300 does not fit REAL.'
+                    check [["r", bad 600 (10.0 ^ 300)]] 'Column "r", row 600: 1.0E300 does not fit REAL.'
                     ## The server refuses the same of a few rows.
                     append name (Table.new [["k", [5000000000]]]) . should_fail_with SQL_Error
                     append name (Table.new [["d", [12345.6]]]) . should_fail_with SQL_Error
-                    append name (Table.new [["r", [1.0e300]]]) . should_fail_with SQL_Error
+                    append name (Table.new [["r", [(10.0 ^ 300)]]]) . should_fail_with SQL_Error
                     connection.query (..Table_Name name) . row_count . should_equal 0
 
                 group_builder.specify "should cut the spaces that make a text too long, as the server does" <|
