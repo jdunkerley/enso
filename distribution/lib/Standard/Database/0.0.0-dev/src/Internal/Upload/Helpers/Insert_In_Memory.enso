@@ -45,6 +45,30 @@ check_load_types source_table:Table target ~action =
 ## ---
    private: true
    ---
+   Runs `action` unless a column of `source_table` would lose a part of its
+   values in the column of the same name of `target` without the server saying
+   so, as a date and time does in a `DATE` column. Such columns are refused or
+   warned of as by `update_rows`; the others are left to the server.
+check_load_losses source_table:Table target ~action =
+    lossy = source_table.column_names.filter name->
+        _loses_silently (source_table.at name . value_type) (target.at name . value_type)
+    if lossy.is_empty then action else
+        check_update_arguments_structure_match (source_table.select_columns lossy) target [] Update_Action.Insert error_on_missing_columns=False on_problems=..Report_Warning action
+
+private _loses_silently source_type target_type -> Boolean = case source_type of
+    Value_Type.Date_Time zoned -> case target_type of
+        Value_Type.Date -> True
+        Value_Type.Time -> True
+        Value_Type.Date_Time keeps_zone -> zoned && keeps_zone.not
+        _ -> False
+    Value_Type.Float bits -> case target_type of
+        Value_Type.Float target_bits -> target_bits < bits
+        _ -> False
+    _ -> False
+
+## ---
+   private: true
+   ---
    Adds to `result` the warning for the columns whose times an upload cut.
 attach_cut_time_warning upload_status result = case upload_status of
     Nothing -> result

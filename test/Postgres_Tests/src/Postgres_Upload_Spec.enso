@@ -2,6 +2,7 @@ from Standard.Base import all
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 
 from Standard.Table import Table
+from Standard.Table.Errors import Column_Type_Mismatch, Inexact_Type_Coercion
 
 from Standard.Database import all
 from Standard.Database.Errors import all
@@ -163,6 +164,20 @@ add_specs suite_builder create_connection_fn =
                 message.should_contain "line 2"
                 message.should_contain "column n"
                 data.connection.query (..Table_Name name) . row_count . should_equal 0
+
+        group_builder.specify "should not drop a part of a value in bulk_load without saying so" <|
+            with_table data 'CREATE TABLE {} ("d" date, "t" time, "ts" timestamp, "tz" timestamptz, "r" float4, "f" float8)' name->
+                moment = Date_Time.new 2024 1 1 23 30 zone=(Time_Zone.new hours=5)
+                load column value =
+                    data.connection.bulk_load (Table.new [[column, [value]]]) name if_exists=..Append_To_Table
+                load "d" moment . should_fail_with Column_Type_Mismatch
+                load "t" moment . should_fail_with Column_Type_Mismatch
+                data.connection.query (..Table_Name name) . row_count . should_equal 0
+                Problems.expect_warning Inexact_Type_Coercion (load "ts" moment)
+                Problems.expect_warning Inexact_Type_Coercion (load "r" 0.1)
+                Problems.assume_no_problems (load "tz" moment)
+                Problems.assume_no_problems (load "f" 0.1)
+                Problems.assume_no_problems (load "d" (Date.new 2024 1 1))
 
         group_builder.specify "should bulk load into a new table, and as `if_exists` says into an old one" <|
             name = Name_Generator.random_name "copy-bulk-load"
