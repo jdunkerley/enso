@@ -2,7 +2,6 @@ from Standard.Base import all
 from Standard.Table import Table
 
 from Standard.Geo import all
-from Standard.Geo import Distance_Units
 
 from Standard.Test import all
 

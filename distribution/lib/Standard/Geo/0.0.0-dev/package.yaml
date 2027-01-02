@@ -2,7 +2,7 @@ name: Geo
 namespace: Standard
 version: 0.0.0-dev
 license: Apache-2.0
-public-types: [Geo]
+public-types: [Geo, Distance_Units]
 
 services:
   - provides: Standard.Table.Spatial_Engine.Spatial_Engine_SPI
