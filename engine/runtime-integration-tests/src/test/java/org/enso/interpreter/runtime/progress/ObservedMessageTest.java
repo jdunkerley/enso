@@ -1,13 +1,41 @@
 package org.enso.interpreter.runtime.progress;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 
 import java.lang.System.Logger.Level;
+import java.lang.ref.WeakReference;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import org.enso.logger.ObservedMessage;
 import org.junit.Test;
+import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 public class ObservedMessageTest {
+  @Test
+  public void observerIsGoneOnceItIsClosed() throws Exception {
+    var slf4j = LoggerFactory.getLogger("my.test.logger");
+    var count = new AtomicInteger();
+    var observer = new WeakReference<>(observeOnce(slf4j, count));
+    slf4j.error("Nobody observes this");
+    assertEquals("Only what was logged before it was closed", 1, count.get());
+    for (var i = 0; i < 50 && observer.get() != null; i++) {
+      System.gc();
+      Thread.sleep(20);
+    }
+    assertNull("The logger does not hold the observer", observer.get());
+  }
+
+  private static Consumer<ObservedMessage> observeOnce(Logger logger, AtomicInteger count)
+      throws Exception {
+    Consumer<ObservedMessage> observer = message -> count.incrementAndGet();
+    try (var handle = ObservedMessage.observe(logger, observer)) {
+      logger.error("Observed");
+    }
+    return observer;
+  }
+
   @Test
   public void observeAlsoWhatHappensInSystemLogger() throws Exception {
     var slf4j = LoggerFactory.getLogger("my.test.logger");
