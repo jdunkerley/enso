@@ -231,8 +231,18 @@ public class NumberParser extends IncrementalDatatypeParser {
   }
 
   private boolean reads(FormatDetectingNumberParser candidate, String text) {
-    return !(candidate.parse(text, isInteger())
-        instanceof FormatDetectingNumberParser.NumberParseFailure);
+    return isValue(candidate.parse(text, isInteger()));
+  }
+
+  /** Whether what the text was parsed to is a value of the column. */
+  private boolean isValue(FormatDetectingNumberParser.NumberParseResult result) {
+    return switch (result) {
+      case FormatDetectingNumberParser.NumberParseFailure _ -> false;
+      // A whole number beyond 64 bits is a Float only where asked for, and where one can hold it.
+      case FormatDetectingNumberParser.NumberParseLargeWhole large ->
+          readLargeWholeNumbers && Double.isFinite(large.number().doubleValue());
+      default -> true;
+    };
   }
 
   @Override
@@ -289,7 +299,7 @@ public class NumberParser extends IncrementalDatatypeParser {
     var result = parser.parse(text, isInteger());
 
     // TODO: Capture the message into the problem aggregator.
-    if (result instanceof FormatDetectingNumberParser.NumberParseFailure) {
+    if (!isValue(result)) {
       problemAggregator.reportInvalidFormat(text);
       return null;
     }
@@ -297,15 +307,8 @@ public class NumberParser extends IncrementalDatatypeParser {
     return switch (result) {
       case FormatDetectingNumberParser.NumberParseDouble doubleResult -> doubleResult.number();
       case FormatDetectingNumberParser.NumberParseLong longResult -> longResult.number();
-      // Only a decimal parser meets one; the column builder says what of it is lost. One beyond
-      // every double is not read.
-      case FormatDetectingNumberParser.NumberParseLargeWhole large
-          when readLargeWholeNumbers && Double.isFinite(large.number().doubleValue()) ->
-          large.number();
-      case FormatDetectingNumberParser.NumberParseLargeWhole _ -> {
-        problemAggregator.reportInvalidFormat(text);
-        yield null;
-      }
+      // Only a decimal parser meets one; the column builder says what of it is lost.
+      case FormatDetectingNumberParser.NumberParseLargeWhole large -> large.number();
       default -> throw new IllegalStateException("Unexpected result type: " + result.getClass());
     };
   }
