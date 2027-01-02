@@ -77,7 +77,19 @@ type In_Memory_Viz_Source
         rows = self.table.take (start.up_to start+count) . catch Index_Out_Of_Bounds _-> self.table.remove_all_rows
         _wrap rows
     sample self (count : Integer) (seed : Integer) -> Viz_Table = _wrap (self.table.take (..Sample count seed=seed))
-    supported_operations self -> Vector Text = ["rows", "server_rows", "view_pieces"]
+    supported_operations self -> Vector Text =
+        geometries = if self.geometry_columns.length == 0 then [] else ["spatial"]
+        ["rows", "server_rows", "view_pieces"] + geometries
+
+    ## The numbers of the columns of geometries, a Java array: no Enso column is
+       built for each column of a wide table.
+    geometry_columns self = TableVizOperation.geometryColumns self.java_columns
+
+    spatial_layers_json self -> Text =
+        columns = Vector.from_polyglot_array self.geometry_columns . map index-> self.table.at index
+        Viz_Helpers.check_longitude_latitude columns
+        Viz_Helpers.spatial_layers_json (self.table.read (..First Viz_Helpers.spatial_rows)) (columns.map .name)
+
     rename_columns self (names : Vector Text) -> Viz_Table = _wrap (self.table.rename_columns names)
     add_row_number self (name : Text) -> Viz_Table = _wrap (self.table.add_row_number name)
     filter_between self (name : Text) low high -> Viz_Table = _wrap (self.table.filter name (..Between low high))

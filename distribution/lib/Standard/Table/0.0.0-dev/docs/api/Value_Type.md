@@ -26,6 +26,7 @@
     - Date_Time with_timezone:Standard.Base.Data.Boolean.Boolean=
     - Decimal precision:(Standard.Base.Data.Numbers.Integer|Standard.Base.Nothing.Nothing)= scale:(Standard.Base.Data.Numbers.Integer|Standard.Base.Nothing.Nothing)=
     - Float size:Standard.Table.Value_Type.Bits=
+    - Geometry coordinate_system:Standard.Base.Data.Numbers.Integer=
     - Integer size:Standard.Table.Value_Type.Bits=
     - Mixed
     - Null
@@ -41,6 +42,7 @@
     - is_date_time self -> Standard.Base.Any.Any
     - is_decimal self -> Standard.Base.Any.Any
     - is_floating_point self -> Standard.Base.Any.Any
+    - is_geometry self -> Standard.Base.Any.Any
     - is_integer self -> Standard.Base.Any.Any
     - is_mixed self -> Standard.Base.Any.Any
     - is_null self -> Standard.Base.Any.Any

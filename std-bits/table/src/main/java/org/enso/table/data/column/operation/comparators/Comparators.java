@@ -5,6 +5,7 @@ import org.enso.table.data.column.storage.ColumnStorageWithInferredStorage;
 import org.enso.table.data.column.storage.type.BooleanType;
 import org.enso.table.data.column.storage.type.DateTimeType;
 import org.enso.table.data.column.storage.type.DateType;
+import org.enso.table.data.column.storage.type.GeometryType;
 import org.enso.table.data.column.storage.type.NullType;
 import org.enso.table.data.column.storage.type.NumericType;
 import org.enso.table.data.column.storage.type.StorageType;
@@ -27,6 +28,7 @@ public final class Comparators {
         || storageType instanceof TextType
         || storageType instanceof NullType
         || storageType instanceof BooleanType
+        || storageType instanceof GeometryType
         || storageType instanceof NumericType;
   }
 
@@ -40,6 +42,7 @@ public final class Comparators {
       case TimeOfDayType _ -> TimeOfDayComparators.EQ;
       case TextType _ -> StringComparators.EQ;
       case BooleanType _ -> BooleanComparators.EQ;
+      case GeometryType type -> GeometryComparators.eq(type, right);
       case NumericType _ ->
           NumericComparators.create(
               leftStorageType, right, NumericComparators.EQUAL_OPERATION, false);
@@ -57,6 +60,7 @@ public final class Comparators {
       case TimeOfDayType _ -> TimeOfDayComparators.NEQ;
       case TextType _ -> StringComparators.NEQ;
       case BooleanType _ -> BooleanComparators.NEQ;
+      case GeometryType type -> GeometryComparators.notEq(type, right);
       case NumericType _ ->
           NumericComparators.create(
               leftStorageType, right, NumericComparators.NOT_EQUAL_OPERATION, true);

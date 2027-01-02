@@ -91,6 +91,9 @@ type DB_Column_Implementation
     inferred_precise_value_type (this_column : Column & DB_Column) =
         this_column.value_type
 
+    holds_geometries (this_column : Column & DB_Column) =
+        this_column.connection.dialect.is_feature_supported ..Spatial && this_column.value_type.is_geometry
+
     should_be_selected_by_type (this_column : Column & DB_Column) (value_type : Value_Type) =
         mapping = this_column.connection.type_mapping
         mapping.is_same_type this_column.value_type value_type
@@ -539,6 +542,10 @@ type DB_Column_Implementation
 
     is_in (this_column : Column & DB_Column) (vector : Column | Vector | Array) =
         new_name = (naming_helper this_column).binary_operation_name "in" this_column vector
+        if this_column.holds_geometries then
+            values = if vector.is_a Column then [vector] else Vector.from_polyglot_array vector
+            values.map on_problems=No_Wrap.Value value-> if Nothing == value then True else
+                Value_Type_Checks.can_be_equal this_column value . if_not_error True
         case vector of
             _ : Vector ->
                 ## This is slightly hacky - we don't provide operand types as we want to
@@ -648,6 +655,9 @@ private make_text_case_op left op other case_sensitivity new_name =
    private: true
    ---
 private make_equality_check_with_floating_point_handling column other op =
+    ## Databases compare the coordinates of geometries, and not their coordinate systems.
+    if column.holds_geometries then Value_Type_Checks.can_be_equal column other
+
     other_name = case other of
         other_column : Column -> "["+other_column.name+"]"
         _ -> other.to_text

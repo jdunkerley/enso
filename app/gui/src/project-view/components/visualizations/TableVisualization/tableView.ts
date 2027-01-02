@@ -188,6 +188,8 @@ function getValueTypeIcon(valueType: string) {
       return 'calendar'
     case 'Time':
       return 'time'
+    case 'Geometry':
+      return 'spatial'
     case 'Mixed':
       return 'mixed'
   }
@@ -267,7 +269,7 @@ function toField(name: string, options: FieldOptions, ctx: TableViewContext): Co
     },
     cellDataType: cellValueType,
 
-    sortable: valueType?.constructor !== 'Mixed',
+    sortable: valueType?.constructor !== 'Mixed' && valueType?.constructor !== 'Geometry',
   }
   if (valueType && ['Date', 'Date_Time', 'Time'].includes(valueType.constructor)) {
     return {

@@ -4,6 +4,7 @@ import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 import Standard.Base.Errors.Illegal_State.Illegal_State
 from Standard.Base.Data.Decimal import from_big_decimal, to_big_decimal
 
+import project.Geometry.Geometry
 import project.Internal.Value_Type_Helpers
 import project.Value_Type.Bits
 import project.Value_Type.Value_Type
@@ -18,11 +19,13 @@ polyglot java import org.enso.table.data.column.storage.type.BooleanType
 polyglot java import org.enso.table.data.column.storage.type.DateTimeType
 polyglot java import org.enso.table.data.column.storage.type.DateType
 polyglot java import org.enso.table.data.column.storage.type.FloatType
+polyglot java import org.enso.table.data.column.storage.type.GeometryType
 polyglot java import org.enso.table.data.column.storage.type.IntegerType
 polyglot java import org.enso.table.data.column.storage.type.NullType
 polyglot java import org.enso.table.data.column.storage.type.StorageType
 polyglot java import org.enso.table.data.column.storage.type.TextType
 polyglot java import org.enso.table.data.column.storage.type.TimeOfDayType
+polyglot java import org.enso.table.geometry.Geometry as Java_Geometry
 polyglot java import org.enso.table.problems.ProblemAggregator
 
 ## ---
@@ -47,6 +50,7 @@ to_value_type storage_type = case storage_type of
     _ : TimeOfDayType -> Value_Type.Time
     _ : BigDecimalType -> Value_Type.Decimal
     _ : BigIntegerType -> Value_Type.Decimal scale=0
+    g : GeometryType -> Value_Type.Geometry g.crs
     _ : NullType -> Value_Type.Null
     _ : AnyObjectType -> Value_Type.Mixed
 
@@ -73,6 +77,7 @@ closest_storage_type value_type = case value_type of
     Value_Type.Mixed -> AnyObjectType.INSTANCE
     Value_Type.Decimal _ _ ->
         if Value_Type_Helpers.is_decimal_integer value_type then BigIntegerType.INSTANCE else BigDecimalType.INSTANCE
+    Value_Type.Geometry coordinate_system -> GeometryType.new coordinate_system
     Value_Type.Null -> NullType.INSTANCE
     _ ->
         Error.throw (Illegal_Argument.Error "Columns of type "+value_type.to_display_text+" are currently not supported in the in-memory backend.")
@@ -82,9 +87,10 @@ closest_storage_type value_type = case value_type of
    ---
    Convert an Enso value to a Java value before storing it in a Java `Column`.
    This step is unnecessary for primitive and builtin values, but necessary for
-   values such as `Decimal`/`BigDecimal`.
+   values such as `Decimal`/`BigDecimal` and `Geometry`.
 enso_to_java x = case x of
     _ : Decimal -> to_big_decimal x
+    _ : Geometry -> x.java_geometry
     _ -> x
 
 ## ---
@@ -92,7 +98,7 @@ enso_to_java x = case x of
    ---
    Convert a Java value to an Enso value before returning it to Enso from a Java
    `Column`.  This step is unnecessary for primitive and builtin values, but
-   necessary for values such as `Decimal`/`BigDecimal`.
+   necessary for values such as `Decimal`/`BigDecimal` and `Geometry`.
 java_to_enso x =
     case x of
         _ : Nothing -> Nothing
@@ -100,6 +106,8 @@ java_to_enso x =
         _ : Float -> x
         _ : Text -> x
         _ : BigDecimal -> from_big_decimal x
+        # A geometry of its own, which does not keep the whole column in memory.
+        _ : Java_Geometry -> Geometry.Value x.detached
         _ -> x
 
 ## ---

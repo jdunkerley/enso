@@ -1,0 +1,144 @@
+from Standard.Base import all
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
+
+from Standard.Table import all
+import Standard.Table.Spatial_Table.Spatial_Table
+import Standard.Table.Spatial_Table.Spatial_Join_Condition
+from Standard.Table.Errors import Coordinate_System_Mismatch, Invalid_Value_Type, Row_Count_Mismatch, Wide_Geometry
+
+import Standard.Visualization.Geo_Map
+
+from Standard.Test import all
+
+expect_message result text =
+    result.should_fail_with Illegal_Argument
+    result.catch.to_display_text . should_contain text
+
+## What only tables in memory do. `Spatial_Spec` of the shared suite has the rest.
+add_specs suite_builder = suite_builder.group "Spatial functions in memory" group_builder->
+    cities = Table.new [["city", ["London", "Paris"]], ["lon", [-0.1276, 2.3522]], ["lat", [51.5072, 48.8566]]]
+
+    group_builder.specify "a table with geometries has them, and every table can make geometries" <|
+        (cities.is_a Spatial_Table) . should_be_false
+        points = cities.st_point "lon" "lat" as="place"
+        (points.is_a Spatial_Table) . should_be_true
+        points.st_longitude "place" as="x" . at "x" . to_vector . should_equal [-0.1276, 2.3522]
+        (points.select_columns ["place"] . is_a Spatial_Table) . should_be_true
+        (points.remove_columns ["place"] . is_a Spatial_Table) . should_be_false
+        # The only column of geometries need not be named.
+        points.st_geometry_type as="t" . at "t" . to_vector . should_equal ["POINT", "POINT"]
+
+    group_builder.specify "points go everywhere that geometries go" <|
+        points = cities.st_point "lon" "lat" as="place"
+        points.filter "city" (..Equal "Paris") . at "place" . to_vector . should_equal [Geometry.point 2.3522 48.8566]
+        points.union points . distinct ["place"] . row_count . should_equal 2
+        points.join points on="place" . row_count . should_equal 2
+        Geo_Map.process_to_json_text points . parse_json . get "layers" . length . should_equal 2
+
+    group_builder.specify "numbers that are no place are an error with their row" <|
+        expect_message (Table.new [["x", [0, 51.5]], ["y", [0, -100.1]]] . st_point "x" "y") "Row 1: there is no longitude 51.5 with latitude -100.1. Longitude and latitude look swapped"
+        expect_message (Table.new [["x", [530000]], ["y", [180000]]] . st_point "x" "y") "national grid or another system, set `coordinate_system`"
+        expect_message (Table.new [["x", [Number.nan]], ["y", [1]]] . st_point "x" "y") "Row 0"
+        expect_message (Table.new [["w", ["POINT (530000 180000)"]]] . st_from_wkt "w") "set `coordinate_system`"
+        cities.st_point "city" "lat" . should_fail_with Invalid_Value_Type
+
+    group_builder.specify "text that is no geometry is an error with its row" <|
+        expect_message (Table.new [["w", ["POINT (1 2)", "nonsense"]]] . st_from_wkt "w") "Row 1: 'nonsense' is not a geometry"
+        expect_message (Table.new [["j", ["{"]]] . st_from_geojson "j") "it is not one value of JSON"
+        expect_message (Table.new [["j", ['{"type":"Feature"}']]] . st_from_geojson "j") "Take its member `geometry`"
+
+    group_builder.specify "GeoJSON that says its coordinate system keeps it" <|
+        grid = Table.new [["g", [Geometry.point 530000 180000 27700]]]
+        back = grid.st_to_geojson "g" "j" . st_from_geojson "j" "g2"
+        back.at "g2" . to_vector . should_equal (grid.at "g" . to_vector)
+        both = Table.new [["j", ['{"type":"Point","coordinates":[1,2]}', grid.at "g" . at 0 . to_geojson]]]
+        both.st_from_geojson "j" . should_fail_with Coordinate_System_Mismatch
+
+    group_builder.specify "a distance from a shape says what to do" <|
+        shape = Table.new [["w", ["LINESTRING (0 0, 1 1)"]]] . st_from_wkt "w" "g"
+        expect_message (shape.st_distance "g" "g") "g is a LINESTRING, and this measures between two points. Use `st_centroid`"
+
+    group_builder.specify "a length of points says what to use" <|
+        points = cities.st_point "lon" "lat" as="place"
+        expect_message (points.st_length "place") "place is a POINT, which has no length. For the distance between two points use `st_distance`"
+        expect_message (points.st_length "place" "place") "would replace the geometries in 'place'"
+
+    group_builder.specify "wide shapes give a warning that names the row" <|
+        shapes texts = Table.new [["w", texts]] . st_from_wkt "w" "g"
+        box = "POLYGON ((0 0, 10 0, 10 10, 0 10, 0 0))"
+        long_box = "POLYGON ((-170 0, 170 0, 170 10, -170 10, -170 0))"
+        split = "MULTIPOLYGON (((170 0, 180 0, 180 10, 170 10, 170 0)), ((-180 0, -170 0, -170 10, -180 10, -180 0)))"
+        edges = shapes [box, long_box, Nothing, long_box]
+        [(_.st_area "g"), (_.st_perimeter "g")].each measure->
+            Problems.expect_only_warning (Wide_Geometry.Edge "g" 2 1) (measure edges)
+        Problems.expect_only_warning (Wide_Geometry.Edge "g" 1 0) ((shapes ["LINESTRING (-170 0, 170 0)"]).st_length "g")
+        # Each part of a split shape is measured right, and only its middle is on the other side.
+        Problems.assume_no_problems ((shapes [split]).st_area "g")
+        [(_.st_centroid "g"), (_.st_extent "g"), (_.st_longitude "g")].each middle->
+            Problems.expect_only_warning (Wide_Geometry.Shape "g" 1 1) (middle (shapes [box, split]))
+        [(_.st_area "g"), (_.st_centroid "g"), (_.st_longitude "g" ..Maximum)].each calculate->
+            Problems.assume_no_problems (calculate (shapes [box]))
+
+    group_builder.specify "a column of another table needs as many rows" <|
+        points = cities.st_point "lon" "lat" as="place"
+        shorter = points.take 1 . at "place"
+        points.st_distance "place" shorter . should_fail_with Row_Count_Mismatch
+        points.st_centroid shorter . should_fail_with Row_Count_Mismatch
+        cities.st_point "lon" (points.take 1 . at "lat") . should_fail_with Row_Count_Mismatch
+
+    group_builder.specify "text after a geometry is an error" <|
+        ["POINT (1 2) POINT (3 4)", "POINT (1 2), POINT (3 4)", "POINT (1 2) junk", "POINT (1 2)) junk (", "POINT EMPTY x", "", "POINT (1 2"].each text-> Test.with_clue (text+": ") <|
+            expect_message (Table.new [["w", [text]]] . st_from_wkt "w") "is not a geometry"
+        point = '{"type":"Point","coordinates":[1,2]}'
+        [point+point, point+" x"].each text->
+            expect_message (Table.new [["j", [text]]] . st_from_geojson "j") "is not one value of JSON"
+        Table.new [["w", ["  POINT (1 2) ", "point(3 4)"]]] . st_from_wkt "w" "g" . at "g" . to_vector . map .to_wkt . should_equal ["POINT (1 2)", "POINT (3 4)"]
+
+    group_builder.specify "a column without any value gives geometries that are missing" <|
+        nothing = Table.new [["w", [Nothing, Nothing]]]
+        [(_.st_from_wkt "w" "g" 27700), (_.st_from_geojson "w" "g" 27700), (_.st_point "w" "w" "g" 27700)].each make->
+            made = make nothing . at "g"
+            made.value_type . should_equal (Value_Type.Geometry 27700)
+            made.to_vector . should_equal [Nothing, Nothing]
+        # The coordinate system is that of the first geometry, after any number of missing ones.
+        late = Table.new [["j", [Nothing, Geometry.point 1 2 27700 . to_geojson]]] . st_from_geojson "j" "g" . at "g"
+        late.to_vector . should_equal [Nothing, Geometry.point 1 2 27700]
+
+    group_builder.specify "a height that is missing in some points stays missing" <|
+        t = Table.new [["j", ['{"type":"LineString","coordinates":[[1,2],[3,4,5]]}']]] . st_from_geojson "j" "g"
+        t.at "g" . at 0 . to_geojson . should_equal '{"type":"LineString","coordinates":[[1,2],[3,4,5]]}'
+        Geo_Map.process_to_json_text t . parse_json . get "layers" . length . should_equal 1
+
+    group_builder.specify "rounding may take a number a little over its limit" <|
+        t = Table.new [["x", [180.00000000000003, -180.00000000000003, 0]], ["y", [0, 90.00000000000001, -90.00000000000001]]] . st_point "x" "y" "p"
+        t.at "p" . to_vector . map .to_wkt . should_equal ["POINT (180 0)", "POINT (-180 90)", "POINT (0 -90)"]
+        Table.new [["w", ["POINT (180.00000000000003 1)"]]] . st_from_wkt "w" "g" . at "g" . at 0 . to_wkt . should_equal "POINT (180 1)"
+        Geometry.point 180.00000000000003 0 . longitude . should_equal 180
+        expect_message (Table.new [["x", [180.001]], ["y", [0]]] . st_point "x" "y") "subtract 360 from those above 180"
+        expect_message (Geometry.point 359.5 51) "subtract 360 from those above 180"
+
+    group_builder.specify "a large column is calculated in the order of its rows" <|
+        size = 20000
+        t = Table.new [["x", 0.up_to size . to_vector . map (i-> if i % 7 == 0 then Nothing else i/1000)], ["y", Vector.fill size 1]] . st_point "x" "y" "p"
+        found = t.st_longitude "p" as="l" . at "l" . to_vector
+        found . should_equal (t.at "x" . to_vector)
+        t.st_centroid "p" "c" . at "c" . to_vector . should_equal (t.at "p" . to_vector)
+        texts = t.st_to_wkt "p" "w"
+        texts.st_from_wkt "w" "q" . at "q" . to_vector . should_equal (t.at "p" . to_vector)
+        # The first of several wrong rows is named.
+        wrong = Table.new [["w", 0.up_to size . to_vector . map (i-> if i > 12345 then "x" else "POINT (1 2)")]]
+        expect_message (wrong.st_from_wkt "w") "Row 12346:"
+
+    group_builder.specify "what does not work in memory yet says so" <|
+        joined = cities.st_point "lon" "lat" as="place"
+        expect_message (joined.join joined on=(Spatial_Join_Condition.Within "place" "place")) "does not work on a table in memory yet"
+        [..ST_Union "place", ..ST_Intersection "place", ..ST_Extent "place"].each aggregate->
+            joined.aggregate [] [aggregate] . catch . to_display_text . should_contain "does not work on a table in memory yet"
+        points = cities.st_point "lon" "lat" as="place"
+        [(_.st_union ["place"]), (_.st_intersection ["place"]), (_.st_convex_hull "place"), (_.st_concave_hull "place"), (_.st_make_lines "place"), (_.st_make_polygons "place")].each call->
+            expect_message (call points) "does not work on a table in memory yet. Load the table into DuckDB"
+
+main filter=Nothing =
+    suite = Test.build suite_builder->
+        add_specs suite_builder
+    suite.run_with_filter filter

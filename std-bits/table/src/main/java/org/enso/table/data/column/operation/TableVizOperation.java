@@ -18,6 +18,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.IntStream;
 import org.enso.table.data.column.DataQualityMetrics;
 import org.enso.table.data.column.builder.Builder;
 import org.enso.table.data.column.operation.unary.JsonOperation;
@@ -235,6 +236,13 @@ public class TableVizOperation {
       result[i] = builder.toString();
     }
     return result;
+  }
+
+  /** The numbers of the columns that the map can show. */
+  public static int[] geometryColumns(Column[] columns) {
+    return IntStream.range(0, columns.length)
+        .filter(i -> columns[i].getStorageType() instanceof GeometryType)
+        .toArray();
   }
 
   /** Whether any column's data quality metrics are still being computed. */

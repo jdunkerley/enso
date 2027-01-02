@@ -20,8 +20,10 @@ import org.enso.table.data.column.storage.type.BigDecimalType;
 import org.enso.table.data.column.storage.type.Bits;
 import org.enso.table.data.column.storage.type.DateTimeType;
 import org.enso.table.data.column.storage.type.FloatType;
+import org.enso.table.data.column.storage.type.GeometryType;
 import org.enso.table.data.column.storage.type.IntegerType;
 import org.enso.table.data.column.storage.type.StorageType;
+import org.enso.table.geometry.Geometry;
 
 public class DuckDBUtils {
   /**
@@ -146,6 +148,13 @@ public class DuckDBUtils {
                 }
               }
               case String string -> appender.append(string);
+              case Geometry geometry -> {
+                if (!(targetTypes.get(col) instanceof GeometryType geometryType)) {
+                  throw new IllegalArgumentException(
+                      "Unsupported geometry target type: " + targetTypes.get(col));
+                }
+                appender.append(geometryType.valueAsType(geometry).toWkb());
+              }
               case BigDecimal bigDecimal -> {
                 var storageType = targetTypes.get(col);
                 if (storageType instanceof BigDecimalType bigDecimalType) {

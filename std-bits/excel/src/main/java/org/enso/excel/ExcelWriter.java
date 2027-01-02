@@ -7,6 +7,7 @@ import java.time.LocalTime;
 import java.time.ZonedDateTime;
 import java.util.Arrays;
 import java.util.function.Function;
+import org.apache.poi.ss.SpreadsheetVersion;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.CellType;
@@ -18,11 +19,14 @@ import org.enso.table.data.column.storage.ColumnBooleanStorage;
 import org.enso.table.data.column.storage.ColumnDoubleStorage;
 import org.enso.table.data.column.storage.ColumnLongStorage;
 import org.enso.table.data.column.storage.ColumnStorage;
+import org.enso.table.data.column.storage.type.AnyObjectType;
+import org.enso.table.data.column.storage.type.GeometryType;
 import org.enso.table.data.table.Column;
 import org.enso.table.data.table.Table;
 import org.enso.table.error.ColumnCountMismatchException;
 import org.enso.table.error.ColumnNameMismatchException;
 import org.enso.table.error.InvalidLocationException;
+import org.enso.table.geometry.Geometry;
 import org.enso.table.util.ColumnMapper;
 import org.enso.table.util.NameDeduplicator;
 
@@ -567,6 +571,43 @@ public class ExcelWriter {
     return newStyle;
   }
 
+  /** The most characters that a cell can hold, in each version of Excel. */
+  private static final int MAX_CELL_TEXT = SpreadsheetVersion.EXCEL2007.getMaxTextLength();
+
+  /** More than any point takes in the text of a geometry: four numbers and what separates them. */
+  private static final int MAX_POINT_TEXT = 110;
+
+  /** The whole geometry as text, or its kind and size if that does not fit into a cell. */
+  private static String textOf(Geometry geometry) {
+    return fitsCell(geometry) ? geometry.toWkt() : geometry.toDisplayText();
+  }
+
+  private static boolean fitsCell(Geometry geometry) {
+    return geometry.countPoints() * MAX_POINT_TEXT <= MAX_CELL_TEXT
+        || geometry.toWkt().length() <= MAX_CELL_TEXT;
+  }
+
+  /** The names of the columns with a geometry that is too long for a cell. */
+  public static String[] columnsWithLongGeometries(Table table) {
+    return Arrays.stream(table.getColumns())
+        .filter(ExcelWriter::hasLongGeometry)
+        .map(Column::getName)
+        .toArray(String[]::new);
+  }
+
+  private static boolean hasLongGeometry(Column column) {
+    var type = column.getStorageType();
+    if (!(type instanceof GeometryType || type instanceof AnyObjectType)) {
+      return false;
+    }
+    for (var value : column.getStorage()) {
+      if (value instanceof Geometry geometry && !fitsCell(geometry)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private static void writeValueToCell(
       Cell cell, int j, ColumnStorage<?> storage, Workbook workbook, boolean use1904Format)
       throws IllegalStateException {
@@ -585,6 +626,7 @@ public class ExcelWriter {
         case Boolean b -> cell.setCellValue(b);
         case Double d -> cell.setCellValue(d);
         case Long l -> cell.setCellValue(l);
+        case Geometry geometry -> cell.setCellValue(textOf(geometry));
         case ZonedDateTime zdt -> {
           cell.setCellValue(
               use1904Format

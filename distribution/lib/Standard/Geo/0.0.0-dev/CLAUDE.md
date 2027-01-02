@@ -11,7 +11,10 @@ distances, GeoJSON to `Table` conversion, distance unit selection.
 - `Geo.geo_json_to_table json fields` — flatten a GeoJSON `FeatureCollection`
   into rows.
 - `..Meters`, `..Kilometers`, `..Feet`, `..Miles` — `Distance_Units` autoscope
-  variants.
+  variants (the type is in `Standard.Table`).
+- The `st_*` functions of a table with geometries (`st_distance`, `st_area`, …)
+  are in `Standard.Table`; this library calculates them for tables in memory. No
+  import is needed.
 - `table.geo_distance lat1_col lon1_col lat2_col lon2_col unit out_col` — add a
   per-row distance column to a `Table`.
 
@@ -29,8 +32,10 @@ result_table = table.geo_distance (..Name "lat1") (..Name "lng1") (..Name "lat2"
 ## Layout
 
 - `src/Geo.enso` — point creation, distance, GeoJSON to table.
-- `src/Table_Extensions.enso` — `Table.geo_distance` method, `Distance_Units`
-  enum.
+- `src/Table_Extensions.enso` — `Table.geo_distance` method: great-circle
+  distance on a sphere. `st_distance` measures on the ellipsoid, and differs by
+  up to 0.5%.
+- `src/Internal/Services.enso`, `std-bits/geo` — the calculations of `st_*`.
 - `src/Helpers.enso` — private GeoJSON parsing utilities (do not import).
 
 ## Things to avoid in generated code

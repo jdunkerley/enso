@@ -1,0 +1,11 @@
+private
+
+import Standard.Table.Spatial_Engine.Spatial_Engine_SPI
+
+polyglot java import org.enso.geo.SpatialEngine
+
+type Impl
+
+Spatial_Engine_SPI.from (that:Impl) =
+    _ = that
+    Spatial_Engine_SPI.new SpatialEngine

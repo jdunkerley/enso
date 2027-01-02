@@ -5,7 +5,7 @@ import Standard.Table.Errors.Invalid_JSON_Format
 
 import project.Helpers
 import project.Helpers.Object_Type
-from project.Table_Extensions import _to_radians, Distance_Units
+from project.Table_Extensions import _to_radians
 
 ## Collection of Geospatial functions for Enso.
 type Geo

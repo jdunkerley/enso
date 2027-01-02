@@ -10,13 +10,16 @@ import project.Refined_Types.Date_Column.Date_Column
 import project.Refined_Types.Date_Time_Column.Date_Time_Column
 import project.Refined_Types.Numeric_Column.Numeric_Column
 import project.Refined_Types.Text_Column.Text_Column
+import project.Spatial_Table.Spatial_Table
 import project.Table.Table
 import project.Value_Type.Value_Type
 from project.Internal.Type_Refinements.Single_Column_Table_Conversions import all
 from project.Internal.Type_Refinements.Single_Column_Typed_Table_Conversions import all
 
+polyglot java import org.enso.table.data.column.operation.TableVizOperation
+
 refine_table (table : Table & In_Memory_Table) =
-    if table . column_count != 1 then (table : Table & In_Memory_Table) else
+    if table . column_count != 1 then _refine_many_columns table else
         column = (table:Table).at 0
         inferred_value_type = column.inferred_precise_value_type
         case inferred_value_type of
@@ -27,7 +30,14 @@ refine_table (table : Table & In_Memory_Table) =
             Value_Type.Char _ _ -> _refine_text_column table column
             Value_Type.Date -> _refine_date_column table column
             Value_Type.Date_Time _ -> _refine_date_time_column table column
+            Value_Type.Geometry _ -> table : Table & In_Memory_Table & Spatial_Table & Column & In_Memory_Column
             _ -> _refine_other_column table column
+
+## A table with geometries offers the spatial functions too. It costs nothing to
+   look: no Enso column is made.
+private _refine_many_columns (table : Table & In_Memory_Table) =
+    geometries = TableVizOperation.geometryColumns table.java_table.getColumns
+    if geometries.length == 0 then (table : Table & In_Memory_Table) else (table : Table & In_Memory_Table & Spatial_Table)
 
 private _refine_numeric_column (table : In_Memory_Table) (column : Column & In_Memory_Column) -> Table & In_Memory_Table & Column & In_Memory_Column & Numeric_Column = case column.row_count of
     1 -> case column.at 0 of

@@ -65,6 +65,7 @@ type SQLServer_Type_Mapping
                     False -> case variable_length of
                         True  -> SQL_Type.Value Types.BINARY "VARBINARY" size
                         False -> SQL_Type.Value Types.BINARY "BINARY" size
+            Value_Type.Geometry _ -> Error.throw (Unsupported_Database_Type.Error "Geometry" "SQLServer")
             Value_Type.Mixed -> Error.throw (Unsupported_Database_Type.Error "Mixed" "SQLServer")
             Value_Type.Null -> Error.throw (Unsupported_Database_Type.Error "Null" "SQLServer")
             Value_Type.Unsupported_Data_Type type_name underlying_type ->

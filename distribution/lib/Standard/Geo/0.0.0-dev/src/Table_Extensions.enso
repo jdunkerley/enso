@@ -6,7 +6,7 @@ import Standard.Table.Internal.Table_Ref.Table_Ref
 import Standard.Base.Metadata.Column_Kind.Column_Kind
 import Standard.Base.Metadata.Widget
 from Standard.Base.Widget_Helpers import make_any_selector
-from Standard.Table import Column, Column_Ref, Table
+from Standard.Table import Column, Column_Ref, Distance_Units, Table
 
 ## ---
    unstable: true
@@ -76,37 +76,3 @@ private compute_distance table:Table lat1:(Column | Float) lng1:(Column | Float)
 
 private _to_radians degrees =
     degrees * Math.pi / 180
-
-## A type of distance units.
-type Distance_Units
-    ## Use meters as the unit.
-    Meters
-
-    ## Use kilometers as the unit.
-    Kilometers
-
-    ## Use feet as the unit.
-    Feet
-
-    ## Use yards as the unit.
-    Yards
-
-    ## Use miles as the unit.
-    Miles
-
-    ## Use Smoots as the unit.
-       https://en.wikipedia.org/wiki/Smoot
-    Smoots
-
-    ## ---
-       private: true
-       ---
-       Converts meters to the unit.
-    from_meters self meters:Float -> Float = case self of
-        Distance_Units.Meters -> meters
-        Distance_Units.Kilometers -> meters / 1000
-        Distance_Units.Feet -> meters * 3.280839895
-        Distance_Units.Yards -> meters * 1.0936132983
-        Distance_Units.Miles -> meters * 0.0006213712
-        Distance_Units.Smoots -> meters / 1.7018
-

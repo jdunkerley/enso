@@ -1,0 +1,39 @@
+from Standard.Base import all
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
+import Standard.Base.Errors.Illegal_State.Illegal_State
+
+## ---
+   private: true
+   ---
+   A service for the library that calculates with geometries in memory, which is
+   `Standard.Geo`: this library has the type and the `st_*` functions, but none
+   of the calculations. A library registers it in its `package.yaml`, so that
+   nobody has to import it.
+type Spatial_Engine_SPI
+    private Value engine
+
+    ## ---
+       private: true
+       ---
+       ## Arguments
+        - `engine`: the Java class with the calculations. Its functions take and
+          give columns: see `SpatialEngine.java` in `std-bits/geo`.
+    new engine -> Spatial_Engine_SPI = Spatial_Engine_SPI.Value engine
+
+    ## ---
+       private: true
+       ---
+       The engine, or an error if no library has one.
+    find =
+        # A library that is loaded already first, so that the others need not be.
+        found = [True, False].fold [] found-> loaded_only->
+            if found.not_empty then found else Meta.lookup_services Spatial_Engine_SPI loaded_only=loaded_only
+        if found.not_empty then found.first.engine else
+            Error.throw (Illegal_State.Error "Spatial calculations in memory need the library `Standard.Geo`, which was not found.")
+
+## ---
+   private: true
+   ---
+   The error of a spatial function, join or aggregation that only databases have.
+spatial_not_in_memory what:Text =
+    Error.throw (Illegal_Argument.Error "`"+what+"` does not work on a table in memory yet. Load the table into DuckDB with `bulk_load`, and use it there.")

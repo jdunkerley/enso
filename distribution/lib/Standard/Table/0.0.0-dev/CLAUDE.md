@@ -45,6 +45,8 @@ pivot = (Table.new [['Id', ['A','A']], ['B', ['Name','Country']], ['C', ['Ada','
 - `src/Column.enso` — `Column` type.
 - `src/Aggregate_Column.enso` — aggregation specs (`..Count`, `..Sum`, …).
 - `src/Value_Type.enso` — column type system.
+- `src/Geometry.enso` — a point, line or polygon, over the Java `Geometry` of
+  `std-bits/table` (`org.enso.table.geometry`), and `Value_Type.Geometry`.
 - `src/Delimited/` — CSV/TSV reading and writing.
 - `src/Extensions/` — type-extension methods (e.g. `Vector.to_table`).
 - `src/Internal/Viz_Helpers.enso`, `src/Internal/In_Memory_Viz_Source.enso` —
@@ -52,6 +54,29 @@ pivot = (Table.new [['Id', ['A','A']], ['B', ['Name','Country']], ['C', ['Ada','
 - `src/Internal/Column_Kinds.enso` — `of_value_type`, the `Column_Kind` of a
   `Value_Type`; `Table` and `Row` answer `Widget_Columns` from it (schema only).
   The database does the same without querying: see Database's CLAUDE.md.
+
+## Geometries
+
+- **A column of geometries has one coordinate system**, the EPSG number in
+  `Value_Type.Geometry`; each value carries it too. Where two systems meet (a
+  union, a join, `==`, `fill_nothing`, a column from a vector), it is a
+  `Coordinate_System_Mismatch`, never `Mixed`: no later calculation would be
+  right. The check is in `Value_Type_Helpers.reconcile_types` and
+  `Value_Type_Checks.can_be_equal`; Java throws for what it meets while reading.
+- **They are equal or not, but have no order**: `has_ordering` is False, and
+  `resolve_order_by` and `Maximum`/`Minimum` refuse them (DuckDB would sort them
+  by their bytes).
+- **Nothing here calculates with them.** The `st_*` functions are here
+  (`Spatial_Table.enso`, and the three that make geometries on `Table`), and
+  their calculations in memory in `Standard.Geo`, found through the service
+  `Spatial_Engine_SPI` (`src/Spatial_Engine.enso`) without an import. What needs
+  no calculation is here: points from two columns (`PointStorage`, which copies
+  no numbers), and writing WKT and GeoJSON.
+- An in-memory table is a `Spatial_Table` too if it has a column of geometries
+  (`Table_Refinements`), so only such a table offers all the `st_*` functions.
+- **One meaning for both engines**: `Spatial_Spec` in
+  `Standard.Database_Test_Suite` runs the same calls in memory and on DuckDB.
+  Add a function there first.
 
 ## Things to avoid in generated code
 

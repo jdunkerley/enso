@@ -32,6 +32,10 @@
     - Out_Of_Range target_type:Standard.Table.Value_Type.Value_Type related_column:(Standard.Base.Data.Text.Text|Standard.Base.Nothing.Nothing) affected_rows_count:(Standard.Base.Nothing.Nothing|Standard.Base.Data.Numbers.Integer) example_values:((Standard.Base.Data.Vector.Vector Standard.Base.Data.Numbers.Integer)|(Standard.Base.Data.Array.Array Standard.Base.Data.Numbers.Integer))
     - Text_Too_Long target_type:Standard.Table.Value_Type.Value_Type related_column:(Standard.Base.Data.Text.Text|Standard.Base.Nothing.Nothing) affected_rows_count:(Standard.Base.Nothing.Nothing|Standard.Base.Data.Numbers.Integer) example_values:((Standard.Base.Data.Vector.Vector Standard.Base.Data.Text.Text)|(Standard.Base.Data.Array.Array Standard.Base.Data.Text.Text))
     - to_display_text self -> Standard.Base.Any.Any
+- type Coordinate_System_Mismatch
+    - Error left:Standard.Base.Data.Numbers.Integer right:Standard.Base.Data.Numbers.Integer
+    - handle_java_exception ~action:Standard.Base.Any.Any -> Standard.Base.Any.Any
+    - to_display_text self -> Standard.Base.Data.Text.Text
 - type Cross_Join_Row_Limit_Exceeded
     - Error limit:Standard.Base.Data.Numbers.Integer existing_rows:Standard.Base.Data.Numbers.Integer
     - to_display_text self -> Standard.Base.Any.Any
@@ -153,6 +157,9 @@
 - type Row_Count_Mismatch
     - Error left_rows:Standard.Base.Data.Numbers.Integer right_rows:Standard.Base.Data.Numbers.Integer
     - to_display_text self -> Standard.Base.Any.Any
+- type Swapped_Coordinates
+    - Warning longitude:Standard.Base.Data.Text.Text latitude:Standard.Base.Data.Text.Text
+    - to_display_text self -> Standard.Base.Data.Text.Text
 - type Too_Many_Column_Names_Provided
     - Error column_names:(Standard.Base.Data.Vector.Vector Standard.Base.Data.Text.Text)
     - to_display_text self -> Standard.Base.Any.Any
@@ -178,3 +185,7 @@
 - type Unquoted_Delimiter
     - Error column:Standard.Base.Data.Text.Text rows:((Standard.Base.Data.Vector.Vector Standard.Base.Data.Numbers.Integer)|(Standard.Base.Data.Array.Array Standard.Base.Data.Numbers.Integer))
     - to_display_text self -> Standard.Base.Any.Any
+- type Wide_Geometry
+    - Edge column:Standard.Base.Data.Text.Text rows:Standard.Base.Data.Numbers.Integer first_row:Standard.Base.Data.Numbers.Integer
+    - Shape column:Standard.Base.Data.Text.Text rows:Standard.Base.Data.Numbers.Integer first_row:Standard.Base.Data.Numbers.Integer
+    - to_display_text self -> Standard.Base.Data.Text.Text

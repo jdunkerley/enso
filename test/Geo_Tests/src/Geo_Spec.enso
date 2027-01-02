@@ -70,6 +70,7 @@ add_specs suite_builder =
             point2 = [38.889931, -77.009003]
 
             d_km = Geo.distance point1.first point1.second point2.first point2.second ..Kilometers
+            Geo.distance point1.first point1.second point2.first point2.second Distance_Units.Kilometers . should_equal d_km
             d_km . should_equal 5897.7 epsilon=0.1
 
             d_feet = Geo.distance point1.first point1.second point2.first point2.second ..Feet

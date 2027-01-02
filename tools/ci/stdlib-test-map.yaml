@@ -28,7 +28,7 @@ libraries:
   Excel: { stdBits: [excel], dependsOn: [Base, Table, Visualization] }
   Fixed_Width: { stdBits: [fixed-width], dependsOn: [Base, Table] }
   Generic_JDBC: { stdBits: [], dependsOn: [Base, Database, Table] }
-  Geo: { stdBits: [], dependsOn: [Base, Table] }
+  Geo: { stdBits: [geo], dependsOn: [Base, Table] }
   Google: { stdBits: [google], dependsOn: [Base, Table, Visualization] }
   Google_Api: { stdBits: [], dependsOn: [] }
   Image: { stdBits: [image], dependsOn: [Base, Visualization] }
@@ -119,6 +119,7 @@ testProjects:
         Test,
         Visualization,
       ]
+    loads: [Geo]
     testImports: [Base_Tests, Cloud_Tests, Helpers, Test_Tests]
   Tableau_Tests:
     imports: [Base, Database_Test_Suite, Table, Tableau, Test]

@@ -4,12 +4,13 @@ import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 from Standard.Base.Runtime import assert
 
 import project.Column.Column
+import project.Geometry.Geometry
 import project.Internal.Problem_Builder.Problem_Builder
 import project.Internal.Storage
 import project.Internal.Value_Type_Checks
 import project.Value_Type.Bits
 import project.Value_Type.Value_Type
-from project.Errors import Invalid_Value_Type, Mixing_Date_Time_Types, No_Common_Type
+from project.Errors import Coordinate_System_Mismatch, Invalid_Value_Type, Mixing_Date_Time_Types, No_Common_Type
 
 polyglot java import org.enso.base.polyglot.NumericConverter
 polyglot java import org.enso.table.data.column.storage.type.IntegerType
@@ -31,6 +32,7 @@ most_specific_value_type value:Any use_smallest:Boolean=False -> Value_Type =
         _ : Date        -> Value_Type.Date
         _ : Time_Of_Day -> Value_Type.Time
         _ : Date_Time   -> Value_Type.Date_Time
+        g : Geometry    -> Value_Type.Geometry g.coordinate_system
         i : Integer     ->
             case NumericConverter.isBigInteger i of
                 False -> case use_smallest of
@@ -58,6 +60,8 @@ most_specific_value_type value:Any use_smallest:Boolean=False -> Value_Type =
    private: true
    ---
    Finds a type that can fit both a current type and a new type.
+   Two types of geometries have none if their coordinate systems differ, not even
+   `Mixed`: then it is an error.
 reconcile_types current:Value_Type new:Value_Type -> Value_Type = 
     if current == Value_Type.Null then new else if new == Value_Type.Null then current else case current of
         Value_Type.Mixed -> Value_Type.Mixed
@@ -105,6 +109,11 @@ reconcile_types current:Value_Type new:Value_Type -> Value_Type =
                 result_variable = current_variable || new_variable || current_size != new_size
                 result_size = max_size current_size new_size
                 Value_Type.Binary result_size result_variable
+            _ -> Value_Type.Mixed
+        Value_Type.Geometry coordinate_system -> case new of
+            Value_Type.Geometry new_coordinate_system ->
+                if coordinate_system == new_coordinate_system then current else
+                    Error.throw (Coordinate_System_Mismatch.Error coordinate_system new_coordinate_system)
             _ -> Value_Type.Mixed
         _ ->
             if current == new then current else Value_Type.Mixed

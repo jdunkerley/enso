@@ -73,6 +73,9 @@ type DuckDB_Type_Mapping
             Value_Type.Date_Time False -> DuckDB_Types.timestamp
             Value_Type.Binary _ _ -> DuckDB_Types.blob
             Value_Type.Null -> Error.throw (Unsupported_Database_Type.Error "Null" "DuckDB")
+            # Longitude and latitude need no label, and the label needs the extension.
+            Value_Type.Geometry 4326 -> DuckDB_Types.geometry
+            Value_Type.Geometry coordinate_system -> SQL_Type.Value Types.OTHER ("GEOMETRY('EPSG:" + coordinate_system.to_text + "')")
             Value_Type.Mixed -> Error.throw (Unsupported_Database_Type.Error "Mixed" "DuckDB")
             Value_Type.Unsupported_Data_Type type_name underlying_type ->
                 underlying_type.if_nothing <|
@@ -108,11 +111,12 @@ type DuckDB_Type_Mapping
         Types.TIMESTAMP -> Value_Type.Date_Time False
         ## The driver says BLOB for a geometry without a coordinate system, and
            OTHER for one that has one, such as `GEOMETRY('EPSG:4326')`.
-        Types.BLOB -> if sql_type.name == "GEOMETRY" then Value_Type.Unsupported_Data_Type sql_type.name sql_type else
+        Types.BLOB -> if sql_type.name == "GEOMETRY" then Value_Type.Geometry else
             Value_Type.Binary Nothing False
         Types.BIT -> Value_Type.Binary Nothing False
         # The whole numbers of more than 64 bits, such as the sum of a column of 32 bits. The driver's id for them is OTHER.
-        _ -> if large_integers.contains sql_type.name then Value_Type.Decimal Nothing 0 else if sql_type.name == '"NULL"' then Value_Type.Null else if json_as_text.not || sql_type.name!="JSON" then Value_Type.Unsupported_Data_Type sql_type.name sql_type else
+        # The type of an untyped NULL, which was INTEGER before DuckDB 2.0. The driver gives the quotes.
+        _ -> if large_integers.contains sql_type.name then Value_Type.Decimal Nothing 0 else if sql_type.name == '"NULL"' then Value_Type.Null else if json_as_text.not || sql_type.name!="JSON" then _labelled_geometry_type sql_type else
             result = Value_Type.Char size=Nothing variable_length=True
             Warning.attach (Inexact_Type_Coercion.Warning (Value_Type.Unsupported_Data_Type sql_type.name sql_type) result) result
 
@@ -212,11 +216,29 @@ type DuckDB_Type_Mapping
     error_mapper self = DuckDB_Error_Mapper
 
 private large_integers = ["HUGEINT", "UHUGEINT", "UBIGINT"]
+## ---
+   private: true
+   ---
+   The type of a geometry that says its coordinate system by its EPSG number, or
+   by the name that map files use for longitude and latitude. Any other type is
+   not supported.
+private _labelled_geometry_type (sql_type : SQL_Type) -> Value_Type =
+    unsupported = Value_Type.Unsupported_Data_Type sql_type.name sql_type
+    label = if sql_type.name.starts_with "GEOMETRY('" then sql_type.name.drop (..First 10) . drop (..Last 2) else ""
+    case label of
+        "OGC:CRS84" -> Value_Type.Geometry 4326
+        "OGC:CRS83" -> Value_Type.Geometry 4269
+        _ -> if label.starts_with "EPSG:" . not then unsupported else
+            number = Integer.parse (label.drop 5) . catch Any (_->Nothing)
+            if Nothing == number then unsupported else Value_Type.Geometry number
 
 ## Set of predefined DuckDB SQL types.
 type DuckDB_Types
     ## BOOLEAN type
     boolean = SQL_Type.Value Types.BOOLEAN "BOOLEAN"
+
+    ## Points, lines and polygons in longitude and latitude
+    geometry = SQL_Type.Value Types.BLOB "GEOMETRY"
 
     ## INT1 (-128 to 127)
        Equivalent to Java byte

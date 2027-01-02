@@ -1,17 +1,22 @@
 from Standard.Base import all
 import Standard.Base.Errors.Common.Type_Error
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 import Standard.Base.Metadata.Column_Kind.Column_Kind
 import Standard.Base.Metadata.Widget
 import Standard.Base.Runtime.Ref.Ref
 from Standard.Base.Metadata.Choice import Option
 from Standard.Base.Metadata.Widget import Multiple_Choice, Single_Choice
 
+import project.Area_Units.Area_Units
 import project.Column.Column
+import project.Distance_Units.Distance_Units
 import project.Expression.Expression
+import project.In_Memory_Table.In_Memory_Table
 import project.Join_Condition.Join_Condition
 import project.Rows_To_Read.Rows_To_Read
 import project.Sort_Column.Sort_Column
 import project.Table.Table
+from project.Errors import Swapped_Coordinates
 
 ## Extension methods for Spatial Tables
 type Spatial_Table
@@ -63,12 +68,12 @@ type Spatial_Table
         (folded:Table).read max_rows
 
     ## ---
+       private: true
        aliases: [create_points]
        group: Standard.Base.Calculations
        icon: spatial
        ---
        Creates a new column containing points from longitude and latitude columns.
-       Note: Enso assumes that the points are in WGS84 coordinate system (EPSG:4326).
 
        ## Arguments
         - `longitude`: The column, expression, or name/index of the column
@@ -77,15 +82,22 @@ type Spatial_Table
            containing latitude values
         - `as`: The name for the new point column. It not provided, a default
            name will be generated.
+        - `coordinate_system`: The EPSG number of the coordinate system of the
+          numbers, if they are not longitude and latitude, such as 27700 for the
+          British National Grid.
 
        ## Returns
        A new table with the existing columns and the new point column.
     @longitude (Widget.Column_Name kinds=[Column_Kind.Numeric] expression=True)
     @latitude (Widget.Column_Name kinds=[Column_Kind.Numeric] expression=True)
-    st_point self (longitude : Column | Expression | Text | Integer = Missing_Argument.throw "longitude") (latitude : Column | Expression | Text | Integer = Missing_Argument.throw "latitude") as:Text="" =
+    st_point self (longitude : Column | Expression | Text | Integer = Missing_Argument.throw "longitude") (latitude : Column | Expression | Text | Integer = Missing_Argument.throw "latitude") as:Text="" coordinate_system:Integer=4326 =
         lon_resolved = _resolve_column longitude self.parent
         lat_resolved = _resolve_column latitude self.parent
-        (self:Table).implementation.spatial_point self.parent.underlying lon_resolved lat_resolved as
+        points = (self:Table).implementation.spatial_point self.parent.underlying lon_resolved lat_resolved as coordinate_system
+        says name start = name.starts_with start ..Insensitive
+        is_swapped = (says lon_resolved.name "lat") && ((says lat_resolved.name "lon") || (says lat_resolved.name "lng"))
+        if is_swapped.not then points else
+            Warning.attach (Swapped_Coordinates.Warning lon_resolved.name lat_resolved.name) points
 
     ## ---
        aliases: [create_lines]
@@ -242,6 +254,12 @@ type Spatial_Table
 
        ## Returns
        A new table with the existing columns and a new column containing the centroid points.
+
+       ## Remarks
+
+       ### Shapes that are wider than half the earth
+       The middle and the box of a shape are those on a flat map. For a shape that
+       is split at the 180th meridian they can be on the other side of the earth.
     @column _spatial_widget single_choice=True
     st_centroid self (column : Column | Expression | Text | Integer = _default_if_single self) as:Text="" =
         resolved = _resolve_column column self.parent
@@ -260,6 +278,12 @@ type Spatial_Table
 
        ## Returns
        A new table with the existing columns and a new column containing the bounding boxes.
+
+       ## Remarks
+
+       ### Shapes that are wider than half the earth
+       The middle and the box of a shape are those on a flat map. For a shape that
+       is split at the 180th meridian they can be on the other side of the earth.
     @column _spatial_widget single_choice=True
     st_extent self (column : Column | Expression | Text | Integer = _default_if_single self) as:Text="" =
         resolved = _resolve_column column self.parent
@@ -271,18 +295,27 @@ type Spatial_Table
        arguments:
          column: always
        ---
-       Gets the perimeter of each spatial object in the spatial column in meters.
-       Note this assumes that the spatial objects are in WGS84 coordinate system (EPSG:4326).
+       Gets the length of the border of each polygon in the spatial column, with
+       the borders of its holes, over the surface of the earth.
+       The column needs to be in longitude and latitude.
 
        ## Arguments
         - `column`: The column, expression, or name/index of the column containing spatial objects.
+        - `unit`: The unit of the result.
 
        ## Returns
        A new table with the existing columns and a new column containing the perimeter.
+
+       ## Remarks
+
+       ### Edges that go around the earth
+       An edge is the shortest line between its ends. One that spans 180 degrees
+       of longitude or more, as in a box around the world, goes the other way
+       around the earth. Add points along it, or split the shape.
     @column _spatial_widget single_choice=True
-    st_perimeter self (column : Column | Expression | Text | Integer = _default_if_single self) as:Text="" =
+    st_perimeter self (column : Column | Expression | Text | Integer = _default_if_single self) as:Text="" unit:Distance_Units=..Meters =
         resolved = _resolve_column column self.parent
-        (self:Table).implementation.spatial_perimeter self.parent.underlying resolved as
+        (self:Table).implementation.spatial_perimeter self.parent.underlying resolved as unit
 
     ## ---
        group: Standard.Base.Calculations
@@ -290,61 +323,82 @@ type Spatial_Table
        arguments:
          column: always
        ---
-       Gets the area of each spatial object in the spatial column in meters².
-       Note this assumes that the spatial objects are in WGS84 coordinate system (EPSG:4326).
+       Gets the area of each polygon in the spatial column, over the surface of
+       the earth.
+       The column needs to be in longitude and latitude.
 
        ## Arguments
         - `column`: The column, expression, or name/index of the column containing spatial objects.
+        - `unit`: The unit of the result.
 
        ## Returns
        A new table with the existing columns and a new column containing the area.
+
+       ## Remarks
+
+       ### Edges that go around the earth
+       An edge is the shortest line between its ends. One that spans 180 degrees
+       of longitude or more, as in a box around the world, goes the other way
+       around the earth. Add points along it, or split the shape.
     @column _spatial_widget single_choice=True
-    st_area self (column : Column | Expression | Text | Integer = _default_if_single self) as:Text="" =
+    st_area self (column : Column | Expression | Text | Integer = _default_if_single self) as:Text="" unit:Area_Units=..Square_Meters =
         resolved = _resolve_column column self.parent
-        (self:Table).implementation.spatial_area self.parent.underlying resolved as
+        (self:Table).implementation.spatial_area self.parent.underlying resolved as unit
 
     ## ---
        group: Standard.Base.Calculations
        icon: spatial
        ---
-       Gets the distance in meters between two points on each row, over the
+       Gets the distance between two points on each row, over the
        surface of the earth.
-       Note this assumes that the points are in WGS84 coordinate system (EPSG:4326).
+       The points need to be in longitude and latitude.
 
        ## Arguments
         - `from_column`: The column, expression, or name/index of the column containing the starting spatial objects.
-        - `end_column`: The column, expression, or name/index of the column containing the ending spatial objects.
+        - `to_column`: The column, expression, or name/index of the column containing the ending spatial objects.
+        - `unit`: The unit of the result.
 
        ## Returns
        A new table with the existing columns and a new column containing the distance.
     @from_column _spatial_widget single_choice=True
     @to_column _spatial_widget single_choice=True
-    st_distance self (from_column : Column | Expression | Text | Integer = Missing_Argument.throw "from_column") (to_column : Column | Expression | Text | Integer = Missing_Argument.throw "to_column") as:Text="" =
+    st_distance self (from_column : Column | Expression | Text | Integer = Missing_Argument.throw "from_column") (to_column : Column | Expression | Text | Integer = Missing_Argument.throw "to_column") as:Text="" unit:Distance_Units=..Meters =
         from_resolved = _resolve_column from_column self.parent
         to_resolved = _resolve_column to_column self.parent
-        (self:Table).implementation.spatial_distance self.parent.underlying from_resolved to_resolved as
+        (self:Table).implementation.spatial_distance self.parent.underlying from_resolved to_resolved as unit
 
     ## ---
-       aliases: [st_distance]
        group: Standard.Base.Calculations
        icon: spatial
        ---
-       Gets the distance in meters between two points on each row: another name
-       for `st_distance`.
-       Note this assumes that the points are in WGS84 coordinate system (EPSG:4326).
+       Gets the length of each line in the spatial column, over the surface of
+       the earth. For the distance between two points use `st_distance`, and for
+       the border of a polygon `st_perimeter`.
+       The column needs to be in longitude and latitude.
 
        ## Arguments
-        - `from_column`: The column, expression, or name/index of the column containing the starting spatial objects.
-        - `end_column`: The column, expression, or name/index of the column containing the ending spatial objects.
+        - `column`: The column, expression, or name/index of the column
+          containing spatial objects.
+        - `as`: The name for the new column. If not provided, a default name will
+          be generated.
+        - `unit`: The unit of the result.
 
        ## Returns
-       A new table with the existing columns and a new column containing the distance.
-    @from_column _spatial_widget single_choice=True
-    @to_column _spatial_widget single_choice=True
-    st_length self (from_column : Column | Expression | Text | Integer = Missing_Argument.throw "from_column") (to_column : Column | Expression | Text | Integer = Missing_Argument.throw "to_column") as:Text="" =
-        from_resolved = _resolve_column from_column self.parent
-        to_resolved = _resolve_column to_column self.parent
-        (self:Table).implementation.spatial_length self.parent.underlying from_resolved to_resolved as
+       A new table with the existing columns and a new column containing the length.
+
+       ## Remarks
+
+       ### Edges that go around the earth
+       An edge is the shortest line between its ends. One that spans 180 degrees
+       of longitude or more, as in a box around the world, goes the other way
+       around the earth. Add points along it, or split the shape.
+    @column _spatial_widget single_choice=True
+    st_length self (column : Column | Expression | Text | Integer = _default_if_single self) as:Text="" unit:Distance_Units=..Meters =
+        # It had two columns of points once: the second one is the new name now, and would be replaced.
+        if self.spatial_columns.any (c-> c.name == as) then Error.throw <| Illegal_Argument.Error <|
+            "`st_length` measures the lines in one column, and would replace the geometries in '"+as+"'. For the distance between two points use `st_distance`, or give the new column another name."
+        resolved = _resolve_column column self.parent
+        (self:Table).implementation.spatial_length self.parent.underlying resolved as unit
 
     ## ---
        group: Standard.Base.Calculations
@@ -405,6 +459,7 @@ type Spatial_Table
         (self:Table).implementation.spatial_to_geojson self.parent.underlying resolved as
 
     ## ---
+       private: true
        group: Standard.Base.Conversions
        icon: convert
        arguments:
@@ -415,14 +470,16 @@ type Spatial_Table
        ## Arguments
         - `column`: The column, expression, or name/index of the column
           containing GeoJSON text.
+        - `coordinate_system`: The EPSG number of the coordinate system of the
+          text, if it is not longitude and latitude.
 
        ## Returns
        A new table with the existing columns and a new column containing the
        spatial objects.
     @column (Widget.Column_Name kinds=[Column_Kind.Textual] expression=True)
-    st_from_geojson self (column : Column | Expression | Text | Integer = _default_if_single self) as:Text="" =
+    st_from_geojson self (column : Column | Expression | Text | Integer = _default_if_single self) as:Text="" coordinate_system:Integer=4326 =
         resolved = _resolve_column column self.parent
-        (self:Table).implementation.spatial_from_geojson self.parent.underlying resolved as
+        (self:Table).implementation.spatial_from_geojson self.parent.underlying resolved as coordinate_system
 
     ## ---
        group: Standard.Base.Conversions
@@ -446,6 +503,7 @@ type Spatial_Table
         (self:Table).implementation.spatial_to_wkt self.parent.underlying resolved as
 
     ## ---
+       private: true
        group: Standard.Base.Conversions
        icon: convert
        arguments:
@@ -456,14 +514,16 @@ type Spatial_Table
        ## Arguments
         - `column`: The column, expression, or name/index of the column
           containing WKT text.
+        - `coordinate_system`: The EPSG number of the coordinate system of the
+          text, if it is not longitude and latitude.
 
        ## Returns
        A new table with the existing columns and a new column containing the
        spatial objects.
     @column (Widget.Column_Name kinds=[Column_Kind.Textual] expression=True)
-    st_from_wkt self (column : Column | Expression | Text | Integer = _default_if_single self) as:Text="" =
+    st_from_wkt self (column : Column | Expression | Text | Integer = _default_if_single self) as:Text="" coordinate_system:Integer=4326 =
         resolved = _resolve_column column self.parent
-        (self:Table).implementation.spatial_from_wkt self.parent.underlying resolved as
+        (self:Table).implementation.spatial_from_wkt self.parent.underlying resolved as coordinate_system
 
     ## ---
        group: Standard.Base.Conversions
@@ -525,6 +585,11 @@ Spatial_Table.from (that:Table) = Spatial_Table.Table that
    private: true
    ---
 Table.from (that:Spatial_Table) = that.parent
+
+## ---
+   private: true
+   ---
+Spatial_Table.from (that:In_Memory_Table) = Spatial_Table.Table (that:Table)
 
 ## Additional join kind for Spatial Table joins
 type Spatial_Join_Condition
