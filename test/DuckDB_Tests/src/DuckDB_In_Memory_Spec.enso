@@ -91,6 +91,11 @@ add_specs suite_builder =
             floats.cast Value_Type.Char . parse Value_Type.Float . to_vector . should_equal [Number.positive_infinity, Number.negative_infinity, 1.5, 10.0^300, Nothing]
             texts ["nan", "NaN"] . parse Value_Type.Float . is_nan . to_vector . should_equal [True, True]
 
+        group_builder.specify "a remainder of a remainder should not grow" <|
+            floats = Table.new [["X", [7.5]]] . select_into_database_table (Database.connect DuckDB.In_Memory) "remainders" primary_key=[] . at "X"
+            rest = 1.up_to 9 . fold floats x-> i-> x % (i + 0.5)
+            (rest.to_sql.prepare.first.length < 5000) . should_be_true
+
         group_builder.specify "should not read what the in-memory table does not read" <|
             check type values = values.each value-> Test.with_clue type.to_display_text+" "+value.pretty+" " <|
                 texts [value] . parse type . to_vector . should_fail_with SQL_Error

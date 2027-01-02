@@ -225,11 +225,10 @@ private add_number_specs suite_builder setup =
             c = column [7.5, -2.25]
             rounded = 1.up_to 9 . fold c x-> _-> (x * 1.5).round
             (rounded.to_sql.prepare.first.length < 10000) . should_be_true
-            rest = 1.up_to 9 . fold c x-> i-> x % (i + 0.5)
-            # (SQL Server and Redshift have no remainder of floating point numbers, and it takes the number twice to calculate one.)
-            takes_it_twice = ["SQLServer", "Redshift"].any (setup.prefix.contains _)
-            if takes_it_twice.not then (rest.to_sql.prepare.first.length < 20000) . should_be_true
-            rest.to_vector . should_equal (1.up_to 9 . fold [7.5, -2.25] x-> i-> x.map (v-> v % (i + 0.5)))
+            # Without a function for it, as in SQL Server, a remainder takes the number twice. More than that is too much.
+            rest = 1.up_to 7 . fold c x-> i-> x % (i + 0.5)
+            (rest.to_sql.prepare.first.length < 20000) . should_be_true
+            rest.to_vector . should_equal (1.up_to 7 . fold [7.5, -2.25] x-> i-> x.map (v-> v % (i + 0.5)))
 
         group_builder.specify "dividing by Nothing, and by decimals and large numbers, should work in every type" <|
             columns = [column [7.5, -7.5], column [7, -7]] + (if setup.flagged ..Supports_Decimal_Type then [column (decimals ["7.5", "-7.5"])] else [])
@@ -277,8 +276,7 @@ private add_number_specs suite_builder setup =
             (t.at "X").max [t.at "Y", t.at "Z"] . to_vector . should_equal [1, 2, 9, Nothing]
 
     suite_builder.group prefix+"(Same_As_In_Memory) conversions" group_builder->
-        # (SQL Server's `CAST` takes spaces only.)
-        if setup.prefix.contains "SQLServer" . not then group_builder.specify "parse should take the ends of lines and other spaces around a value" <|
+        group_builder.specify "parse should take the ends of lines and other spaces around a value" <|
             check type texts values = Test.with_clue type.to_display_text+" " <|
                 column texts . parse type . to_vector . should_equal values
             check Value_Type.Integer ['12\r', "7", ' 8\t', '9\r\n'] [12, 7, 8, 9]
