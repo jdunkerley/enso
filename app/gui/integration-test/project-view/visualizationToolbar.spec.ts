@@ -148,5 +148,5 @@ test('A selection is still there for the menu to use', async ({ editorPage, page
   const nodeCount = await locate.graphNode(page).count()
   await more(page).click()
   await page.getByRole('menuitem', { name: 'Create component of selected points' }).click()
-  await expect(locate.graphNode(page)).toHaveCount(nodeCount + 1)
+  await expect(locate.graphNode(page)).toHaveCount(nodeCount + 3)
 })

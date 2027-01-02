@@ -3,6 +3,7 @@ import {
   randomColumns,
   randomContent,
   seededRandom,
+  tall,
 } from '@/components/GraphEditor/__tests__/randomColumns'
 import { layoutEdit, type PlacedNode } from '@/components/GraphEditor/layoutEdit'
 import { derivePushes } from '@/components/GraphEditor/nodePushes'
@@ -24,6 +25,22 @@ describe('layoutEdit, a small move of one of 500 nodes', () => {
       layoutEdit(nodes, nodes, new Map([[id, { x: x + 20, y: y + 20 }]]))
     })
   }
+})
+
+describe('layoutEdit, a small move of one of 500 nodes, 10 open and 100 tall', () => {
+  const random = seededRandom(10)
+  const nodes = randomColumns(random, 500).map((node, i) =>
+    i % 50 === 0 ? opened(node, randomContent(random))
+    : i % 5 === 1 ? tall(node)
+    : node,
+  )
+  const { places } = derivePushes(nodes)
+  let turn = 0
+  bench('10 open, 100 tall', () => {
+    const id = `${(turn++ * 37) % nodes.length}`
+    const { x, y } = places.get(id)!
+    layoutEdit(nodes, nodes, new Map([[id, { x: x + 20, y: y + 20 }]]))
+  })
 })
 
 /** As after a long session: `moves` small moves have settled many nodes, which could all go back. */

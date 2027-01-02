@@ -146,9 +146,13 @@ type Postgres_Type_Mapping
        private: true
        ---
     is_implicit_conversion (source_type : Value_Type) (target_type : Value_Type) -> Boolean =
-        # Currently, we do not have any implicit conversions.
-        _ = [source_type, target_type]
-        False
+        ## A whole number goes into a smaller integer column without being cast
+           first: the server refuses a value that the column cannot hold.
+        case source_type of
+            Value_Type.Integer source_bits -> case target_type of
+                Value_Type.Integer target_bits -> target_bits < source_bits
+                _ -> False
+            _ -> False
 
     ## ---
        private: true
