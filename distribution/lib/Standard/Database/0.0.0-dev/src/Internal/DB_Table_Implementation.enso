@@ -62,6 +62,7 @@ import project.Dialects.Feature.Feature
 import project.Internal.Aggregate_Helper
 import project.Internal.Base_Generator
 import project.Internal.Common.Database_Join_Helper
+import project.Internal.Common.Decimal_Helpers
 import project.Internal.Common.Generate_Rows_Helpers
 import project.Internal.Common.Group_Number_Helpers
 import project.Internal.Common.Lookup_Query_Helper
@@ -641,13 +642,14 @@ type DB_Table_Implementation
                 mapping = this_table.connection.type_mapping
                 merged_columns = matched_column_sets.map column_set->
                     sql_type_from_value_type value_type =
-                        # Decimals of two sizes may need more digits than the backend has: then it is its largest decimal.
+                        # Decimals of two sizes may need more digits than the backend has: that is reported below.
                         on_inexact_type = if value_type.is_decimal then Problem_Behavior.Ignore else Problem_Behavior.Report_Error
                         mapping.value_type_to_sql value_type on_inexact_type . catch Inexact_Type_Coercion error->
                             Panic.throw <|
                                 Illegal_State.Error "Unexpected inexact type coercion in Union. The union logic should only operate in types supported by the given backend. This is a bug in the Database library. The coercion was: "+error.to_display_text cause=error
                     case Table_Helpers.unify_result_type_for_union column_set all_tables problem_builder_for_unification of
                         Union_Result_Type.Common_Type common_type ->
+                            Decimal_Helpers.report_open_decimal common_type mapping column_set.name problem_builder_for_unification
                             [column_set, sql_type_from_value_type common_type, common_type]
                         Union_Result_Type.Fallback_To_Text ->
                             [column_set, sql_type_from_value_type Value_Type.Char, Value_Type.Char]
