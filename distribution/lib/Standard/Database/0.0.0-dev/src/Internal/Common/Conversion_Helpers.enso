@@ -10,14 +10,16 @@ from Standard.Table import Bits, Value_Type
 from Standard.Table.Errors import Conversion_Failure, Invalid_Format
 
 import project.Dialects.Dialect_Flag.Dialect_Flag
+import project.Internal.Common.Value_Rows.Value_Rows
+from project.Internal.Common.Value_Rows import read_rows
 import project.Internal.IR.Internal_Column.Internal_Column
 import project.Internal.IR.Operation_Metadata.Safe_Cast_Metadata
 import project.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
+import project.Internal.IR.SQL_IR_From_Part.SQL_IR_From_Part
 import project.Internal.IR.SQL_IR_Source.SQL_IR_Source
 import project.Internal.IR.SQL_IR_Statement.SQL_IR_Statement
 import project.Internal.SQL_Type_Reference.SQL_Type_Reference
 import project.SQL.SQL_Type
-from project.Errors import SQL_Error
 
 ## Note [What A Text May Look Like]
    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -47,7 +49,8 @@ type Conversion
           `NULL` elsewhere. `Nothing` if every value can be.
         - `make_problem`: Makes the warning from the number of bad values and
           examples of them.
-    Value (column : Internal_Column) (bad_value : SQL_IR_Expression | Nothing) (make_problem : Integer -> Vector -> Any)
+        - `is_text`: Whether `bad_value` is a text.
+    Value (column : Internal_Column) (bad_value : SQL_IR_Expression | Nothing) (make_problem : Integer -> Vector -> Any) (is_text : Boolean = False)
 
 ## ---
    private: true
@@ -83,37 +86,43 @@ convert connection (context : SQL_IR_Source) (column : Internal_Column) (target_
 find_problems connection (context : SQL_IR_Source) (conversions : Vector Conversion) (on_problems : Problem_Behavior) =
     checked = conversions.filter conversion-> conversion.bad_value.is_nothing.not
     if checked.is_empty || on_problems == Problem_Behavior.Ignore then [] else
-        alias = "conversions"
-        columns = checked.map_with_index i-> conversion->
-            Internal_Column.Value "value_"+i.to_text conversion.column.sql_type_reference conversion.bad_value
-        # An order changes no count; only a limit needs it, to pick its rows.
-        counted = if context.limit.is_nothing then context.set_orders [] else context
-        setup = counted.as_subquery alias [columns]
-        statistics = ["COUNT", "MIN", "MAX"]
-        expressions = setup.new_columns.first.flat_map column-> statistics.map statistic->
-            [column.name + "_" + statistic, SQL_IR_Expression.Operation statistic [column.expression]]
-        ## A database may convert the value again for each statistic. So they look only at the rows
-           where there is a bad value, which are few.
-        is_bad = _any_of (setup.new_columns.first.map (column-> _not (_is_null column.expression)))
-        source = SQL_IR_Source.for_subquery setup.subquery . add_where_filters [is_bad]
-        rows = read_rows connection (SQL_IR_Statement.Select expressions source)
-        rows.if_not_error <|
-            values = rows.first
-            problem_of i conversion =
-                count = values.at 3*i
-                examples = values.slice (3*i + 1) (3*i + 3) . distinct
-                if count == 0 then Nothing else conversion.make_problem count examples
-            checked.map_with_index problem_of . filter ..Not_Nothing
+        ask = if checked.length > few_columns && checked.all .is_text then _bad_texts else _bad_values
+        found = ask connection context (checked.map .bad_value)
+        found.if_not_error <|
+            problem_of conversion statistics =
+                count = statistics.first
+                if count == 0 then Nothing else conversion.make_problem count (statistics.drop 1 . distinct)
+            checked.zip found problem_of . filter ..Not_Nothing
 
-## ---
-   private: true
-   ---
-   Runs a query, and gives the values of each row of its result, or the error of
-   the query.
-read_rows connection (query : SQL_IR_Statement) (column_types : Vector | Nothing = Nothing) -> Vector =
-    result = connection.base_connection.read_statement (connection.dialect.generate_sql query) column_types . catch SQL_Error sql_error->
-        Error.throw (connection.type_mapping.error_mapper.transform_custom_errors sql_error)
-    result.if_not_error <| result.rows.map .to_vector
+## Up to this many columns, `_bad_values` is faster for a long table.
+private few_columns = 10
+
+## The number, the smallest and the largest of the values that each expression
+   gives, which is `NULL` for a value that is not bad.
+private _bad_values connection (context : SQL_IR_Source) (expressions : Vector SQL_IR_Expression) -> Vector =
+    names = expressions.map_with_index i-> _-> "value_"+i.to_text
+    values = names.map name-> SQL_IR_Expression.Column "conversions" name
+    # An order changes no count; only a limit needs it, to pick its rows.
+    counted = if context.limit.is_nothing then context.set_orders [] else context
+    subquery = SQL_IR_From_Part.Sub_Query (names.zip expressions) counted "conversions"
+    statistics = names.zip values . flat_map pair-> ["COUNT", "MIN", "MAX"].map statistic->
+        [pair.first + "_" + statistic, SQL_IR_Expression.Operation statistic [pair.second]]
+    ## A database may convert the value again for each statistic. So they look only at the rows
+       where there is a bad value, which are few.
+    is_bad = _any_of (values.map (value-> _not (_is_null value)))
+    rows = read_rows connection (SQL_IR_Statement.Select statistics (SQL_IR_Source.for_subquery subquery . add_where_filters [is_bad]))
+    rows.if_not_error <|
+        0.up_to expressions.length . map i-> rows.first.slice 3*i 3*i+3
+
+## The same for bad values that are texts: see Note [A Row For Each Value].
+private _bad_texts connection (context : SQL_IR_Source) (expressions : Vector SQL_IR_Expression) -> Vector =
+    # The columns may have different collations, which SQL Server does not put into one column.
+    in_one_collation expression = SQL_IR_Expression.Operation "MAKE_CASE_SENSITIVE" [expression]
+    values = Value_Rows.of_columns connection context ["text"] (expressions.map (expression-> [in_one_collation expression])) . computed_once connection "text"
+    text = values.column "text"
+    found = values.summary connection [["COUNT", text]] [["MIN", text], ["MAX", text]] condition=(_not (_is_null text))
+    found.if_not_error <|
+        0.up_to expressions.length . map i-> found.get i [0, Nothing, Nothing]
 
 ## The conditions are halved again and again: one after the other, those of a few
    hundred columns would be nested too deeply for a database to read (#1339).
@@ -199,7 +208,7 @@ private _safe_cast column:Internal_Column source:Value_Type target:Value_Type ta
             if source.is_floating_point then Conversion_Failure.Error target column.name count examples else
                 Conversion_Failure.Out_Of_Range target column.name count examples
     new_column = Internal_Column.Value column.name (SQL_Type_Reference.from_constant target_type) converted
-    Conversion.Value new_column (_only_where was_bad column.expression) make_problem
+    Conversion.Value new_column (_only_where was_bad column.expression) make_problem is_text=source.is_text
 
 ## SQLite may keep binary data in a column of texts.
 private _cell_text value -> Text = case value of
@@ -234,8 +243,8 @@ private _can_be_too_long source:Value_Type target:Value_Type -> Boolean = case t
 ## A value whose text is too long is cut off, and not `Nothing`.
 private _shorten column:Internal_Column target:Value_Type as_text:Internal_Column cast_to_target -> Conversion =
     is_longer = SQL_IR_Expression.Operation ">" [SQL_IR_Expression.Operation "LENGTH" [as_text.expression], SQL_IR_Expression.Literal target.size.integer.to_text]
-    Conversion.Value (cast_to_target as_text) (_only_where is_longer as_text.expression) <|
-        count-> examples-> Conversion_Failure.Text_Too_Long target column.name count examples
+    make_problem count examples = Conversion_Failure.Text_Too_Long target column.name count examples
+    Conversion.Value (cast_to_target as_text) (_only_where is_longer as_text.expression) make_problem is_text=True
 
 private _is_null expression = SQL_IR_Expression.Operation "IS_NULL" [expression]
 

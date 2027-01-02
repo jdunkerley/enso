@@ -278,6 +278,7 @@ type Dialect_Flag
        Specifies if a value that cannot be converted to another type becomes
        `Nothing`, with a warning, as in memory, and if `parse` without a type
        and `auto_cast` find the types. The dialect then has the operations
-       `SAFE_CAST`, `STRIP_TEXT`, `STRIPPED_TEXT_TO_READ` and `TEXT_CLASS`. If
-       `False`, such a value fails the query, and the two are not supported.
+       `SAFE_CAST`, `STRIP_TEXT`, `STRIPPED_TEXT_TO_READ` and `TEXT_CLASS`, and
+       may have `EACH_VALUE` and `COMPUTED_ONCE`. If `False`, such a value fails
+       the query, and the two are not supported.
     Supports_Safe_Conversions

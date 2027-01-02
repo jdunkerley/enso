@@ -836,7 +836,7 @@ add_conversion_specs suite_builder setup =
             parsed.at "N" . to_vector . should_equal [1, Nothing, 4]
 
         group_builder.specify "should fail for a column of another type, and for a format" <|
-            table.get.parse ["N", "O"] . should_fail_with Invalid_Value_Type
+            table.get.parse ["N", "O"] . catch . should_be_a Invalid_Value_Type
             table.get.at "O" . parse . should_fail_with Invalid_Value_Type
             table.get.parse ["N"] format="0.00" . should_fail_with Unsupported_Database_Operation
 
@@ -848,6 +848,12 @@ add_conversion_specs suite_builder setup =
             row first fraction text = 0.up_to count . map i->
                 if i % 3 == 0 then first else if i % 3 == 1 then fraction else text
             values.should_equal [row 1 1.5 "x", row 2 2.0 "2"]
+            # No more than 100 warnings can be attached.
+            typed = wide.parse (0.up_to 60 . map i-> "c"+i.to_text) Value_Type.Integer
+            bad = Problems.get_attached_warnings typed . sort on=.column
+            expected = 0.up_to 60 . filter (i-> i % 3 != 0) . map i->
+                ["c"+i.to_text, 1, [if i % 3 == 1 then "1.5" else "x"]]
+            bad.map (w-> [w.column, w.count, w.cells]) . should_equal (expected.sort on=.first)
             numbers = setup.table_builder <| 0.up_to count . map i->
                 ["n"+i.to_text, if i % 2 == 0 then [1.0, 2.0] else [1.5, 2.0]]
             types = numbers.auto_cast . columns . map c-> c.value_type.is_integer

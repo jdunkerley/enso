@@ -1,0 +1,166 @@
+## ---
+   private: true
+   ---
+   Asks the database something about the values of many columns in one query.
+
+from Standard.Base import all
+
+from Standard.Table import Value_Type
+
+import project.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
+import project.Internal.IR.SQL_IR_From_Part.SQL_IR_From_Part
+import project.Internal.IR.SQL_IR_Source.SQL_IR_Source
+import project.Internal.IR.SQL_IR_Source.SQL_IR_Source_Extension
+import project.Internal.IR.SQL_IR_Statement.SQL_IR_Statement
+import project.Internal.IR.SQL_Join_Kind.SQL_Join_Kind
+import project.Internal.SQL_Part.SQL_Part
+import project.Internal.SQL_Type_Reference.SQL_Type_Reference
+import project.SQL.SQL_Builder
+from project.Errors import SQL_Error
+
+## Note [A Row For Each Value]
+   ~~~~~~~~~~~~~~~~~~~~~~~~~~
+   The query turns the columns into rows: each value has a row of its own, with
+   the number of its column, and is then looked at by one expression. With an
+   expression for each column instead, a few hundred columns would be too much:
+   SQL Server refuses such a query for 50 of them, PostgreSQL gives 1,664
+   results, SQLite takes 2,000 aggregates, and DuckDB needs seconds to read it.
+
+   `Value_Rows.of_columns` multiplies the rows by the numbers of the columns, and a
+   `CASE` picks the value. PostgreSQL and SQLite put the expression of a subquery
+   into each place that uses it, unless the subquery has a limit: so each gets one
+   that no table reaches, `no_limit`. DuckDB needs none, and reads a subquery with
+   a limit in one thread, so its dialect leaves it out.
+
+   SQL Server puts the expression into each place, whatever the limit. So its
+   dialect has two operations of its own. `EACH_VALUE` joins each row with a list
+   of its values, in place of the `CASE`. `COMPUTED_ONCE` passes a value through a
+   function that gives a table, whose result is no expression: `parse` of 20,000
+   texts took 10 seconds of computing without it, and 0.4 with it.
+
+## ---
+   private: true
+   ---
+   A source with a row for each value: see Note [A Row For Each Value].
+type Value_Rows
+    ## ---
+       private: true
+       ---
+       ## Arguments
+        - `subquery`: The query with the rows.
+        - `alias`: Its name.
+        - `names`: The names of its columns. The first is `number`.
+    private Value (subquery : SQL_IR_From_Part) (alias : Text) (names : Vector Text)
+
+    private of source:SQL_IR_Source alias:Text (columns : Vector) -> Value_Rows =
+        Value_Rows.Value (SQL_IR_From_Part.Sub_Query columns (source.set_limit no_limit) alias) alias (columns.map .first)
+
+    ## ---
+       private: true
+       ---
+       The rows for the columns of a table, which are numbered from 0.
+
+       ## Arguments
+        - `connection`: The connection.
+        - `context`: The context of the table.
+        - `names`: What is known of each value. The expressions of one name have the
+          same type for all columns.
+        - `items`: For each column, the expressions for the names.
+    of_columns connection (context : SQL_IR_Source) (names : Vector Text) (items : Vector) -> Value_Rows =
+        wide_name i name = name + "_" + i.to_text
+        wide_columns = items.map_with_index i-> item-> item.zip names expression-> name-> [wide_name i name, expression]
+        # The order changes no result; only a limit needs it, to pick its rows.
+        rows_of_table = if context.limit.is_nothing then context.set_orders [] . set_limit no_limit else context
+        wide = SQL_IR_From_Part.Sub_Query wide_columns.flatten rows_of_table "wide"
+        picked i name = SQL_IR_Expression.Column "wide" (wide_name i name)
+
+        each_value = connection.dialect.dialect_operations.operations_dict.get "EACH_VALUE"
+        if each_value.is_nothing then
+            numbers = SQL_IR_From_Part.Literal_Values [0.up_to items.length . to_vector] ["number"] "numbers"
+            number = SQL_IR_Expression.Column "numbers" "number"
+            ## Halved again and again: one condition after the other would be nested too deeply, and take
+               long for the last columns.
+            pick name start end = if end - start == 1 then picked start name else
+                middle = (start + end).div 2
+                _op "CASE" [_op "<" [number, SQL_IR_Expression.Literal middle.to_text], pick name start middle, pick name middle end]
+            source = SQL_IR_Source.for_subquery (SQL_IR_From_Part.Join SQL_Join_Kind.Cross wide numbers [])
+            Value_Rows.of source "long" [["number", number]]+(names.map name-> [name, pick name 0 items.length])
+        else
+            # The names are written here: SQL Server would take an expression of an extension for a condition.
+            quoted = connection.dialect.wrap_identifier
+            cells = 0.up_to items.length . to_vector . flat_map i->
+                [SQL_Builder.code i.to_text] + (names.map name-> quoted "wide" ++ "." ++ quoted (wide_name i name))
+            extension = SQL_IR_Source_Extension.Value (SQL_Part.Extension "each_value") [] (_-> each_value ["number"]+names "each_value" cells)
+            source = SQL_IR_Source.for_subquery wide . add_extension extension
+            Value_Rows.of source "long" (["number"]+names . map name-> [name, SQL_IR_Expression.Column "each_value" name])
+
+    ## ---
+       private: true
+       ---
+    column self name:Text -> SQL_IR_Expression = SQL_IR_Expression.Column self.alias name
+
+    ## ---
+       private: true
+       ---
+       The same rows with more columns, as pairs of a name and an expression.
+    with_columns self alias:Text (new_columns : Vector) -> Value_Rows =
+        old_columns = self.names.map name-> [name, self.column name]
+        Value_Rows.of (SQL_IR_Source.for_subquery self.subquery) alias old_columns+new_columns
+
+    ## ---
+       private: true
+       ---
+       The same rows, with a column that is used more than once computed only
+       once. A row where it is `NULL` may be missing.
+    computed_once self connection name:Text is_number:Boolean=False -> Value_Rows =
+        compute = connection.dialect.dialect_operations.operations_dict.get "COMPUTED_ONCE"
+        if compute.is_nothing then self else
+            quoted = connection.dialect.wrap_identifier
+            join = compute (quoted self.alias ++ "." ++ quoted name) is_number "computed"
+            result = SQL_IR_Expression.Column "computed" "value"
+            integer_type = connection.type_mapping.value_type_to_sql Value_Type.Integer Problem_Behavior.Ignore
+            value = if is_number.not then result else
+                _op "CAST" [result, SQL_IR_Expression.Literal (connection.type_mapping.sql_type_to_text integer_type)]
+            columns = self.names.map n-> [n, if n == name then value else self.column n]
+            extension = SQL_IR_Source_Extension.Value (SQL_Part.Extension "each_value") [] (_-> join)
+            Value_Rows.of (SQL_IR_Source.for_subquery self.subquery . add_extension extension) self.alias+"_"+name columns
+
+    ## ---
+       private: true
+       ---
+       Runs the query. It gives the statistics for each number of a column, or
+       the error.
+
+       ## Arguments
+        - `connection`: The connection.
+        - `integers`: Pairs of an aggregate and what it is of, whose results are
+          whole numbers.
+        - `texts`: The same for texts.
+        - `condition`: Which rows count, or `Nothing` for all.
+    summary self connection (integers : Vector) (texts : Vector) (condition : SQL_IR_Expression | Nothing = Nothing) -> Dictionary =
+        number = self.column "number"
+        results = integers+texts . map_with_index i-> statistic-> ["s"+i.to_text, _op statistic.first [statistic.second]]
+        # SQLite would tell the type of a column from its first row, which may be `NULL`.
+        type_of value_type = SQL_Type_Reference.from_constant (connection.type_mapping.value_type_to_sql value_type Problem_Behavior.Ignore)
+        types = Vector.fill integers.length+1 (type_of Value_Type.Integer) + Vector.fill texts.length (type_of Value_Type.Char)
+        source = SQL_IR_Source.for_subquery self.subquery . set_groups [number] . set_where_filters (if condition.is_nothing then [] else [condition])
+        rows = read_rows connection (SQL_IR_Statement.Select [["number", number]]+results source) types
+        rows.if_not_error <| Dictionary.from_vector (rows.map row-> [row.first, row.drop 1])
+
+## ---
+   private: true
+   ---
+   Runs a query, and gives the values of each row of its result, or the error of
+   the query.
+read_rows connection (query : SQL_IR_Statement) (column_types : Vector | Nothing = Nothing) -> Vector =
+    result = connection.base_connection.read_statement (connection.dialect.generate_sql query) column_types . catch SQL_Error sql_error->
+        Error.throw (connection.type_mapping.error_mapper.transform_custom_errors sql_error)
+    result.if_not_error <| result.rows.map .to_vector
+
+## ---
+   private: true
+   ---
+   A limit that no table reaches: see Note [A Row For Each Value].
+no_limit -> Integer = 9223372036854775807
+
+private _op kind:Text expressions:Vector = SQL_IR_Expression.Operation kind expressions

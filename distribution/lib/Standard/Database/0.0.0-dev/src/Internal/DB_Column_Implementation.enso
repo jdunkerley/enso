@@ -774,10 +774,9 @@ parse_automatically context:SQL_IR_Source (columns : Vector) (format : Text | Da
     if columns.is_empty then make_result [] else
         connection = columns.first.connection
         if connection.dialect.flagged ..Supports_Safe_Conversions . not then Error.throw (Unsupported_Database_Operation.Error "`Auto` parse type") else
-            internal_columns = columns.map on_problems=No_Wrap.Value column->
-                Value_Type_Checks.is_text column
-                Internal_Column.from column
-            found = Type_Detection.types_of_texts connection context internal_columns
+            texts = columns.map on_problems=No_Wrap.Value column->
+                Value_Type_Checks.is_text column . if_not_error (Internal_Column.from column)
+            found = texts.if_not_error (Type_Detection.types_of_texts connection context texts)
             found.if_not_error <|
                 result = make_result <| columns.zip found column-> found_type->
                     if found_type.value_type.is_nothing then _stripped column found_type.has_white_space else

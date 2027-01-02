@@ -77,8 +77,10 @@ raw = conn.query (..Raw_SQL "SELECT id, name FROM users WHERE active = true")
   plain cast, is for where the library itself needs another type.
 - `src/Internal/Common/Type_Detection.enso` — the types that `parse` without a
   type and `auto_cast` choose, by one query for all columns. `TEXT_CLASS` of a
-  dialect says what a text is: see Note [One Number For Each Text]. An
-  expression for each column does not scale: see Note [A Row For Each Value].
+  dialect says what a text is: see Note [One Number For Each Text].
+- `src/Internal/Common/Value_Rows.enso` — asks something of the values of many
+  columns in one query. An expression for each column does not scale to a few
+  hundred: see Note [A Row For Each Value].
 - **Reads while writing is disabled** may run SQL that writes: a user's raw SQL,
   which some backends also run to learn its columns, or a function or condition
   given as SQL. The SQL built from them is marked

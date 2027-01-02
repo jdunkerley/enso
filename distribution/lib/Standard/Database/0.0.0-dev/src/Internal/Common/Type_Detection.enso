@@ -11,35 +11,13 @@ from Standard.Base import all
 from Standard.Table import Bits, Column, Value_Type
 
 import project.Internal.Common.Conversion_Helpers
+import project.Internal.Common.Value_Rows.Value_Rows
 import project.Internal.IR.Internal_Column.Internal_Column
 import project.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
-import project.Internal.IR.SQL_IR_From_Part.SQL_IR_From_Part
 import project.Internal.IR.SQL_IR_Source.SQL_IR_Source
-import project.Internal.IR.SQL_IR_Source.SQL_IR_Source_Extension
-import project.Internal.IR.SQL_IR_Statement.SQL_IR_Statement
-import project.Internal.IR.SQL_Join_Kind.SQL_Join_Kind
-import project.Internal.SQL_Part.SQL_Part
 import project.Internal.SQL_Type_Reference.SQL_Type_Reference
 import project.SQL.SQL_Builder
 from project.Errors import Column_Left_As_Text
-
-## Note [A Row For Each Value]
-   ~~~~~~~~~~~~~~~~~~~~~~~~~~
-   The query turns the columns into rows: each value has a row of its own, with
-   the number of its column, and is then looked at by one expression. With an
-   expression for each column instead, a few hundred columns would be too much:
-   SQL Server refuses such a query for 50 of them, PostgreSQL gives 1,664
-   results, SQLite takes 2,000 aggregates, and DuckDB needs seconds to read it.
-
-   `_row_for_each_value` multiplies the rows by the numbers of the columns, and a
-   `CASE` picks the value. PostgreSQL and SQLite put the expression of a subquery
-   into each place that uses it, unless the subquery has a limit: so each gets one
-   that no table reaches, `no_limit`. DuckDB needs none, and reads a subquery with
-   a limit in one thread, so its dialect leaves it out.
-
-   SQL Server puts the whole `CASE` into each place, whatever the limit. So its
-   dialect has an operation of its own, `EACH_VALUE`, which joins each row with a
-   list of its values.
 
 ## Note [One Number For Each Text]
    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -143,9 +121,9 @@ types_of_texts connection (context : SQL_IR_Source) (columns : Vector Internal_C
         stripped = _op "STRIP_TEXT" [column.expression]
         is_longer = _op "!=" [_op "STORED_LENGTH" [column.expression], _op "STORED_LENGTH" [stripped]]
         [_op "STRIPPED_TEXT_TO_READ" [column.expression], _op "CASE" [is_longer, _number 1, _number 0]]
-    values = _row_for_each_value connection context ["text", "white_space"] items
+    values = Value_Rows.of_columns connection context ["text", "white_space"] items . computed_once connection "text"
     text = values.column "text"
-    classes = values.with_columns "classes" [["class", _op "TEXT_CLASS" [text]], ["sign", _sign text]]
+    classes = values.with_columns "classes" [["class", _op "TEXT_CLASS" [text]], ["sign", _sign text]] . computed_once connection "class" is_number=True
     class = classes.column "class"
     is_other = _op "IS_IN" ([class] + ([Text_Class.other_date, Text_Class.other_time, Text_Class.other_number].map _number))
     other = _op "CASE" [is_other, classes.column "text", _null]
@@ -235,17 +213,26 @@ types_of_values connection (context : SQL_IR_Source) (columns : Vector Internal_
     type_of column = mapping.sql_type_to_value_type column.sql_type_reference.get
     shrinks_integers = shrink && connection.dialect.flagged ..Different_Size_Integer_Types
     shrinks_texts = shrink && connection.dialect.flagged ..Length_Restricted_Text_Columns
-    question_of column = case type_of column of
-        Value_Type.Integer bits -> if shrinks_integers && bits != Bits.Bits_16 then _integer_size column.expression column.expression else Nothing
-        Value_Type.Float _ -> _whole_number_size connection context column
-        Value_Type.Decimal _ _ -> _whole_number_size connection context column
-        Value_Type.Char _ variable_length -> if shrinks_texts && variable_length then _op "STORED_LENGTH" [column.expression] else Nothing
+    sql_type value_type = mapping.value_type_to_sql value_type Problem_Behavior.Ignore
+    cast expression value_type = _op "CAST" [expression, SQL_IR_Expression.Literal (mapping.sql_type_to_text (sql_type value_type))]
+    item integer=_null float=_null size=_null = [cast integer Value_Type.Integer, cast float Value_Type.Float, cast size Value_Type.Integer]
+    item_of column = case type_of column of
+        Value_Type.Integer bits -> if shrinks_integers && bits != Bits.Bits_16 then item integer=column.expression else Nothing
+        Value_Type.Float _ -> item float=column.expression
+        Value_Type.Decimal _ _ -> item size=(_whole_number_size connection context column)
+        Value_Type.Char _ variable_length -> if shrinks_texts && variable_length then item size=(_op "STORED_LENGTH" [column.expression]) else Nothing
         _ -> Nothing
-    questions = columns.map question_of
-    asked = 0.up_to columns.length . filter i-> (questions.at i).is_nothing.not
+    items = columns.map item_of
+    asked = 0.up_to columns.length . filter i-> (items.at i).is_nothing.not
     sizes = if asked.is_empty then Dictionary.empty else
-        values = _row_for_each_value connection context ["size"] (asked.map i-> [questions.at i])
-        values.summary connection [["MIN", values.column "size"], ["MAX", values.column "size"]] []
+        ## Numbers are looked at after they are put into one column, as SQL Server refuses a query
+           that does so for each of a hundred columns.
+        values = Value_Rows.of_columns connection context ["integer", "float", "size"] (asked.map i-> items.at i)
+        float = Internal_Column.Value "float" (SQL_Type_Reference.from_constant (sql_type Value_Type.Float)) (values.column "float")
+        is_known name = _op "NOT" [_op "IS_NULL" [values.column name]]
+        size = _op "CASE" [is_known "float", _whole_number_size connection context float, is_known "integer", _integer_size (values.column "integer") (values.column "integer"), values.column "size"]
+        found = values.with_columns "sizes" [["result", size]]
+        found.summary connection [["MIN", found.column "result"], ["MAX", found.column "result"]] []
     sizes.if_not_error <|
         found = Dictionary.from_vector (asked.map_with_index n-> i-> [i, sizes.get n [Nothing, Nothing]])
         columns.map_with_index i-> column->
@@ -291,86 +278,3 @@ private _op kind:Text expressions:Vector = SQL_IR_Expression.Operation kind expr
 private _number value:Integer = SQL_IR_Expression.Literal value.to_text
 
 private _null = SQL_IR_Expression.Literal "NULL"
-
-## ---
-   private: true
-   ---
-   A source with a row for each value: see Note [A Row For Each Value].
-type Value_Rows
-    ## ---
-       private: true
-       ---
-       ## Arguments
-        - `subquery`: The query with the rows.
-        - `alias`: Its name.
-        - `names`: The names of its columns. The first is `number`.
-    private Value (subquery : SQL_IR_From_Part) (alias : Text) (names : Vector Text)
-
-    private of source:SQL_IR_Source alias:Text (columns : Vector) -> Value_Rows =
-        Value_Rows.Value (SQL_IR_From_Part.Sub_Query columns (source.set_limit no_limit) alias) alias (columns.map .first)
-
-    ## ---
-       private: true
-       ---
-    column self name:Text -> SQL_IR_Expression = SQL_IR_Expression.Column self.alias name
-
-    ## ---
-       private: true
-       ---
-       The same rows with more columns, as pairs of a name and an expression.
-    with_columns self alias:Text (new_columns : Vector) -> Value_Rows =
-        old_columns = self.names.map name-> [name, self.column name]
-        Value_Rows.of (SQL_IR_Source.for_subquery self.subquery) alias old_columns+new_columns
-
-    ## ---
-       private: true
-       ---
-       Runs the query. It gives the statistics for each number of a column, or
-       the error.
-
-       ## Arguments
-        - `connection`: The connection.
-        - `integers`: Pairs of an aggregate and what it is of, whose results are
-          whole numbers.
-        - `texts`: The same for texts.
-    summary self connection (integers : Vector) (texts : Vector) -> Dictionary =
-        number = self.column "number"
-        results = integers+texts . map_with_index i-> statistic-> ["s"+i.to_text, _op statistic.first [statistic.second]]
-        # SQLite would tell the type of a column from its first row, which may be `NULL`.
-        type_of value_type = SQL_Type_Reference.from_constant (connection.type_mapping.value_type_to_sql value_type Problem_Behavior.Ignore)
-        types = Vector.fill integers.length+1 (type_of Value_Type.Integer) + Vector.fill texts.length (type_of Value_Type.Char)
-        source = SQL_IR_Source.for_subquery self.subquery . set_groups [number]
-        rows = Conversion_Helpers.read_rows connection (SQL_IR_Statement.Select [["number", number]]+results source) types
-        rows.if_not_error <| Dictionary.from_vector (rows.map row-> [row.first, row.drop 1])
-
-## Each item has the expressions for one column of the table, one for each name.
-private _row_for_each_value connection (context : SQL_IR_Source) (names : Vector Text) (items : Vector) -> Value_Rows =
-    wide_name i name = name + "_" + i.to_text
-    wide_columns = items.map_with_index i-> item-> item.zip names expression-> name-> [wide_name i name, expression]
-    # The order changes no result; only a limit needs it, to pick its rows.
-    rows_of_table = if context.limit.is_nothing then context.set_orders [] . set_limit no_limit else context
-    wide = SQL_IR_From_Part.Sub_Query wide_columns.flatten rows_of_table "wide"
-    picked i name = SQL_IR_Expression.Column "wide" (wide_name i name)
-
-    each_value = connection.dialect.dialect_operations.operations_dict.get "EACH_VALUE"
-    if each_value.is_nothing then
-        numbers = SQL_IR_From_Part.Literal_Values [0.up_to items.length . to_vector] ["number"] "numbers"
-        number = SQL_IR_Expression.Column "numbers" "number"
-        ## Halved again and again: one condition after the other would be nested too deeply, and take
-           long for the last columns.
-        pick name start end = if end - start == 1 then picked start name else
-            middle = (start + end).div 2
-            _op "CASE" [_op "<" [number, _number middle], pick name start middle, pick name middle end]
-        source = SQL_IR_Source.for_subquery (SQL_IR_From_Part.Join SQL_Join_Kind.Cross wide numbers [])
-        Value_Rows.of source "long" [["number", number]]+(names.map name-> [name, pick name 0 items.length])
-    else
-        rows = 0.up_to items.length . to_vector . flat_map i-> [_number i] + (names.map (picked i))
-        extension = SQL_IR_Source_Extension.Value (SQL_Part.Extension "each_value") rows (each_value ["number"]+names "each_value")
-        source = SQL_IR_Source.for_subquery wide . add_extension extension
-        Value_Rows.of source "long" (["number"]+names . map name-> [name, SQL_IR_Expression.Column "each_value" name])
-
-## ---
-   private: true
-   ---
-   A limit that no table reaches: see Note [A Row For Each Value].
-no_limit -> Integer = 9223372036854775807
