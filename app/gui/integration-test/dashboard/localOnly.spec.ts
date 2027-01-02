@@ -49,5 +49,5 @@ test('starts on the local drive with no login, and asks Enso Cloud for nothing',
     .locator('aside')
     .getByRole('button', { name: TEXT.localSettingsTab, exact: true })
     .click()
-  await expect(page.getByTestId('settings-panel')).toContainText(TEXT.mapsSettingsSection)
+  await expect(page.getByTestId('settings-panel')).toContainText(TEXT.localSettingsSection)
 })

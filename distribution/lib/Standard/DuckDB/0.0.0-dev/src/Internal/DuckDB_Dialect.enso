@@ -410,7 +410,7 @@ type DuckDB_Dialect
 private _check_shape (column : Internal_Column) target_type -> Internal_Column =
     digits = "(\d+|\d{1,3}(,\d{3})+)"
     shape = if target_type.is_integer then "[+-]?"+digits else
-        if target_type.is_floating_point || target_type.is_decimal then "[+-]?("+digits+"(\.\d*)?|\.\d+)([eE][+-]?\d+)?|NaN|-?Infinity" else
+        if target_type.is_floating_point || target_type.is_decimal then "[+-]?("+digits+"(\.\d*)?|\.\d+)([eE][+-]?\d+)?|(?i:nan|[+-]?inf(inity)?)" else
             if target_type.is_boolean then "True|true|TRUE|False|false|FALSE" else
                 if target_type == Value_Type.Date then "\d{4}-\d{2}-\d{2}" else Nothing
     if shape.is_nothing then column else
@@ -419,8 +419,14 @@ private _check_shape (column : Internal_Column) target_type -> Internal_Column =
             SQL_IR_Expression.Operation "REPLACE" [checked, SQL_IR_Expression.Text_Literal ",", SQL_IR_Expression.Text_Literal ""] [",", Replace_Params.Value Text Case_Sensitivity.Sensitive False]
         Internal_Column.Value column.name column.sql_type_reference without_commas
 
+## The characters around a text that `parse` leaves out in memory, as `strip` of
+   Java does. `trim` takes only spaces by itself, and not the end of a line.
+private whitespace =
+    codes = [0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x1C, 0x1D, 0x1E, 0x1F, 0x20, 0x1680, 0x2028, 0x2029, 0x205F, 0x3000] + (0x2000.up_to 0x2007).to_vector + [0x2008, 0x2009, 0x200A]
+    codes.map (code-> "chr("+code.to_text+")") . join " || "
+
 private checked_text arguments:Vector =
-    text = SQL_Builder.code "trim(" ++ arguments.at 0 ++ ")"
+    text = SQL_Builder.code "trim(" ++ arguments.at 0 ++ ", " ++ whitespace ++ ")"
     message = SQL_Builder.code "'Cannot read ''' || " ++ text ++ " || ''' as ' || " ++ arguments.at 2
     SQL_Builder.code "CASE WHEN " ++ text ++ " IS NULL OR regexp_full_match(" ++ text ++ ", " ++ arguments.at 1 ++ ") THEN " ++ text ++ " ELSE error(" ++ message ++ ") END"
 
@@ -460,7 +466,7 @@ duckdb_dialect_name = "DuckDB"
    Dialect operation overrides for DuckDB.
 private duckdb_overrides =
     text_ops = [make_case_sensitive, make_add_text, ["REPLACE", replace], ends_with, contains, index_of, ["REVERSE", Base_Generator.make_function "reverse"], _make_pad "PAD_LEFT", _make_pad "PAD_RIGHT", ["PROPER", Nothing], regex_match]
-    scalars = [["ROUND", Base_Generator.make_function "ROUND"], mod_op, decimal_div, decimal_mod, ["ROUND_BANKERS", Base_Generator.make_function "ROUND_EVEN"], ["GROUP_NUMBER_EQUAL_COUNT", make_group_number_equal_count], modulus]
+    scalars = [["ROUND_FLOAT", Base_Generator.make_function "ROUND"], mod_op, decimal_div, decimal_mod, ["ROUND_BANKERS", Base_Generator.make_function "ROUND_EVEN"], ["GROUP_NUMBER_EQUAL_COUNT", make_group_number_equal_count], modulus]
     date_ops = [["quarter", make_quarter],["date_diff", make_date_diff], ["date_add", make_date_add]]
     aggs = [make_first_aggr, make_first_aggr not_null=True, make_last_aggr, make_last_aggr not_null=True, agg_shortest, agg_longest, agg_median, agg_stddev, agg_stddev_pop, agg_mode, agg_unary_function "ST_UNION_AGG", agg_unary_function "ST_INTERSECTION_AGG", agg_unary_function "ST_EXTENT_AGG", agg_array_agg "ARRAY_AGG", agg_array_agg "ARRAY_AGG_NOT_NULL"]
     other = [["RUNTIME_ERROR", make_runtime_error_op], ["CHECKED_TEXT", checked_text], make_st_to_geojson, make_st_distance_spheroid, ["PRODUCT", Base_Generator.make_function "product"]]
@@ -573,19 +579,18 @@ make_date_diff arguments (metadata : Date_Period_Metadata) =
    `DATE_SUB` takes the last day of a month for a whole month after any later day
    of an earlier one: from 31 January to 29 February. In memory that is not one.
    So the months and days are counted in one number, with 32 days to a month, and
-   the rest is cut off. Of a moment, the last day counts only once its time of
-   day is reached.
+   the rest is cut off. Of two moments, the times of day are a part of that
+   number too: the last day counts only once its time of day is reached.
 private _whole_months start end metadata:Date_Period_Metadata divisor:Integer -> SQL_Builder =
     is_date = metadata.input_value_type == Value_Type.Date
     moment x = SQL_Builder.code "CAST(" ++ x ++ " AS TIMESTAMP)"
     date x = if is_date then x else SQL_Builder.code "CAST(" ++ moment x ++ " AS DATE)"
     time x = SQL_Builder.code "CAST(" ++ moment x ++ " AS TIME)"
-    days x = SQL_Builder.code "((year(" ++ x ++ ") * 12 + month(" ++ x ++ ")) * 32 + day(" ++ x ++ "))"
-    last_day = if is_date then end else
-        not_reached = date end ++ " > " ++ date start ++ " AND " ++ time end ++ " < " ++ time start
-        not_reached_back = date end ++ " < " ++ date start ++ " AND " ++ time end ++ " > " ++ time start
-        SQL_Builder.code "(" ++ date end ++ " + CASE WHEN " ++ not_reached ++ " THEN -1 WHEN " ++ not_reached_back ++ " THEN 1 ELSE 0 END)"
-    SQL_Builder.code "((" ++ days last_day ++ " - " ++ days (date start) ++ ") // " ++ (32*divisor).to_text ++ ")::INTEGER"
+    days = SQL_Builder.code "(date_diff('month', " ++ date start ++ ", " ++ date end ++ ") * 32 + day(" ++ date end ++ ") - day(" ++ date start ++ "))"
+    if is_date then SQL_Builder.code "(" ++ days ++ " // " ++ (32*divisor).to_text ++ ")::INTEGER" else
+        microseconds = 24*60*60*1000000
+        of_day = SQL_Builder.code "date_diff('microsecond', " ++ time start ++ ", " ++ time end ++ ")"
+        SQL_Builder.code "((" ++ days ++ " * " ++ microseconds.to_text ++ " + " ++ of_day ++ ") // " ++ (32*divisor*microseconds).to_text ++ ")::INTEGER"
 
 ## ---
    private: true
@@ -704,10 +709,11 @@ agg_unary_function name:Text function_name:Text=name = Base_Generator.lift_unary
    ---
    Of values that are equally common it gives the smallest, as PostgreSQL does.
    A plain `MODE` gives the one that a thread met first, which of a large table
-   is another one each time. The value is in a struct because an ordered `MODE`
-   takes each `NaN` for a value of its own.
+   is another one each time; an ordered one sorts every row. So the values are
+   counted, and only the counts are sorted.
 agg_mode = Base_Generator.lift_unary_op "MODE" arg->
-    SQL_Builder.code "(MODE({'v': " ++ arg ++ "} ORDER BY " ++ arg ++ ") FILTER (WHERE " ++ arg ++ " IS NOT NULL)).v"
+    counts = SQL_Builder.code "map_entries(histogram(" ++ arg ++ "))"
+    SQL_Builder.code "(list_sort(list_transform(" ++ counts ++ ", lambda e: {'n': -CAST(e.value AS BIGINT), 'v': e.key}))[1].v)"
 
 ## ---
     private: true
@@ -757,8 +763,8 @@ index_of = Base_Generator.lift_binary_op "INDEX_OF" str-> substr->
    ---
 mod_op = Base_Generator.lift_binary_op "MOD" x-> y->
     # A remainder of a division by zero is an error since DuckDB 2.0, where memory gives NaN.
-    by_zero = SQL_Builder.code "CAST(" ++ x ++ " AS DOUBLE) * CAST('NaN' AS DOUBLE)"
-    SQL_Builder.code "(CASE WHEN " ++ y ++ " = 0 THEN " ++ by_zero ++ " ELSE CAST(" ++ x ++ " AS DOUBLE) % CAST(" ++ y ++ " AS DOUBLE) END)"
+    divisor = SQL_Builder.code "CASE WHEN " ++ y ++ " = 0 THEN CAST('NaN' AS DOUBLE) ELSE CAST(" ++ y ++ " AS DOUBLE) END"
+    SQL_Builder.code "(CAST(" ++ x ++ " AS DOUBLE) % (" ++ divisor ++ "))"
 
 ## ---
    private: true

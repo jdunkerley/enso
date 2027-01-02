@@ -12,6 +12,7 @@ import Standard.Base.Metadata.Widget
 from Standard.Base.Metadata.Widget import Numeric_Input, Text_Input
 from Standard.Base.Widget_Helpers import make_data_cleanse_vector_selector, make_regex_text_widget
 
+import project.Constants
 import project.Constants.Previous_Value
 import Standard.Visualization.SQL_Viz.SQL_Viz
 import Standard.Visualization.Viz_Cell.Viz_Cell
@@ -1563,7 +1564,8 @@ type Column
 
     @default (self-> Widget_Helpers.make_fill_default_value_selector value_types=self.value_type)
     fill_nothing self (default : Column | Previous_Value | Any) -> Column & Any =
-        self.implementation.fill_nothing self default
+        value = Constants.resolve_fill_value default
+        value.if_not_error <| self.implementation.fill_nothing self value
 
     ## ---
        aliases: [fill empty, if_empty]
@@ -1602,7 +1604,8 @@ type Column
 
     @default (self-> Widget_Helpers.make_fill_default_value_selector value_types=Value_Type.Char add_nothing=True)
     fill_empty self (default : Column | Previous_Value | Any) -> Column & Any =
-        self.implementation.fill_empty self default
+        value = Constants.resolve_fill_value default
+        value.if_not_error <| self.implementation.fill_empty self value
 
     ## ---
        group: Standard.Base.Text

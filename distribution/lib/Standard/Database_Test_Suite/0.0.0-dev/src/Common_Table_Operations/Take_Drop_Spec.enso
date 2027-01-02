@@ -249,6 +249,31 @@ add_take_drop_specs suite_builder setup =
                 t2.at "a" . to_vector . should_equal [1, 2]
                 t2.at "b" . to_vector . should_equal [5, 6]
 
+        if setup.is_database then group_builder.specify "a column of one take can be set on an equal one" <|
+            first = data.table.take 3
+            again = data.table.take 3
+            first.set (again.at "beta") "r" . at "r" . to_vector . should_equal ["A", "B", "C"]
+            first.filter (again.at "alpha") (..Greater than=1) . at "beta" . to_vector . should_equal ["B", "C"]
+
+        if setup.is_database then group_builder.specify "a column of another take is refused" <|
+            three = data.table.take 3
+            two = data.table.take 2
+            three.set (two.at "beta") "r" . should_fail_with Integrity_Error
+
+        if setup.is_database then group_builder.specify "two queries built alike can be compared" <|
+            left = table_builder [["k", [1, 2]], ["v", [3, 4]]]
+            right = table_builder [["k", [1, 2]], ["w", [5, 6]]]
+            ## Only that the comparison ends: the two queries may name their parts differently.
+            joined _ = left.join right on="k"
+            unioned _ = left.union left
+            raw _ = data.connection.query (..Raw_SQL 'SELECT 1 AS "k"')
+            [joined, unioned, raw].each build->
+                first = build 0
+                again = build 1
+                result = first.set (again.at "k") "r"
+                if result.is_error then result.should_fail_with Integrity_Error else
+                    result.at "r" . to_vector . sort . should_equal (first.at "k" . to_vector . sort)
+
         group_builder.specify "should gracefully handle missing constructor arguments" <|
             t = table_builder [["X", [1, 2, 3]]] . order_by ["X"]
             Test.expect_panic Type_Error <| t.take "FOO"

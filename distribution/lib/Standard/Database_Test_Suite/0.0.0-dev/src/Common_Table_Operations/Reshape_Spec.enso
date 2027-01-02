@@ -1,0 +1,129 @@
+## What only a database does in `cross_tab` and `transpose`: its limits, and the
+   order of a table that has none. That the results are those of memory is for
+   `Comparison_Cases` ("cross_tab", "transpose") to show.
+
+from Standard.Base import all
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
+
+from Standard.Table import all
+from Standard.Table.Errors import all
+
+from Standard.Database import all
+
+from Standard.Test import all
+
+import project.Database.Helpers.Name_Generator
+from project.Common_Table_Operations.Util import run_default_backend
+
+main filter=Nothing = run_default_backend add_specs filter
+
+add_specs suite_builder setup =
+    if setup.is_database && (setup.is_feature_supported ..Reshape) then
+        add_cross_tab_specs suite_builder setup
+        add_transpose_specs suite_builder setup
+
+private add_cross_tab_specs suite_builder setup =
+    suite_builder.group setup.prefix+"Table.cross_tab in a database" group_builder->
+        group_builder.specify "follows the primary key, where the table has no other order" <|
+            region = ["Region", ["North", "South", Nothing, "North", "East"]]
+            kind = ["Kind", ["fruit", "nuts", "tea", "nuts", "fruit"]]
+            year = ["Year", [2024, 2023, 2024, 2022, 2021]]
+            source = Table.new [["Id", [1, 2, 3, 4, 5]], region, kind, year]
+            connection = setup.default_connection.get
+            name = Name_Generator.random_name "pivot-key"
+            # (SQL Server does not tell the key of a temporary table.)
+            table = source.sort [..Name "Year"] . select_into_database_table connection name primary_key=["Id"]
+            Panic.with_finalizer (connection.drop_table name if_exists=True) <|
+                pivot = table.cross_tab "Region" "Kind"
+                expected = source.cross_tab "Region" "Kind"
+                pivot.column_names . should_equal expected.column_names
+                pivot.at "Region" . to_vector . should_equal (expected.at "Region" . to_vector)
+
+        group_builder.specify "takes the rows of a limited table by its primary key, for the names and for the values" <|
+            source = Table.new [["Id", [4, 3, 2, 1]], ["Kind", ["d", "c", "b", "a"]]]
+            connection = setup.default_connection.get
+            name = Name_Generator.random_name "pivot-limit"
+            table = source.select_into_database_table connection name primary_key=["Id"]
+            Panic.with_finalizer (connection.drop_table name if_exists=True) <|
+                pivot = table.limit 2 . cross_tab [] "Kind" (..Maximum "Id")
+                pivot.column_names . should_equal ["a", "b"]
+                pivot.read.rows.first.to_vector . should_equal [1, 2]
+                rows = table.limit 2 . transpose "Id"
+                rows.at "Value" . to_vector . should_equal ["a", "b"]
+
+        group_builder.specify "finds the values of the names again, whatever their type" <|
+            check type values has_plain_names=True =
+                table = setup.table_builder [["Id", 1.up_to values.length+1 . to_vector], ["N", values]] . sort "Id"
+                Test.with_clue type+": " <|
+                    pivot = table.cross_tab [] "N" (..Maximum "Id")
+                    pivot.read.rows.first.to_vector . should_equal (1.up_to values.length+1 . to_vector)
+                    # As Enso reads them: a time without a zone has that of the computer.
+                    if has_plain_names then pivot.column_names . should_equal (table.at "N" . to_vector . map .to_text)
+            check "fractions" [0.1, 1 / 3, 123456.789, 10.0 ^ 22] has_plain_names=False
+            check "Booleans" [True, False]
+            if setup.flagged ..Supports_Decimal_Type then check "decimals" [Decimal.new "0.1", Decimal.new "123456789.25"]
+            if setup.flagged ..Date_Time then
+                check "dates" [Date.new 2024 7 1, Date.new 2024 1 1]
+                check "times" [Time_Of_Day.new 1 30, Time_Of_Day.new 23 59 59 250]
+                # Midnight in summer and in winter, in the computer's time zone and in another one.
+                check "dates with a time" [Date_Time.new 2024 7 1, Date_Time.new 2024 1 1, Date_Time.new 2024 7 1 12 30 15 500, Date_Time.new 2024 7 2 zone=Time_Zone.utc]
+
+        group_builder.specify "sorts the names as Enso does, where the table has no order" <|
+            table = setup.table_builder [["N", ["b", "a", "ą", "c"]], ["V", [1, 2, 3, 4]]]
+            table.cross_tab [] "N" . column_names . should_equal (["b", "a", "ą", "c"].sort)
+            numbers = setup.table_builder [["N", [10, 9, -1]], ["V", [1, 2, 3]]]
+            numbers.cross_tab [] "N" . column_names . should_equal ["-1", "9", "10"]
+
+        group_builder.specify "writes Booleans as Enso does, as names and as values" <|
+            table = setup.table_builder [["Sold", [True, False, False]]]
+            named = table.cross_tab [] "Sold"
+            named.column_names . should_equal ["False", "True"]
+            named.read.rows.first.to_vector . should_equal [2, 1]
+
+        group_builder.specify "of no rows has no new columns" <|
+            nothing = setup.table_builder [["Id", [1]], ["Region", ["North"]], ["Kind", ["tea"]]] . filter "Id" (..Greater 100)
+            nothing.cross_tab "Region" "Kind" . column_names . should_equal ["Region"]
+            nothing.cross_tab "Region" "Kind" . row_count . should_equal 0
+            nothing.cross_tab [] "Kind" . should_fail_with No_Output_Columns
+
+        group_builder.specify "makes at most 250 columns" <|
+            names count = setup.table_builder [["N", 0.up_to count . to_vector]]
+            names 250 . cross_tab [] "N" . read . column_count . should_equal 250
+            too_many = names 251 . cross_tab [] "N"
+            too_many.should_fail_with Illegal_Argument
+            too_many.catch.to_display_text . should_contain "This would make more than 250 columns. Filter the names first, or use `.read`."
+            # Two for each name.
+            names 125 . cross_tab [] "N" [..Count, ..Maximum "N"] . column_count . should_equal 250
+            names 126 . cross_tab [] "N" [..Count, ..Maximum "N"] . should_fail_with Illegal_Argument
+
+        group_builder.specify "takes an aggregate in the user's own SQL" <|
+            table = setup.table_builder [["G", ["a", "a", "b"]], ["K", ["x", "y", "x"]], ["V", [1, 2, 3]]] . sort "V"
+            pivot = table.cross_tab "G" "K" [..SQL "SUM" ["V"], ..Count]
+            # Some databases refuse such an aggregate, here as in `aggregate`.
+            if table.aggregate [] [..SQL "SUM" ["V"]] . is_error then pivot.is_error.should_be_true else
+                pivot.column_count . should_equal 5
+                pivot.at 1 . to_vector . should_equal [1, 3]
+                pivot.at 3 . to_vector . should_equal [2, Nothing]
+                pivot.at "y Count" . to_vector . should_equal [1, 0]
+
+private add_transpose_specs suite_builder setup =
+    suite_builder.group setup.prefix+"Table.transpose in a database" group_builder->
+        if setup.flagged ..Supports_Decimal_Type then group_builder.specify "has room for whole numbers among numbers with few digits" <|
+            table = setup.table_builder [["Id", [1, 2]], ["A", [10000, -7]], ["B", [1.25, 2.5]]] . cast "B" (Value_Type.Decimal 6 2) . sort "Id"
+            values = table.transpose "Id" . at "Value"
+            values.to_vector.map .to_float . should_equal [10000.0, 1.25, -7.0, 2.5]
+
+        group_builder.specify "makes text of columns of different types, with a warning" <|
+            table = setup.table_builder [["Id", [1, 2]], ["A", ["x", Nothing]], ["B", [True, False]], ["C", [7, 8]]] . sort "Id"
+            result = table.transpose "Id"
+            warning = Problems.expect_only_warning No_Common_Type result
+            warning.to_display_text . should_contain "converted to text"
+            result.at "Value" . value_type . is_text . should_be_true
+            result.at "Value" . to_vector . should_equal ["x", "True", "7", Nothing, "False", "8"]
+
+        group_builder.specify "turns at most 250 columns into rows" <|
+            wide count = setup.table_builder (0.up_to count . map i-> ["c"+i.to_text, [i]])
+            wide 250 . transpose . row_count . should_equal 250
+            too_many = wide 251 . transpose
+            too_many.should_fail_with Illegal_Argument
+            too_many.catch.to_display_text . should_contain "Select fewer columns first, or use `.read`."

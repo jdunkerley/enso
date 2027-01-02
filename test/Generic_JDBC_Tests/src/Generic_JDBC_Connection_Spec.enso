@@ -1,4 +1,6 @@
 from Standard.Base import all
+import Standard.Base.Errors.Common.Forbidden_Operation
+import Standard.Base.Runtime.Context
 
 from Standard.Test import all
 
@@ -140,6 +142,18 @@ add_specs_for_backend config suite_builder =
                 conn.execute "create table foo (a int)" . should_fail_with SQL_Error
                 conn.read (SQL_Query.Raw_SQL "select * from nonexistent") . should_fail_with SQL_Error
                 conn.execute "set schema nonexistent" . should_fail_with SQL_Error
+
+        group_builder.specify "should run no statement while writing is disabled, unless told that it does not write" <|
+            with_connection conn-> cleanup_tables conn ["foo"] <|
+                conn.execute "create table foo (a int)"
+                r = Context.Output.with_disabled <|
+                    conn.execute "insert into foo (a) values (10)"
+                conn.read (SQL_Query.Raw_SQL "select * from foo") . row_count . should_equal 0
+                r.should_fail_with Forbidden_Operation
+                r.catch.message . should_equal "As writing is disabled, cannot execute an update query. Press the Write button ▶ to perform the operation."
+
+                Context.Output.with_disabled <|
+                    conn.execute "insert into foo (a) values (10)" write_operation=False . should_equal 1
 
         group_builder.specify "should handle a malformed JDBC URL" <|
             Generic_JDBC_Connection.connect "jdbc:h3:asdf" . should_fail_with SQL_Error

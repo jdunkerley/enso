@@ -1,5 +1,6 @@
 package org.enso.base.parser;
 
+import java.util.List;
 import java.util.Optional;
 import org.enso.base.parser.FormatDetectingNumberParser.NumberParseDouble;
 import org.enso.base.parser.FormatDetectingNumberParser.NumberParseFailure;
@@ -141,6 +142,23 @@ public enum NumberWithSeparators {
       case '.' -> Optional.of(UNDERSCORE_DOT);
       case ',' -> Optional.of(UNDERSCORE_COMMA);
       default -> Optional.empty();
+    };
+  }
+
+  /**
+   * The formats, with both separators settled, that this one may turn out to be, the one to prefer
+   * first. A format that is settled already is only itself.
+   */
+  public List<NumberWithSeparators> meanings() {
+    return switch (this) {
+      case UNKNOWN -> List.of(COMMA_DOT, DOT_COMMA, SPACE_DOT, SPACE_COMMA, SWISS_DOT, SWISS_COMMA);
+      case UNKNOWN_DOT -> List.of(COMMA_DOT, SPACE_DOT, SWISS_DOT);
+      case UNKNOWN_COMMA -> List.of(DOT_COMMA, SPACE_COMMA, SWISS_COMMA);
+      case NO_UNKNOWN -> List.of(NO_DOT, NO_COMMA);
+      case SPACE_UNKNOWN -> List.of(SPACE_DOT, SPACE_COMMA);
+      case SWISS_UNKNOWN -> List.of(SWISS_DOT, SWISS_COMMA);
+      case UNDERSCORE_UNKNOWN -> List.of(UNDERSCORE_DOT, UNDERSCORE_COMMA);
+      default -> List.of(this);
     };
   }
 
