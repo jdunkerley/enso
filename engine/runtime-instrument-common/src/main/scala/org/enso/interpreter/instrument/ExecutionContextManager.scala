@@ -1,5 +1,6 @@
 package org.enso.interpreter.instrument
 
+import org.enso.interpreter.instrument.job.EnteredCall
 import org.enso.pkg.QualifiedName
 import org.enso.polyglot.runtime.Runtime.Api.{
   ContextId,
@@ -95,6 +96,20 @@ class ExecutionContextManager {
     synchronized {
       contexts.get(id).forall(_.lastInterrupt > interruptsBefore)
     }
+
+  /** The call that an entered function was last run with.
+    *
+    * @param id the context id.
+    * @param cache the cache of its frame
+    */
+  def enteredCall(id: ContextId, cache: RuntimeCache): Option[EnteredCall] =
+    synchronized(
+      contexts.get(id).flatMap(state => Option(state.entered.get(cache)))
+    )
+
+  /** An entered function is run with a call. */
+  def enters(id: ContextId, cache: RuntimeCache, call: EnteredCall): Unit =
+    synchronized(contexts.get(id).foreach(_.entered.put(cache, call)))
 
   /** If the context exists, push the item on the stack.
     *

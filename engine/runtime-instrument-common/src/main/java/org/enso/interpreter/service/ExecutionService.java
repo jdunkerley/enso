@@ -47,6 +47,7 @@ import org.enso.interpreter.node.expression.builtin.BuiltinRootNode;
 import org.enso.interpreter.node.expression.builtin.text.util.TypeToDisplayTextNode;
 import org.enso.interpreter.runtime.EnsoContext;
 import org.enso.interpreter.runtime.Module;
+import org.enso.interpreter.runtime.callable.argument.ArgumentDefinition;
 import org.enso.interpreter.runtime.callable.function.Function;
 import org.enso.interpreter.runtime.callable.function.FunctionSchema;
 import org.enso.interpreter.runtime.data.Type;
@@ -189,12 +190,61 @@ public final class ExecutionService {
     }
   }
 
+  /* Note [An Entered Function Is Run As It Is Now]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The call that is entered is the one that the caller has made, and the cache keeps it as long as
+   * nothing of it changes. It holds the function as it was then. An edit of the function makes
+   * another one of it, and that invalidates the call only if the result of the function depends on
+   * what was edited. A line that was taken out, and that nothing used, does not. So the old function
+   * ran: the line wrote once more, and the client was told of a node that it does not have.
+   *
+   * So the function is looked up again by its name. The arguments are those of the call. If the
+   * function takes other ones now, the call is invalid, and its caller makes it again.
+   */
+  private static FunctionCallInstrumentationNode.FunctionCall asItIsNow(
+      FunctionCallInstrumentationNode.FunctionCall call) {
+    var last = call.getFunction();
+    if (!(last.getCallTarget().getRootNode() instanceof MethodRootNode method)) {
+      return call;
+    }
+    var scope = method.getModuleScope().getModule().getScope();
+    var type = method.getType();
+    var now = scope.getMethodForType(type, method.getMethodName());
+    if (now == null) {
+      // the type can be a new one as well
+      var typeNow = scope.getType(type.getName(), false);
+      if (typeNow != null && typeNow.getQualifiedName().equals(type.getQualifiedName())) {
+        now = scope.getMethodForType(typeNow, method.getMethodName());
+      }
+    }
+    if (now == null
+        || now.getCallTarget() == last.getCallTarget()
+        || !haveSameArguments(now.getSchema(), last.getSchema())) {
+      return call;
+    }
+    var function =
+        new Function(
+            now.getCallTarget(),
+            now.getScope(),
+            last.getSchema(),
+            last.getPreAppliedArguments(),
+            last.getOversaturatedArguments());
+    return new FunctionCallInstrumentationNode.FunctionCall(
+        function, call.getState(), call.getArguments());
+  }
+
+  private static boolean haveSameArguments(FunctionSchema one, FunctionSchema other) {
+    var names = Arrays.stream(one.getArgumentInfos()).map(ArgumentDefinition::getName).toList();
+    return names.equals(
+        Arrays.stream(other.getArgumentInfos()).map(ArgumentDefinition::getName).toList());
+  }
+
   /**
    * Submits a function with given arguments, represented as runtime language-level objects, for
    * execution.
    *
    * @param module the module where the call is defined
-   * @param call the call metadata
+   * @param lastCall the call metadata
    * @param cache the precomputed expression values
    * @param methodCallsCache the storage tracking the executed method calls
    * @param syncState the synchronization state of runtime updates
@@ -213,7 +263,7 @@ public final class ExecutionService {
   public GuestTask<Object> execute(
       VisualizationHolder visualizationHolder,
       Module module,
-      FunctionCallInstrumentationNode.FunctionCall call,
+      FunctionCallInstrumentationNode.FunctionCall lastCall,
       RuntimeCache cache,
       MethodCallsCache methodCallsCache,
       UpdatesSynchronizationState syncState,
@@ -247,6 +297,7 @@ public final class ExecutionService {
           if (callSampleRunOrNull != null) {
             callbacks.runUncountedWith(callSampleRunOrNull::runUncounted);
           }
+          var call = asItIsNow(lastCall);
           // Note [Counting The Calls Of A Sampled Lambda] in IdExecutionInstrument; without a
           // selection nothing changes
           var callTarget = call.getFunction().getCallTarget();

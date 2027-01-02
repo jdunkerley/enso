@@ -316,7 +316,8 @@ object ProgramExecutionSupport {
           )
         }
       case item :: tail =>
-        val callInfo = executionFrame.cache
+        val callerCache = executionFrame.cache
+        val callInfo = callerCache
           .asInstanceOf[RuntimeCache.Immutable]
           .getCall(item.expressionId)
         if (callInfo != null) {
@@ -324,6 +325,18 @@ object ProgramExecutionSupport {
             "Executing instrumented call in function {}",
             callInfo.functionPointer().functionName()
           )
+          val hasOtherArguments = EnteredCall.enter(
+            contextId,
+            item.expressionId,
+            callerCache,
+            InstrumentFrame(
+              Api.StackItem.LocalCall(item.expressionId),
+              item.cache,
+              item.syncState
+            ),
+            isShown = tail.isEmpty
+          )
+          if (hasOtherArguments && tail.isEmpty) callSamples.argumentsChanged()
           val executionFrame =
             ExecutionFrame(
               ExecutionItem.CallData(item.expressionId, callInfo.ref()),
