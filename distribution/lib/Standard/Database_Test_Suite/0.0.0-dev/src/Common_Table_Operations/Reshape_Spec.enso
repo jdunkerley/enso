@@ -52,12 +52,14 @@ private add_cross_tab_specs suite_builder setup =
                 rows.at "Value" . to_vector . should_equal ["a", "b"]
 
         group_builder.specify "finds the values of the names again, whatever their type" <|
-            check type values =
+            check type values has_plain_names=True =
                 table = setup.table_builder [["Id", 1.up_to values.length+1 . to_vector], ["N", values]] . sort "Id"
                 Test.with_clue type+": " <|
                     pivot = table.cross_tab [] "N" (..Maximum "Id")
                     pivot.read.rows.first.to_vector . should_equal (1.up_to values.length+1 . to_vector)
-            check "fractions" [0.1, 1 / 3, 123456.789, 10.0 ^ 22]
+                    # As Enso reads them: a time without a zone has that of the computer.
+                    if has_plain_names then pivot.column_names . should_equal (table.at "N" . to_vector . map .to_text)
+            check "fractions" [0.1, 1 / 3, 123456.789, 10.0 ^ 22] has_plain_names=False
             check "Booleans" [True, False]
             if setup.flagged ..Supports_Decimal_Type then check "decimals" [Decimal.new "0.1", Decimal.new "123456789.25"]
             if setup.flagged ..Date_Time then

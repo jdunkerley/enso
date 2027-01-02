@@ -239,6 +239,7 @@ add_specs suite_builder =
                         table = connection.query (..Raw_SQL ("SELECT CAST("+value+" AS "+type+") AS n, 1 AS v UNION ALL SELECT CAST("+value+" AS "+type+"), 2"))
                         pivot = table.cross_tab [] "n" [..Count, ..Maximum "v"]
                         pivot.read.rows.first.to_vector . should_equal [2, 2]
+
                 group_builder.specify "should give missing values to the user's own SQL function, and check its result" <|
                     source = Table.new [["Id", [1, 2, 3]], ["X", [10, Nothing, Nothing]], ["Y", [7, 8, Nothing]]]
                     table = source.select_into_database_table connection (Name_Generator.random_name "own-function") primary_key=Nothing temporary=True
