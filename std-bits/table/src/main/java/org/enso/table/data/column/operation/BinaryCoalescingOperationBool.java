@@ -63,9 +63,10 @@ public abstract class BinaryCoalescingOperationBool extends BinaryOperationBase<
       } else {
         return StorageIterators.buildOverBooleanStorage(
             typedStorage,
+            false,
             Builder.getForBoolean(typedStorage.getSize()),
             (builder, index, value, isNothing) ->
-                builder.appendBoolean(applySingle(value, boolValue)));
+                builder.appendBoolean(isNothing ? boolValue : applySingle(value, boolValue)));
       }
     }
 

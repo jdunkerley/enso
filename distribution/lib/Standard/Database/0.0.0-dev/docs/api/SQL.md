@@ -11,6 +11,7 @@
     - is_constant self -> Standard.Base.Any.Any
     - is_empty self -> Standard.Base.Any.Any
     - join separator:Standard.Base.Any.Any statements:Standard.Base.Any.Any -> Standard.Base.Any.Any
+    - marked_as_user_sql self -> Standard.Base.Any.Any
     - paren self -> Standard.Base.Any.Any
     - prefix_if_present self prefix:Standard.Base.Any.Any -> Standard.Base.Any.Any
 - type SQL_Fragment

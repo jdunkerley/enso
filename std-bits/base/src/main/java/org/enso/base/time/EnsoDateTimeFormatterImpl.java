@@ -3,6 +3,7 @@ package org.enso.base.time;
 import static java.time.temporal.ChronoField.INSTANT_SECONDS;
 import static java.time.temporal.ChronoField.NANO_OF_SECOND;
 
+import java.text.ParsePosition;
 import java.time.DateTimeException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -11,7 +12,11 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.time.format.ResolverStyle;
 import java.time.temporal.ChronoField;
+import java.time.temporal.IsoFields;
+import java.time.temporal.TemporalField;
 import java.time.temporal.TemporalQueries;
 import java.util.Arrays;
 import java.util.Locale;
@@ -131,7 +136,53 @@ final class EnsoDateTimeFormatterImpl implements EnsoDateTimeFormatter {
   @Override
   public LocalDate parseLocalDate(String dateString) {
     dateString = normaliseInput(dateString);
-    return LocalDate.parse(dateString, formatter);
+    var date = LocalDate.parse(dateString, formatter);
+    checkDateExists(dateString, date);
+    return date;
+  }
+
+  /**
+   * Fails if the text names a date that does not exist.
+   *
+   * <p>A formatter that resolves dates 'smartly', which is the default, moves the 29th of February
+   * of a year that has none to the 28th, and week 53 of a year of 52 weeks to the next year. The
+   * strict resolver would not, but it also refuses `24:00` and a year of an era without the era.
+   */
+  private void checkDateExists(String text, LocalDate date) {
+    if (formatter.getResolverStyle() != ResolverStyle.SMART) {
+      return;
+    }
+
+    int day = date.getDayOfMonth();
+    boolean maybeMovedDay = day == 1 || (day >= 28 && day < 31 && day == date.lengthOfMonth());
+    // The end of the first week, as 24:00 of its last day, is in the second one.
+    boolean maybeMovedWeek = date.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR) <= 2;
+    if (!maybeMovedDay && !maybeMovedWeek) {
+      return;
+    }
+
+    var parsed = formatter.parseUnresolved(text, new ParsePosition(0));
+    if (parsed == null) {
+      return;
+    }
+
+    // `24:00` is the start of the next day, so the text may name the day before.
+    var dayBefore = date.minusDays(1);
+    for (var field :
+        new TemporalField[] {ChronoField.DAY_OF_MONTH, IsoFields.WEEK_OF_WEEK_BASED_YEAR}) {
+      if (parsed.isSupported(field)
+          && parsed.getLong(field) > date.getLong(field)
+          && parsed.getLong(field) != dayBefore.getLong(field)) {
+        throw new DateTimeParseException(
+            "Text '"
+                + text
+                + "' names a date that does not exist: the closest one is "
+                + date
+                + ".",
+            text,
+            0);
+      }
+    }
   }
 
   @Override
@@ -149,6 +200,10 @@ final class EnsoDateTimeFormatterImpl implements EnsoDateTimeFormatter {
               : (resolved.isSupported(ChronoField.OFFSET_SECONDS)
                   ? ZoneOffset.ofTotalSeconds(resolved.get(ChronoField.OFFSET_SECONDS))
                   : ZoneId.systemDefault());
+
+      if (resolved.query(TemporalQueries.localDate()) instanceof LocalDate date) {
+        checkDateExists(dateString, date);
+      }
 
       // Instant Based
       if (resolved.isSupported(INSTANT_SECONDS)) {

@@ -198,8 +198,9 @@ public class AddGroupNumber {
     @Override
     public void visit(long row) {
       Object valObj = sumColumn.getItem(row);
-      if (valObj instanceof Number n) {
-        double d = n.doubleValue();
+      // A missing value adds nothing to the sum, but its row is in a group too.
+      if (valObj == null || valObj instanceof Number) {
+        double d = valObj instanceof Number n ? n.doubleValue() : 0.0;
 
         long groupIndex = currentGroupIndex;
 
@@ -217,6 +218,7 @@ public class AddGroupNumber {
         innerAggregator.reportColumnAggregatedProblem(
             new IllegalArgumentError(
                 "Equal_Sum", "Non-numeric value encountered in sum column", row));
+        builder.appendNulls(1);
       }
     }
 
