@@ -215,60 +215,93 @@ class ExecutionContextManager {
   ): Unit =
     state.resumedAfter = Math.max(state.resumedAfter, interruptsBefore)
 
-  /** Everything that is stopped so far can be evaluated again. */
-  def endHold(id: ContextId): Unit =
-    synchronized(
-      contexts.get(id).foreach(state => resume(state, state.lastInterrupt))
-    )
-
-  /** The client asks for some expressions of a context to be run alone. If the
-    * context is held, and something is stopped, the rest stays so. Otherwise it is
-    * a run like any other.
+  /** The client asks for some nodes of a context to be run alone. If the context
+    * is held, and something is stopped, the rest stays so. Otherwise it is a run
+    * like any other.
     *
     * @param id the context id.
-    * @param expressions the expressions, with the environment of each, if it is
-    *                    one of its own
+    * @param requests the nodes that were found, with the environment of each, if
+    *                 it is one of its own
+    * @param dependents finds the nodes that depend on them and lose their values
     * @param interruptsBefore as for `resume`
+    * @return whether the rest stays stopped
     */
   def askFor(
     id: ContextId,
-    expressions: Map[ExpressionId, Option[ExecutionEnvironment]],
+    requests: Map[ExpressionId, Option[ExecutionEnvironment]],
+    dependents: ExpressionReports => Set[ExpressionId],
     interruptsBefore: Long
-  ): Unit =
+  ): Boolean =
     synchronized {
-      contexts.get(id).foreach { state =>
-        if (isHeld(state) && state.expressionReports.isAnyStopped)
-          expressions.foreach { case (expression, environment) =>
-            state.askedFor.update(expression, (environment, interruptsBefore))
+      contexts.get(id).exists { state =>
+        val isHeldBack = isHeld(state) && state.expressionReports.isAnyStopped
+        def add(
+          node: ExpressionId,
+          isRequest: Boolean,
+          environment: Option[ExecutionEnvironment]
+        ): Unit = {
+          state.lastAskedFor += 1
+          state.askedFor.update(
+            node,
+            AskedFor(
+              isRequest,
+              environment,
+              interruptsBefore,
+              state.lastAskedFor
+            )
+          )
+        }
+        if (isHeldBack) {
+          dependents(state.expressionReports)
+            .filterNot(node =>
+              state.askedFor.get(node).exists(isCurrent(state, _))
+            )
+            .foreach(add(_, isRequest = false, None))
+          requests.foreach { case (node, environment) =>
+            add(node, isRequest = true, environment)
           }
-        else resume(state, interruptsBefore)
+        } else resume(state, interruptsBefore)
+        isHeldBack
       }
     }
 
-  /** What the client has asked for since it stopped the program, if the context
-    * is held.
-    */
-  def askedFor(id: ContextId): Map[ExpressionId, Option[ExecutionEnvironment]] =
+  /** The nodes that are to be run alone, if the context is held. */
+  def askedFor(id: ContextId): Map[ExpressionId, AskedFor] =
     synchronized {
       contexts
         .get(id)
         .filter(isHeld)
-        .fold(Map[ExpressionId, Option[ExecutionEnvironment]]()) { state =>
-          state.askedFor.collect {
-            case (expression, (environment, interruptsBefore))
-                if interruptsBefore >= state.lastInterrupt =>
-              expression -> environment
+        .fold(Map[ExpressionId, AskedFor]())(state =>
+          state.askedFor.filter { case (_, entry) =>
+            isCurrent(state, entry)
           }.toMap
-        }
+        )
+    }
+
+  private def isCurrent(
+    state: ExecutionContextState,
+    entry: AskedFor
+  ): Boolean = entry.interruptsBefore >= state.lastInterrupt
+
+  /** Whether a request is still to be done. */
+  def isAskedFor(id: ContextId, node: ExpressionId, number: Long): Boolean =
+    synchronized(
+      contexts
+        .get(id)
+        .exists(_.askedFor.get(node).exists(_.number == number))
+    )
+
+  /** A request is done. A later one for the same node is not: two contexts can
+    * run at once, and the hook that asks may be run by either.
+    */
+  def isDone(id: ContextId, node: ExpressionId, number: Long): Unit =
+    synchronized {
+      if (isAskedFor(id, node, number)) contexts(id).askedFor -= node
     }
 
   /** The run under way evaluates what the client has asked for, and no more. */
   def runOfAskedForStarts(id: ContextId): Unit =
     synchronized(contexts.get(id).foreach(_.isRunOfAskedFor = true))
-
-  /** What the client has asked for is done. */
-  def runOfAskedForEnds(id: ContextId, expressions: Set[ExpressionId]): Unit =
-    synchronized(contexts.get(id).foreach(_.askedFor --= expressions))
 
   /** Whether the client has not asked for the program to be run since it
     * stopped it.

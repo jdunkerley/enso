@@ -18,22 +18,34 @@ public interface ProgramObserver {
    */
   RuntimeCache.Mutable starts(RuntimeCache.Mutable cache);
 
-  /** What is done with an expression that has no value in the cache. */
+  /** What is done with an expression that the program has come to. */
   enum Evaluation {
+    /** It is evaluated, or its value is taken from the cache. */
     EVALUATE,
 
     /**
-     * It gets a value that stands for that of an expression that is stopped. Nobody is told of it
-     * and nothing keeps it.
+     * It gets an error that stands for the value of an expression that is stopped. Nobody is told
+     * of it and nothing keeps it. Nothing that is evaluated uses it. Should something do so after
+     * all, it gets an error, and not a wrong value.
      */
     PASS_OVER,
+
+    /**
+     * As {@link #PASS_OVER}, for a line whose value nobody can use. It gets nothing: an error there
+     * ends the function.
+     */
+    PASS_OVER_LINE,
 
     /** The program ends here: it is interrupted already. */
     END
   }
 
-  /** An expression is about to be evaluated, and not taken from the cache. */
-  Evaluation evaluates(UUID expressionId);
+  /**
+   * The program has come to an expression.
+   *
+   * @param hasValue whether its value is in the cache
+   */
+  Evaluation evaluates(UUID expressionId, boolean hasValue);
 
   /**
    * The last thing the task does, however the program ends. The job that asked for the program can

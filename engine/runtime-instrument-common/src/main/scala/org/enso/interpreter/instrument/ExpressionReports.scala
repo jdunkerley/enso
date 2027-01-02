@@ -41,10 +41,34 @@ final class ExpressionReports {
   /** What the programs that were interrupted were evaluating, until it is told. */
   private val interrupted = mutable.Map[ExpressionId, Stopped]()
 
-  /** The expressions that asked whether they may write when they were evaluated
+  /** The nodes that asked whether they may write when they were evaluated
     * last. Kept for the next run, which may be stopped before it comes to them.
     */
   private val writing = mutable.Set[ExpressionId]()
+
+  /** The nodes of the shown function: each of its expressions with the one that
+    * it is part of, or is (Note [Nodes And Other Expressions] in FrameNodes).
+    */
+  private var nodeOf: Map[ExpressionId, ExpressionId] = Map()
+
+  /** Whether those are all of them. An edit brings new ones, and the function may
+    * not have been found: then every expression that is not known is taken for a
+    * node, so that none that is stopped is run unasked.
+    */
+  private var knowsNodes = false
+
+  /** The nodes of the shown function, or none if it was not found. */
+  private def shows(nodes: Option[Map[ExpressionId, ExpressionId]]): Unit = {
+    nodeOf     = nodes.getOrElse(Map())
+    knowsNodes = nodes.isDefined
+  }
+
+  private def isNode(id: ExpressionId): Boolean =
+    nodeOf.get(id).fold(!knowsNodes)(_ == id)
+
+  /** What is known of the node that an expression is part of, if it is stopped. */
+  private def stoppedNodeOf(id: ExpressionId): Option[Stopped] =
+    nodeOf.get(id).flatMap(stopped.get)
 
   /** The client was told that the expressions are pending. In a held context those
     * that are stopped stay so, with what is known of them: a run invalidates the
@@ -57,25 +81,39 @@ final class ExpressionReports {
     */
   def setPending(ids: Iterable[ExpressionId], isHeld: Boolean): Unit =
     synchronized {
-      val evaluated = if (isHeld) ids.filterNot(stopped.contains) else ids
       valued --= ids
-      stopped --= evaluated
-      pending ++= evaluated
+      ids.foreach { id =>
+        if (!nodeOf.contains(id)) knowsNodes = false
+        val stays =
+          if (isHeld) stopped.get(id).orElse(stoppedNodeOf(id)) else None
+        stays match {
+          case Some(known) => stopped.update(id, known)
+          case None =>
+            stopped -= id
+            pending += id
+        }
+      }
     }
 
-  /** The expressions that the client takes to be pending. */
-  def pendingIds: Set[ExpressionId] = synchronized(pending.toSet)
+  /** The nodes that the client takes to be pending, and that are not stopped. */
+  def pendingNodes: Set[ExpressionId] =
+    synchronized(pending.flatMap(nodeOf.get).filterNot(stopped.contains).toSet)
 
-  /** Those of the expressions whose value the client has. */
-  def valuedOf(ids: Iterable[ExpressionId]): Set[ExpressionId] =
-    synchronized(ids.filter(valued).toSet)
+  /** Those of some nodes whose value the client has. */
+  def valuedOf(nodes: Set[ExpressionId]): Set[ExpressionId] =
+    synchronized(nodes.filter(valued).filterNot(stopped.contains))
 
   /** The guest code of a program begins.
     *
     * @param log what it writes
+    * @param nodes the nodes of the shown function, or none if it was not found
     */
-  def programStarts(log: WriteLog): Program = synchronized {
-    val program = new Program(log)
+  def programStarts(
+    log: WriteLog,
+    nodes: Option[Map[ExpressionId, ExpressionId]]
+  ): Program = synchronized {
+    shows(nodes)
+    val program = new Program(log, nodes.isDefined)
     programs += program
     current = program
     program
@@ -88,30 +126,28 @@ final class ExpressionReports {
   def programEnds(program: Program, isInterrupted: Boolean): Unit =
     synchronized {
       programs -= program
-      if (program.outermost != null) {
-        if (program.log.hasAsked) writing += program.outermost
+      if (program.node != null) {
+        if (program.log.hasAsked) writing += program.node
         if (isInterrupted) {
           val written = Option(program.log.hasWritten).map(_.booleanValue)
-          // a part of an expression that writes is not told apart from it
-          val canWrite = writing(program.outermost)
-          program.running.foreach(
-            interrupted.update(_, Stopped(true, written, canWrite))
+          interrupted.update(
+            program.node,
+            Stopped(true, written, canWrite = writing(program.node))
           )
         }
+        program.node = null
       }
-      program.nothingRuns()
     }
 
-  /** The evaluation of an expression begins. */
-  def setRunning(program: Program, id: ExpressionId): Unit = synchronized {
-    if (program.running.isEmpty) {
-      // not part of another one
-      program.outermost = id
+  /** The evaluation of a node begins. */
+  def nodeStarts(program: Program, node: ExpressionId): Unit = synchronized {
+    // if the nodes are not known, a part of one is taken for one as well
+    if (program.knowsNodes || program.node == null) {
+      program.node = node
       program.log.nodeStarts()
     }
-    program.running += id
-    valued -= id
-    interrupted -= id
+    valued -= node
+    interrupted -= node
   }
 
   /** The client has the value, or the error, of an expression.
@@ -125,16 +161,19 @@ final class ExpressionReports {
     valued += id
     if (program != null) {
       program.finished += id
-      if (id == program.outermost) {
+      if (id == program.node) {
         if (program.log.hasAsked) writing += id else writing -= id
-        program.nothingRuns()
-      } else program.running -= id
+        program.node = null
+      }
     }
   }
 
   def isStopped(id: ExpressionId): Boolean = synchronized(stopped.contains(id))
 
-  def isAnyStopped: Boolean = synchronized(stopped.nonEmpty)
+  /** Whether some node is stopped. A part of one that was told to be pending is no
+    * reason to hold anything.
+    */
+  def isAnyStopped: Boolean = synchronized(stopped.keysIterator.exists(isNode))
 
   /** Whether the run under way, or the last one, has come to the end of an
     * expression. One of `valued` can have its value from an earlier run, which
@@ -143,8 +182,15 @@ final class ExpressionReports {
   def isFinished(id: ExpressionId): Boolean =
     synchronized(current != null && current.finished(id))
 
-  /** A run starts. */
-  def runStarts(): Unit = synchronized { current = null }
+  /** A run starts.
+    *
+    * @param nodes as for `programStarts`
+    */
+  def runStarts(nodes: Option[Map[ExpressionId, ExpressionId]]): Unit =
+    synchronized {
+      shows(nodes)
+      current = null
+    }
 
   /** The values that the client has are not current any more: the context shows
     * another function, which may be another call of it, or has another
@@ -162,16 +208,26 @@ final class ExpressionReports {
   def stop(nodes: Iterable[ExpressionId]): Map[ExpressionId, Stopped] =
     synchronized {
       stopped ++= interrupted
-      (pending ++ nodes.filterNot(valued)).foreach { id =>
-        if (!stopped.contains(id)) {
-          val isRunning = programs.exists(_.running(id))
-          stopped.update(
-            id,
-            // one that still runs can write until it has ended
-            if (isRunning) Stopped(true, None, canWrite = true)
-            else Stopped(false, Some(false), canWrite   = writing(id))
-          )
-        }
+      val (waiting, parts) =
+        (pending ++ nodes.filterNot(valued))
+          .filterNot(stopped.contains)
+          .partition(isNode)
+      waiting.foreach { id =>
+        val isRunning = programs.exists(_.node == id)
+        stopped.update(
+          id,
+          // one that still runs can write until it has ended
+          if (isRunning) Stopped(true, None, canWrite = true)
+          else Stopped(false, Some(false), canWrite   = writing(id))
+        )
+      }
+      // a part is told as its node is
+      parts.foreach { id =>
+        stopped.update(
+          id,
+          stoppedNodeOf(id)
+            .getOrElse(Stopped(false, Some(false), canWrite = false))
+        )
       }
       pending.clear()
       interrupted.clear()
@@ -183,12 +239,16 @@ final class ExpressionReports {
     * @return those that were stopped, which are pending now
     */
   def clearStopped(): Set[ExpressionId] = synchronized {
-    clearStopped(stopped.keySet.toSet)
+    val cleared = stopped.keySet.toSet
+    stopped.clear()
+    pending ++= cleared
+    cleared
   }
 
-  /** As `clearStopped`, for some of them. */
-  def clearStopped(ids: Set[ExpressionId]): Set[ExpressionId] = synchronized {
-    val cleared = ids.filter(stopped.contains)
+  /** As `clearStopped`, for some nodes and their parts. */
+  def clearStopped(nodes: Set[ExpressionId]): Set[ExpressionId] = synchronized {
+    val cleared =
+      stopped.keySet.filter(id => nodes(nodeOf.getOrElse(id, id))).toSet
     stopped --= cleared
     pending ++= cleared
     cleared
@@ -200,24 +260,18 @@ object ExpressionReports {
   /** A program, while its guest code runs. Guarded by the reports.
     *
     * @param log what it writes
+    * @param knowsNodes whether the nodes of its function are known
     */
   final class Program private[ExpressionReports] (
-    private[ExpressionReports] val log: WriteLog
+    private[ExpressionReports] val log: WriteLog,
+    private[ExpressionReports] val knowsNodes: Boolean
   ) {
 
-    /** The expressions whose evaluation has begun and not ended. */
-    private[ExpressionReports] val running = mutable.Set[ExpressionId]()
-
-    /** The one of `running` that is not part of another one, or `null`. */
-    private[ExpressionReports] var outermost: ExpressionId = _
+    /** The node whose evaluation has begun and not ended, or `null`. */
+    private[ExpressionReports] var node: ExpressionId = _
 
     /** The expressions that it has evaluated, or taken from the cache. */
     private[ExpressionReports] val finished = mutable.Set[ExpressionId]()
-
-    private[ExpressionReports] def nothingRuns(): Unit = {
-      running.clear()
-      outermost = null
-    }
   }
 
   /** @param wasRunning whether the expression was being evaluated

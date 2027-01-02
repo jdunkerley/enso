@@ -2,6 +2,7 @@ package org.enso.interpreter.test.instrument
 
 import org.apache.commons.io.output.TeeOutputStream
 import org.enso.common.{LanguageInfo, RuntimeOptions}
+import org.enso.compiler.core.EnsoParser
 import org.enso.interpreter.test.Metadata
 import org.enso.polyglot.RuntimeServerInfo
 import org.enso.polyglot.runtime.Runtime.{Api, ApiRequest}
@@ -15,6 +16,7 @@ import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
 import java.util.UUID
+import scala.collection.mutable
 import scala.collection.mutable.ListBuffer
 
 /** The user's Stop (`InterruptContextRequest`): what ends, what the client is
@@ -88,11 +90,14 @@ class RuntimeStopTest
 
   /** A program: the bindings of `main`, each a name and what is bound. The last
     * line of `main` is the name of the last one.
+    *
+    * @param parts what has a name in the test, and is part of something else
     */
   private class Program(
     bindings: Seq[(String, String)],
     definitions: String  = "",
-    imports: Seq[String] = Seq()
+    imports: Seq[String] = Seq(),
+    parts: Seq[String]   = Seq()
   ) {
     private val code: String =
       (Seq(
@@ -119,11 +124,15 @@ class RuntimeStopTest
           definitions
         )).mkString("\n")
     private val metadata = new Metadata
+    private val spans    = mutable.Map[(Int, Int), UUID]()
+    // one for each place, as in the IDE
+    private def identify(start: Int, length: Int): UUID =
+      spans.getOrElseUpdate((start, length), metadata.addItem(start, length))
     val ids: Map[String, UUID] = bindings.map { case (name, value) =>
       val at =
-        if (isBare(name)) code.indexOf(s"    $value\n") + 4
+        if (isBare(name)) code.indexOf(s"\n    $value\n") + 5
         else code.indexOf(s"    $name = $value\n") + name.length + 7
-      name -> metadata.addItem(at, value.length)
+      name -> identify(at, value.length)
     }.toMap
 
     /** Whether it is a line of its own, and not a binding. */
@@ -133,9 +142,24 @@ class RuntimeStopTest
       .map { line =>
         val name = line.trim.takeWhile(_ != ' ')
         val at   = code.indexOf(line) + name.length + 7
-        name -> metadata.addItem(at, line.length - name.length - 7)
+        name -> identify(at, line.length - name.length - 7)
       }
-      .toMap
+      .toMap ++ parts.map(text =>
+      text -> identify(code.indexOf(text), text.length)
+    )
+
+    // The IDE gives an id to every part of the code: also to assignments,
+    // parameters, default arguments and what is in an expression
+    EnsoParser
+      .compile(code)
+      .preorder()
+      .flatMap(ir => Option(ir.identifiedLocation))
+      .map(location => (location.start, location.length))
+      .filter { case (start, length) =>
+        start >= 0 && length > 0 && start + length <= code.length
+      }
+      .foreach { case (start, length) => identify(start, length) }
+
     val contents: String          = metadata.appendToCode(code)
     val names: Map[UUID, String]  = (ids ++ inner).map(_.swap)
     def apply(name: String): UUID = ids.getOrElse(name, inner(name))
@@ -1051,6 +1075,354 @@ class RuntimeStopTest
     val known = lastOf(receive(contextId)(runEnds))
     output shouldEqual Seq("used:live", "line 1")
     known("result") shouldEqual "valued"
+  }
+
+  it should "leave what depends on a component stopped when that is run again" in {
+    // the argument of `mid` had its value, and `mid` has not
+    hold("mid")
+    val contextId = start(twoChains)
+    awaitOutput("mid:design")
+    stop(contextId)
+    receive(contextId)(runEnds)
+    letGo()
+    live(contextId)
+    hold("mid")
+    context.out.reset()
+    refresh(contextId)
+    awaitOutput("mid:live")
+    stop(contextId)
+    receive(contextId)(runEnds)
+    letGo()
+    context.out.reset()
+    once(contextId, "base", Api.ExecutionEnvironment.Live())
+    val known = lastOf(receive(contextId)(runEnds))
+    output shouldEqual Seq("base:live")
+    known("mid") shouldEqual "stopped running written=unknown writes"
+    known("top") should startWith("stopped")
+  }
+
+  it should "not run a stopped component for the sake of what it depends on, if nothing was run before" in {
+    hold("mid")
+    val contextId = start(twoChains)
+    awaitOutput("mid:design")
+    stop(contextId)
+    receive(contextId)(runEnds)
+    letGo()
+    context.out.reset()
+    once(contextId, "base", Api.ExecutionEnvironment.Design())
+    receive(contextId)(runEnds)
+    output shouldEqual Seq("base:design")
+  }
+
+  // it had been run before the Stop, as the project has it
+  it should "compute what had a value again as the project does, also for a run in design mode" in {
+    val contextId = stoppedLive(twoChains, "other_end")
+    once(contextId, "base", Api.ExecutionEnvironment.Design())
+    receive(contextId)(runEnds)
+    output shouldEqual Seq("base:design", "mid:live")
+  }
+
+  it should "write nothing in design mode, whatever had a value" in {
+    val contextId = stoppedLive(twoChains, "top")
+    refresh(contextId)
+    receive(contextId)(runEnds)
+    hold("mid")
+    context.out.reset()
+    refresh(contextId)
+    awaitOutput("mid:live")
+    stop(contextId)
+    receive(contextId)(runEnds)
+    letGo()
+    context.out.reset()
+    once(contextId, "top", Api.ExecutionEnvironment.Design())
+    receive(contextId)(runEnds)
+    output shouldEqual Seq("mid:design", "top:design")
+  }
+
+  it should "write nothing for what the IDE does by itself in a live project" in {
+    val contextId = stoppedLive(
+      new Program(
+        Seq(
+          "first"     -> "work 'first' 1",
+          "bare_line" -> "work 'bare' first",
+          "failing"   -> "Panic.throw (work 'failing' 2)",
+          "slow"      -> "work 'slow' 3",
+          "last"      -> "first"
+        )
+      ),
+      "slow"
+    )
+    evaluate(contextId, "bare_line", "(first+10).to_text")
+    val events = receive(contextId)(_.exists(_.contains("shown")))
+    events should contain("shown bare_line 11")
+    output.distinct shouldEqual Seq("bare:design")
+  }
+
+  private def nested = new Program(
+    Seq(
+      "outer"      -> "work 'outer' 5",
+      "call"       -> "middle outer",
+      "bare_after" -> "work 'after' 3",
+      "last"       -> "work 'last' 9"
+    ),
+    definitions = Seq(
+      "middle x =",
+      "    inner_mid = work 'mid' x+1",
+      "    inner_call = helper inner_mid",
+      "    work 'middle_end' inner_call",
+      "",
+      "helper x (y = 7) =",
+      "    inner_one = work 'one' x",
+      "    inner_two = work 'two' y",
+      "    inner_one+inner_two",
+      ""
+    ).mkString("\n")
+  )
+
+  private def enterNested(contextId: UUID): Unit = {
+    receive(contextId)(runEnds)
+    enter(contextId, "call", execute = true)
+    receive(contextId)(runEnds)
+    enter(contextId, "inner_call", execute = true)
+    receive(contextId)(runEnds)
+  }
+
+  it should "give a component of an entered function the arguments of the call" in {
+    val contextId = start(nested)
+    enterNested(contextId)
+    hold("outer")
+    context.out.reset()
+    refresh(contextId)
+    awaitOutput("outer:design")
+    stop(contextId)
+    receive(contextId)(runEnds)
+    letGo()
+    context.out.reset()
+    once(contextId, "inner_one", Api.ExecutionEnvironment.Live())
+    receive(contextId)(runEnds)
+    output shouldEqual Seq("outer:design", "mid:design", "one:live")
+    show(contextId, "inner_one")
+    receive(contextId)(_.exists(_.contains("shown"))) should contain(
+      "shown inner_one 6"
+    )
+    once(contextId, "inner_two", Api.ExecutionEnvironment.Live())
+    receive(contextId)(runEnds)
+    show(contextId, "inner_two")
+    receive(contextId)(_.exists(_.contains("shown"))) should contain(
+      "shown inner_two 7"
+    )
+  }
+
+  it should "run nothing of the callers that comes after the entered call" in {
+    val contextId = start(nested)
+    enterNested(contextId)
+    hold("one")
+    context.out.reset()
+    runOnce(contextId, "inner_one")
+    awaitOutput("one:live")
+    stop(contextId)
+    receive(contextId)(runEnds)
+    letGo()
+    context.out.reset()
+    // the callers have the values of the calls
+    once(contextId, "inner_one", Api.ExecutionEnvironment.Live())
+    receive(contextId)(runEnds)
+    output shouldEqual Seq("one:live")
+  }
+
+  // what is passed over at its end is not what it says that it returns
+  it should "not fail an entered function that checks what it returns" in {
+    val contextId = start(
+      new Program(
+        Seq("call" -> "helper 5", "last" -> "work 'last' 9"),
+        definitions = Seq(
+          "helper x:Integer -> Integer =",
+          "    inner_one = work 'one' x",
+          "    inner_two = work 'two' 2",
+          "    inner_one+inner_two",
+          ""
+        ).mkString("\n")
+      )
+    )
+    receive(contextId)(runEnds)
+    enter(contextId, "call", execute = true)
+    receive(contextId)(runEnds)
+    hold("one")
+    context.out.reset()
+    refresh(contextId)
+    awaitOutput("one:design")
+    stop(contextId)
+    receive(contextId)(runEnds)
+    letGo()
+    context.out.reset()
+    once(contextId, "inner_two", Api.ExecutionEnvironment.Live())
+    val events = receive(contextId)(runEnds)
+    output shouldEqual Seq("two:live")
+    events.filter(_.startsWith("failed")) shouldBe empty
+    events should contain("complete")
+  }
+
+  it should "write a line that binds nothing once, although another component is asked for meanwhile" in {
+    val contextId = stoppedLive(twoChains, "base")
+    hold("bare")
+    once(contextId, "bare_line", Api.ExecutionEnvironment.Live())
+    awaitOutput("bare:live")
+    once(contextId, "last", Api.ExecutionEnvironment.Live())
+    receiveForAWhile(contextId)
+    letGo()
+    val known = lastOf(receive(contextId)(runEnds))
+    output shouldEqual Seq("other:live", "bare:live", "last:live")
+    known("bare_line") shouldEqual "valued"
+    known("last") shouldEqual "valued"
+  }
+
+  it should "evaluate at a component that has its value while another one is run" in {
+    val contextId = stoppedLive(
+      new Program(
+        Seq(
+          "base"  -> "work 'base' 1",
+          "other" -> "work 'other' base+1",
+          "slow"  -> "work 'slow' 3",
+          "last"  -> "work 'last' 9"
+        ),
+        parts = Seq("base+1")
+      ),
+      "slow"
+    )
+    hold("slow")
+    once(contextId, "slow", Api.ExecutionEnvironment.Live())
+    awaitOutput("slow:live")
+    evaluate(contextId, "other", "(base+10).to_text")
+    receiveForAWhile(contextId)
+    letGo()
+    receive(contextId)(_.exists(_.contains("shown"))) should contain(
+      "shown other 11"
+    )
+    // it stops the run that waits for its turn at `slow`, which is done
+    hold("last")
+    once(contextId, "last", Api.ExecutionEnvironment.Live())
+    awaitOutput("last:live")
+    show(contextId, "base+1")
+    receiveForAWhile(contextId)
+    letGo()
+    receive(contextId)(_.exists(_.contains("shown"))) should contain(
+      "shown base+1 2"
+    )
+    output.count(_ == "slow:live") shouldEqual 1
+    output.count(_ == "last:live") shouldEqual 1
+  }
+
+  for (
+    (what, call, one, two) <- Seq(
+      ("a method of a type", "Foo.Value 1 . make 5", "Foo.make self x", "Bar"),
+      ("a static method", "Foo.make 5", "Foo.make x", "Bar"),
+      ("a method of a module", "make 5", "make x", "Foo")
+    )
+  )
+    it should s"run a component of $what, and no other of the same name" in {
+      val contextId = start(
+        new Program(
+          Seq("call" -> call, "last" -> "work 'last' 9"),
+          definitions = Seq(
+            "type Foo",
+            "    Value x",
+            "type Bar",
+            "    Value x",
+            "",
+            s"$two.make x =",
+            "    other = work 'other' x",
+            "    other",
+            "",
+            s"$one =",
+            "    inner_one = work 'one' x",
+            "    inner_two = work 'two' 2",
+            "    inner_one+inner_two",
+            ""
+          ).mkString("\n")
+        )
+      )
+      receive(contextId)(runEnds)
+      enter(contextId, "call", execute = true)
+      receive(contextId)(runEnds)
+      hold("one")
+      context.out.reset()
+      refresh(contextId)
+      awaitOutput("one:design")
+      stop(contextId)
+      val stopped = receive(contextId)(runEnds)
+      letGo()
+      stopped should contain(
+        "inner_two stopped waiting written=false writes"
+      )
+      context.out.reset()
+      once(contextId, "inner_two", Api.ExecutionEnvironment.Live())
+      val events = receive(contextId)(runEnds)
+      output shouldEqual Seq("two:live")
+      events
+        .filter(_.startsWith("inner_two"))
+        .last shouldEqual "inner_two valued"
+    }
+
+  it should "run a component of one of two conversions of a type" in {
+    val contextId = start(
+      new Program(
+        Seq("call" -> "Foo.from 5", "last" -> "work 'last' 9"),
+        definitions = Seq(
+          "type Foo",
+          "    Value x",
+          "",
+          "Foo.from (that : Text) =",
+          "    text_one = work 'text_one' that",
+          "    Foo.Value text_one",
+          "",
+          "Foo.from (that : Integer) =",
+          "    int_one = work 'int_one' that",
+          "    int_two = work 'int_two' 2",
+          "    Foo.Value int_one+int_two",
+          ""
+        ).mkString("\n")
+      )
+    )
+    receive(contextId)(runEnds)
+    enter(contextId, "call", execute = true)
+    receive(contextId)(runEnds)
+    hold("int_one")
+    context.out.reset()
+    refresh(contextId)
+    awaitOutput("int_one:design")
+    stop(contextId)
+    val stopped = receive(contextId)(runEnds)
+    letGo()
+    stopped should contain(
+      "int_two stopped waiting written=false writes"
+    )
+    context.out.reset()
+    once(contextId, "int_two", Api.ExecutionEnvironment.Live())
+    val events = receive(contextId)(runEnds)
+    output shouldEqual Seq("int_two:live")
+    events.filter(_.startsWith("int_two")).last shouldEqual "int_two valued"
+  }
+
+  it should "run nothing for a component that the shown function does not have" in {
+    val contextId = stoppedLive(withFunction, "outer")
+    once(contextId, "inner_one", Api.ExecutionEnvironment.Live())
+    val events = receive(contextId)(runEnds)
+    output shouldBe empty
+    lastOf(events)("outer") shouldEqual
+    "stopped running written=unknown writes"
+    events.last shouldEqual "ended, stopped"
+
+    // and does not write it later
+    request(
+      Api.SetExecutionEnvironmentRequest(
+        contextId,
+        Api.ExecutionEnvironment.Design()
+      )
+    )
+    receive(contextId)(runEnds)
+    enter(contextId, "call", execute = true)
+    receive(contextId)(runEnds)
+    output.filter(_.endsWith(":live")) shouldBe empty
   }
 
   it should "run both of two components that are asked for one after the other" in {

@@ -50,7 +50,6 @@ import java.io.File
 import java.util.UUID
 import java.util.concurrent.{CompletionException, ExecutionException}
 import java.util.function.{BooleanSupplier, Consumer, Supplier}
-import scala.jdk.CollectionConverters._
 import scala.jdk.OptionConverters.RichOptional
 import scala.util.Try
 import scala.util.control.NonFatal
@@ -66,6 +65,7 @@ object ProgramExecutionSupport {
     * @param contextId an identifier of an execution context
     * @param executionFrame an execution frame
     * @param callStack a call stack
+    * @param nodes what the run evaluates
     */
   @scala.annotation.tailrec
   final private def executeProgram(
@@ -74,8 +74,7 @@ object ProgramExecutionSupport {
     callStack: List[LocalCallFrame],
     env: Option[ExecutionEnvironment],
     isStopped: BooleanSupplier,
-    isHeld: Boolean,
-    needed: Option[NeededExpressions],
+    nodes: NodesOfRun,
     writes: Boolean,
     expressionExecutionState: ExpressionExecutionState#Run,
     callSamples: CallSamplesOfRun
@@ -86,9 +85,9 @@ object ProgramExecutionSupport {
     val program = new ObservedProgram(
       contextId,
       callStack.headOption.map(_.expressionId).orNull,
+      nodes.of(callStack.size),
+      nodes.selection(callStack.size),
       isStopped,
-      isHeld,
-      needed,
       writes,
       callSamples.guardCache
     )
@@ -293,6 +292,8 @@ object ProgramExecutionSupport {
     try {
       // Note [An Aborted Job Compiles Nothing] in ExecutionService
       pendingResult.await()
+      // it can come to its end before it sees the interrupt
+      if (program.endedAtStopped) throw new ThreadInterruptedException()
     } catch {
       case error: Throwable
           if program.endedAtCall && interruptOf(error).isDefined =>
@@ -346,7 +347,7 @@ object ProgramExecutionSupport {
           isSampledBody,
           isStopped
         )
-        if (needed.isDefined)
+        if (nodes.isOfSome)
           callSamples.finishStopped(
             executionFrame.cache,
             executionFrame.syncState
@@ -379,8 +380,7 @@ object ProgramExecutionSupport {
             tail,
             env,
             isStopped,
-            isHeld,
-            needed,
+            nodes,
             writes,
             expressionExecutionState,
             callSamples
@@ -520,13 +520,9 @@ object ProgramExecutionSupport {
       }
 
     val askedFor = ctx.contextManager.askedFor(contextId)
-    // of a function that is not shown: then the run is as any other
-    if (
-      askedFor.nonEmpty &&
-      NeededExpressions.find(stack, askedFor.keySet).isEmpty
-    ) ctx.contextManager.endHold(contextId)
-    val isHeld = ctx.contextManager.isHeld(contextId)
-    StoppedExpressions.onRunStart(contextId, stack, isHeld)
+    val isHeld   = ctx.contextManager.isHeld(contextId)
+    val nodes    = new NodesOfRun(contextId, stack, isHeld, askedFor)
+    StoppedExpressions.onRunStart(contextId, stack, nodes.shown, isHeld)
     val (explicitCallOpt, localCalls) = unwind(stack, Nil, Nil)
     val expressionExecutionState      = ctx.state.expressionExecutionState.startRun()
     val writes =
@@ -545,8 +541,6 @@ object ProgramExecutionSupport {
       waiting
         .filter(oneshots.claimOneshotExpression)
         .foreach(oneshot => ctx.endpoint.sendToClient(oneshot.failed(message)))
-    // all that the run evaluates, if it was asked for that alone
-    var needed: Option[NeededExpressions] = None
     // whether the run failed by an interrupt or an abort
     var interrupted = false
     // whether it was an interrupt, which unlike an abort asks for no run
@@ -564,8 +558,7 @@ object ProgramExecutionSupport {
             localCalls,
             env,
             isStopped,
-            isHeld,
-            needed,
+            nodes,
             writes,
             expressionExecutionState,
             callSamples
@@ -591,14 +584,14 @@ object ProgramExecutionSupport {
               callSamples.fallBack(stack)
           }
         }
-        if (isHeld && askedFor.nonEmpty)
-          needed = startRunOf(
-            contextId,
-            stack,
-            askedFor,
-            env,
-            expressionExecutionState
-          )
+        // after the hosts of the calls that it samples have lost their values
+        if (isHeld) {
+          nodes.findNeeded(mayWrite(env), expressionExecutionState)
+          if (nodes.isOfSome) {
+            ctx.contextManager.runOfAskedForStarts(contextId)
+            StoppedExpressions.onRunOf(contextId, nodes.neededOfShown)
+          }
+        }
         runOnce()
       } catch {
         case error: Throwable if interruptOf(error).isDefined =>
@@ -607,7 +600,7 @@ object ProgramExecutionSupport {
       } finally {
         callSamples.release()
         if (stopped) {
-          StoppedExpressions.report(contextId, stack)
+          StoppedExpressions.report(contextId, stack, nodes.shown)
           answerAfterStop(
             contextId,
             stack,
@@ -623,12 +616,15 @@ object ProgramExecutionSupport {
       // run, or a failure in a lower frame (Note [A Run Answers The
       // Selections It Started With] in CallSamplesOfRun)
       callSamples.finishUnreached()
-      if (needed.isDefined) {
+      if (nodes.isOfSome) {
         // the rest is stopped as before
-        StoppedExpressions.report(contextId, stack)
+        StoppedExpressions.report(contextId, stack, nodes.shown)
         failVisualizationsThatWait(contextId)
         answerWaiting(Api.ExecutionStoppedMessage)
-        ctx.contextManager.runOfAskedForEnds(contextId, askedFor.keySet)
+        // also what it did not come to, as the program has failed before
+        askedFor.foreach { case (node, entry) =>
+          ctx.contextManager.isDone(contextId, node, entry.number)
+        }
       } else
         answerWaiting(
           "The expression was not evaluated: the run did not reach its node."
@@ -638,45 +634,16 @@ object ProgramExecutionSupport {
     executionResult.fold(identity, _ => None)
   }
 
-  /** A held run was asked for some expressions alone.
+  /** Whether a run in an environment may write.
     *
-    * @param askedFor these, with the environment of each, if it has its own
-    * @return all that it evaluates: also the hosts of the calls that it samples,
-    *         which have lost their values for that
+    * @param env the environment, if it is not that of the engine
     */
-  private def startRunOf(
-    contextId: Api.ContextId,
-    stack: List[InstrumentFrame],
-    askedFor: Map[Api.ExpressionId, Option[ExecutionEnvironment]],
-    env: Option[ExecutionEnvironment],
-    run: ExpressionExecutionState#Run
-  )(implicit ctx: RuntimeContext): Option[NeededExpressions] = {
-    val invalidated = ctx.contextManager
-      .getExpressionReports(contextId)
-      .fold(Set[Api.ExpressionId]())(_.pendingIds)
-    val needed = NeededExpressions.find(stack, askedFor.keySet ++ invalidated)
-    // a node that is to write nothing makes nothing else write for it
-    val context = ctx.executionService.getContext
-    if (env.getOrElse(context.getGlobalExecutionEnvironment).isOutputEnabled) {
-      val (silent, others) =
-        askedFor.partition(_._2.exists(!_.isOutputEnabled))
-      def nodesFor(ids: Set[Api.ExpressionId]): Set[Api.ExpressionId] =
-        NeededExpressions
-          .find(stack, ids)
-          .fold(Set[Api.ExpressionId]())(_.nodes)
-      silent.values.flatten.headOption.foreach { environment =>
-        run.evaluateIn(
-          environment,
-          (nodesFor(silent.keySet) -- nodesFor(others.keySet)).asJava
-        )
-      }
-    }
-    needed.foreach { needed =>
-      ctx.contextManager.runOfAskedForStarts(contextId)
-      StoppedExpressions.onRunOf(contextId, needed.parts)
-    }
-    needed
-  }
+  private def mayWrite(env: Option[ExecutionEnvironment])(implicit
+    ctx: RuntimeContext
+  ): Boolean =
+    env
+      .getOrElse(ctx.executionService.getContext.getGlobalExecutionEnvironment)
+      .isOutputEnabled
 
   /** What follows from a Stop for a run that had not started its program, or
     * whose job is gone.
@@ -688,7 +655,7 @@ object ProgramExecutionSupport {
   def endStopped(contextId: Api.ContextId, stack: List[InstrumentFrame])(
     implicit ctx: RuntimeContext
   ): Unit = {
-    StoppedExpressions.report(contextId, stack)
+    StoppedExpressions.report(contextId, stack, FrameNodes.of(stack))
     failVisualizationsThatWait(contextId)
     // Note [Every One-Shot Expression Is Answered] in VisualizationHolder
     if (!ctx.jobProcessor.isExecutionQueued(contextId)) {
@@ -714,8 +681,7 @@ object ProgramExecutionSupport {
     wishes: ExpressionExecutionState#Run
   )(implicit ctx: RuntimeContext): Boolean = {
     val context = ctx.executionService.getContext
-    val isTold =
-      env.getOrElse(context.getGlobalExecutionEnvironment).isOutputEnabled
+    val isTold  = mayWrite(env)
     val someExpressionWrites = !isTold && wishes
       .mayWrite(id => context.findModuleByExpressionId(id).isPresent)
     if (someExpressionWrites) {
@@ -1750,7 +1716,7 @@ object ProgramExecutionSupport {
     * @param functionPointer the runtime function pointer
     * @return the extracted method pointer
     */
-  private def toMethodPointer(
+  private[job] def toMethodPointer(
     functionPointer: FunctionPointer
   ): Option[Api.MethodPointer] =
     for {

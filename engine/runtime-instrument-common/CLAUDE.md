@@ -52,8 +52,14 @@ caches and visualizations.
   evaluate no stopped node (Note [A Stopped Node Waits To Be Asked For]): a new
   command that is such a request must call `ExecutionContextManager.resume`. A
   request for one node alone does not: its run passes over the rest
-  (`NeededExpressions`). To end one evaluation of a one-shot expression, detach
-  it: the run goes on.
+  (`NodesOfRun`). To end one evaluation of a one-shot expression, detach it: the
+  run goes on.
+- The IDE gives an id to every part of the code, not only to what it shows as a
+  component: assignments, parameters and their defaults, sub-expressions and
+  bodies have one and are instrumented too. What is run, passed over or stopped
+  is a **node** (`FrameNodes`, Note [Nodes And Other Expressions]). A test that
+  gives ids only to what is bound misses that: `RuntimeStopTest` gives them to
+  everything.
 - A visualization is **deferred** (`UpsertVisualizationJob`) when it cannot take
   the write compilation lock, e.g. while a background `SerializeModuleJob` holds
   the read lock. `ProgramExecutionSupport` evaluates it from the value just

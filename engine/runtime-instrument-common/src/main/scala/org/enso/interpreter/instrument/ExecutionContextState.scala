@@ -39,13 +39,11 @@ case class ExecutionContextState(
     */
   var resumedAfter: Long = 0
 
-  /** The expressions that the client has asked to be run alone since it stopped
-    * the program, each with its environment, if it is one of its own, and how many
-    * interrupts had arrived before the request.
-    */
-  val askedFor
-    : mutable.Map[ExpressionId, (Option[ExecutionEnvironment], Long)] =
-    mutable.Map()
+  /** The nodes that are to be run alone since the client stopped the program. */
+  val askedFor: mutable.Map[ExpressionId, AskedFor] = mutable.Map()
+
+  /** The number of the last of them. */
+  var lastAskedFor: Long = 0
 
   /** Whether the run under way evaluates only those. */
   var isRunOfAskedFor: Boolean = false
@@ -123,6 +121,22 @@ case class ExecutionContextState(
     stack.foreach(_.cache.asInstanceOf[RuntimeCache.Mutable].clear())
   }
 }
+
+/** A node that is to be run although the rest of the program stays stopped (Note
+  * [A Stopped Node Waits To Be Asked For] in StoppedExpressions).
+  *
+  * @param isRequest whether the client has asked for it, or only for one that it
+  *                  depends on
+  * @param environment the environment of the request, if it has one of its own
+  * @param interruptsBefore how many interrupts had arrived before the request
+  * @param number tells it from a later request for the same node
+  */
+final case class AskedFor(
+  isRequest: Boolean,
+  environment: Option[ExecutionEnvironment],
+  interruptsBefore: Long,
+  number: Long
+)
 
 /** The selected calls of a context.
   *

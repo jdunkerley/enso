@@ -245,7 +245,7 @@ public final class ExecutionService {
                     funCallCallback,
                     onExecutedVisualizationCallback,
                     this.context.isProgressReportEnabled() ? onComputedCallback : null,
-                    observerOrNull == null ? null : observerOrNull::evaluates);
+                    observerOrNull);
             if (callSampleRunOrNull != null) {
               callbacks.runUncountedWith(callSampleRunOrNull::runUncounted);
             }

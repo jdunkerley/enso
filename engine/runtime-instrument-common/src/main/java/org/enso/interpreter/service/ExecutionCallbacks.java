@@ -6,7 +6,6 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
-import java.util.function.Function;
 import org.enso.interpreter.instrument.ExpressionExecutionState;
 import org.enso.interpreter.instrument.MethodCallsCache;
 import org.enso.interpreter.instrument.OneshotExpression;
@@ -51,7 +50,7 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
   private final Consumer<ExpressionCall> functionCallCallback;
   private final Consumer<ExecutedVisualization> onExecutedVisualizationCallback;
   private final Consumer<ExpressionValue> onProgressCallbackOrNull;
-  private final Function<UUID, ProgramObserver.Evaluation> onEvaluationOrNull;
+  private final ProgramObserver observerOrNull;
   private ExecutionProgressObserver progressObserver;
 
   /**
@@ -68,8 +67,7 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
    * @param functionCallCallback the consumer of function call events.
    * @param onExecutedVisualizationCallback the consumer of an executed visualization result.
    * @param onProgressCallbackOrNull the consumer of progress events
-   * @param onEvaluationOrNull told of each expression that is about to be evaluated; says whether
-   *     it is to be: if not, it has interrupted the task
+   * @param observerOrNull asked about each expression that the program comes to
    */
   ExecutionCallbacks(
       VisualizationHolder visualizationHolder,
@@ -84,7 +82,7 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
       Consumer<ExpressionCall> functionCallCallback,
       Consumer<ExecutedVisualization> onExecutedVisualizationCallback,
       Consumer<ExpressionValue> onProgressCallbackOrNull,
-      Function<UUID, ProgramObserver.Evaluation> onEvaluationOrNull) {
+      ProgramObserver observerOrNull) {
     this.visualizationHolder = visualizationHolder;
     this.nextExecutionItem = nextExecutionItem;
     this.cache = cache;
@@ -97,13 +95,27 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
     this.functionCallCallback = functionCallCallback;
     this.onExecutedVisualizationCallback = onExecutedVisualizationCallback;
     this.onProgressCallbackOrNull = onProgressCallbackOrNull;
-    this.onEvaluationOrNull = onEvaluationOrNull;
+    this.observerOrNull = observerOrNull;
   }
 
   @Override
   public Object findCachedResult(IdExecutionService.Info info) {
     UUID nodeId = info.getId();
     Object result = getCachedResult(nodeId);
+
+    switch (onEvaluation(nodeId, result != null)) {
+      case END -> {
+        // nothing more is evaluated, also if it takes a while until the interrupt is seen
+        return result != null ? result : valueOfStopped();
+      }
+      case PASS_OVER -> {
+        return valueOfStopped();
+      }
+      case PASS_OVER_LINE -> {
+        return EnsoContext.get(null).getBuiltins().nothing();
+      }
+      case EVALUATE -> {}
+    }
 
     if (result != null) {
       executeOneshotExpressions(nodeId, result, info);
@@ -120,15 +132,6 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
       // Return null to force re-execution if nested visualization is pending
       return requiresReExecution ? null : result;
     } else {
-      switch (onEvaluation(nodeId)) {
-        case END -> {
-          return null;
-        }
-        case PASS_OVER -> {
-          return valueOfStopped(nodeId);
-        }
-        case EVALUATE -> {}
-      }
       if (onProgressCallbackOrNull != null) {
         reportEvaluationProgress(nodeId);
       }
@@ -138,23 +141,15 @@ final class ExecutionCallbacks implements IdExecutionService.Callbacks {
   }
 
   @CompilerDirectives.TruffleBoundary
-  private ProgramObserver.Evaluation onEvaluation(UUID nodeId) {
-    return onEvaluationOrNull == null
+  private ProgramObserver.Evaluation onEvaluation(UUID nodeId, boolean hasValue) {
+    return observerOrNull == null
         ? ProgramObserver.Evaluation.EVALUATE
-        : onEvaluationOrNull.apply(nodeId);
+        : observerOrNull.evaluates(nodeId, hasValue);
   }
 
-  /**
-   * What stands for the value of an expression that is passed over. Nothing that is evaluated uses
-   * it. Should something do so after all, it gets an error, and not a wrong value. But a line that
-   * is no binding must not be one: an error there ends the function.
-   */
   @CompilerDirectives.TruffleBoundary
-  private Object valueOfStopped(UUID nodeId) {
-    var context = EnsoContext.get(null);
-    return cache.isBindingExpression(nodeId)
-        ? DataflowError.withDefaultTrace(Text.create("The execution was stopped."), null)
-        : context.getBuiltins().nothing();
+  private static Object valueOfStopped() {
+    return DataflowError.withDefaultTrace(Text.create("The execution was stopped."), null);
   }
 
   @CompilerDirectives.TruffleBoundary

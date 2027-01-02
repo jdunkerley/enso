@@ -9,7 +9,12 @@ import org.enso.interpreter.instrument.{
   InstrumentFrame
 }
 import org.enso.interpreter.instrument.execution.{LiveRequest, RuntimeContext}
-import org.enso.interpreter.instrument.job.{EnsureCompiledJob, ExecuteJob}
+import org.enso.interpreter.instrument.job.{
+  EnsureCompiledJob,
+  ExecuteJob,
+  FrameNodes
+}
+import org.enso.interpreter.runtime.state.ExecutionEnvironment
 import org.enso.polyglot.runtime.Runtime.Api
 import org.enso.polyglot.runtime.Runtime.Api.RequestId
 
@@ -187,48 +192,77 @@ object RecomputeContextCmd {
       val expressionsInvalidationCommands = expressions.toSeq
         .map(CacheInvalidation.Command(_))
         .map(CacheInvalidation(CacheInvalidation.StackSelector.All, _))
+      val ofConfigs = configsToRun()
       val expressionConfigsDependentInvalidationCommands =
-        expressionConfigs
-          .map(_.expressionId)
-          .flatMap(RecomputeContextCmd.invalidateDependent)
+        ofConfigs.flatMap(_.invalidations)
       val allInvalidationCommands =
         expressionsInvalidationCommands ++ expressionConfigsDependentInvalidationCommands
 
-      val environments =
-        ExecutionConfig.create(None, expressionConfigs).expressionConfigs
-      if (isOfExpressionsAlone) {
-        // what depends on them is computed again, if it has a value to lose
-        val dependents = ctx.contextManager
-          .getExpressionReports(contextId)
-          .fold(Set[Api.ExpressionId]())(
-            _.valuedOf(
-              expressionConfigsDependentInvalidationCommands
-                .map(_.command)
-                .collect {
-                  case CacheInvalidation.Command.InvalidateKeys(keys, _) =>
-                    keys
-                }
-                .flatten
-            )
-          )
-        ctx.contextManager.askFor(
-          contextId,
-          dependents.map(_ -> None).toMap ++ expressionConfigs
-            .map(_.expressionId)
-            .map(id => id -> Option(environments.get(id))),
-          interruptsBefore
-        )
-      }
       CacheInvalidation.runAll(stack, allInvalidationCommands)
       // Note [A Node Is Run Once In Its Own Environment] in
       // ExpressionExecutionState
       ctx.state.expressionExecutionState.setExpressionConfigs(
-        environments,
+        ExecutionConfig
+          .create(None, ofConfigs.map(_.config))
+          .expressionConfigs,
         () => isStopped
       )
 
       allInvalidationCommands
     }
+
+    /** What the client wants to be run, each with what loses its value for it.
+      *
+      * In a program that stays stopped these are only the nodes that the shown
+      * function has. Any other could not be told from the rest: it stays stopped,
+      * and is not left to be written by a later run.
+      */
+    private def configsToRun(): Seq[ConfigToRun] = {
+      val all = expressionConfigs.map(config =>
+        ConfigToRun(
+          config,
+          RecomputeContextCmd.invalidateDependent(config.expressionId)
+        )
+      )
+      if (!isOfExpressionsAlone) all
+      else {
+        val shown =
+          FrameNodes.of(stack, expressionConfigs.map(_.expressionId).toSet)
+        def nodeOf(id: Api.ExpressionId): Option[Api.ExpressionId] =
+          shown.flatMap(_.nodeOf.get(id))
+        val found = all.flatMap(run =>
+          nodeOf(run.config.expressionId).map(node => node -> run)
+        )
+        val requests = found.map { case (node, run) =>
+          node -> run.config.executionEnvironment
+            .map(environment => ExecutionEnvironment.forName(environment.name))
+        }.toMap
+        // what depends on them is computed again, if it has a value to lose
+        val dependents = found
+          .flatMap(_._2.invalidated)
+          .flatMap(nodeOf(_))
+          .toSet -- requests.keySet
+        val isHeldBack = ctx.contextManager.askFor(
+          contextId,
+          requests,
+          _.valuedOf(dependents),
+          interruptsBefore
+        )
+        if (isHeldBack) found.map(_._2) else all
+      }
+    }
+  }
+
+  /** @param invalidations what its value is invalidated by */
+  sealed private case class ConfigToRun(
+    config: Api.ExpressionConfig,
+    invalidations: Seq[CacheInvalidation]
+  ) {
+    def invalidated: Seq[Api.ExpressionId] =
+      invalidations.map(_.command).flatMap {
+        case CacheInvalidation.Command.InvalidateKeys(keys, _) => keys
+        case _                                                 => Nil
+      }
   }
 
   /** Invalidate dependent nodes of the provided expression.

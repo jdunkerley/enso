@@ -18,16 +18,26 @@ class ExpressionReportsTest extends AnyFlatSpec with Matchers {
   private val third  = new UUID(0, 4)
   private val nodes  = List(first, second, third)
 
+  /** An assignment: `second` is the node, and is what it binds. */
+  private val binding = new UUID(0, 5)
+
+  private val nodeOf =
+    Map(first -> first, second -> second, third -> third) ++
+    Map(inner -> second)
+
   private val waits = Stopped(false, Some(false), canWrite = false)
 
   /** A program with its log, as its guest task has them. */
-  private class Run(val reports: ExpressionReports) {
+  private class Run(
+    val reports: ExpressionReports,
+    shown: Option[Map[UUID, UUID]] = Some(nodeOf)
+  ) {
     private val log      = new WriteLog
-    val program: Program = reports.programStarts(log)
+    val program: Program = reports.programStarts(log, shown)
 
-    /** An expression is being evaluated, and has asked whether it may write. */
+    /** A node is being evaluated, and has asked whether it may write. */
     def begin(id: UUID, allowed: Option[Boolean] = None): Unit = {
-      reports.setRunning(program, id)
+      reports.nodeStarts(program, id)
       allowed.foreach(log.asked)
     }
 
@@ -47,10 +57,9 @@ class ExpressionReportsTest extends AnyFlatSpec with Matchers {
   it should "tell the node that ran from those that waited, and not name those that have a value" in {
     val reports = newReport
     val run     = new Run(reports)
-    reports.setPending(Seq(first), isHeld = false)
+    reports.setPending(Seq(first, inner), isHeld = false)
     run.evaluate(first, writes)
     run.begin(second, writes)
-    run.begin(inner)
     run.isInterrupted()
     reports.stop(nodes) shouldEqual Map(
       second -> Stopped(true, None, canWrite = true),
@@ -68,7 +77,7 @@ class ExpressionReportsTest extends AnyFlatSpec with Matchers {
     before.evaluate(first)
     before.evaluate(second)
     before.ends()
-    reports.runStarts()
+    reports.runStarts(Some(nodeOf))
     val run = new Run(reports)
     run.evaluate(first)
     run.begin(second)
@@ -85,7 +94,7 @@ class ExpressionReportsTest extends AnyFlatSpec with Matchers {
     val earlier = new Run(reports)
     earlier.begin(first, writes)
     // the user runs another node, or enters a function
-    reports.runStarts()
+    reports.runStarts(Some(nodeOf))
     reports.forgetValues()
     val next = new Run(reports)
     next.begin(second, mayNot)
@@ -131,17 +140,68 @@ class ExpressionReportsTest extends AnyFlatSpec with Matchers {
     run.begin(second, writes)
     run.isInterrupted()
     val stopped = reports.stop(List(second, third))
-    reports.valuedOf(nodes) shouldEqual Set(first)
-    reports.setPending(Seq(first, second), isHeld = true)
-    reports.pendingIds shouldEqual Set(first)
-    // what is known of it is not lost
-    reports.stop(Nil) shouldEqual stopped.updated(first, waits)
+    reports.valuedOf(nodes.toSet) shouldEqual Set(first)
+    reports.setPending(Seq(first, second, inner), isHeld = true)
+    reports.pendingNodes shouldEqual Set(first)
+    // what is known of it is not lost, and told of its parts
+    reports.stop(Nil) shouldEqual stopped
+      .updated(first, waits)
+      .updated(inner, stopped(second))
 
     // one of them is run alone
     reports.clearStopped(Set(first, third)) shouldEqual Set(first, third)
     reports.isStopped(second) shouldBe true
-    reports.setPending(Seq(second), isHeld = false)
+    reports.clearStopped(Set(second)) shouldEqual Set(second, inner)
     reports.isStopped(second) shouldBe false
+  }
+
+  it should "take the part of a node, or what is around it, for no node" in {
+    val reports = newReport
+    val run     = new Run(reports)
+    run.evaluate(first)
+    run.begin(second, writes)
+    // these have a value, and the node goes on
+    reports.setValued(run.program, inner)
+    reports.setValued(run.program, binding)
+    reports.valuedOf(Set(second)) shouldEqual Set()
+    run.isInterrupted()
+    reports.stop(nodes)(second) shouldEqual
+    Stopped(true, None, canWrite = true)
+  }
+
+  it should "hold nothing for what is no node, but for one that it does not know" in {
+    val reports = newReport
+    new Run(reports).ends()
+    val method = new UUID(0, 6)
+    reports.runStarts(Some(nodeOf))
+    nodes.foreach(reports.setValued(null, _))
+    reports.setPending(Seq(first), isHeld = false)
+    reports.setValued(null, first)
+    reports.setPending(Seq(inner), isHeld = false)
+    reports.stop(Nil) shouldEqual Map(inner -> waits)
+    reports.isAnyStopped shouldBe false
+    // an edit has added it: it can be a node
+    reports.setPending(Seq(method), isHeld = false)
+    reports.stop(Nil).keySet shouldEqual Set(inner, method)
+    reports.isAnyStopped shouldBe true
+    // it is none, as the next run knows
+    reports.runStarts(Some(nodeOf))
+    reports.isAnyStopped shouldBe false
+    // the function was not found
+    reports.runStarts(None)
+    reports.isAnyStopped shouldBe true
+  }
+
+  it should "take the outermost expression for the node if it knows none" in {
+    val reports = newReport
+    val run     = new Run(reports, None)
+    run.begin(second, writes)
+    run.begin(inner)
+    reports.setValued(run.program, inner)
+    run.isInterrupted()
+    reports.stop(Nil) shouldEqual Map(
+      second -> Stopped(true, None, canWrite = true)
+    )
   }
 
   it should "know of a node that waits whether it wrote when it was last evaluated" in {
