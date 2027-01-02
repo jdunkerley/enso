@@ -75,6 +75,12 @@ add_specs suite_builder =
             check [whole, small, Value_Type.Byte] (Value_Type.Decimal 21 2)
             # These two decimals do not both fit into one.
             check [whole, Value_Type.Decimal 38 0, exact] Value_Type.Decimal
+            # A negative scale, as PostgreSQL has: tens, and hundreds.
+            tens = Value_Type.Decimal 2 -1
+            check [whole, tens, Value_Type.Byte] (Value_Type.Decimal 19 0)
+            check [whole, tens, Value_Type.Decimal 25 -5] (Value_Type.Decimal 30 0)
+            check [tens, Value_Type.Decimal 3 -2, Value_Type.Null] (Value_Type.Decimal 4 -1)
+            check [tens, small, Value_Type.Null] small
             check [whole, small, Value_Type.Float] Value_Type.Float
             check [whole, small, Value_Type.Null] (Value_Type.Decimal 21 2)
             check [whole, small, Value_Type.Char] Nothing

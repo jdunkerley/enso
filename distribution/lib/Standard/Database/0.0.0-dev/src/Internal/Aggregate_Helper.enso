@@ -204,13 +204,10 @@ is_concatenate (aggregate : Aggregate_Column) -> Boolean = case aggregate of
     Aggregate_Column.Concatenate _ _ _ _ _ _ -> True
     _ -> False
 
-## Whether `Concatenate` takes the order of the rows as an argument. A dialect
-   that builds its aggregates itself orders them itself.
+## Whether `Concatenate` takes the order of the rows as an argument. (Redshift
+   has the operation from PostgreSQL, but orders them itself, with its own.)
 private _has_ordered_concatenate dialect -> Boolean =
-    builds_itself = Panic.catch No_Such_Method handler=(_-> False) <|
-        _ = dialect.custom_build_aggregate
-        True
-    builds_itself.not && (dialect.is_operation_supported "CONCAT_IN_ORDER")
+    (dialect.is_operation_supported "CONCAT_IN_ORDER") && (dialect.is_operation_supported "CONCAT_ORDERED" . not)
 
 ## The number of each row in the order of the table.
 private _row_order_of table:DB_Table -> Internal_Column =
@@ -269,9 +266,12 @@ build_aggregates base_table key_columns resolved_aggregates problem_builder row_
     build_column table aggregate as dialect infer_return_type problem_builder =
         make_aggregate_column table aggregate as dialect infer_return_type problem_builder used_order
     # If the dialect defines `custom_build_aggregate` we will use it, falling back to the default implementation if not defined.
-    aggregate_builder = Panic.catch No_Such_Method (dialect.custom_build_aggregate) _->
-        default_build_aggregate build_column dialect
-    aggregate_builder base_table key_columns resolved_aggregates problem_builder
+    builds_itself = Panic.catch No_Such_Method handler=(_-> False) <|
+        _ = dialect.custom_build_aggregate
+        True
+    if builds_itself.not then default_build_aggregate build_column dialect base_table key_columns resolved_aggregates problem_builder else
+        if used_order.is_nothing then dialect.custom_build_aggregate base_table key_columns resolved_aggregates problem_builder else
+            dialect.custom_build_aggregate base_table key_columns resolved_aggregates problem_builder row_order=used_order
 
 ## ---
    private: true

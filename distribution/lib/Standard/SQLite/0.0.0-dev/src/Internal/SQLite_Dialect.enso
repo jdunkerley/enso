@@ -476,7 +476,7 @@ type SQLite_Dialect
        We need custom handling for First and Last, as SQLite does not support
        such aggregation functions out of the box, so instead we create a row
        number column in a subquery and compute the result based on that.
-    custom_build_aggregate self =
+    custom_build_aggregate self base_table key_columns resolved_aggregates problem_builder row_order=Nothing =
         ## With `ignore_nothing`, the missing values come after the others for
            `First`, and before them for `Last`.
         create_row_number_for orderings key_columns (column : Internal_Column) ignore_nothing:Boolean missing_direction:Sort_Direction =
@@ -502,6 +502,10 @@ type SQLite_Dialect
                 Aggregate_Column.Last column _ ignore_nothing order_by ->
                     if self.check_aggregate_support aggregate_column . is_error then [] else
                         [create_row_number_for order_by key_columns column ignore_nothing Sort_Direction.Descending, create_count_for key_columns]
+                ## The rows come in the order of the other helpers, and not in
+                   that of the table.
+                Aggregate_Column.Concatenate _ _ _ _ _ _ ->
+                    if row_order.is_nothing then [] else [Pair.new "row-order" row_order.expression]
                 _ -> []
 
         make_aggregate aggregate_column as helper_expressions base_table infer_return_type problem_builder =
@@ -521,10 +525,12 @@ type SQLite_Dialect
                     # We just inherit the type of the source column, as the FIRST/LAST element of a column should have the same type.
                     sql_type_reference = aggregate_column.column.sql_type_reference
                     Internal_Column.Value as sql_type_reference (SQL_IR_Expression.Operation "LAST" [aggregate_column.column.expression, row_number.expression, count.expression])
+                Aggregate_Column.Concatenate _ _ _ _ _ _ ->
+                    Aggregate_Helper.make_aggregate_column base_table aggregate_column as self infer_return_type problem_builder (helper_expressions.get 0)
                 _ -> Aggregate_Helper.make_aggregate_column base_table aggregate_column as self infer_return_type problem_builder
 
         setup = Aggregate_With_Helper_Expressions.Value create_helper_expressions make_aggregate
-        setup.build self
+        setup.build self base_table key_columns resolved_aggregates problem_builder
 
 
 ## ---
@@ -660,7 +666,12 @@ concat_ops =
     make_raw_concat_expr expr separator =
         SQL_Builder.code "group_concat(" ++ expr ++ ", " ++ separator ++ ")"
     concat = Base_Generator.make_concat make_raw_concat_expr make_contains_expr
-    [["CONCAT", concat (has_quote=False)], ["CONCAT_QUOTE_IF_NEEDED", concat (has_quote=True)]]
+    # The last argument is the order.
+    concat_in_order has_quote arguments =
+        make_ordered_expr expr separator =
+            SQL_Builder.code "group_concat(" ++ expr ++ ", " ++ separator ++ " ORDER BY " ++ arguments.last ++ ")"
+        Base_Generator.make_concat make_ordered_expr make_contains_expr has_quote (arguments.drop (..Last 1))
+    [["CONCAT", concat (has_quote=False)], ["CONCAT_QUOTE_IF_NEEDED", concat (has_quote=True)], ["CONCAT_IN_ORDER", concat_in_order False], ["CONCAT_QUOTE_IF_NEEDED_IN_ORDER", concat_in_order True]]
 
 ## ---
    private: true

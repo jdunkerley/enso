@@ -125,10 +125,13 @@ private _most_digits = 38
    fit fails.
 private _decimal_with_whole_numbers precision scale digits:Integer -> Value_Type =
     places = scale.if_nothing 0
-    if precision.is_nothing || (precision - places >= digits) then Value_Type.Decimal precision scale else
-        needed = digits + places
-        if needed <= _most_digits then Value_Type.Decimal needed places else
-            Value_Type.Decimal (precision.max _most_digits) places
+    if precision.is_nothing || (places >= 0 && precision-places >= digits) then Value_Type.Decimal precision scale else
+        ## PostgreSQL has `numeric(2, -1)`, whose numbers are tens. Whole numbers
+           are not.
+        kept_places = places.max 0
+        needed = (precision-places).max digits + kept_places
+        if needed <= _most_digits then Value_Type.Decimal needed kept_places else
+            Value_Type.Decimal (precision.max _most_digits) kept_places
 
 ## The decimal type with so many digits before and after the point. If that is
    more than databases have in common, the size is left open.
