@@ -1,0 +1,25 @@
+private
+
+from Standard.Base import all
+
+import Standard.Table.Internal.Problem_Builder.Problem_Builder
+from Standard.Table import Value_Type
+from Standard.Table.Errors import Inexact_Type_Coercion
+
+## ---
+   private: true
+   ---
+   Reports that the numbers of a column lose decimal places, if `value_type` is a
+   decimal of an open size and the backend has none. An operation gives its
+   result such a type if two decimals do not both fit into one.
+
+   It looks at the type as it is written, as SQL Server sets the size only there.
+report_open_decimal (value_type : Value_Type) mapping (column_name : Text) (problem_builder : Problem_Builder) =
+    if value_type == Value_Type.Decimal then
+        written = mapping.sql_type_to_text (mapping.value_type_to_sql value_type Problem_Behavior.Ignore)
+        size = written.find "\((\d+), *(\d+)\)".to_regex
+        if size.is_nothing.not then
+            places = size.at 2
+            actual = Value_Type.Decimal (Integer.parse (size.at 1)) (Integer.parse places)
+            message = " The numbers in the column "+column_name.pretty+" are rounded to "+places+" decimal places."
+            problem_builder.report_other_warning (Inexact_Type_Coercion.Warning value_type actual extra_message=message)

@@ -19,9 +19,11 @@ from Standard.Table.Errors import Clashing_Column_Name, No_Common_Type, No_Outpu
 import project.DB_Table as DB_Table_Module
 import project.DB_Table.DB_Table
 import project.Internal.Aggregate_Helper
+import project.Internal.Common.Decimal_Helpers
 import project.Internal.Common.Row_Number_Helpers
 import project.Internal.DB_Wrapped_Error.DB_Wrapped_Error
 import project.Internal.IR.Internal_Column.Internal_Column
+from project.Internal.DB_Column_Implementation import internal_do_cast
 from project.Internal.IR.Operation_Metadata import Column_From_Data_Metadata
 import project.Internal.IR.Order_Descriptor.Order_Descriptor
 import project.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
@@ -419,9 +421,11 @@ private _to_one_type source others value_name problem_builder =
     is_mixed = common_type.is_nothing || common_type == Value_Type.Mixed
     if is_mixed then problem_builder.report_other_warning (No_Common_Type.Warning_Convert_To_Text types.distinct value_name)
     target = if is_mixed then Value_Type.Char else common_type
+    Decimal_Helpers.report_open_decimal target source.connection.type_mapping value_name problem_builder
     expressions = columns.map on_problems=No_Wrap.Value column->
         if column.value_type == target then Internal_Column.from column . expression else
-            converted = if is_mixed && column.value_type.is_boolean then column.iif "True" "False" else column.cast target ..Ignore
+            converted = if is_mixed.not then internal_do_cast column target Problem_Behavior.Ignore else
+                if column.value_type.is_boolean then column.iif "True" "False" else column.cast target ..Ignore
             Internal_Column.from converted . expression
     expressions.if_not_error [target, expressions]
 
