@@ -328,6 +328,13 @@ private add_table_specs suite_builder setup =
             r.at "min" . to_vector . should_equal [False, True, Nothing]
             r.at "max" . to_vector . should_equal [True, True, Nothing]
 
+        group_builder.specify "the smallest and the largest of an expression" <|
+            t = setup.table_builder [["G", [1, 1, 2]], ["X", [3, 5, 4]]]
+            r = t.aggregate ["G"] [..Minimum (expr "[X] * 2") "min", ..Maximum (expr "[X] * 2") "max", ..Maximum (expr "[X] > 3") "large"] . sort "G"
+            r.at "min" . to_vector . should_equal [6, 8]
+            r.at "max" . to_vector . should_equal [10, 8]
+            r.at "large" . to_vector . should_equal [True, True]
+
         group_builder.specify "Concatenate should make a long text" <|
             texts = 0.up_to 300 . map _->("x".repeat 50)
             r = setup.table_builder [["X", texts]] . aggregate [] [..Concatenate "X" "c" separator=","]
