@@ -28,7 +28,8 @@ result = t.read
   SQL functions (`enso_upper`, `enso_to_integer`, …, and `regexp` for the
   operator `REGEXP`) on every connection; they are Java, listed in
   `std-bits/sqlite/CLAUDE.md`. SQL that uses them runs only through Enso, so
-  they must never be written into a file (a view, an index).
+  they must never be written into a file (a view, an index). An index on
+  `upper(name)` does not help `Column.upper`, which is `enso_upper`.
 - `src/SQLite_Format.enso` — file format.
 - `src/Internal/` — dialect, type mapping, error mapper, entity naming and the
   SPI registrations (`SQLite_Services`).
