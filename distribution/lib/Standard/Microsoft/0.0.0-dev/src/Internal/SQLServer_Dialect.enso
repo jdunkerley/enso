@@ -259,7 +259,7 @@ type SQLServer_Dialect
     cast_aggregate_columns self op_kind:Text columns:(Vector Internal_Column) =
         cast expression type_name = SQL_IR_Expression.Operation "CAST" [expression, SQL_IR_Expression.Literal type_name]
         # There is no `MIN` or `MAX` of a `BIT`.
-        is_bit = ["MIN", "MAX"].contains op_kind && [Java_Types.BIT, Java_Types.BOOLEAN].contains columns.first.sql_type_reference.get.typeid
+        is_bit = ["MIN", "MAX"].contains op_kind && [Java_Types.BIT, Java_Types.BOOLEAN].contains (columns.first:Internal_Column).sql_type_reference.get.typeid
         if is_bit then cast (SQL_IR_Expression.Operation op_kind [cast (Internals_Access.column_expression columns.first) "TINYINT"]) "BIT" else SQL_IR_Expression.Operation op_kind (columns.map c->(self.cast_op_type op_kind columns (Internals_Access.column_expression c)))
 
     ## ---
