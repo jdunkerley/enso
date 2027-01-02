@@ -1,3 +1,25 @@
+from Standard.Base import all
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
+
+import project.Column_Ref.Column_Ref
+
 ## Indicates that the operation should use the previous non-missing value to when
    filling in missing values, for example in `fill_nothing` and `fill_empty`.
 type Previous_Value
+
+## ---
+   private: true
+   ---
+   The value a fill was given, with an auto-scoped `..Previous_Value` resolved,
+   and a name that stands for no value refused: left as it is, the name itself
+   would be stored in the column. With `references`, a column of the table may be
+   named (`..Name`, `..Index`), as `Table_Ref` looks it up.
+resolve_fill_value value references:Boolean=False = case value of
+    _ : Function -> case Meta.meta value of
+        unresolved : Meta.Unresolved ->
+            if unresolved.name == "Previous_Value" then Previous_Value else
+                reference = if references then Panic.catch Any (value:Column_Ref) _->Nothing else Nothing
+                if reference.is_nothing.not then reference else
+                    Error.throw (Illegal_Argument.Error "`.."+unresolved.name+"` is not a value to fill with. Use `..Previous_Value`, a value or a column.")
+        _ -> value
+    _ -> value

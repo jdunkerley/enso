@@ -56,7 +56,8 @@ public class TypeInferringParser extends DatatypeParser {
 
     Context context = Context.getCurrent();
     parsers:
-    for (IncrementalDatatypeParser parser : baseParsers) {
+    for (IncrementalDatatypeParser baseParser : baseParsers) {
+      IncrementalDatatypeParser parser = baseParser.forColumn(sourceStorage, true);
       CommonParseProblemAggregator innerAggregator = problemAggregator.createContextAwareChild();
       Builder builder = parser.makeBuilderWithCapacity(size, innerAggregator);
 

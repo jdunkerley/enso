@@ -278,6 +278,7 @@ public final class Table {
    * @param nameColumn specifies the values of the columns of the cross-tab table
    * @param aggregates the columns to aggregate across rows and columns
    * @param aggregateNames the names of the aggregate columns
+   * @param nameOf writes a value of the name column as a column name
    * @param problemAggregator an aggregator for problems
    * @return a cross-tab table
    */
@@ -286,11 +287,12 @@ public final class Table {
       Column nameColumn,
       Aggregator[] aggregates,
       String[] aggregateNames,
+      Function<Object, String> nameOf,
       ProblemAggregator problemAggregator) {
     CrossTabIndex index =
         new CrossTabIndex(
             new Column[] {nameColumn}, groupingColumns, this.rowCount(), problemAggregator);
-    return index.makeCrossTabTable(aggregates, aggregateNames);
+    return index.makeCrossTabTable(aggregates, aggregateNames, nameOf);
   }
 
   /**
