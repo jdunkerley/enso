@@ -1,6 +1,0 @@
-dependencies:
-  - Standard.Base
-  - Standard.Test
-  - enso_dev.Base_Tests
-  - Standard.Fixed_Width
-  - Standard.Table

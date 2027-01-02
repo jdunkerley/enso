@@ -1,8 +1,0 @@
-dependencies:
-  - Standard.Base
-  - Standard.Test
-  - Standard.Database
-  - Standard.Visualization
-  - Standard.Database_Test_Suite
-  - Standard.DuckDB
-  - Standard.Table

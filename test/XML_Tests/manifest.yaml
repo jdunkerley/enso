@@ -1,6 +1,0 @@
-dependencies:
-  - Standard.Base
-  - Standard.Test
-  - Standard.Visualization
-  - Standard.XML
-  - Standard.Table

@@ -1,8 +1,0 @@
-dependencies:
-  - Standard.SQLite
-  - Standard.Test
-  - Standard.Database
-  - Standard.Postgres
-  - Standard.Database_Test_Suite
-  - Standard.Generic_JDBC
-  - Standard.Base

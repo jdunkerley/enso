@@ -1,6 +1,0 @@
-dependencies:
-  - Standard.Base
-  - Standard.Test
-  - Standard.Database_Test_Suite
-  - Standard.Tableau
-  - Standard.Table

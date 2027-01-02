@@ -1,5 +1,0 @@
-dependencies:
-  - Standard.Base
-  - Standard.Test
-  - Standard.AWS
-  - enso_dev.Helpers

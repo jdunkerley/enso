@@ -1,7 +1,0 @@
-dependencies:
-  - Standard.Base
-  - Standard.Test
-  - enso_dev.Base_Tests
-  - Standard.Database_Test_Suite
-  - Standard.Saas
-  - Standard.Table

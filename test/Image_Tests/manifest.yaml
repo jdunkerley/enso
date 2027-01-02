@@ -1,5 +1,0 @@
-dependencies:
-  - Standard.Base
-  - Standard.Test
-  - Standard.Image
-  - enso_dev.Cloud_Tests
