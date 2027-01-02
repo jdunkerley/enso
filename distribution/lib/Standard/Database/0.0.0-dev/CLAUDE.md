@@ -75,6 +75,17 @@ raw = conn.query (..Raw_SQL "SELECT id, name FROM users WHERE active = true")
   all columns counts such values for the warning. Which texts are a number or a
   date is decided there (`text_pattern`), not by the database. `make_cast`, the
   plain cast, is for where the library itself needs another type.
+- `src/Internal/Common/Pattern_Reader.enso` — regular expressions, written so
+  that a database reads them like the in-memory table: `\w`, `\d` and `\s` as
+  the characters that they are in memory, and no names of groups. In memory
+  `regex_match` runs Java's expressions and everything else JavaScript's, whose
+  `\s` has more spaces (`portable as_java=True`).
+  - PostgreSQL decides once for a whole expression whether it takes as much or
+    as little as it can. So `text_replace` refuses a pattern that mixes `*?`
+    with `*` or `|` (`_pattern_to_find`). Whether a text matches does not depend
+    on it. Of several alternatives (`a|ab`) it takes the longest, and memory the
+    first.
+  - Its `\y` takes an `é` for a letter, so `\b` is written out.
 - **Reads while writing is disabled** may run SQL that writes: a user's raw SQL,
   which some backends also run to learn its columns, or a function or condition
   given as SQL. The SQL built from them is marked
