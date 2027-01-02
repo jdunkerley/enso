@@ -170,7 +170,8 @@ operations -> Vector =
         to_kind = SQL_Builder.code "GeometryType(" ++ to ++ ")"
         condition = SQL_Builder.code "CASE WHEN " ++ from_kind ++ " <> 'POINT' OR " ++ to_kind ++ " <> 'POINT'"
         failure = SQL_Builder.code " THEN CAST(concat('st_distance measures between two points, not a ', " ++ from_kind ++ ", ' and a ', " ++ to_kind ++ ", '. Use st_centroid first.') AS float8)"
-        condition ++ failure ++ " ELSE ST_Distance((" ++ from ++ ")::geography, (" ++ to ++ ")::geography) END"
+        beyond = SQL_Builder.code " WHEN abs(ST_Y(" ++ from ++ ")) > 90 OR abs(ST_Y(" ++ to ++ ")) > 90 THEN 'NaN'::float8"
+        condition ++ failure ++ beyond ++ " ELSE ST_Distance((" ++ from ++ ")::geography, (" ++ to ++ ")::geography) END"
     array_item = Base_Generator.lift_binary_op "POSTGIS_ARRAY_ITEM" array-> index->
         SQL_Builder.code "(" ++ array ++ ")[" ++ index ++ "]"
     union = Base_Generator.lift_unary_op "ST_UNION_AGG" arg->
@@ -181,9 +182,12 @@ operations -> Vector =
 
 private _function name:Text write = [name, write]
 
+## PostGIS moves a latitude beyond a pole onto the globe, and measures that.
+   DuckDB gives no number, and so do we.
 private _on_the_ellipsoid name:Text function:Text =
     Base_Generator.lift_unary_op name arg->
-        SQL_Builder.code function+"((" ++ arg ++ ")::geography)"
+        beyond = SQL_Builder.code "CASE WHEN ST_YMin(" ++ arg ++ ") < -90 OR ST_YMax(" ++ arg ++ ") > 90 THEN 'NaN'::float8"
+        beyond ++ " ELSE " ++ function ++ "((" ++ arg ++ ")::geography) END"
 
 ## The first argument is what is gathered, the others are its order.
 private _array_agg name:Text =

@@ -118,6 +118,12 @@ add_postgis_specs suite_builder details pending =
             other.read (..Raw_SQL "SELECT count(*) AS n FROM spatial_log") . at "n" . to_vector . should_equal [0]
             other.close
 
+        group_builder.specify "gives no number for a latitude that is none, as DuckDB does" <|
+            table = connection.query (..Raw_SQL "SELECT 0 AS x, 100 AS y, 0 AS z, ST_GeomFromText('POLYGON ((0 95, 1 95, 1 96, 0 96, 0 95))', 4326) AS g") : Spatial_Table
+            both = (table.st_point "x" "y" "a" : Spatial_Table).st_point "x" "z" "b" : Spatial_Table
+            [both.st_distance "a" "b" "m", table.st_area "g" "m", table.st_perimeter "g" "m"].each measured->
+                (measured:Table).at "m" . to_vector . map .is_nan . should_equal [True]
+
         group_builder.specify "says how to have PostGIS searched for" <|
             other = Database.connect details
             other.execute_update "SET search_path = pg_catalog"

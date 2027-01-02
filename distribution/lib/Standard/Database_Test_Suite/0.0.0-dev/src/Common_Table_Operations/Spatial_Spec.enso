@@ -11,6 +11,7 @@ import Standard.Table.Internal.Java_Exports
 
 from Standard.Database import all
 import Standard.Database.Dialects.Feature.Feature
+from Standard.Database.Errors import SQL_Error
 
 import Standard.Visualization.Geo_Map
 
@@ -117,19 +118,29 @@ add_specs suite_builder setup = if setup.is_feature_supported Feature.Spatial th
             lines.st_length "g" "n" . column_names . should_equal (shapes:Table).column_names
 
         group_builder.specify "shapes that are wider than half the earth" <|
-            # An edge is the shortest line, so the other 20 degrees are measured, and nothing of the whole world.
-            world = "POLYGON ((-180 -90, 180 -90, 180 90, -180 90, -180 -90))"
+            # An edge is the shortest line, so the other 20 degrees are measured.
             long_box = "POLYGON ((-170 0, 170 0, 170 10, -170 10, -170 0))"
             short_box = "POLYGON ((-10 0, 10 0, 10 10, -10 10, -10 0))"
             split = "MULTIPOLYGON (((170 0, 180 0, 180 10, 170 10, 170 0)), ((-180 0, -170 0, -170 10, -180 10, -180 0)))"
-            wide = build [["n", [1, 2, 3, 4]], ["wkt", [world, long_box, short_box, split]]] . st_from_wkt "wkt" "g" . sort "n" : Spatial_Table
+            wide = build [["n", [1, 2, 3]], ["wkt", [long_box, short_box, split]]] . st_from_wkt "wkt" "g" . sort "n" : Spatial_Table
             areas = values (wide.st_area "g" "km2" ..Square_Kilometers) "km2"
-            areas.at 0 . should_equal 0
+            areas.at 0 . should_equal 2474240.23 epsilon=0.1
             areas.at 1 . should_equal 2474240.23 epsilon=0.1
-            areas.at 2 . should_equal 2474240.23 epsilon=0.1
             # The two halves have shorter edges, which bulge less.
-            areas.at 3 . should_equal 2455754.38 epsilon=0.1
-            expect_numbers (wide.st_longitude "g" as="x") "x" [0, 0, 0, 0] 0.000001
+            areas.at 2 . should_equal 2455754.38 epsilon=0.1
+            expect_numbers (wide.st_longitude "g" as="x") "x" [0, 0, 0] 0.000001
+
+        group_builder.specify "a shape over the whole world" <|
+            world = build [["wkt", ["POLYGON ((-180 -90, 180 -90, 180 90, -180 90, -180 -90))"]]] . st_from_wkt "wkt" "g" : Spatial_Table
+            area = world.st_area "g" "km2" ..Square_Kilometers
+            # Nothing of it is measured. PostGIS refuses an edge of 180 degrees of
+            # longitude, and says so.
+            if setup.prefix.contains "PostgreSQL" then
+                r = if area.is_error then area else (area:Table).read
+                r.should_fail_with SQL_Error
+                r.catch.to_display_text . should_contain "Antipodal"
+            else values area "km2" . should_equal [0]
+            expect_numbers (world.st_longitude "g" as="x") "x" [0] 0.000001
 
         group_builder.specify "text that is missing everywhere gives geometries that are missing" <|
             missing = build [["n", [1, 2]], ["w", ["POINT (1 2)", "POINT (3 4)"]]] : Table
