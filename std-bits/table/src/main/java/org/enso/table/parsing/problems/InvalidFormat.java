@@ -7,7 +7,8 @@ import org.graalvm.polyglot.Value;
 
 /** Indicates that a text value did not match the format expected of a datatype. */
 public record InvalidFormat(
-    String column, Value expectedEnsoValueType, long count, List<String> cells) implements Problem {
+    String column, Value expectedEnsoValueType, long count, List<String> cells, String separators)
+    implements Problem {
   @Override
   public Value asEnsoValue() {
     return EnsoMeta.makeInstance(
@@ -17,6 +18,7 @@ public record InvalidFormat(
         column(),
         expectedEnsoValueType(),
         count(),
-        cells());
+        cells(),
+        separators());
   }
 }

@@ -2,6 +2,7 @@ from Standard.Base import all
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 import Standard.Base.Errors.Illegal_State.Illegal_State
 import Standard.Base.Metadata.File_Type
+import Standard.Base.Runtime.Context as Execution_Context
 from Standard.Visualization.Viz_Table import Viz_Table, Viz_Header
 from Standard.Base.Metadata.Choice import Option
 from Standard.Base.Metadata.Widget import File_Browse, Single_Choice, Text_Input
@@ -358,6 +359,7 @@ type SQLServer_Connection
           representing the query to execute.
     execute : Text | SQL_Statement -> Integer
     execute self query:(Text | SQL_Statement) =
+        Execution_Context.Output.check_enabled disabled_message="As writing is disabled, cannot execute an update query. Press the Write button ▶ to perform the operation."
         ## SQL Server needs an override as it seems to behave differently to prepareStatement
         compiled_query = if query.is_a Text then query else query.prepare.first
         self.jdbc_connection.with_connection related_query=compiled_query java_connection->
