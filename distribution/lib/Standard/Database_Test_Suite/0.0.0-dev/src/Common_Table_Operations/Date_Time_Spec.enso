@@ -6,7 +6,7 @@ from Standard.Table import Column, Table, Value_Type
 from Standard.Table.Errors import Inexact_Type_Coercion, Invalid_Value_Type
 import Standard.Table.Expression.Expression_Error
 
-from Standard.Database.Errors import Unsupported_Database_Operation, Unsupported_Database_Type
+from Standard.Database.Errors import Time_Precision_Lost, Unsupported_Database_Operation, Unsupported_Database_Type
 import Standard.Database.Column_Description.Column_Description
 from Standard.Database.DB_Table import DB_Table
 import Standard.Database.Internal.Internals_Access
@@ -86,7 +86,9 @@ add_specs suite_builder setup =
             named_zone = Time_Zone.parse "US/Hawaii"
             dt3 = Date_Time.new 2019 11 23 4 5 6 zone=named_zone
 
-            connection = Internals_Access.get_connection (data.dates:DB_Table)
+            # The shared data has times with nanoseconds, which a database that
+            # keeps fewer digits warns about; that warning is not about this upload.
+            connection = Internals_Access.get_connection (data.dates:DB_Table) . remove_warnings Time_Precision_Lost
             db_table = connection.create_table "dates-test-"+Date_Time.now.to_text [Column_Description.Value "C" (Value_Type.Date_Time with_timezone=False), Column_Description.Value "X" Value_Type.Integer] temporary=True on_problems=Problem_Behavior.Ignore
             Problems.assume_no_problems db_table
 

@@ -348,6 +348,8 @@ defineExpose({
 
 :global(.cm-line.cm-codeBlock-first) {
   position: relative;
+  /* Dark mode filters each line, and the lines below would otherwise paint over the Copy button. */
+  z-index: 1;
 }
 :global(.cm-exampleCopy) {
   position: absolute;
@@ -364,9 +366,25 @@ defineExpose({
 :global(.cm-exampleCopy:hover) {
   background: rgb(255 255 255 / 0.2);
 }
-:global(.cm-exampleResult) {
-  color: #676e95;
-  font-style: italic;
+/* What an example returns: a box of output, apart from the dark box of code. */
+:global(.cm-line.cm-exampleReturns) {
+  color: var(--docs-blockquote-text);
+}
+:global(.cm-line.cm-exampleResult) {
+  background-color: var(--docs-code-bg);
+  border-left: 3px solid var(--docs-result-border);
+  padding: 0 var(--docs-code-block-padding) !important;
+  font-family: var(--font-mono);
+  font-size: var(--docs-code-font-size);
+  line-height: 1.45;
+}
+:global(.cm-line.cm-exampleResult-first) {
+  padding-top: 4px !important;
+  border-top-right-radius: var(--docs-code-radius);
+}
+:global(.cm-line.cm-exampleResult-last) {
+  padding-bottom: 4px !important;
+  border-bottom-right-radius: var(--docs-code-radius);
 }
 
 /* A table's own width must not widen the editor: it scrolls inside its share of the width. */
@@ -403,8 +421,8 @@ defineExpose({
   font-feature-settings: var(--font-mono-readonly-feature-settings);
 }
 
-/* Inline code, outside code blocks. */
-:global(.cm-line:not(.cm-codeBlock)) .monospace {
+/* Inline code, outside code blocks and results. */
+:global(.cm-line:not(.cm-codeBlock, .cm-exampleResult)) .monospace {
   font-size: var(--docs-code-font-size);
   font-weight: 400;
   background-color: var(--docs-code-bg);

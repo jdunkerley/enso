@@ -88,6 +88,11 @@ type File
 
              example_new = File.new Examples.csv_path
        ```
+
+       Returns a File, such as
+
+             (File.Value /opt/enso/lib/Standard/Examples/0.0.0-dev/data/food_shop_inventory.csv)
+
     @path Widget.Text_Input
     new : (Text | File) -> Any ! Illegal_Argument
     new path = case path of
@@ -161,6 +166,11 @@ type File
 
              example_cwd = File.current_directory
        ```
+
+       Returns a File
+
+             (File.Value .)
+
     current_directory : File
     current_directory =
         File_Helpers.get_file "."
@@ -179,6 +189,11 @@ type File
 
              example_home = File.home
        ```
+
+       Returns a File, such as
+
+             (File.Value /home/user)
+
     home : File
     home =
         prop = Java_System.getProperty "user.home"
@@ -298,14 +313,16 @@ type File
           set to `Ignore`, the operation proceeds without errors or warnings.
 
        ## Examples
-       ### Read the first sheet of an XLSX from disk and convert it into a table.
+       ### Open an XLSX file from disk as a workbook.
 
        ```
              from Standard.Table import all
              import Standard.Examples
 
-             example_xlsx_to_table = Examples.xlsx.read
+             workbook = Examples.xlsx.read
        ```
+
+       Returns an Excel_Workbook
 
        ### Read the sheet named `Dates` from an XLS and convert it to a table.
 
@@ -315,6 +332,9 @@ type File
 
              example_xls_to_table = Examples.xls.read (..Sheet 'Dates')
        ```
+
+       Returns a Table
+
     read : File_Format -> Problem_Behavior -> Any ! File_Error
     read self format=Auto_Detect (on_problems : Problem_Behavior = ..Report_Warning) =
         if self.exists.not then Error.throw (File_Error.Not_Found self) else
@@ -337,6 +357,9 @@ type File
 
              example_read_bytes = Examples.csv.read_bytes
        ```
+
+       Returns a Vector
+
     read_bytes : Vector ! File_Error
     read_bytes self =
         opts = [File_Access.Read]
@@ -364,6 +387,21 @@ type File
 
              example_read = Examples.csv.read
        ```
+
+       Returns a Table
+
+             | item_id | item_name                  | price   | total_stock | sold_stock |
+             |---------|----------------------------|---------|-------------|------------|
+             | 001     | Pavlova Cake (Whole)       | 10.5    | 10          | 7          |
+             | 002     | Gruyere (Wheel)            | 50.0    | 3           | 1          |
+             | 003     | Strawberries (Punnett)     | 4.5     | 50          | 47         |
+             | 004     | Tomatoes (Whole)           | 0.5     | 100         | 32         |
+             | 005     | Tomato and Egg Sandwich    | 1.75    | 20          | 7          |
+             | 006     | Lobster Thermidor          | 15.5    | 10          | 9          |
+             | 007     | Syrniki                    | 1.99    | 25          | 11         |
+             | 008     | Bacon and Sausage Sandwich | 1.75    | 15          | 12         |
+             | Nothing | Nothing                    | Nothing | Nothing     | Nothing    |
+
     read_text : Encoding -> Problem_Behavior -> Text ! File_Error
     read_text self (encoding : Encoding = Encoding.default) (on_problems : Problem_Behavior = ..Report_Warning) =
         if self.is_directory then Error.throw (Illegal_Argument.Error "Cannot `read_text` of a directory.") else
@@ -387,6 +425,11 @@ type File
 
              example_append = Examples.data_dir / "scratch_file"
        ```
+
+       Returns a File, such as
+
+             (File.Value /opt/enso/lib/Standard/Examples/0.0.0-dev/data/scratch_file)
+
     @subpath get_child_widget
     / : Text -> File
     / self (subpath : Text) =
@@ -411,6 +454,10 @@ type File
              example_append = Examples.data_dir.join "scratch_file"
        ```
 
+       Returns a File, such as
+
+             (File.Value /opt/enso/lib/Standard/Examples/0.0.0-dev/data/scratch_file)
+
        ### Concatenate multiple file path segments and normalizes the result.
 
        ```
@@ -418,6 +465,11 @@ type File
 
              example_append = Examples.data_dir.join ["2022", "10", "31", "scratch_file"]
        ```
+
+       Returns a File, such as
+
+             (File.Value /opt/enso/lib/Standard/Examples/0.0.0-dev/data/2022/10/31/scratch_file)
+
     @subpaths get_child_widget
     join : (Text | File | Vector) -> File
     join self subpaths = case subpaths of
@@ -476,6 +528,10 @@ type File
              example_exists = Examples.csv.exists
        ```
 
+       Returns a Boolean
+
+             True
+
        ## Remarks
 
        ### Data Links
@@ -499,6 +555,10 @@ type File
 
              example_exists = Examples.csv.size
        ```
+
+       Returns an Integer, such as
+
+             581
 
        ## Remarks
 
@@ -527,7 +587,13 @@ type File
        ```
              is_within = File.new "foo/bar" . starts_with (File.new "foo")
              is_not_within = File.new "foo/bar" . starts_with (File.new "f")
+             [is_within, is_not_within]
        ```
+
+       Returns a Vector
+
+             [True, False]
+
     starts_with : File -> Boolean
     starts_with self parent:File -> Boolean =
         self.java_path.startsWith parent.java_path
@@ -546,6 +612,10 @@ type File
 
              example_exists = Examples.csv.creation_time
        ```
+
+       Returns a Date_Time, such as
+
+             2027-01-01 14:23:01.698[Z]
 
        ## Remarks
 
@@ -573,6 +643,10 @@ type File
              example_exists = Examples.csv.last_modified_time
        ```
 
+       Returns a Date_Time, such as
+
+             2027-01-01 14:23:01.698[Z]
+
        ## Remarks
 
        ### Data Links
@@ -596,8 +670,11 @@ type File
              import Standard.Examples
 
              example_permissions = Examples.csv.posix_permissions.group_read
-
        ```
+
+       Returns a Boolean
+
+             True
 
        ## Remarks
 
@@ -624,6 +701,10 @@ type File
              example_is_directory = Examples.csv.is_directory
        ```
 
+       Returns a Boolean
+
+             False
+
        ## Remarks
 
        ### Data Links
@@ -649,6 +730,9 @@ type File
              example_is_directory =
                 (Examples.data_dir / "my_directory") . create_directory
        ```
+
+       Returns a File
+
     create_directory : File ! File_Error
     create_directory self =
         Context.Output.check_enabled disabled_message="As writing is disabled, cannot create directory. Press the Write button ▶ to perform the operation."
@@ -672,6 +756,10 @@ type File
 
              example_is_regular_file = Examples.csv.is_regular_file
        ```
+
+       Returns a Boolean
+
+             True
 
        ## Remarks
 
@@ -729,6 +817,11 @@ type File
 
              example_parent = Examples.csv.parent
        ```
+
+       Returns a File, such as
+
+             (File.Value /opt/enso/lib/Standard/Examples/0.0.0-dev/data)
+
     parent : File | Nothing
     parent self =
         # Normalization is needed to correctly handle paths containing `..` or `.`.
@@ -756,6 +849,11 @@ type File
 
              example_path = Examples.csv.path
        ```
+
+       Returns a Text, such as
+
+             "/opt/enso/lib/Standard/Examples/0.0.0-dev/data/food_shop_inventory.csv"
+
     path : Text
     path self =
         self.java_path.toString
@@ -774,6 +872,11 @@ type File
 
              example_name = Examples.csv.name
        ```
+
+       Returns a Text
+
+             "food_shop_inventory.csv"
+
     name : Text
     name self =
         nm = self.normalize.java_path.getFileName
@@ -791,8 +894,13 @@ type File
        ```
              import Standard.Examples
 
-             Examples.csv.extension == ".csv"
+             Examples.csv.extension
        ```
+
+       Returns a Text
+
+             ".csv"
+
     extension : Text
     extension self =
         find_extension_from_name self.name
@@ -811,6 +919,11 @@ type File
 
              example_absolute = Examples.csv.absolute
        ```
+
+       Returns a File, such as
+
+             (File.Value /opt/enso/lib/Standard/Examples/0.0.0-dev/data/food_shop_inventory.csv)
+
     absolute : File
     absolute self =
         abs_path = self.java_path.toAbsolutePath
@@ -829,6 +942,11 @@ type File
 
              example_is_absolute = Examples.csv.is_absolute
        ```
+
+       Returns a Boolean
+
+             True
+
     is_absolute : Boolean
     is_absolute self =
         self.java_path.isAbsolute
@@ -846,6 +964,11 @@ type File
 
              example_normalize = Examples.csv.normalize
        ```
+
+       Returns a File, such as
+
+             (File.Value /opt/enso/lib/Standard/Examples/0.0.0-dev/data/food_shop_inventory.csv)
+
     normalize : File
     normalize self =
         simply_normalized = self.java_path.normalize
@@ -879,6 +1002,8 @@ type File
                  file.write_text "hello"
                  file.delete
        ```
+
+       Returns Nothing
 
        ## Remarks
 
@@ -952,6 +1077,9 @@ type File
 
              example_del_if_exists = Examples.scratch_file.delete_if_exists
        ```
+
+       Returns Nothing
+
     delete_if_exists : Boolean -> Nothing ! File_Error
     delete_if_exists self (recursive : Boolean = False) = if self.exists then self.delete recursive else Nothing
 
@@ -1032,15 +1160,20 @@ type File
           considered.
 
        ## Examples
-       ### List all files with ".md" or ".txt" extension in the example directory
+       ### List the names of all CSV and text files in the examples data directory.
          and any of its subdirectories.
 
        ```
              import Standard.Examples
 
-             example_list_md_files =
-                 Examples.data_dir.list name_filter="**.{txt,md}" recursive=True
+             example_list_csv_files =
+                 Examples.data_dir.list name_filter="**.{csv,txt}" recursive=True . map .name . sort
        ```
+
+       Returns a Vector
+
+             ["food_shop_inventory.csv", "food_shop_popularity.csv", "food_shop_transactions.csv", "welcome.csv"]
+
     @name_filter File_Format.name_filter_widget
     list self name_filter:Text="" recursive:Boolean=False -> Vector File =
         if self.is_data_link then Data_Link_Helpers.interpret_data_link_target_as_file self . list name_filter=name_filter recursive=recursive else

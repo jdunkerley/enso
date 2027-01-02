@@ -6,10 +6,23 @@ import { Ast } from '@/util/ast'
 /** The key of the widget metadata holding whether a nested call, or a list, is in rows. */
 export const ARGUMENT_ROWS_KEY = 'ArgumentRows'
 
-/** The items of a list drawn while it is on one line; how many more there are is written after them. */
+/**
+ * The items of a list drawn while it is on one line, unless the user made the node wider; how many more
+ * there are is written after them.
+ */
 export const ITEMS_ON_ONE_LINE = 3
-/** The most items of a list drawn in rows; the pop-up draws as many more at a time. */
-export const MAX_ITEM_ROWS = 200
+/** The items of a list drawn in rows in the node. The others are in the pop-up. */
+export const MAX_ITEM_ROWS = 16
+/** The items that the pop-up of a list draws at a time. */
+export const POPUP_PAGE = 200
+
+/**
+ * How many of `count` items are drawn where there is place for `limit`. Never all but one: that one takes
+ * no more room than saying that it is missing.
+ */
+export function itemsDrawn(count: number, limit: number): number {
+  return count <= limit + 1 ? count : limit
+}
 
 /** What decides whether a call's arguments, or a list's items, are in rows. */
 export interface RowContext {

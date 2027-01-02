@@ -257,3 +257,10 @@ type Dialect_Flag
        Specifies if the database rejects rows that break the uniqueness of a
        `PRIMARY KEY`. Some backends accept them.
     Enforces_Primary_Key_Uniqueness
+    ## ---
+       private: true
+       ---
+       Specifies if a name is taken, for creating a table, when it already means
+       a relation on the connection's search path or a temporary one. If `False`,
+       it is taken when a table of that name is in any schema.
+    Table_Names_Follow_Search_Path

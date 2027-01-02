@@ -40,6 +40,11 @@ type Time_Zone
 
              example_system = Time_Zone.system
        ```
+
+       Returns a Time_Zone, such as
+
+             UTC
+
     system -> Time_Zone = Date_Helpers.tz_system 
 
     ## ---
@@ -56,6 +61,11 @@ type Time_Zone
 
              example_local = Time_Zone.local
        ```
+
+       Returns a Time_Zone, such as
+
+             UTC
+
     local : Time_Zone
     local = Time_Zone.system
 
@@ -73,6 +83,11 @@ type Time_Zone
 
              example_utc = Time_Zone.utc
        ```
+
+       Returns a Time_Zone
+
+             UTC
+
     utc : Time_Zone
     utc = Time_Zone.parse "UTC"
 
@@ -99,6 +114,11 @@ type Time_Zone
 
              example_new = Time_Zone.new 1 1 50
        ```
+
+       Returns a Time_Zone
+
+             +01:01:50
+
     @hours (Widget.Numeric_Input minimum=-18 maximum=18)
     @minutes (Widget.Numeric_Input minimum=-59 maximum=59)
     @seconds (Widget.Numeric_Input minimum=-59 maximum=59)
@@ -125,6 +145,10 @@ type Time_Zone
              example_parse = Time_Zone.parse "CET"
        ```
 
+       Returns a Time_Zone
+
+             CET
+
        ### Get Moscow time.
 
        ```
@@ -132,6 +156,10 @@ type Time_Zone
 
              example_parse = Time_Zone.parse "Europe/Moscow"
        ```
+
+       Returns a Time_Zone
+
+             Europe/Moscow
 
        ### Get time zone -06:00.
 
@@ -141,6 +169,10 @@ type Time_Zone
              example_parse = Time_Zone.parse "-06:00"
        ```
 
+       Returns a Time_Zone
+
+             -06:00
+
        ### Get custom offset +03:02:01 of 3 hours 2 minutes an 1 second.
 
        ```
@@ -148,6 +180,11 @@ type Time_Zone
 
              example_parse = Time_Zone.parse "+03:02:01"
        ```
+
+       Returns a Time_Zone
+
+             +03:02:01
+
     @id (make_single_choice Time_Zone.zone_names)
     parse id:Text -> Time_Zone ! Time_Error =
         Panic.catch JException handler=(catch -> Error.throw (Time_Error.Error catch.payload.getMessage)) <|
@@ -167,6 +204,11 @@ type Time_Zone
 
              example_zone_id = Time_Zone.system.zone_id
        ```
+
+       Returns a Text, such as
+
+             "UTC"
+
     zone_id : Text
     zone_id self = Date_Helpers.tz_zone_id self
 

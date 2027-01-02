@@ -17,10 +17,18 @@ import org.enso.table.data.column.storage.ColumnStorage;
 import org.graalvm.polyglot.Value;
 
 /** Java-side implementation of JDBC batch inserts for in-memory table uploads. */
-public final class JDBCBatchInsert {
+public final class JDBCBatchInsert implements BulkInsert {
+  @Override
+  public String statement(String insertTemplate, String tableName, String[] columnNames) {
+    return insertTemplate;
+  }
+
+  @Override
   public Value batchInsert(
       Connection connection,
       String insertTemplate,
+      String tableName,
+      String[] columnNames,
       JDBCValueSetter jdbcValueSetter,
       ColumnStorage<?>[] storages,
       int batchSize,
@@ -183,7 +191,10 @@ public final class JDBCBatchInsert {
     }
   }
 
-  private static Value wrapException(Exception e, String insertTemplate) {
+  /**
+   * The dataflow error for an exception of an upload; one with no Enso counterpart is thrown again.
+   */
+  public static Value wrapException(Exception e, String insertTemplate) {
     if (e instanceof SQLTimeoutException timeoutException) {
       return EnsoMeta.asDataflowError(
           EnsoMeta.makeInstance(

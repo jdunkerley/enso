@@ -24,10 +24,11 @@ type Histogram
        ### Convert a histogram to a JavaScript object.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Image
 
              example_to_js_object =
-                 histo = Examples.image.histogram 0
+                 image = Image.from_vector [0.1, 0.2, 0.3, 0.4] rows=2 channels=1
+                 histo = image.histogram 0
                  histo.to_js_object
        ```
     to_js_object : JS_Object

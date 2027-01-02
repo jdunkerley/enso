@@ -42,6 +42,9 @@ type Matrix
 
              example_zeros = Matrix.zeros rows=2 columns=2
        ```
+
+       Returns a Matrix
+
     zeros : Integer -> Integer -> Integer -> Matrix
     zeros rows columns channels=1 =
         Matrix.Value (Java_Matrix.zeros rows columns channels)
@@ -63,8 +66,11 @@ type Matrix
        ```
              from Standard.Image import Matrix
 
-             example_ones = Matrix.zeros rows=2 columns=2 channels=3
+             example_ones = Matrix.ones rows=2 columns=2 channels=3
        ```
+
+       Returns a Matrix
+
     ones : Integer -> Integer -> Integer -> Matrix
     ones rows columns channels=1 =
         Matrix.Value (Java_Matrix.ones rows columns channels)
@@ -88,6 +94,9 @@ type Matrix
 
              example_identity = Matrix.identity rows=2 columns=2 channels=3
        ```
+
+       Returns a Matrix
+
     identity : Integer -> Integer -> Integer -> Matrix
     identity rows columns channels=1 =
         Matrix.Value (Java_Matrix.identity rows columns channels)
@@ -122,10 +131,16 @@ type Matrix
        ### Get the number of rows in this matrix.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Matrix
 
-             example_rows = Examples.matrix.rows
+             matrix = Matrix.zeros rows=2 columns=3
+             example_rows = matrix.rows
        ```
+
+       Returns an Integer
+
+             2
+
     rows : Integer
     rows self = self.opencv_mat.rows
 
@@ -138,10 +153,16 @@ type Matrix
        ### Get the number of columns in this matrix.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Matrix
 
-             example_columns = Examples.matrix.columns
+             matrix = Matrix.zeros rows=2 columns=3
+             example_columns = matrix.columns
        ```
+
+       Returns an Integer
+
+             3
+
     columns : Integer
     columns self = self.opencv_mat.cols
 
@@ -154,10 +175,16 @@ type Matrix
        ### Get the number of channels in this matrix.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Matrix
 
-             example_channels = Examples.matrix.channels
+             matrix = Matrix.zeros rows=2 columns=2 channels=3
+             example_channels = matrix.channels
        ```
+
+       Returns an Integer
+
+             3
+
     channels : Integer
     channels self = self.opencv_mat.channels
 
@@ -174,10 +201,16 @@ type Matrix
        ### Get the value at the specified row and column.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Matrix
 
-             example_get = Examples.matrix.get 0 0
+             matrix = Matrix.identity rows=2 columns=2
+             example_get = matrix.get 0 0
        ```
+
+       Returns a Vector
+
+             [1.0]
+
     get : Integer -> Integer -> Vector ! Matrix_Error
     get self row column =
         if (row < 0) || (row >= self.rows) then Error.throw (Matrix_Error.Index_Out_Of_Bounds self.rows self.columns row) else
@@ -203,6 +236,9 @@ type Matrix
 
              example_reshape = Matrix.from_vector [0, 0, 0] . reshape rows=3 channels=1
        ```
+
+       Returns a Matrix
+
     reshape : Integer -> Integer -> Matrix
     reshape self rows channels=Nothing =
         case channels of
@@ -230,26 +266,36 @@ type Matrix
        ### Add 1 to each element of the matrix.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Matrix
 
-             example_plus = Examples.matrix + 1
+             matrix = Matrix.identity rows=2 columns=2
+             example_plus = matrix + 1
        ```
+
+       Returns a Matrix
 
        ### Add 100 to the first channel of the matrix.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Matrix
 
-             example_plus = Examples.matrix + [100]
+             matrix = Matrix.zeros rows=2 columns=2 channels=3
+             example_plus = matrix + [100]
        ```
+
+       Returns a Matrix
 
        ### Add two matrices.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Matrix
 
-             example_plus = Examples.matrix + Examples.matrix
+             matrix = Matrix.identity rows=2 columns=2
+             example_plus = matrix + matrix
        ```
+
+       Returns a Matrix
+
     + : (Number | Vector | Matrix) -> Matrix ! Matrix_Error
     + self value = Panic.recover Any (core_op self.opencv_mat value (Java_Matrix.add _ _ _)) . catch core_op_handler
 
@@ -275,26 +321,36 @@ type Matrix
        ### Subtract 1 from each element of the matrix.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Matrix
 
-             example_minus = Examples.matrix - 1
+             matrix = Matrix.ones rows=2 columns=2
+             example_minus = matrix - 1
        ```
+
+       Returns a Matrix
 
        ### Subtract 100 from the second channel of the matrix.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Matrix
 
-             example_minus = Examples.matrix - [0, 100, 0, 0]
+             matrix = Matrix.ones rows=2 columns=2 channels=4
+             example_minus = matrix - [0, 100, 0, 0]
        ```
+
+       Returns a Matrix
 
        ### Subtract two matrices.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Matrix
 
-             example_minus = Examples.matrix - Examples.matrix
+             matrix = Matrix.identity rows=2 columns=2
+             example_minus = matrix - matrix
        ```
+
+       Returns a Matrix
+
     - : (Number | Vector | Matrix) -> Matrix ! Matrix_Error
     - self value = Panic.recover Any (core_op self.opencv_mat value (Java_Matrix.subtract _ _ _)) . catch core_op_handler
 
@@ -320,32 +376,47 @@ type Matrix
        ### Multiply each channel of the matrix by 2.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Matrix
 
-             example_mul = Examples.matrix * 2
+             matrix = Matrix.identity rows=2 columns=2
+             example_mul = matrix * 2
        ```
+
+       Returns a Matrix
 
        ### Multiply first channel of the matrix by 2, and second channel by 4.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Matrix
 
-             example_mul = Examples.matrix * [2, 4, 1, 1]
+             matrix = Matrix.ones rows=2 columns=2 channels=4
+             example_mul = matrix * [2, 4, 1, 1]
        ```
+
+       Returns a Matrix
 
        ### Multiply first channel of the matrix by 2, and zero the rest of the
          channels.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Matrix
 
-             example_mul = Examples.matrix * [2]
+             matrix = Matrix.ones rows=2 columns=2 channels=3
+             example_mul = matrix * [2]
        ```
+
+       Returns a Matrix
 
        ### Multiply two matrices.
        ```
-             m * m
+             from Standard.Image import Matrix
+
+             matrix = Matrix.identity rows=2 columns=2
+             example_mul = matrix * matrix
        ```
+
+       Returns a Matrix
+
     * : (Number | Vector | Matrix) -> Matrix ! Matrix_Error
     * self value = Panic.recover Any (core_op self.opencv_mat value (Java_Matrix.multiply _ _ _)) . catch core_op_handler
 
@@ -370,26 +441,36 @@ type Matrix
        ### Divide each channel of the matrix by 2.
 
        ```
-              import Standard.Examples
+              from Standard.Image import Matrix
 
-              example_div = Examples.matrix / 2
+              matrix = Matrix.identity rows=2 columns=2
+              example_div = matrix / 2
        ```
+
+       Returns a Matrix
 
        ### Divide first channel of the matrix by 2, and second channel by 4.
 
        ```
-              import Standard.Examples
+              from Standard.Image import Matrix
 
-              example_div = Examples.matrix / [2, 4, 1, 1]
+              matrix = Matrix.ones rows=2 columns=2 channels=4
+              example_div = matrix / [2, 4, 1, 1]
        ```
+
+       Returns a Matrix
 
        ### Divide two matrices.
 
        ```
-              import Standard.Examples
+              from Standard.Image import Matrix
 
-              example_div = Examples.matrix / Examples.matrix
+              matrix = Matrix.ones rows=2 columns=2
+              example_div = matrix / matrix
        ```
+
+       Returns a Matrix
+
     / : (Number | Vector | Matrix) -> Matrix ! Matrix_Error
     / self value = Panic.recover Any (core_op self.opencv_mat value (Java_Matrix.divide _ _ _)) . catch core_op_handler
 
@@ -413,6 +494,8 @@ type Matrix
              example_normalize = Matrix.from_vector [0, 1, 2, 3, 4] . normalize
        ```
 
+       Returns a Matrix
+
        ### Normalize a matrix of ones.
 
        ```
@@ -421,6 +504,8 @@ type Matrix
              example_normalize = Matrix.ones 2 3 . normalize
        ```
 
+       Returns a Matrix
+
        ### Normalize an identity matrix.
 
        ```
@@ -428,6 +513,9 @@ type Matrix
 
              example_normalize = Matrix.identity 3 3 . normalize
        ```
+
+       Returns a Matrix
+
     normalize : Number -> Number -> Matrix
     normalize self min_value=0.0 max_value=1.0 =
         Matrix.Value (Java_Matrix.normalize self.opencv_mat min_value max_value)
@@ -442,10 +530,14 @@ type Matrix
        ### Convert a matrix to an image.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Matrix
 
-             example_to_image = Examples.matrix.to_image
+             matrix = Matrix.identity rows=2 columns=2
+             example_to_image = matrix.to_image
        ```
+
+       Returns an Image
+
     to_image : Image
     to_image self = Image.from_vector self.normalize.to_vector self.rows self.channels
 
@@ -459,10 +551,16 @@ type Matrix
        ### Convert a matrix to a vector.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Matrix
 
-             example_to_vector = Examples.matrix.to_vector
+             matrix = Matrix.identity rows=2 columns=2
+             example_to_vector = matrix.to_vector
        ```
+
+       Returns a Vector
+
+             [1.0, 0.0, 0.0, 1.0]
+
     to_vector : Vector
     to_vector self =
         arr = Java_Matrix.to_vector self.opencv_mat
@@ -477,9 +575,10 @@ type Matrix
        ### Convert a matrix to a JavaScript object.
 
        ```
-             import Standard.Examples
+             from Standard.Image import Matrix
 
-             example_to_json = Examples.matrix.to_js_object
+             matrix = Matrix.identity rows=2 columns=2
+             example_to_json = matrix.to_js_object
        ```
     to_js_object : Text
     to_js_object self = self.opencv_mat.to_text

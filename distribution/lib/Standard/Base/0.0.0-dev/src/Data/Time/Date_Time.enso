@@ -58,8 +58,11 @@ type Date_Time
        ### The start of the Enso epoch
        ```
        start = Date_Time.enso_epoch_start
-       # → 1582-10-15 00:00:00Z[UTC]
        ```
+
+       Returns a Date_Time
+
+             1582-10-15 00:00:00
 
        ## Remarks
 
@@ -87,8 +90,12 @@ type Date_Time
        ### The current date and time
        ```
        time = Date_Time.now
-       # → e.g. 2026-11-15 10:30:15.123
        ```
+
+       Returns a Date_Time, such as
+
+             2027-01-01 14:40:08.766
+
     now -> Date_Time = Date_Helpers.date_time_now
 
     ## ---
@@ -122,27 +129,40 @@ type Date_Time
        ### A date-time from its parts
        ```
        time = Date_Time.new 2020 12 23 11 45 zone=Time_Zone.utc
-       # → 2020-12-23 11:45:00Z[UTC]
        ```
+
+       Returns a Date_Time
+
+             2020-12-23 11:45:00
 
        ### The start of a year
        ```
        time = Date_Time.new 1970 zone=Time_Zone.utc
-       # → 1970-01-01 00:00:00Z[UTC]
        ```
+
+       Returns a Date_Time
+
+             1970-01-01 00:00:00
 
        ### A time with a fraction of a second
        ```
        time = Date_Time.new 2020 12 23 11 45 30 millisecond=250 zone=Time_Zone.utc
-       # → 2020-12-23 11:45:30.25Z[UTC]
        ```
+
+       Returns a Date_Time
+
+             2020-12-23 11:45:30.25
 
        ### A date that does not exist
        ```
        time = Date_Time.new 2020 2 30
        result = time.catch Any _-> "not a date"
-       # → "not a date"
        ```
+
+       Returns a Text
+
+             "not a date"
+
     @year (Widget.Numeric_Input)
     @month (Widget.Numeric_Input minimum=1 maximum=12)
     @day make_day_picker
@@ -179,45 +199,66 @@ type Date_Time
        ### Parse a UTC date-time
        ```
        time = Date_Time.parse "2020-10-01T04:11:12Z"
-       # → 2020-10-01 04:11:12Z
        ```
+
+       Returns a Date_Time
+
+             2020-10-01 04:11:12[Z]
 
        ### Parse a date-time with an offset
        ```
        time = Date_Time.parse "2020-10-01T04:11:12-04:00"
-       # → 2020-10-01 04:11:12-04:00
        ```
+
+       Returns a Date_Time
+
+             2020-10-01 04:11:12[-04:00]
 
        ### Parse a date-time with an offset and a timezone
        ```
        time = Date_Time.parse "2020-10-01T04:11:12-04:00[America/New_York]"
-       # → 2020-10-01 04:11:12-04:00[America/New_York]
        ```
+
+       Returns a Date_Time
+
+             2020-10-01 04:11:12[America/New_York]
 
        ### Parse a date-time with a fraction of a second
        ```
        time = Date_Time.parse "2020-10-01T04:11:12.177528-04:00"
-       # → 2020-10-01 04:11:12.177528-04:00
        ```
+
+       Returns a Date_Time
+
+             2020-10-01 04:11:12.177[-04:00]
 
        ### Parse a date-time with a custom format
        ```
        time = Date_Time.parse "2020-05-06 04:30:20" "yyyy-MM-dd HH:mm:ss"
-       # → 2020-05-06 04:30:20
        ```
+
+       Returns a Date_Time
+
+             2020-05-06 04:30:20
 
        ### Parse a date-time with words in it
        ```
        time = Date_Time.parse "06 of May 2020 at 04:30AM" "dd 'of' MMMM yyyy 'at' hh:mma"
-       # → 2020-05-06 04:30:00
        ```
+
+       Returns a Date_Time
+
+             2020-05-06 04:30:00
 
        ### Fall back to the current time when the text is not a date-time
        ```
        parsed = Date_Time.parse "2020-10-01"
        time = parsed.catch Any _-> Date_Time.now
-       # → e.g. 2026-11-15 10:30:15.123
        ```
+
+       Returns a Date_Time, such as
+
+             2027-01-01 14:40:08.878
 
        ## Remarks
 
@@ -300,8 +341,12 @@ type Date_Time
        ### A date-time from a Unix timestamp
        ```
        time = Date_Time.from_unix_epoch_seconds 1601587200
-       # → 2020-10-01 21:20:00Z[UTC]
        ```
+
+       Returns a Date_Time
+
+             2020-10-01 21:20:00
+
     from_unix_epoch_seconds (seconds : Integer) (nanoseconds : Integer = 0) -> Date_Time =
         unix_epoch_start + Duration.new seconds=seconds nanoseconds=nanoseconds
 
@@ -319,8 +364,12 @@ type Date_Time
        ### A date-time from a Unix timestamp in milliseconds
        ```
        time = Date_Time.from_unix_epoch_milliseconds 1601587200000
-       # → 2020-10-01 21:20:00Z[UTC]
        ```
+
+       Returns a Date_Time
+
+             2020-10-01 21:20:00
+
     from_unix_epoch_milliseconds (milliseconds : Integer) -> Date_Time =
         unix_epoch_start + Duration.new milliseconds=milliseconds
 
@@ -335,8 +384,12 @@ type Date_Time
        ```
        time = Date_Time.new 2020 12 23 11 45 30
        year = time.year
-       # → 2020
        ```
+
+       Returns an Integer
+
+             2020
+
     year self -> Integer = Date_Helpers.date_time_year self
 
     ## ---
@@ -350,8 +403,12 @@ type Date_Time
        ```
        time = Date_Time.new 2020 12 23 11 45 30
        month = time.month
-       # → 12
        ```
+
+       Returns an Integer
+
+             12
+
     month self -> Integer = Date_Helpers.date_time_month self
 
     ## ---
@@ -365,8 +422,12 @@ type Date_Time
        ```
        time = Date_Time.new 2020 12 23 11 45 30
        day = time.day
-       # → 23
        ```
+
+       Returns an Integer
+
+             23
+
     day self -> Integer = Date_Helpers.date_time_day self
 
     ## ---
@@ -380,8 +441,12 @@ type Date_Time
        ```
        time = Date_Time.new 2020 12 23 11 45 30
        hour = time.hour
-       # → 11
        ```
+
+       Returns an Integer
+
+             11
+
     hour self -> Integer = Date_Helpers.date_time_hour self
 
     ## ---
@@ -395,8 +460,12 @@ type Date_Time
        ```
        time = Date_Time.new 2020 12 23 11 45 30
        minute = time.minute
-       # → 45
        ```
+
+       Returns an Integer
+
+             45
+
     minute self -> Integer = Date_Helpers.date_time_minute self
 
     ## ---
@@ -410,8 +479,12 @@ type Date_Time
        ```
        time = Date_Time.new 2020 12 23 11 45 30
        second = time.second
-       # → 30
        ```
+
+       Returns an Integer
+
+             30
+
     second self -> Integer = Date_Helpers.date_time_second self
 
     ## ---
@@ -425,8 +498,12 @@ type Date_Time
        ```
        time = Date_Time.new 2020 12 23 11 45 30 millisecond=250
        millisecond = time.millisecond
-       # → 250
        ```
+
+       Returns an Integer
+
+             250
+
     millisecond self -> Integer = Date_Helpers.date_time_millisecond self
 
     ## ---
@@ -440,8 +517,12 @@ type Date_Time
        ```
        time = Date_Time.new 2020 12 23 11 45 30 millisecond=250 microsecond=125
        microsecond = time.microsecond
-       # → 125
        ```
+
+       Returns an Integer
+
+             125
+
     microsecond self -> Integer = Date_Helpers.date_time_microsecond self
 
     ## ---
@@ -459,15 +540,22 @@ type Date_Time
        ```
        time = Date_Time.new 2020 12 23 11 45 30 millisecond=250 microsecond=125 nanosecond=7
        nanosecond = time.nanosecond
-       # → 7
        ```
+
+       Returns an Integer
+
+             7
 
        ### The whole fraction of a second, in nanoseconds
        ```
        time = Date_Time.new 2020 12 23 11 45 30 millisecond=250 microsecond=125 nanosecond=7
        nanoseconds = time.nanosecond include_milliseconds=True
-       # → 250125007
        ```
+
+       Returns an Integer
+
+             250125007
+
     nanosecond self include_milliseconds:Boolean=False -> Integer =
         Date_Helpers.date_time_nanosecond self include_milliseconds
 
@@ -482,8 +570,12 @@ type Date_Time
        ```
        time = Date_Time.new 2020 12 23 11 45 zone=Time_Zone.utc
        zone = time.zone
-       # → UTC
        ```
+
+       Returns a Time_Zone
+
+             UTC
+
     zone self -> Time_Zone = Date_Helpers.date_time_zone self
 
     ## ---
@@ -497,8 +589,12 @@ type Date_Time
        ```
        time = Date_Time.new 2020 10 1 zone=Time_Zone.utc
        seconds = time.to_unix_epoch_seconds
-       # → 1601510400
        ```
+
+       Returns an Integer
+
+             1601510400
+
     to_unix_epoch_seconds self -> Integer =
         (Duration.between unix_epoch_start self).total_seconds.floor
 
@@ -513,8 +609,12 @@ type Date_Time
        ```
        time = Date_Time.new 2020 10 1 zone=Time_Zone.utc
        milliseconds = time.to_unix_epoch_milliseconds
-       # → 1601510400000
        ```
+
+       Returns an Integer
+
+             1601510400000
+
     to_unix_epoch_milliseconds self -> Integer =
         (Duration.between unix_epoch_start self).total_milliseconds.floor
 
@@ -529,8 +629,12 @@ type Date_Time
        ```
        time = Date_Time.new 1582 10 16 zone=Time_Zone.utc
        seconds = time.to_enso_epoch_seconds
-       # → 86400
        ```
+
+       Returns an Integer
+
+             86400
+
     to_enso_epoch_seconds self -> Integer =
         (Duration.between Date_Time.enso_epoch_start self).total_seconds.floor
 
@@ -545,8 +649,12 @@ type Date_Time
        ```
        time = Date_Time.new 1582 10 16 zone=Time_Zone.utc
        milliseconds = time.to_enso_epoch_milliseconds
-       # → 86400000
        ```
+
+       Returns an Integer
+
+             86400000
+
     to_enso_epoch_milliseconds self -> Integer =
         (Duration.between Date_Time.enso_epoch_start self).total_milliseconds.floor
 
@@ -561,8 +669,12 @@ type Date_Time
        ```
        time = Date_Time.new 2020 12 23 11 45 30
        time_of_day = time.time_of_day
-       # → 11:45:30
        ```
+
+       Returns a Time_Of_Day
+
+             11:45:30
+
     time_of_day self -> Time_Of_Day =
         Date_Helpers.date_time_of_day self
 
@@ -583,15 +695,21 @@ type Date_Time
        ```
        time = Date_Time.new 2021 1 1 11 45
        week = time.week_of_year
-       # → 53
        ```
+
+       Returns an Integer
+
+             53
 
        ### The week of the same date-time in the US
        ```
        time = Date_Time.new 2021 1 1 11 45
        week = time.week_of_year Locale.us
-       # → 1
        ```
+
+       Returns an Integer
+
+             1
 
        ## Remarks
 
@@ -620,15 +738,22 @@ type Date_Time
        ```
        time = Date_Time.new 2000 3 1
        is_leap = time.is_leap_year
-       # → True
        ```
+
+       Returns a Boolean
+
+             True
 
        ### A century that is not a leap year
        ```
        time = Date_Time.new 1900 3 1
        is_leap = time.is_leap_year
-       # → False
        ```
+
+       Returns a Boolean
+
+             False
+
     is_leap_year self -> Boolean = self.date.is_leap_year
 
     ## ---
@@ -643,15 +768,22 @@ type Date_Time
        ```
        time = Date_Time.new 2020 3 1
        days = time.length_of_year
-       # → 366
        ```
+
+       Returns an Integer
+
+             366
 
        ### The length of an ordinary year
        ```
        time = Date_Time.new 2021 3 1
        days = time.length_of_year
-       # → 365
        ```
+
+       Returns an Integer
+
+             365
+
     length_of_year self -> Integer = ensure_in_epoch self <| self.date.length_of_year
 
     ## ---
@@ -666,8 +798,12 @@ type Date_Time
        ```
        time = Date_Time.new 2000 1 1
        century = time.century
-       # → 20
        ```
+
+       Returns an Integer
+
+             20
+
     century self -> Integer = self.date.century
 
     ## ---
@@ -681,8 +817,12 @@ type Date_Time
        ```
        time = Date_Time.new 2020 12 23 11 45 30
        quarter = time.quarter
-       # → 4
        ```
+
+       Returns an Integer
+
+             4
+
     quarter self -> Integer = Time_Utils.get_field_as_zoneddatetime self IsoFields.QUARTER_OF_YEAR
 
     ## ---
@@ -697,8 +837,12 @@ type Date_Time
        ```
        time = Date_Time.new 2020 2 10
        days = time.length_of_month
-       # → 29
        ```
+
+       Returns an Integer
+
+             29
+
     length_of_month self -> Integer = ensure_in_epoch self <| self.date.length_of_month
 
     ## ---
@@ -712,8 +856,12 @@ type Date_Time
        ```
        time = Date_Time.new 2020 12 23 11 45 30
        first = time.first_of_month
-       # → 2020-12-01
        ```
+
+       Returns a Date
+
+             2020-12-01
+
     first_of_month self -> Date =
         Time_Utils.first_of_month self
 
@@ -728,8 +876,12 @@ type Date_Time
        ```
        time = Date_Time.new 2020 2 10 11 45
        last = time.end_of_month
-       # → 2020-02-29
        ```
+
+       Returns a Date
+
+             2020-02-29
+
     end_of_month self -> Date =
         Time_Utils.end_of_month self
 
@@ -743,8 +895,12 @@ type Date_Time
        ```
        time = Date_Time.new 2020 12 31 11 45
        day = time.day_of_year
-       # → 366
        ```
+
+       Returns an Integer
+
+             366
+
     day_of_year self -> Integer = Time_Utils.get_field_as_zoneddatetime self ChronoField.DAY_OF_YEAR
 
     ## ---
@@ -759,8 +915,12 @@ type Date_Time
        ```
        time = Date_Time.new 2020 12 23 11 45
        day = time.day_of_week
-       # → Wednesday
        ```
+
+       Returns a Day_Of_Week
+
+             Day_Of_Week.Wednesday
+
     day_of_week self -> Day_Of_Week =
         ensure_in_epoch self <|
             Day_Of_Week.from (Time_Utils.get_field_as_zoneddatetime self ChronoField.DAY_OF_WEEK) Day_Of_Week.Monday
@@ -781,15 +941,22 @@ type Date_Time
        ```
        time = Date_Time.new 2020 12 23 11 45 30 zone=Time_Zone.utc
        start = time.start_of Date_Period.Quarter
-       # → 2020-10-01 00:00:00Z[UTC]
        ```
+
+       Returns a Date_Time
+
+             2020-10-01 00:00:00
 
        ### The start of the hour
        ```
        time = Date_Time.new 2020 12 23 11 45 30 zone=Time_Zone.utc
        start = time.start_of Time_Period.Hour
-       # → 2020-12-23 11:00:00Z[UTC]
        ```
+
+       Returns a Date_Time
+
+             2020-12-23 11:00:00
+
     @period make_date_time_period_selector
     start_of self (period : Date_Period | Time_Period = Date_Period.Month) -> Date_Time =
         adjusted = period.adjust_start self
@@ -814,15 +981,22 @@ type Date_Time
        ```
        time = Date_Time.new 2020 12 23 11 45 30 zone=Time_Zone.utc
        last = time.end_of Date_Period.Month
-       # → 2020-12-31 23:59:59.999999999Z[UTC]
        ```
+
+       Returns a Date_Time
+
+             2020-12-31 23:59:59.999
 
        ### The end of the hour
        ```
        time = Date_Time.new 2020 12 23 11 45 30 zone=Time_Zone.utc
        last = time.end_of Time_Period.Hour
-       # → 2020-12-23 11:59:59.999999999Z[UTC]
        ```
+
+       Returns a Date_Time
+
+             2020-12-23 11:59:59.999
+
     @period make_date_time_period_selector
     end_of self (period : Date_Period | Time_Period = Date_Period.Month) -> Date_Time =
         adjusted = period.adjust_end self
@@ -842,8 +1016,12 @@ type Date_Time
        ```
        time = Date_Time.new 2020 12 23 11 45 30
        date = time.date
-       # → 2020-12-23
        ```
+
+       Returns a Date
+
+             2020-12-23
+
     date self -> Date = Date_Helpers.date_time_date self
 
     ## ---
@@ -861,8 +1039,12 @@ type Date_Time
        ```
        time = Date_Time.new 2020 1 1 12 zone=Time_Zone.utc
        local = time.at_time_zone (Time_Zone.new -4)
-       # → 2020-01-01 08:00:00-04:00
        ```
+
+       Returns a Date_Time
+
+             2020-01-01 08:00:00[-04:00]
+
     at_time_zone self (zone : Time_Zone) -> Date_Time =
         Time_Utils.with_zone_same_instant self zone
 
@@ -882,8 +1064,12 @@ type Date_Time
        ```
        time = Date_Time.new 2020 1 1 12 zone=Time_Zone.utc
        local = time.set_time_zone (Time_Zone.new -4)
-       # → 2020-01-01 12:00:00-04:00
        ```
+
+       Returns a Date_Time
+
+             2020-01-01 12:00:00[-04:00]
+
     set_time_zone self (zone : Time_Zone) -> Date_Time =
         Time_Utils.with_zone_same_local self zone
 
@@ -899,8 +1085,12 @@ type Date_Time
        ```
        time = Date_Time.new 2020 6 1 12 zone=(Time_Zone.parse "Europe/Moscow")
        utc = time.to_utc
-       # → 2020-06-01 09:00:00Z[UTC]
        ```
+
+       Returns a Date_Time
+
+             2020-06-01 09:00:00
+
     to_utc self -> Date_Time =
         self.at_time_zone Time_Zone.utc
 
@@ -923,15 +1113,22 @@ type Date_Time
        ```
        time = Date_Time.new 2020 12 23 11 45
        quarter = time.date_part Date_Period.Quarter
-       # → 4
        ```
+
+       Returns an Integer
+
+             4
 
        ### The minute of a date-time
        ```
        time = Date_Time.new 2020 12 23 11 45
        minute = time.date_part Time_Period.Minute
-       # → 45
        ```
+
+       Returns an Integer
+
+             45
+
     @period make_date_time_period_selector
     date_part self (period : Date_Period | Time_Period) -> Integer =
         case period of
@@ -966,16 +1163,23 @@ type Date_Time
        time = Date_Time.new 2020 1 1 zone=Time_Zone.utc
        finish = Date_Time.new 2020 12 23 zone=Time_Zone.utc
        months = time.date_diff finish Date_Period.Month
-       # → 11
        ```
+
+       Returns an Integer
+
+             11
 
        ### The whole hours between two date-times
        ```
        time = Date_Time.new 2020 12 23 8 30 zone=Time_Zone.utc
        finish = Date_Time.new 2020 12 23 17 15 zone=Time_Zone.utc
        hours = time.date_diff finish Time_Period.Hour
-       # → 8
        ```
+
+       Returns an Integer
+
+             8
+
     @period make_date_time_period_selector
     date_diff self (end : Date_Time) (period : Date_Period | Time_Period) -> Integer = ensure_in_epoch self <|
         Time_Utils.unit_datetime_difference period.to_java_unit self end
@@ -998,15 +1202,22 @@ type Date_Time
        ```
        time = Date_Time.new 2020 1 31 11 45 zone=Time_Zone.utc
        shifted = time.date_add 1 Date_Period.Month
-       # → 2020-02-29 11:45:00Z[UTC]
        ```
+
+       Returns a Date_Time
+
+             2020-02-29 11:45:00
 
        ### Three hours earlier
        ```
        time = Date_Time.new 2020 1 1 1 30 zone=Time_Zone.utc
        shifted = time.date_add -3 Time_Period.Hour
-       # → 2019-12-31 22:30:00Z[UTC]
        ```
+
+       Returns a Date_Time
+
+             2019-12-31 22:30:00
+
     @period make_date_time_period_selector
     date_add self (amount : Integer) (period : Date_Period | Time_Period) -> Date_Time = ensure_in_epoch self <|
         Time_Utils.unit_datetime_add period.to_java_unit self amount
@@ -1028,15 +1239,22 @@ type Date_Time
        ```
        time = Date_Time.new 2020 zone=Time_Zone.utc
        later = time + (Period.new years=15) + (Duration.new hours=3)
-       # → 2035-01-01 03:00:00Z[UTC]
        ```
+
+       Returns a Date_Time
+
+             2035-01-01 03:00:00
 
        ### Add a quarter
        ```
        time = Date_Time.new 2020 zone=Time_Zone.utc
        later = time + Date_Period.Quarter
-       # → 2020-04-01 00:00:00Z[UTC]
        ```
+
+       Returns a Date_Time
+
+             2020-04-01 00:00:00
+
     @amount (make_date_time_period_selector include_custom=True)
     + self (amount : Duration | Period | Time_Period | Date_Period) -> Date_Time ! Time_Error =
         case amount of
@@ -1069,16 +1287,22 @@ type Date_Time
        ```
        time = Date_Time.new 2020 2 3 11 45 zone=Time_Zone.utc
        later = time.add_work_days 5
-       # → 2020-02-10 11:45:00Z[UTC]
        ```
+
+       Returns a Date_Time
+
+             2020-02-10 11:45:00
 
        ### Skipping a holiday
        ```
        time = Date_Time.new 2020 2 3 11 45 zone=Time_Zone.utc
        holidays = [Date.new 2020 2 5]
        later = time.add_work_days 5 holidays
-       # → 2020-02-11 11:45:00Z[UTC]
        ```
+
+       Returns a Date_Time
+
+             2020-02-11 11:45:00
 
        ## Remarks
 
@@ -1113,15 +1337,22 @@ type Date_Time
        ```
        time = Date_Time.new 2020 zone=Time_Zone.utc
        earlier = time - (Period.new years=1 months=9) - (Duration.new hours=5)
-       # → 2018-03-31 19:00:00Z[UTC]
        ```
+
+       Returns a Date_Time
+
+             2018-03-31 19:00:00
 
        ### Subtract a quarter
        ```
        time = Date_Time.new 2020 zone=Time_Zone.utc
        earlier = time - Date_Period.Quarter
-       # → 2019-10-01 00:00:00Z[UTC]
        ```
+
+       Returns a Date_Time
+
+             2019-10-01 00:00:00
+
     @amount (make_date_time_period_selector include_custom=True)
     - self (amount : Duration | Period | Time_Period | Date_Period) -> Date_Time ! Time_Error =
         result = case amount of
@@ -1203,30 +1434,42 @@ type Date_Time
        ```
        time = Date_Time.new 2020 10 8 16 41 13 zone=Time_Zone.utc
        text = time.format "d MMMM yyyy h:mm a"
-       # → "8 October 2020 4:41 PM"
        ```
+
+       Returns a Text
+
+             "8 October 2020 4:41 PM"
 
        ### Format a date-time with a short weekday and month
        ```
        time = Date_Time.new 2020 10 8 16 41 13 zone=Time_Zone.utc
        text = time.format "ddd MMM d (HH:mm)"
-       # → "Thu Oct 8 (16:41)"
        ```
+
+       Returns a Text
+
+             "Thu Oct 8 (16:41)"
 
        ### Format a date-time with its offset and zone
        ```
        time = Date_Time.parse "2020-10-08T16:41:13+03:00[Europe/Moscow]"
        text = time.format "yyyy-MM-dd'T'HH:mm:ssZZZZZ'['TT']'"
-       # → "2020-10-08T16:41:13+03:00[Europe/Moscow]"
        ```
+
+       Returns a Text
+
+             "2020-10-08T16:41:13+03:00[Europe/Moscow]"
 
        ### Format a date-time in a particular locale
        ```
        time = Date_Time.new 2020 6 21 16 41 13 zone=Time_Zone.utc
        formatter = Date_Time_Formatter.from "d. MMMM yyyy" (Locale.new "fr")
        text = time.format formatter
-       # → "21. juin 2020"
        ```
+
+       Returns a Text
+
+             "21. juin 2020"
 
        ## Remarks
 
@@ -1296,8 +1539,11 @@ type Date_Time
        time = Date_Time.new 2020 12 23 11 45 zone=Time_Zone.utc
        other = Date_Time.new 2020 12 23 9 15 zone=Time_Zone.utc
        result = time > other
-       # → True
        ```
+
+       Returns a Boolean
+
+             True
 
        ## Remarks
 
@@ -1322,8 +1568,11 @@ type Date_Time
        time = Date_Time.new 2020 12 23 11 45 zone=Time_Zone.utc
        other = Date_Time.new 2020 12 23 11 45 zone=Time_Zone.utc
        result = time >= other
-       # → True
        ```
+
+       Returns a Boolean
+
+             True
 
        ## Remarks
 
@@ -1348,8 +1597,11 @@ type Date_Time
        time = Date_Time.new 2020 12 23 11 45 zone=Time_Zone.utc
        other = Date_Time.new 2020 12 23 9 15 zone=Time_Zone.utc
        result = time < other
-       # → False
        ```
+
+       Returns a Boolean
+
+             False
 
        ## Remarks
 
@@ -1374,8 +1626,11 @@ type Date_Time
        time = Date_Time.new 2020 12 23 11 45 zone=Time_Zone.utc
        other = Date_Time.new 2020 12 23 11 45 zone=Time_Zone.utc
        result = time <= other
-       # → True
        ```
+
+       Returns a Boolean
+
+             True
 
        ## Remarks
 

@@ -5,6 +5,7 @@
  * the same.
  */
 import ArgumentRowProvider from '@/components/GraphEditor/ArgumentRowProvider'
+import { itemsDrawn } from '$/providers/openedProjects/graph/argumentRows'
 import { isNodeClick, keepPressUnlessNodeClick } from '@/bindings'
 import DraggableList from '@/components/widgets/DraggableList.vue'
 import SvgIcon from '@/components/SvgIcon.vue'
@@ -24,7 +25,7 @@ const {
   items: Ast.Expression[]
   /** The index of the first item drawn. */
   start?: number
-  /** The most items drawn. */
+  /** How many items are drawn; one more, where it would be the only one missing. */
   limit: number
   showHandles: boolean
   inPopup?: boolean
@@ -41,7 +42,7 @@ const emit = defineEmits<{
 
 const navigator = injectGraphNavigator(true)
 const layout = injectCallRows(true)?.layout
-const drawn = computed(() => items.slice(start, start + limit))
+const drawn = computed(() => items.slice(start, start + itemsDrawn(items.length - start, limit)))
 
 /** The row of an item, for the edges into it. The pop-up has none. */
 function rowOf(item: Ast.Ast): ArgumentRow | undefined {
