@@ -34,10 +34,13 @@ from project.Metadata import Widget
     - `on_problems`: Specifies how to handle any encountered problems.
     - `write_operation`: if `True` (the default), this happens only while
       writing is enabled: press the Write button ▶. If `False`, it also runs
-      while writing is disabled, for real, each time the component runs, unless
-      an input comes from a dry run. It repeats on every run: appending adds
-      the data again, and with `..Backup` the backup soon holds the last run's
-      file, not the original.
+      while writing is disabled, for real, each time the component runs, and
+      writes what its input is while you are designing. An input that was
+      limited for that (a dry run of a write, or rows read with
+      `..In_Design_Mode`) is written as it is, and not whole, though a dry run
+      that can be told from the input is refused. It repeats on every run:
+      appending adds the data again, and with `..Backup` the backup soon holds
+      the last run's file, not the original.
 
    ## Errors
    If a character cannot be converted to a byte, an `Encoding_Error` is raised.
@@ -88,10 +91,13 @@ Text.write self (path : Writable_File) (encoding : Encoding = Encoding.utf_8) (o
     - `on_existing_file`: Specifies how to proceed if the file already exists.
     - `write_operation`: if `True` (the default), this happens only while
       writing is enabled: press the Write button ▶. If `False`, it also runs
-      while writing is disabled, for real, each time the component runs, unless
-      an input comes from a dry run. It repeats on every run: appending adds
-      the data again, and with `..Backup` the backup soon holds the last run's
-      file, not the original.
+      while writing is disabled, for real, each time the component runs, and
+      writes what its input is while you are designing. An input that was
+      limited for that (a dry run of a write, or rows read with
+      `..In_Design_Mode`) is written as it is, and not whole, though a dry run
+      that can be told from the input is refused. It repeats on every run:
+      appending adds the data again, and with `..Backup` the backup soon holds
+      the last run's file, not the original.
 
    ## Examples
    ### Write the UTF-8 bytes of the text "$£§€¢" to a file.

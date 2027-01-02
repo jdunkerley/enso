@@ -306,8 +306,11 @@ type Snowflake_Connection
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run:
-          once the table is there, the next run fails.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run: once the table is there, the next run fails.
 
        ## Errors
         - If a table with the given name already exists, then a
@@ -407,8 +410,11 @@ type Snowflake_Connection
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run,
-          running the statement again.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run, running the statement again.
     execute : Text | SQL_Statement -> Boolean -> Integer
     execute self query write_operation:Boolean=True = Execution_Context.Output.with_write_operation write_operation [query] <|
         self.connection.execute query
@@ -443,8 +449,11 @@ type Snowflake_Connection
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run:
-          without `if_exists`, a second drop fails.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run: without `if_exists`, a second drop fails.
     drop_table : Text -> Boolean -> Boolean -> Nothing
     drop_table self table_name if_exists=False write_operation:Boolean=True = Execution_Context.Output.with_write_operation write_operation [table_name] <|
         self.connection.drop_table table_name if_exists
@@ -459,8 +468,11 @@ type Snowflake_Connection
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run,
-          removing the rows added since.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run, removing the rows added since.
     truncate_table : Text -> Boolean -> Nothing ! Table_Not_Found
     truncate_table self table_name write_operation:Boolean=True = Execution_Context.Output.with_write_operation write_operation [table_name] <|
         self.connection.truncate_table table_name
@@ -485,8 +497,11 @@ type Snowflake_Connection
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run,
-          writing the data link again.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run, writing the data link again.
     @path (File_Browse file_types=[File_Type.Option "DataLink" ["datalink"]] existing_only=False)
     @on_existing_file (Existing_File_Behavior.widget include_backup=False include_append=False)
     save_as_data_link self path:(Enso_File | File) (on_existing_file:Existing_File_Behavior = ..Error) write_operation:Boolean=True = Execution_Context.Output.with_write_operation write_operation [path] <|
@@ -609,8 +624,11 @@ type Snowflake_Connection
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run,
-          downloading the files again.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run, downloading the files again.
 
        ## Returns
        A vector of files that were downloaded or if none were found, the
@@ -651,8 +669,11 @@ type Snowflake_Connection
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run,
-          uploading again.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run, uploading again.
 
        ## Returns
        The name of the uploaded file in the stage.
@@ -693,8 +714,11 @@ type Snowflake_Connection
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run,
-          removing files that were uploaded since.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run, removing files that were uploaded since.
     @stage (make_stage_selector include_home=True)
     remove_from_stage : Identifier -> Text -> Text -> Boolean -> Table ! Stage_Not_Found
     remove_from_stage self stage:Identifier=(Missing_Argument.throw "stage") path:Text=(Missing_Argument.throw "path") pattern:Text="" write_operation:Boolean=True = Execution_Context.Output.with_write_operation write_operation [path, pattern] <|
@@ -781,8 +805,11 @@ type Snowflake_Connection
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run,
-          adding the rows again where they are appended.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run, adding the rows again where they are appended.
     @table_name (make_table_name_selector add_custom=False)
     @stage (make_stage_selector include_home=True)
     @format Snowflake_File_Format.make_format_chooser
@@ -837,8 +864,11 @@ type Snowflake_Connection
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run,
-          adding the rows again where they are appended.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run, adding the rows again where they are appended.
 
        ## Arguments:
        - `table`: The input table to upload.

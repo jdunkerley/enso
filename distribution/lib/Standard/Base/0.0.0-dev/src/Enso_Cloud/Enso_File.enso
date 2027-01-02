@@ -216,7 +216,11 @@ type Enso_File
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run.
 
        ## Returns
        - The file on which it was called.
@@ -249,7 +253,11 @@ type Enso_File
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run.
 
        ## Returns
        - The file on which it was called.
@@ -283,7 +291,11 @@ type Enso_File
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run.
 
        ## Returns
        - A boolean value indicating if the file had the label before the
@@ -318,8 +330,11 @@ type Enso_File
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run,
-          replacing labels that were changed since.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run, replacing labels that were changed since.
 
        ## Returns
        - The file on which it was called.
@@ -344,7 +359,11 @@ type Enso_File
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run.
     create_label : Text -> Color -> Boolean -> Nothing
     create_label (name : Text) (color : Color) write_operation:Boolean=True -> Nothing = Context.Output.with_write_operation write_operation [name, color] <|
         # TODO once cloud also checks for tag existence, if the Write context is enabled we could avoid this check as cloud will do it anyway - then we'll have only one request instead of 2 each time
@@ -609,7 +628,11 @@ type Enso_File
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run.
     create_directory : Boolean -> Enso_File
     create_directory self write_operation:Boolean=True = Context.Output.with_write_operation write_operation [] <|
         if self.exists then self else
@@ -630,8 +653,11 @@ type Enso_File
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run:
-          a second delete fails.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run: a second delete fails.
 
        ## Remarks
 
@@ -664,8 +690,11 @@ type Enso_File
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run,
-          deleting a file that was made again since.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run, deleting a file that was made again since.
     delete_if_exists : Boolean -> Boolean -> Nothing
     delete_if_exists self (recursive : Boolean = False) write_operation:Boolean=True = Context.Output.with_write_operation write_operation [] <|
         r = self.delete recursive
@@ -685,8 +714,11 @@ type Enso_File
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run,
-          copying again.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run, copying again.
     copy_to : File_Like -> Boolean -> Boolean -> Any ! File_Error
     copy_to self (destination : File_Like) (replace_existing : Boolean = False) write_operation:Boolean=True = Context.Output.with_write_operation write_operation [destination] <| Data_Link_Helpers.disallow_links_in_copy self destination <|
         generic_copy self destination replace_existing
@@ -703,8 +735,11 @@ type Enso_File
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run:
-          once the file has moved, the next run fails.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run: once the file has moved, the next run fails.
     move_to : File_Like -> Boolean -> Boolean -> Any ! File_Error
     move_to self (destination : File_Like) (replace_existing : Boolean = False) write_operation:Boolean=True = Context.Output.with_write_operation write_operation [destination] <| Data_Link_Helpers.disallow_links_in_move self destination <|
         # TODO we could have a fast path if Cloud will support renaming files

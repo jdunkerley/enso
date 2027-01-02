@@ -174,8 +174,11 @@ type Generic_JDBC_Connection
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. Set it to `False` for a
-          statement that writes nothing. It repeats on every run.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. Set it to `False` for
+          a statement that writes nothing. It repeats on every run.
 
        ## Returns
        - the row count for a SQL DML statement, or 0 for SQL statements that

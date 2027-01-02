@@ -34,9 +34,12 @@ from project.Internal.Upload.Helpers.Default_Arguments import default_key_column
       Defaults to reporting them as warning.
     - `write_operation`: if `True` (the default), this happens only while
       writing is enabled: press the Write button ▶. If `False`, it also runs
-      while writing is disabled, for real, each time the component runs, unless
-      an input comes from a dry run. It repeats on every run: once the table is
-      there, the next run fails.
+      while writing is disabled, for real, each time the component runs, and
+      writes what its input is while you are designing. An input that was
+      limited for that (a dry run of a write, or rows read with
+      `..In_Design_Mode`) is written as it is, and not whole, though a dry run
+      that can be told from the input is refused. It repeats on every run: once
+      the table is there, the next run fails.
 
    ## Errors
     - If a table with the given name already exists, then a
@@ -93,9 +96,12 @@ Table.select_into_database_table self connection (table_name : Text) primary_key
       encountering non-fatal problems.
     - `write_operation`: if `True` (the default), this happens only while
       writing is enabled: press the Write button ▶. If `False`, it also runs
-      while writing is disabled, for real, each time the component runs, unless
-      an input comes from a dry run. It repeats on every run: appended rows are
-      added again.
+      while writing is disabled, for real, each time the component runs, and
+      writes what its input is while you are designing. An input that was
+      limited for that (a dry run of a write, or rows read with
+      `..In_Design_Mode`) is written as it is, and not whole, though a dry run
+      that can be told from the input is refused. It repeats on every run:
+      appended rows are added again.
 
    ## Errors
     - If `key_columns` are not present in either the source or target tables, a
@@ -169,9 +175,12 @@ Table.update_rows self (source_table : Table = Missing_Argument.throw "source_ta
       many rows.
     - `write_operation`: if `True` (the default), this happens only while
       writing is enabled: press the Write button ▶. If `False`, it also runs
-      while writing is disabled, for real, each time the component runs, unless
-      an input comes from a dry run. It repeats on every run, deleting matching
-      rows added since.
+      while writing is disabled, for real, each time the component runs, and
+      writes what its input is while you are designing. An input that was
+      limited for that (a dry run of a write, or rows read with
+      `..In_Design_Mode`) is written as it is, and not whole, though a dry run
+      that can be told from the input is refused. It repeats on every run,
+      deleting matching rows added since.
 
    ## Examples
    ### Remove students that have graduated from the `students` table.

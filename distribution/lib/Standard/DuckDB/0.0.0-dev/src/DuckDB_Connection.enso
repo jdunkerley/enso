@@ -289,8 +289,12 @@ type DuckDB_Connection
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run:
-          once the table is there, the next run fails unless it is replaced.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run: once the table is there, the next run fails unless it is
+          replaced.
 
        ## Returns
        A `DB_Table` referencing the newly created table.
@@ -335,8 +339,12 @@ type DuckDB_Connection
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run:
-          once the table is there, the next run fails unless it is replaced.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run: once the table is there, the next run fails unless it is
+          replaced.
 
        ## Returns
        A `DB_Table` referencing the newly created table.
@@ -389,8 +397,12 @@ type DuckDB_Connection
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run:
-          once the index is there, the next run fails unless it is replaced.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run: once the index is there, the next run fails unless it is
+          replaced.
 
        ## Returns
        A `DB_Table` referencing the newly created table.
@@ -435,8 +447,12 @@ type DuckDB_Connection
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run:
-          once the index is there, the next run fails unless it is replaced.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run: once the index is there, the next run fails unless it is
+          replaced.
 
        ## Returns
        A `DB_Table` referencing the newly created table.
@@ -491,8 +507,11 @@ type DuckDB_Connection
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run:
-          once the table is there, the next run fails.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run: once the table is there, the next run fails.
 
        ## Errors
         - If a table with the given name already exists, then a
@@ -592,8 +611,11 @@ type DuckDB_Connection
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run,
-          running the statement again.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run, running the statement again.
     execute : Text | SQL_Statement -> Boolean -> Integer
     execute self query write_operation:Boolean=True = Context.Output.with_write_operation write_operation [query] <|
         self.connection.execute query
@@ -610,8 +632,11 @@ type DuckDB_Connection
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run,
-          adding the rows again where they are appended.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run, adding the rows again where they are appended.
 
        ## Arguments:
        - `table`: The input table to upload.
@@ -700,8 +725,11 @@ type DuckDB_Connection
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run:
-          without `if_exists`, a second drop fails.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run: without `if_exists`, a second drop fails.
     drop_table : Text -> Boolean -> Boolean -> Nothing
     drop_table self table_name if_exists=False write_operation:Boolean=True = Context.Output.with_write_operation write_operation [table_name] <|
         if _is_only_in_another_schema self table_name . not then self.connection.drop_table table_name if_exists else
@@ -717,8 +745,11 @@ type DuckDB_Connection
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run,
-          removing the rows added since.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run, removing the rows added since.
     truncate_table : Text -> Boolean -> Nothing ! Table_Not_Found
     truncate_table self table_name write_operation:Boolean=True = Context.Output.with_write_operation write_operation [table_name] <|
         if _is_only_in_another_schema self table_name then Error.throw (Table_Not_Found.Error table_name) else
@@ -770,8 +801,11 @@ type DuckDB_Connection
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run,
-          writing the file again.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run, writing the file again.
 
        ## Returns
        A new DuckDB_Connection connected to the written database.
@@ -818,9 +852,12 @@ type DuckDB_Connection
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run:
-          appending adds the data again, and with `..Backup` the backup soon
-          holds the last run's file, not the original.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run: appending adds the data again, and with `..Backup` the backup
+          soon holds the last run's file, not the original.
 
        ## Returns
        A file pointing at the written file.
@@ -873,8 +910,11 @@ type DuckDB_Connection
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run,
-          writing the file again.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run, writing the file again.
 
        ## Returns
        A file pointing at the written file.

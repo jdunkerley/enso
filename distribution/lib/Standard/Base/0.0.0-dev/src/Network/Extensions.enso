@@ -87,9 +87,12 @@ URI.fetch self (method:HTTP_Method=..Get) headers=[] format=Auto_Detect =
       cannot be determined automatically, a raw HTTP `Response` will be returned.
     - `write_operation`: if `True` (the default), this happens only while
       writing is enabled: press the Write button ▶. If `False`, it also runs
-      while writing is disabled, for real, each time the component runs, unless
-      an input comes from a dry run. It repeats on every run, sending the
-      request again.
+      while writing is disabled, for real, each time the component runs, and
+      writes what its input is while you are designing. An input that was
+      limited for that (a dry run of a write, or rows read with
+      `..In_Design_Mode`) is written as it is, and not whole, though a dry run
+      that can be told from the input is refused. It repeats on every run,
+      sending the request again.
 
    ## Remarks
 

@@ -340,8 +340,11 @@ type DB_Table
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run,
-          writing the data link again.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run, writing the data link again.
     @path (Widget.File_Browse file_types=[File_Type.Option "DataLink" ["datalink"]] existing_only=False)
     @on_existing_file (Existing_File_Behavior.widget include_backup=False include_append=False)
     save_as_data_link self path:(Enso_File | File) on_existing_file:Existing_File_Behavior=..Error write_operation:Boolean=True = Context.Output.with_write_operation write_operation [DB_Table_Implementation.dry_run_marker self, path] <|

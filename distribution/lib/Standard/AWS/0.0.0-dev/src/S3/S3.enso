@@ -179,8 +179,12 @@ head (bucket : Text = Missing_Argument.throw "bucket") key:Text="" credentials:A
        copy_object. This allows for copying objects within S3 without downloading them first, which is more efficient.
     - `write_operation`: if `True` (the default), this happens only while
       writing is enabled: press the Write button ▶. If `False`, it also runs
-      while writing is disabled, for real, each time the component runs, unless
-      an input comes from a dry run. It repeats on every run, uploading again.
+      while writing is disabled, for real, each time the component runs, and
+      writes what its input is while you are designing. An input that was
+      limited for that (a dry run of a write, or rows read with
+      `..In_Design_Mode`) is written as it is, and not whole, though a dry run
+      that can be told from the input is refused. It repeats on every run,
+      uploading again.
 @bucket (Text_Input)
 @key (Text_Input)
 put_object (bucket : Text = Missing_Argument.throw "bucket") (key : Text = Missing_Argument.throw "key") (body:(S3_File | File_Like | Text) = Missing_Argument.throw "body") credentials:AWS_Credential=..Default write_operation:Boolean=True -> S3_File = Context.Output.with_write_operation write_operation [body] <|

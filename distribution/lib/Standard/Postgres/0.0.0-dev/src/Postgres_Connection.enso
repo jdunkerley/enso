@@ -279,8 +279,11 @@ type Postgres_Connection
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run:
-          once the table is there, the next run fails.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run: once the table is there, the next run fails.
 
        ## Errors
         - If a table with the given name already exists, then a
@@ -320,8 +323,11 @@ type Postgres_Connection
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run,
-          adding the rows again where they are appended.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run, adding the rows again where they are appended.
 
        ## Arguments:
        - `table`: The input table to upload.
@@ -446,8 +452,11 @@ type Postgres_Connection
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run,
-          running the statement again.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run, running the statement again.
     execute : Text | SQL_Statement -> Boolean -> Integer
     execute self query write_operation:Boolean=True = Context.Output.with_write_operation write_operation [query] <|
         self.connection.execute query
@@ -482,8 +491,11 @@ type Postgres_Connection
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run:
-          without `if_exists`, a second drop fails.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run: without `if_exists`, a second drop fails.
     drop_table : Text -> Boolean -> Boolean -> Nothing
     drop_table self table_name if_exists=False write_operation:Boolean=True = Context.Output.with_write_operation write_operation [table_name] <|
         self.connection.drop_table table_name if_exists
@@ -498,8 +510,11 @@ type Postgres_Connection
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run,
-          removing the rows added since.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run, removing the rows added since.
     truncate_table : Text -> Boolean -> Nothing ! Table_Not_Found
     truncate_table self table_name write_operation:Boolean=True = Context.Output.with_write_operation write_operation [table_name] <|
         self.connection.truncate_table table_name
@@ -524,8 +539,11 @@ type Postgres_Connection
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run,
-          writing the data link again.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run, writing the data link again.
     @path (File_Browse file_types=[File_Type.Option "DataLink" ["datalink"]] existing_only=False)
     @on_existing_file (Existing_File_Behavior.widget include_backup=False include_append=False)
     save_as_data_link self path:(Enso_File | File) (on_existing_file:Existing_File_Behavior = ..Error) write_operation:Boolean=True = Context.Output.with_write_operation write_operation [path] <|

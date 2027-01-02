@@ -215,8 +215,9 @@ that it is safe to run on every change, so it writes for real, each time.
 - The vector is what the write is made of: where one of them carries the warning
   of a dry run, nothing is written. A method does not see the warnings on its
   `self` (the engine takes them off), so a database table and a file pass
-  `dry_run_marker` for themselves. An in-memory table read from a dry run is not
-  detected.
+  `dry_run_marker` for themselves. What was read into memory from a dry run, or
+  with `..In_Design_Mode`, is not detected and is written as it is, which the
+  help says: a mark on the table would be lost by the next operation on it.
 - A lazy argument must not be evaluated inside the wrapper: wrap only the write
   (`Snowflake_Connection.get_from_stage`).
 - The help has the one sentence about `write_operation`, then how the component

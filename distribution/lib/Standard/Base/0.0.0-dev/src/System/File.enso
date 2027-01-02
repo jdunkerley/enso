@@ -735,7 +735,11 @@ type File
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run.
 
        ## Examples
        ### Create a directory on the file system.
@@ -1009,8 +1013,11 @@ type File
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run:
-          a second delete fails.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run: a second delete fails.
 
        ## Examples
        ### Create a file and then delete it.
@@ -1048,8 +1055,11 @@ type File
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run,
-          copying again.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run, copying again.
     copy_to : File_Like -> Boolean -> Boolean -> Any ! File_Error
     copy_to self (destination : File_Like) (replace_existing : Boolean = False) write_operation:Boolean=True = Context.Output.with_write_operation write_operation [self.dry_run_marker, destination] <| Data_Link_Helpers.disallow_links_in_copy self destination <|
         Context.Output.check_enabled disabled_message="As writing is disabled, cannot copy file. Press the Write button ▶ to perform the operation."
@@ -1073,8 +1083,11 @@ type File
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run:
-          once the file has moved, the next run fails.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run: once the file has moved, the next run fails.
     move_to : File_Like -> Boolean -> Boolean -> Any ! File_Error
     move_to self (destination : File_Like) (replace_existing : Boolean = False) write_operation:Boolean=True = Context.Output.with_write_operation write_operation [self.dry_run_marker, destination] <| Data_Link_Helpers.disallow_links_in_move self destination <|
         Context.Output.check_enabled disabled_message="As writing is disabled, cannot move file. Press the Write button ▶ to perform the operation."
@@ -1102,8 +1115,11 @@ type File
         - `write_operation`: if `True` (the default), this happens only while
           writing is enabled: press the Write button ▶. If `False`, it also
           runs while writing is disabled, for real, each time the component
-          runs, unless an input comes from a dry run. It repeats on every run,
-          deleting a file that was made again since.
+          runs, and writes what its input is while you are designing. An input
+          that was limited for that (a dry run of a write, or rows read with
+          `..In_Design_Mode`) is written as it is, and not whole, though a dry
+          run that can be told from the input is refused. It repeats on every
+          run, deleting a file that was made again since.
 
        ## Examples
        ### Delete a file if it exists on disk.

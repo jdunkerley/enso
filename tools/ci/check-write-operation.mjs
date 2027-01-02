@@ -76,8 +76,9 @@ export const REQUIRED = [
   ...['Connection', 'Postgres_Connection', 'SQLServer_Connection', 'Redshift_Connection']
     .concat('Snowflake_Connection')
     .flatMap((type) => methods(DB_LIBRARIES[type], type, ['save_as_data_link'])),
-  ...['DuckDB_Connection', 'Postgres_Connection', 'Redshift_Connection', 'Snowflake_Connection']
+  ...['DuckDB_Connection', 'Postgres_Connection', 'Redshift_Connection', 'Snowflake_Connection', 'SQLServer_Connection']
     .flatMap((type) => methods(DB_LIBRARIES[type], type, ['bulk_load'])),
+  ...methods(DB_LIBRARIES.SQLServer_Connection, 'SQLServer_Connection', ['create_index']),
   ...methods(DB_LIBRARIES.DuckDB_Connection, 'DuckDB_Connection', [
     'read_file',
     'read_spatial_file',
@@ -131,7 +132,9 @@ const CHECKS_CONTEXT = /Output\.(check_enabled|is_enabled|if_enabled)|write_hand
 export const HELP =
   '`write_operation`: if `True` (the default), this happens only while writing is enabled: ' +
   'press the Write button ▶. If `False`, it also runs while writing is disabled, for real, each ' +
-  'time the component runs, unless an input comes from a dry run.'
+  'time the component runs, and writes what its input is while you are designing. An input that ' +
+  'was limited for that (a dry run of a write, or rows read with `..In_Design_Mode`) is written ' +
+  'as it is, and not whole, though a dry run that can be told from the input is refused.'
 
 const oneLine = (text) => text.replace(/\s+/g, ' ')
 
