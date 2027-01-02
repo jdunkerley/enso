@@ -90,7 +90,8 @@ public final class IntegerType implements StorageType<Long>, NumericType {
   public boolean fits(double value) {
     double min = getMinValue();
     double max = getMaxValue();
-    return value >= min && value <= max;
+    // The largest 64-bit integer is not a double: `max` is 2^63, one past it.
+    return value >= min && (bits == Bits.BITS_64 ? value < max : value <= max);
   }
 
   public boolean fits(BigInteger value) {
