@@ -160,6 +160,11 @@ type Known_Differences
         list.append_vector_range (Known_Difference.refused ["count distinct rows", "median", "percentile", "mode", "first", "first but Nothing", "last", "shortest and longest", "concatenate beside a median", "first and last of ties", "mode of texts in a sorted table", "shortest and longest of ties", "count distinct rows in groups", "median and percentiles of all rows", "values of no rows"] ["SQLite"] not_yet)
         mode_tie = "bug: of values found as often, the database does not take the one the table reaches first."
         list.append (Known_Difference.Value "mode of texts in a sorted table" ["DuckDB"] mode_tie "'a' | 'xxxx' | 3; Nothing | 'w' | 4" "Nothing | 'w' | 1; 'a' | '' | 3")
+        list.append (Known_Difference.Value "mode of texts in a sorted table" ["PostgreSQL"] mode_tie "'a' | 'xxxx' | 3; Nothing | 'w' | 4" "'a' | '' | 3; Nothing | 'w' | 1")
+        ties = "bug: of rows that are as early, the database does not take the one the table has first."
+        list.append (Known_Difference.Value "first and last of ties" ["PostgreSQL"] ties "Nothing | 9 | 4" "Nothing | 4 | 9")
+        unordered = "bug: beside a median, the texts are not joined in the order of the table."
+        list.append (Known_Difference.Value "concatenate beside a median" ["PostgreSQL"] unordered "'a' | 'x,,,xxxx' | 3; Nothing | 'zzz,w' | 2.5" "'a' | 'xxxx,,,x' | 3; Nothing | 'w,zzz' | 2.5")
         list.append_vector_range (Known_Difference.refused ["replace a text, ignoring case", "replace by a column", "reverse([t])", "last_index_of([t], 'p')", "text_cleanse, spaces around", "text_cleanse, letters"] ["SQLite"] not_yet)
         list.append_vector_range (Known_Difference.refused ["product"] ["PostgreSQL", "SQLite", "SQL Server"] not_yet)
 
