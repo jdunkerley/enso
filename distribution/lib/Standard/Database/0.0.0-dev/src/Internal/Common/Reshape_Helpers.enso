@@ -239,7 +239,10 @@ private _pivot source keys name_column names_found aggregates problem_builder =
         name_part = Pair.new name_alias (Aggregate_Column.Group_By name_column)
         value_parts = value_aliases.zip (aggregates.map (_in_row_order source)) Pair.new
         parts = key_parts + [name_part] + value_parts + inner_row_order
-        built = Aggregate_Helper.build_aggregates source.table (keys + [name_column]) parts problem_builder source.row_order
+        # A dialect that builds `First` and `Last` in a subquery of its own takes the columns of the table into it.
+        input = if source.row_order.is_nothing then source.table else
+            source.table.updated_columns source.table.internal_columns+[source.row_order]
+        built = Aggregate_Helper.build_aggregates input (keys + [name_column]) parts problem_builder source.row_order
         # One value that the database cannot aggregate fails the whole, as in memory.
         failed = built.second.find (_.is_a DB_Wrapped_Error) if_missing=Nothing
         if failed.is_nothing.not then Error.throw failed.value else
