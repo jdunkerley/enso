@@ -34,6 +34,7 @@ public class SQLiteColumnFetcherFactory extends ColumnFetcherFactory.DefaultColu
    * warning that the in-memory table gives.
    */
   private static final class IntegerFetcher extends BaseColumnFetcher {
+    private static final Object OVERFLOW = new Object();
     private final BuilderForLong longBuilder;
     private final IntegerType type;
     private final ProblemAggregator problemAggregator;
@@ -52,8 +53,7 @@ public class SQLiteColumnFetcherFactory extends ColumnFetcherFactory.DefaultColu
       if (resultSet.wasNull()) {
         longBuilder.appendNulls(1);
       } else if (isOverflow(value, resultSet)) {
-        overflows++;
-        longBuilder.appendNulls(1);
+        appendOverflow();
       } else {
         longBuilder.appendLong(value);
       }
@@ -62,7 +62,25 @@ public class SQLiteColumnFetcherFactory extends ColumnFetcherFactory.DefaultColu
     @Override
     public Object getValue(ResultSet resultSet) throws SQLException {
       long value = resultSet.getLong(index());
-      return resultSet.wasNull() || isOverflow(value, resultSet) ? null : value;
+      if (resultSet.wasNull()) {
+        return null;
+      }
+      // It is reported only if it is appended: of the rows read so, only the last one is.
+      return isOverflow(value, resultSet) ? OVERFLOW : (Object) value;
+    }
+
+    @Override
+    public void appendValue(Object value) {
+      if (value == OVERFLOW) {
+        appendOverflow();
+      } else {
+        super.appendValue(value);
+      }
+    }
+
+    private void appendOverflow() {
+      overflows++;
+      longBuilder.appendNulls(1);
     }
 
     private boolean isOverflow(long value, ResultSet resultSet) throws SQLException {

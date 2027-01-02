@@ -26,7 +26,8 @@ final class PercentileFunction extends GroupFunction {
   }
 
   @Override
-  void add(Object value) throws SQLException {
+  void add() throws SQLException {
+    var value = value();
     if (!(value instanceof Number number)) {
       throw new IllegalArgumentException("`" + value + "` is not a number.");
     }

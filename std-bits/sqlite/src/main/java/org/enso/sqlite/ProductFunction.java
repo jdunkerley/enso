@@ -1,12 +1,18 @@
 package org.enso.sqlite;
 
-/** {@code enso_product}: exact for whole numbers, which fail where they get too large. */
-final class ProductFunction extends GroupFunction {
-  /** A Long, or a Double from the first value that is one; null before the first value. */
-  private Object product;
+import java.math.BigInteger;
+import java.sql.SQLException;
 
-  /** Whole numbers only grow when they are multiplied, unless one of them is zero. */
-  private boolean isTooLarge;
+/**
+ * {@code enso_product}: exact for whole numbers, which fail where the product is too large for one.
+ * With a float among the values it is the product of floats.
+ */
+final class ProductFunction extends GroupFunction {
+  /** The product of whole numbers; null before the first value. */
+  private BigInteger exact;
+
+  private double approximate;
+  private boolean hasFloat;
 
   ProductFunction() {
     super("enso_product");
@@ -14,39 +20,43 @@ final class ProductFunction extends GroupFunction {
 
   @Override
   void reset() {
-    product = null;
-    isTooLarge = false;
+    exact = null;
+    approximate = 1;
+    hasFloat = false;
   }
 
   @Override
-  void add(Object value) {
-    if (!(value instanceof Number factor)) {
-      throw new IllegalArgumentException("`" + value + "` is not a number.");
+  void add() throws SQLException {
+    if (!(value() instanceof Number factor)) {
+      throw new IllegalArgumentException("`" + text() + "` is not a number.");
     }
-    if (product == null) {
-      product = factor;
-    } else if (product instanceof Long soFar && factor instanceof Long whole) {
-      if (whole == 0) {
-        product = 0L;
-        isTooLarge = false;
-      } else if (!isTooLarge) {
-        try {
-          product = Math.multiplyExact(soFar.longValue(), whole.longValue());
-        } catch (ArithmeticException overflow) {
-          isTooLarge = true;
-        }
-      }
+    approximate *= factor.doubleValue();
+    if (factor instanceof Long whole) {
+      multiply(BigInteger.valueOf(whole));
     } else {
-      product = ((Number) product).doubleValue() * factor.doubleValue();
+      hasFloat = true;
     }
+  }
+
+  private void multiply(BigInteger factor) {
+    if (exact == null) {
+      exact = factor;
+    } else if (exact.bitLength() <= Long.SIZE || factor.signum() == 0) {
+      exact = exact.multiply(factor);
+    }
+    // Otherwise it is too large and stays so, unless a zero comes: no need to let it grow.
   }
 
   @Override
   Object compute() {
-    if (isTooLarge) {
+    if (hasFloat) {
+      return approximate;
+    } else if (exact == null) {
+      return null;
+    } else if (exact.bitLength() >= Long.SIZE) {
       throw new IllegalArgumentException(
           "The product is too large for a whole number. Cast the column to Float first.");
     }
-    return product;
+    return exact.longValue();
   }
 }

@@ -132,7 +132,7 @@ add_specs suite_builder =
             error "enso_regex_match(a, '[')" . should_contain "SQL error: enso_regex_match: `[` is not a valid regular expression: Unclosed character class."
             error "a REGEXP '('" . should_contain "SQL error: regexp: `(` is not a valid regular expression: Unclosed group."
             error "enso_upper(a, '?!')" . should_contain "SQL error: enso_upper: `?!` is not a language, such as `en-GB`."
-            error "enso_upper(CAST(a AS BLOB))" . should_contain "SQL error: enso_upper: It cannot be used with binary data."
+            error "enso_mode(CAST(a AS BLOB))" " GROUP BY a" . should_contain "SQL error: enso_mode: It cannot be used with binary data."
             error "enso_product(a)" " GROUP BY a" . should_contain "SQL error: enso_product: `b` is not a number."
             error "enso_format_number(a, '0')" . should_contain "SQL error: enso_format_number: `b` is not a number."
 
@@ -208,9 +208,32 @@ add_specs suite_builder =
             uploaded.aggregate [] [..Product "a"] . read . at 0 . to_vector . should_equal [large * large]
             uploaded.aggregate [] [..Product "c"] . read . at 0 . to_vector . should_equal [0]
             uploaded.aggregate [] [..Product "f"] . read . at 0 . to_vector . should_equal [Number.positive_infinity]
+            # The product of two of them is 2^63, which is too large, until the last one makes it fit.
+            limit = 4611686018427387904
+            [[limit, 2, -1], [limit, -1, 2], [-1, 2, limit]].each factors->
+                t = upload (Table.new [["x", factors]]) "limit"
+                t.aggregate [] [..Product "x"] . read . at 0 . to_vector . should_equal [-9223372036854775808]
+                data.connection.drop_table "limit"
+            t = upload (Table.new [["x", [large, large, large, large, 0]]]) "zero"
+            t.aggregate [] [..Product "x"] . read . at 0 . to_vector . should_equal [0]
+
             r = uploaded.aggregate [] [..Product "b"] . read
             r.should_fail_with SQL_Error
             r.catch.to_display_text . should_contain "SQL error: enso_product: The product is too large for a whole number. Cast the column to Float first."
+
+        group_builder.specify "binary data in a column of texts is read as a text, as SQLite does" <|
+            data.connection.execute_update "CREATE TEMPORARY TABLE mixed(k INTEGER, t TEXT)"
+            data.connection.execute_update "INSERT INTO mixed VALUES (1, 'é'), (2, x'c3a962'), (3, NULL), (4, x'c3a962')"
+            table = data.connection.query "mixed" . sort "k"
+            column = table.at "t"
+            [[column.upper, ["É", "ÉB"]], [column.lower, ["é", "éb"]], [column.proper, ["É", "Éb"]], [column.reverse, ["é", "bé"]], [column.regex_match "é.", [False, True]]].each pair->
+                pair.first . to_vector . should_equal [pair.second.first, pair.second.second, Nothing, pair.second.second]
+            result = table.aggregate [] [..Mode "t", ..Shortest "t", ..Longest "t"] . read . rows . first . to_vector
+            result.should_equal ["éb", "é", "éb"]
+
+        group_builder.specify "the length of a number is that of the text SQLite writes" <|
+            sql = "SELECT enso_longest(v) AS l, enso_shortest(v) AS s FROM (SELECT 1700000000.5 AS v UNION ALL SELECT 'twelve chars' UNION ALL SELECT '12345678901')"
+            data.connection.query (..Raw_SQL sql) . read . rows . first . to_vector . should_equal ["1700000000.5", "12345678901"]
 
         group_builder.specify "a whole number that is too large is missing, with a warning" <|
             uploaded = upload (Table.new [["x", [1, 9223372036854775807, -9223372036854775807, Nothing]]]) "large"
@@ -220,6 +243,14 @@ add_specs suite_builder =
             warning = Problems.expect_warning Arithmetic_Overflow result
             warning.affected_rows_count . should_equal 2
             warning.to_display_text . should_contain "2 rows encountered integer overflow"
+            # Also when only the last row is read; one that is no overflow has no warning.
+            doubled = uploaded.set (expr "[x] * 2") "r"
+            last = doubled.filter "x" (..Greater 1) . last_row
+            last.at "r" . should_equal Nothing
+            Problems.expect_warning Arithmetic_Overflow last
+            fits = doubled.filter "x" ..Not_Nothing . sort [..Name "x" ..Descending] . filter "x" (..Between 1 1) . last_row
+            fits.at "r" . should_equal 2
+            Problems.assume_no_problems fits
             # The largest and the smallest whole number are there.
             limits = upload (Table.new [["x", [9223372036854775807, -9223372036854775808]]]) "limits" . read
             limits.at "x" . to_vector . should_equal [9223372036854775807, -9223372036854775808]

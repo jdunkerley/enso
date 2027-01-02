@@ -269,14 +269,17 @@ type SQLite_Dialect
        Add an extra cast to adjust the output type of aggregate operations.
        Some DBs do CAST(SUM(x) AS FLOAT) others do SUM(CAST(x AS FLOAT)).
     cast_aggregate_columns self op_kind:Text columns:(Vector Internal_Column) =
-        ## A column of floats may hold whole numbers, and their product would be
-           an exact one, which fails where a float is large enough.
-        as_float (column : Internal_Column) =
+        ## A column of floats may hold whole numbers, whose product would be an
+           exact one that fails where a float is large enough. A column of texts
+           may have a cell with binary data, which is no value for `enso_mode`.
+        input c =
+            column = c:Internal_Column
             value_type = SQLite_Type_Mapping.sql_type_to_value_type column.sql_type_reference.get
-            op_kind == "PRODUCT" && value_type.is_integer.not
-        inputs = columns.map c->
-            expression = (c:Internal_Column).expression
-            if as_float c then SQL_IR_Expression.Operation "CAST" [expression, SQL_IR_Expression.Literal "REAL"] else expression
+            storage_type = if op_kind == "PRODUCT" && value_type.is_integer.not then "REAL" else
+                if op_kind == "MODE" && value_type.is_text then "TEXT" else Nothing
+            if storage_type.is_nothing then column.expression else
+                SQL_IR_Expression.Operation "CAST" [column.expression, SQL_IR_Expression.Literal storage_type]
+        inputs = columns.map input
         self.cast_op_type op_kind columns (SQL_IR_Expression.Operation op_kind inputs)
 
     ## ---

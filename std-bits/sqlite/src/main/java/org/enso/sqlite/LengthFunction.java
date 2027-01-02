@@ -1,5 +1,6 @@
 package org.enso.sqlite;
 
+import java.sql.SQLException;
 import org.enso.base.Text_Utils;
 
 /**
@@ -23,8 +24,8 @@ final class LengthFunction extends GroupFunction {
   }
 
   @Override
-  void add(Object value) {
-    var text = value.toString();
+  void add() throws SQLException {
+    var text = text();
     long textLength = Text_Utils.grapheme_length(text);
     boolean isBetter =
         textLength == length

@@ -1,6 +1,6 @@
 package org.enso.sqlite;
 
-import java.util.ArrayDeque;
+import java.sql.SQLException;
 import java.util.HashMap;
 import java.util.Map;
 import org.enso.base.polyglot.NumericConverter;
@@ -13,8 +13,26 @@ import org.enso.base.polyglot.NumericConverter;
  * give the smallest one too.
  */
 final class ModeFunction extends GroupFunction {
-  /** For each value, the rows that hold it, such as 2 and 2.0, in their order. */
-  private Map<Object, ArrayDeque<Object>> rows;
+  /** How many rows hold a value: as a whole number (2), and as another one (2.0, or a text). */
+  private static final class Seen {
+    private long wholes;
+    private long others;
+
+    private long count() {
+      return wholes + others;
+    }
+
+    private void add(Object value, int rows) {
+      if (value instanceof Long) {
+        wholes += rows;
+      } else {
+        others += rows;
+      }
+    }
+  }
+
+  /** The keys are a String, a Long for every whole number, or a Double. */
+  private Map<Object, Seen> rows;
 
   ModeFunction() {
     super("enso_mode");
@@ -26,31 +44,37 @@ final class ModeFunction extends GroupFunction {
   }
 
   @Override
-  void add(Object value) {
-    rows.computeIfAbsent(key(value), _ -> new ArrayDeque<>()).add(value);
+  void add() throws SQLException {
+    var value = value();
+    rows.computeIfAbsent(key(value), _ -> new Seen()).add(value, 1);
   }
 
   @Override
-  void remove(Object value) {
+  void remove() throws SQLException {
+    var value = value();
     var key = key(value);
-    var equal = rows.get(key);
-    equal.remove();
-    if (equal.isEmpty()) {
+    var seen = rows.get(key);
+    seen.add(value, -1);
+    if (seen.count() == 0) {
       rows.remove(key);
     }
   }
 
   @Override
   Object compute() {
-    ArrayDeque<Object> mostCommon = null;
-    for (var equal : rows.values()) {
-      if (mostCommon == null
-          || equal.size() > mostCommon.size()
-          || (equal.size() == mostCommon.size() && compare(equal.peek(), mostCommon.peek()) < 0)) {
-        mostCommon = equal;
+    Map.Entry<Object, Seen> mostCommon = null;
+    for (var seen : rows.entrySet()) {
+      long difference =
+          mostCommon == null ? 1 : seen.getValue().count() - mostCommon.getValue().count();
+      if (difference > 0 || (difference == 0 && compare(seen.getKey(), mostCommon.getKey()) < 0)) {
+        mostCommon = seen;
       }
     }
-    return mostCommon == null ? null : mostCommon.peek();
+    if (mostCommon == null) {
+      return null;
+    }
+    var isFloat = mostCommon.getKey() instanceof Long && mostCommon.getValue().wholes == 0;
+    return isFloat ? ((Long) mostCommon.getKey()).doubleValue() : mostCommon.getKey();
   }
 
   private static Object key(Object value) {

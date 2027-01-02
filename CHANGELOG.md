@@ -657,7 +657,8 @@
   `First` and `Last` can leave out missing values; `upper`, `lower` and `proper`
   know accents and `ß`; `reverse` and `regex_match` work. A whole number that is
   too large is `Nothing`, with a warning, and no longer the largest one there
-  is.
+  is. These operations use functions of Enso: a query with them runs only
+  through Enso, and an index on `upper(name)` is not used.
 - [Uploading to PostgreSQL is much faster: `select_into_database_table`,
   `update_rows` and the new `bulk_load` use `COPY`. Times are now cut to the
   microsecond, with a warning, rather than rounded.][1317]

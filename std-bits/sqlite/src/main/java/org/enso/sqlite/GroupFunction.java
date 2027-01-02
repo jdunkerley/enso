@@ -24,15 +24,14 @@ abstract class GroupFunction extends Function.Window {
   abstract void reset();
 
   /**
-   * Adds the value of the next row.
+   * Adds the value of the next row, which {@link #value} or {@link #text} gives.
    *
-   * @param value a String, Long or Double
    * @throws IllegalArgumentException if the value makes no sense: the query fails with the message
    */
-  abstract void add(Object value) throws SQLException;
+  abstract void add() throws SQLException;
 
   /** Takes away the value that was added first, when its row leaves the window. */
-  void remove(Object value) {
+  void remove() throws SQLException {
     throw new IllegalArgumentException("It needs a window that begins at the first row.");
   }
 
@@ -51,9 +50,8 @@ abstract class GroupFunction extends Function.Window {
   @Override
   protected final void xStep() throws SQLException {
     try {
-      var value = value();
-      if (value != null) {
-        add(value);
+      if (value_type(0) != Codes.SQLITE_NULL) {
+        add();
       }
     } catch (IllegalArgumentException e) {
       fail(e);
@@ -63,9 +61,8 @@ abstract class GroupFunction extends Function.Window {
   @Override
   protected final void xInverse() throws SQLException {
     try {
-      var value = value();
-      if (value != null) {
-        remove(value);
+      if (value_type(0) != Codes.SQLITE_NULL) {
+        remove();
       }
     } catch (IllegalArgumentException e) {
       fail(e);
@@ -89,6 +86,8 @@ abstract class GroupFunction extends Function.Window {
   @Override
   protected final void xFinal() throws SQLException {
     xValue();
+    // The driver keeps the clones of all groups until the query ends.
+    reset();
   }
 
   /** The second argument, a number. */
@@ -106,9 +105,14 @@ abstract class GroupFunction extends Function.Window {
     error(name + ": " + e.getMessage());
   }
 
-  private Object value() throws SQLException {
+  /** The value of the row as a text, as SQLite's own functions read it. */
+  final String text() throws SQLException {
+    return value_text(0);
+  }
+
+  /** The value of the row as it is stored: a String, Long or Double. */
+  final Object value() throws SQLException {
     return switch (value_type(0)) {
-      case Codes.SQLITE_NULL -> null;
       case Codes.SQLITE_INTEGER -> (Object) value_long(0);
       case Codes.SQLITE_FLOAT -> (Object) value_double(0);
       case Codes.SQLITE_TEXT -> value_text(0);
