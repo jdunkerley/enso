@@ -718,7 +718,8 @@ contains = Base_Generator.lift_binary_sql_function "CONTAINS" "contains"
    `~` finds a match in a part of the text since DuckDB 2.0. The anchors that the
    pattern comes with do not prevent that for an alternative: `^a|c$`.
 regex_match = Base_Generator.lift_binary_op "REGEX_MATCH" str-> pattern->
-    own = Regex_Translation.map_text pattern (p-> any_character + (Regex_Translation.pattern_to_match p)) (x-> x)
+    own = Regex_Translation.map_text pattern (p-> any_character + (Regex_Translation.pattern_to_match p)) sql->
+        SQL_Builder.code "'"+any_character+"' || " ++ sql
     SQL_Builder.code "regexp_full_match(" ++ str ++ ", " ++ own ++ ")"
 
 ## A `.` is every character in memory, also the end of a line.
