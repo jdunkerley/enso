@@ -169,6 +169,9 @@ type Known_Differences
         list.append (Known_Difference.Value "a large sum" ["SQLite", "SQL Server"] overflow "a result" "error: SQL_Error")
         list.append (Known_Difference.Value "exp([i])" ["PostgreSQL"] overflow "a result" "error: SQL_Error")
 
+        overflow_read = "A result that is too large is empty too, but the warning comes only when the result is read."
+        list.append (Known_Difference.Value "[i] * 4" ["SQLite"] overflow_read "warnings: Arithmetic_Overflow" "warnings: none")
+
         domain = "A number that has no result stops the query."
         list.append (Known_Difference.Value "asin([g])" ["PostgreSQL"] domain "a result" "error: SQL_Error")
 

@@ -274,8 +274,9 @@ type SQLite_Dialect
         as_float (column : Internal_Column) =
             value_type = SQLite_Type_Mapping.sql_type_to_value_type column.sql_type_reference.get
             op_kind == "PRODUCT" && value_type.is_integer.not
-        inputs = (columns : Vector Internal_Column).map c->
-            if as_float c then SQL_IR_Expression.Operation "CAST" [c.expression, SQL_IR_Expression.Literal "REAL"] else c.expression
+        inputs = columns.map c->
+            expression = (c:Internal_Column).expression
+            if as_float c then SQL_IR_Expression.Operation "CAST" [expression, SQL_IR_Expression.Literal "REAL"] else expression
         self.cast_op_type op_kind columns (SQL_IR_Expression.Operation op_kind inputs)
 
     ## ---
