@@ -80,6 +80,10 @@
   Connections can be made between the components of a frame, from its
   parameters, and from components outside it; a value from inside a frame cannot
   be connected to a component outside it.][997]
+- [The Geo Map works with no account and no access token: its background map is
+  OpenFreeMap, and your data is never sent anywhere. Without a network your data
+  still shows, over the outlines of the countries. The Mapbox token setting is
+  gone.][1313]
 - [A function written in place as an argument, such as the `item-> ...` of
   `prices.map`, can be opened below its component as a frame of components: its
   parameters are inputs, each line of its body is a component, and values from
@@ -850,6 +854,7 @@
 [1249]: https://github.com/jdunkerley/enso/pull/1249
 [1126]: https://github.com/jdunkerley/enso/pull/1126
 [1225]: https://github.com/jdunkerley/enso/pull/1225
+[1313]: https://github.com/jdunkerley/enso/pull/1313
 [1202]: https://github.com/jdunkerley/enso/pull/1202
 [1235]: https://github.com/jdunkerley/enso/pull/1235
 [1258]: https://github.com/jdunkerley/enso/pull/1258
