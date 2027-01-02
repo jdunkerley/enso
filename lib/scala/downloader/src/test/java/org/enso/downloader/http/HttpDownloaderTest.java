@@ -17,11 +17,13 @@ import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.enso.cli.task.ProgressListener;
 import org.enso.cli.task.TaskProgress;
 import org.enso.shttp.HTTPTestHelperServer;
@@ -42,6 +44,12 @@ public class HttpDownloaderTest {
   public static final String REDIRECT_URI = "/redirect";
   private static HybridHTTPServer server;
   private static ExecutorService serverExecutor;
+
+  /**
+   * The server answers only once this is open, so that a test can add its listener to a download
+   * before any of it arrives.
+   */
+  private static volatile CountDownLatch responseGate = new CountDownLatch(0);
 
   @Rule public RetryTestRule retry = new RetryTestRule(3);
 
@@ -108,39 +116,31 @@ public class HttpDownloaderTest {
     var uriStr = "http://localhost:" + port + "/files/big.txt";
     var uri = new URI(uriStr);
     Path dest = Files.createTempFile("enso-downloader-test", ".txt");
-    List<Long> progressCalls = new ArrayList<>();
-    final int[] doneCalls = {0};
+    var listener = new RecordingListener<Path>();
+    responseGate = new CountDownLatch(1);
     var task = HTTPDownload.download(uri, dest);
-    var progressListener =
-        new ProgressListener<Path>() {
-          @Override
-          public void progressUpdate(long done, Option<Object> total) {
-            progressCalls.add(done);
-            assertThat(total.isDefined(), is(true));
-            assertThat(total.get(), instanceOf(Long.class));
-            long reportedTotal = (Long) total.get();
-            assertThat(reportedTotal, is(BigFileHandler.BIG_FILE_SIZE));
-            assertThat(
-                "Reported progress should not exceed total size",
-                done,
-                lessThanOrEqualTo(reportedTotal));
-          }
-
-          @Override
-          public void done(Try<Path> result) {
-            doneCalls[0]++;
-            assertTrue(result.isSuccess());
-            assertThat(result.get(), is(dest));
-          }
-        };
-    task.addProgressListener(progressListener);
+    task.addProgressListener(listener);
+    responseGate.countDown();
     var resp = task.force();
     assertThat(resp.toFile().exists(), is(true));
-    assertThat("Done was called exactly once", doneCalls[0], is(1));
+
+    var result = listener.awaitResult();
+    assertTrue(result.isSuccess());
+    assertThat(result.get(), is(dest));
+
+    var progressCalls = listener.progress;
     assertThat("Progress reported was called at least twice", progressCalls.size(), greaterThan(1));
+    for (var update : progressCalls) {
+      assertThat(update.total().isDefined(), is(true));
+      assertThat(update.total().get(), is(BigFileHandler.BIG_FILE_SIZE));
+      assertThat(
+          "Reported progress should not exceed total size",
+          update.done(),
+          lessThanOrEqualTo(BigFileHandler.BIG_FILE_SIZE));
+    }
     for (int i = 0; i < progressCalls.size() - 1; i++) {
-      var progress = progressCalls.get(i);
-      var nextProgress = progressCalls.get(i + 1);
+      var progress = progressCalls.get(i).done();
+      var nextProgress = progressCalls.get(i + 1).done();
       assertThat("Progress should be increasing", progress, lessThan(nextProgress));
     }
     BigFileHandler.assertSameFileContent(dest);
@@ -148,41 +148,75 @@ public class HttpDownloaderTest {
   }
 
   @Test
-  public void fetchStringWithProgress() throws URISyntaxException {
+  public void fetchStringWithProgress() throws Exception {
     var uri = new URI(TEXTS_FOO_URI);
+    var listener = new RecordingListener<APIResponse>();
+    responseGate = new CountDownLatch(1);
     var task = HTTPDownload.fetchString(uri);
-    final int[] progressUpdateCalls = {0};
-    final int[] doneCalls = {0};
-    var progressListener =
-        new ProgressListener<APIResponse>() {
-          @Override
-          public void progressUpdate(long done, Option<Object> total) {
-            progressUpdateCalls[0]++;
-            assertThat(total.isDefined(), is(true));
-            assertThat(total.get(), instanceOf(Long.class));
-            long reportedTotal = (Long) total.get();
-            assertThat(reportedTotal, greaterThan(0L));
-          }
-
-          @Override
-          public void done(Try<APIResponse> result) {
-            doneCalls[0]++;
-            assertTrue(result.isSuccess());
-            assertThat(result.get(), notNullValue());
-            assertThat(result.get().content(), containsString("Hello"));
-          }
-        };
-    task.addProgressListener(progressListener);
+    task.addProgressListener(listener);
+    responseGate.countDown();
     var resp = task.force();
     assertThat(resp.content(), containsString("Hello"));
-    assertThat("Done was called exactly once", doneCalls[0], is(1));
+
+    var result = listener.awaitResult();
+    assertTrue(result.isSuccess());
+    assertThat(result.get(), notNullValue());
+    assertThat(result.get().content(), containsString("Hello"));
+
     assertThat(
-        "Progress reported was called at least once", progressUpdateCalls[0], greaterThan(0));
+        "Progress reported was called at least once", listener.progress.size(), greaterThan(0));
+    for (var update : listener.progress) {
+      assertThat(update.total().isDefined(), is(true));
+      assertThat(update.total().get(), instanceOf(Long.class));
+      assertThat((Long) update.total().get(), greaterThan(0L));
+    }
+  }
+
+  private record Progress(long done, Option<Object> total) {}
+
+  /**
+   * Remembers what it is told, for the test to check on its own thread: an assertion that fails on
+   * the download's thread fails no test. Nor does `force` wait for the other listeners of its task,
+   * so the test has to wait for `done` itself.
+   */
+  private static final class RecordingListener<T> implements ProgressListener<T> {
+    final List<Progress> progress = new CopyOnWriteArrayList<>();
+    private final List<Try<T>> results = new CopyOnWriteArrayList<>();
+    private final CountDownLatch finished = new CountDownLatch(1);
+
+    @Override
+    public void progressUpdate(long done, Option<Object> total) {
+      progress.add(new Progress(done, total));
+    }
+
+    @Override
+    public void done(Try<T> result) {
+      results.add(result);
+      finished.countDown();
+    }
+
+    /** The result `done` was called with, which it has to be exactly once. */
+    Try<T> awaitResult() throws InterruptedException {
+      assertTrue("Done was not called", finished.await(30, TimeUnit.SECONDS));
+      assertThat("Done was called exactly once", results.size(), is(1));
+      return results.get(0);
+    }
+  }
+
+  private static void awaitResponseGate() throws IOException {
+    try {
+      if (!responseGate.await(30, TimeUnit.SECONDS)) {
+        throw new IOException("The test never let the server answer.");
+      }
+    } catch (InterruptedException e) {
+      throw new IOException(e);
+    }
   }
 
   private static class TextHandler extends SimpleHttpHandler {
     @Override
     protected void doHandle(HttpExchange exchange) throws IOException {
+      awaitResponseGate();
       if (exchange.getRequestURI().toString().equals("/texts/foo")) {
         sendResponse(200, "Hello, world!", exchange);
       } else {
@@ -220,6 +254,7 @@ public class HttpDownloaderTest {
 
     @Override
     protected void doHandle(HttpExchange exchange) throws IOException {
+      awaitResponseGate();
       if (exchange.getRequestURI().toString().equals("/files/big.txt")) {
         long chunks = BIG_FILE_SIZE / CHUNK_SIZE;
         exchange.getResponseHeaders().set("Content-Length", Long.toString(BIG_FILE_SIZE));
