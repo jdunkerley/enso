@@ -114,8 +114,7 @@ final class InferredDoubleBuilder extends DoubleBuilder implements BuilderWithRe
   @Override
   public InferredDoubleBuilder appendLong(long integer) {
     double convertedFloatValue = (double) integer;
-    boolean isLossy = integer != (long) convertedFloatValue;
-    if (isLossy) {
+    if (isLostAsDouble(integer, convertedFloatValue)) {
       setRaw(currentSize, integer);
       precisionLossAggregator.reportIntegerPrecisionLoss(integer, convertedFloatValue);
     } else {
@@ -139,14 +138,20 @@ final class InferredDoubleBuilder extends DoubleBuilder implements BuilderWithRe
       appendLong(NumericConverter.coerceToLong(o));
     } else if (o instanceof BigInteger bigInteger) {
       setRaw(currentSize, bigInteger);
-      appendDouble(convertBigIntegerToDouble(bigInteger));
+      appendConverted(convertBigIntegerToDouble(bigInteger));
     } else if (o instanceof BigDecimal bigDecimal) {
       setRaw(currentSize, bigDecimal);
-      appendDouble(convertBigDecimalToDouble(bigDecimal));
+      appendConverted(convertBigDecimalToDouble(bigDecimal));
     } else {
       throw new ValueTypeMismatchException(FloatType.FLOAT_64, o);
     }
     return this;
+  }
+
+  private void appendConverted(double value) {
+    // A number too large for any double is infinite, which no decimal can be.
+    hasNonFinite |= !Double.isFinite(value);
+    appendDouble(value);
   }
 
   @Override

@@ -297,8 +297,10 @@ public class NumberParser extends IncrementalDatatypeParser {
     return switch (result) {
       case FormatDetectingNumberParser.NumberParseDouble doubleResult -> doubleResult.number();
       case FormatDetectingNumberParser.NumberParseLong longResult -> longResult.number();
-      // Only a decimal parser meets one; the column builder says what of it is lost.
-      case FormatDetectingNumberParser.NumberParseLargeWhole large when readLargeWholeNumbers ->
+      // Only a decimal parser meets one; the column builder says what of it is lost. One beyond
+      // every double is not read.
+      case FormatDetectingNumberParser.NumberParseLargeWhole large
+          when readLargeWholeNumbers && Double.isFinite(large.number().doubleValue()) ->
           large.number();
       case FormatDetectingNumberParser.NumberParseLargeWhole _ -> {
         problemAggregator.reportInvalidFormat(text);

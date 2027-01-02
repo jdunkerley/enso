@@ -305,7 +305,8 @@ public class FormatDetectingNumberParser {
     } else if (result instanceof NumberParseLong longNumber) {
       return (double) longNumber.number();
     } else if (result instanceof NumberParseLargeWhole large) {
-      return large.number().doubleValue();
+      var number = large.number().doubleValue();
+      return Double.isFinite(number) ? number : null;
     }
     return null;
   }

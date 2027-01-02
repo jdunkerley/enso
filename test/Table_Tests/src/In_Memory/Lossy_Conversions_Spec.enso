@@ -108,9 +108,10 @@ add_specs suite_builder =
             mixed = Column.from_vector "X" [huge, "a"] . take 1 . cast Value_Type.Float
             mixed.to_vector . should_equal [Number.positive_infinity]
 
-            # A Decimal cannot be infinite, so the column keeps the values as they are.
+            # A Decimal cannot be infinite, so the column stays Float, as beside an infinite Float.
             with_a_decimal = Column.from_vector "X" [1.5, huge, Decimal.new "2.5"]
-            with_a_decimal.to_vector . should_equal [1.5, huge, Decimal.new "2.5"]
+            with_a_decimal.value_type . should_equal Value_Type.Float
+            with_a_decimal.to_vector . should_equal [1.5, Number.positive_infinity, 2.5]
 
         group_builder.specify "should not be reported when numeric operation mixes Float and Integer" <|
             t = table_builder [["A", [y]], ["B", [1.0]]]
