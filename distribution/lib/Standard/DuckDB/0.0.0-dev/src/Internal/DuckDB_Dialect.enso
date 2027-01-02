@@ -689,7 +689,13 @@ agg_unary_function name:Text function_name:Text=name = Base_Generator.lift_unary
    counted, and only the counts are sorted.
 agg_mode = Base_Generator.lift_unary_op "MODE" arg->
     counts = SQL_Builder.code "map_entries(histogram(" ++ arg ++ "))"
-    SQL_Builder.code "(list_sort(list_transform(" ++ counts ++ ", lambda e: {'n': -CAST(e.value AS BIGINT), 'v': e.key}))[1].v)"
+    # The name of the lambda's argument must not be a name that the column uses.
+    entry = _unused_name arg.build.prepare.first "enso_entry"
+    SQL_Builder.code "(list_sort(list_transform(" ++ counts ++ ", lambda " ++ entry ++ ": {'n': -CAST(" ++ entry ++ ".value AS BIGINT), 'v': " ++ entry ++ ".key}))[1].v)"
+
+## A name that the SQL does not have. DuckDB ignores the case of names.
+private _unused_name sql:Text name:Text -> Text =
+    if sql.contains name Case_Sensitivity.Insensitive . not then name else @Tail_Call _unused_name sql name+"_"
 
 ## ---
     private: true

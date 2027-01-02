@@ -235,6 +235,18 @@ add_commmon_specs (suite_builder : Suite_Builder) (prefix : Text) (create_connec
             m3 = t3.read
             m3.at 0 . to_vector . should_equal [3]
 
+        group_builder.specify "should read a raw query that ends in a semicolon or a comment" <|
+            name = data.t1.name
+            sql = 'SELECT "a" FROM "' + name + '" WHERE "a" >= 3'
+            [";", ' ;\n ;  ', " -- a comment", '; -- done; really\n-- and again', " /* ; */ ; /* done */", '\n-- a comment\n'] . each end->
+                Test.with_clue end.pretty+" " <|
+                    data.connection.query (..Raw_SQL sql+end) . read . at "a" . to_vector . should_equal [4]
+            # What looks like the end of the statement inside a text stays.
+            texts = 'SELECT \';\' AS "x", \'--;\' AS "y" FROM "' + name + '" WHERE "a" >= 3;'
+            read = data.connection.query (..Raw_SQL texts) . read
+            read.at "x" . to_vector . should_equal [";"]
+            read.at "y" . to_vector . should_equal ["--;"]
+
         group_builder.specify "should use labels for column names" <|
             name = data.t1.name
             t2 = data.connection.query (SQL_Query.Raw_SQL ('SELECT "a" AS "c", "b" FROM "' + name + '" WHERE "a" >= 3'))

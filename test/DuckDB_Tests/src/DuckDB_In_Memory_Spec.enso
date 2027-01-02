@@ -4,7 +4,7 @@ from Standard.Table import all
 from Standard.Table.Errors import Inexact_Type_Coercion, Invalid_Format
 
 from Standard.Database import all
-from Standard.Database.Errors import SQL_Error, Table_Already_Exists
+from Standard.Database.Errors import Different_Connections, SQL_Error, Table_Already_Exists
 
 from Standard.DuckDB import all
 
@@ -74,6 +74,45 @@ add_specs suite_builder =
             mode "(DATE '2024-02-29'), (DATE '2024-02-29'), (DATE '2024-01-01')" . should_equal (Date.new 2024 2 29)
             mode "('NaN'::DOUBLE), ('NaN'::DOUBLE), (4), (5)" . is_nan . should_be_true
             mode "(NULL::INTEGER)" . should_equal Nothing
+
+        group_builder.specify "should take a column of any name" <|
+            # Names that the SQL could want for itself.
+            ["e", "E", "enso_entry", "v", "n"] . each name->
+                table = connection.query (..Raw_SQL 'SELECT * FROM (VALUES (1), (2), (2)) t("'+name+'")')
+                Test.with_clue name+" " <|
+                    table . aggregate [] [..Mode name "m"] . at "m" . to_vector . should_equal [2]
+
+    suite_builder.group "[DuckDB] create_index" group_builder->
+        connection = Database.connect DuckDB.In_Memory
+        group_builder.teardown connection.close
+
+        make target name = (Table.new [["a", [1, 2]], ["b", [3, 4]]]).select_into_database_table target name primary_key=[]
+        indexed name =
+            connection.execute_query "SELECT index_name, sql FROM duckdb_indexes() WHERE table_name = '"+name+"'" write_operation=False . at "sql" . to_vector
+
+        group_builder.specify "should keep the index that cannot be replaced" <|
+            table = make connection "kept"
+            connection.create_index table ["a"] as="kept_index" . should_succeed
+            before = indexed "kept"
+            connection.create_index table ["missing"] as="kept_index" replace_if_present=True . should_fail_with SQL_Error
+            indexed "kept" . should_equal before
+
+        group_builder.specify "should replace an index" <|
+            table = make connection "replaced"
+            connection.create_index table ["a"] as="replaced_index" . should_succeed
+            connection.create_index table ["b"] as="replaced_index" replace_if_present=True . should_succeed
+            indexed "replaced" . length . should_equal 1
+            indexed "replaced" . first . should_contain "(b)"
+
+        group_builder.specify "should refuse a table of another connection" <|
+            make connection "theirs"
+            other = Database.connect DuckDB.In_Memory
+            Panic.with_finalizer other.close <|
+                theirs = make other "theirs"
+                connection.create_index theirs ["a"] . should_fail_with Different_Connections
+                connection.create_index theirs [] . should_fail_with Different_Connections
+                connection.create_spatial_index theirs "a" . should_fail_with Different_Connections
+            indexed "theirs" . should_equal []
 
     suite_builder.group "[DuckDB] parse" group_builder->
         texts values = Table.new [["X", values]] . select_into_database_table (Database.connect DuckDB.In_Memory) "texts" primary_key=[] . at "X"
