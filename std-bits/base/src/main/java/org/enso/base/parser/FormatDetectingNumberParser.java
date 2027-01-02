@@ -1,5 +1,7 @@
 package org.enso.base.parser;
 
+import java.math.BigInteger;
+
 /**
  * Parse a String into a Number. It supports the following patterns:
  *
@@ -44,6 +46,20 @@ public class FormatDetectingNumberParser {
     @Override
     public NumberParseResultSuccess withSymbol(String symbol) {
       return new NumberParseDouble(number, symbol);
+    }
+  }
+
+  /** A whole number that 64 bits cannot hold. */
+  public record NumberParseLargeWhole(BigInteger number, String symbol)
+      implements NumberParseResultSuccess {
+    @Override
+    public NumberParseResultSuccess negate() {
+      return new NumberParseLargeWhole(number.negate(), symbol);
+    }
+
+    @Override
+    public NumberParseResultSuccess withSymbol(String symbol) {
+      return new NumberParseLargeWhole(number, symbol);
     }
   }
 
@@ -116,7 +132,8 @@ public class FormatDetectingNumberParser {
           return new NumberParseFailure("Unexpected leading Whitespace.");
         }
 
-        if (idx > 0 && (value.charAt(idx - 1) == '-' || value.charAt(idx - 1) == '+')) {
+        if (idx > 0
+            && (NegativeSign.isMinus(value.charAt(idx - 1)) || value.charAt(idx - 1) == '+')) {
           return new NumberParseFailure("Unexpected whitespace after sign.");
         }
 
@@ -252,6 +269,15 @@ public class FormatDetectingNumberParser {
     // Return Result
     number = needsNegating ? number.negate() : number;
 
+    if (number instanceof NumberParseLargeWhole large) {
+      // With its sign, the smallest Long fits, though its digits alone do not.
+      if (large.number().bitLength() <= 63) {
+        number = new NumberParseLong(large.number().longValue(), large.symbol(), true);
+      } else if (integer) {
+        return new NumberParseFailure("Invalid number.");
+      }
+    }
+
     // Handle Special Case of Negated 0 If Not An Integer
     if (!integer
         && number instanceof NumberParseLong longNumber
@@ -278,6 +304,9 @@ public class FormatDetectingNumberParser {
       return numberSuccess.number();
     } else if (result instanceof NumberParseLong longNumber) {
       return (double) longNumber.number();
+    } else if (result instanceof NumberParseLargeWhole large) {
+      var number = large.number().doubleValue();
+      return Double.isFinite(number) ? number : null;
     }
     return null;
   }
