@@ -4,7 +4,10 @@ import Standard.Table.In_Memory_Table.In_Memory_Table
 import Standard.Table.Internal.In_Memory_Helpers
 from Standard.Table import Table, Value_Type
 
+import project.Update_Action.Update_Action
+
 from project.Errors import Time_Precision_Lost
+from project.Internal.Upload.Helpers.Argument_Checks import check_update_arguments_structure_match
 from project.Internal.Upload.Helpers.Constants import default_batch_size
 from project.Internal.Upload.Helpers.SQL_Helpers import make_batched_insert_template
 
@@ -30,6 +33,14 @@ insert_in_memory_rows connection table_name (source_table : Table) (column_types
     supports_infinity = connection.dialect.flagged ..Supports_Infinity
     java_column_storages = In_Memory_Helpers.get_java_column_storages (source_table:In_Memory_Table)
     connection.jdbc_connection.batch_insert insert_template table_name column_names jdbc_value_setter java_column_storages batch_size=default_batch_size date_time_with_timezone=expected_date_time_with_timezone expected_type_hints=expected_sql_type_ids use_sql_type_hints_for_null_values=use_sql_type_hints_for_null_values supports_separate_nan=supports_separate_nan supports_infinity=supports_infinity num_rows=num_rows
+
+## ---
+   private: true
+   ---
+   Runs `action` if the columns of `source_table` can be written into those of
+   the same names of `target`, by the rules of `update_rows` for inserted rows.
+check_load_types source_table:Table target ~action =
+    check_update_arguments_structure_match source_table target [] Update_Action.Insert error_on_missing_columns=False on_problems=Problem_Behavior.Report_Warning action
 
 ## ---
    private: true
