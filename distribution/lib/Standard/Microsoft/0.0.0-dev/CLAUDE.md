@@ -32,6 +32,12 @@ containers = Azure_Storage.blob_containers account="myaccount" cred=Azure_Creden
 
 ## SQL Server limits
 
+SQL Server 2022 or Azure SQL is the oldest supported; connecting to an older one
+warns. Every upload of 300 rows or more goes through bulk copy
+(`SQLServerBulkInsert` in `std-bits/microsoft`), so `bulk_load` is no faster
+than `select_into_database_table`: it adds `if_exists`. Into an existing table
+it takes the types that `update_rows` takes.
+
 A table in SQL Server does not support `text_cleanse`, as it has no regex, so
 `text_replace` takes a plain text too. The other things that behave differently:
 
