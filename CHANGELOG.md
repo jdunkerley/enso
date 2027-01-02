@@ -662,6 +662,10 @@
 
 #### Enso Standard Library
 
+- [`Process.run` now runs only while writing is enabled: in design mode, press
+  the Write button, or set `write_operation=False` for a command that only
+  reads. Existing projects that read through `Process.run` need the option to
+  run at once.][1344]
 - [PostgreSQL tables of other schemas can be picked, queried and uploaded to:
   `query (..Table_Name "orders" "sales")`. `update_rows` also takes whole
   numbers into smaller integer columns, and the server refuses a number that
@@ -832,6 +836,10 @@
   (the IDE's Log SQL queries setting), each statement is logged with the
   connection's URL, with common forms of a password in it masked. Only the SQL
   text is logged, never the values bound to a query's parameters.
+- [Large uploads to SQL Server are much faster, as they go through its bulk
+  loader. SQL Server connections gain `bulk_load` and `create_index`, list their
+  temporary tables, and `update_rows` writes whole numbers into `INT` columns.
+  SQL Server 2022 or Azure SQL is the oldest supported.][1341]
 - [A table in memory has `limit`, as a database table does, so a workflow with
   it runs on both.][1322]
 - [`log_message` logs under a `User.` logger name, so the IDE can show your own
@@ -868,6 +876,7 @@
   respectively). Strava's `stats` function keeps its own `statistics` tag, which
   now has a real bar-chart icon rather than falling back to the logo too.
 
+[1344]: https://github.com/jdunkerley/enso/pull/1344
 [1323]: https://github.com/jdunkerley/enso/pull/1323
 [1317]: https://github.com/jdunkerley/enso/pull/1317
 [1246]: https://github.com/jdunkerley/enso/pull/1246
@@ -1011,6 +1020,7 @@
 [339]: https://github.com/jdunkerley/enso/pull/339
 [342]: https://github.com/jdunkerley/enso/pull/342
 [344]: https://github.com/jdunkerley/enso/pull/344
+[1341]: https://github.com/jdunkerley/enso/pull/1341
 [343]: https://github.com/jdunkerley/enso/pull/343
 [345]: https://github.com/jdunkerley/enso/pull/345
 [347]: https://github.com/jdunkerley/enso/pull/347

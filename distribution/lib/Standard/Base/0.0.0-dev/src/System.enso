@@ -15,6 +15,9 @@ polyglot java import java.lang.System as Java_System
    Create a system process, returning the exit code, and the outputs to both
    standard out and standard error.
 
+   It runs at once, also while writing is disabled: it does not ask, as
+   `Process.run` does.
+
    ## Arguments
     - `command`: The name of the system process.
     - `arguments`: An array of arguments to the system process.
