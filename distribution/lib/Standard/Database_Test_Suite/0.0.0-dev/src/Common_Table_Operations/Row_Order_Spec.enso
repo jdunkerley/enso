@@ -1,0 +1,96 @@
+from Standard.Base import all
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
+
+from Standard.Table import all
+
+from Standard.Database import all
+import Standard.Database.Dialects.Dialect_Flag.Dialect_Flag
+import Standard.Database.Dialects.Feature.Feature
+
+from Standard.Test import all
+
+from project.Common_Table_Operations.Util import run_default_backend
+
+main filter=Nothing = run_default_backend add_specs filter
+
+## ---
+   private: true
+   ---
+   The order of a table that nobody sorted and that has no primary key: in a
+   database whose tables have row ids it is the order the rows were added in, as
+   in memory. In the others the operations that need an order refuse.
+add_specs suite_builder setup =
+    if setup.is_database && setup.is_feature_supported Feature.Window_Operations then
+        if setup.flagged Dialect_Flag.Plain_Tables_Have_Row_Id then add_row_id_specs suite_builder setup else
+            suite_builder.group setup.prefix+"Row order of a plain table" group_builder->
+                group_builder.specify "is not known, and what needs it says so" <|
+                    t = setup.table_builder [["n", [3, 1, 2]], ["v", [30, 10, 20]]]
+                    t.running ..Sum "v" . should_fail_with Illegal_Argument
+                    t.reverse . should_fail_with Illegal_Argument
+
+private add_row_id_specs suite_builder setup =
+    suite_builder.group setup.prefix+"Row order of a plain table" group_builder->
+        ## No column is in the order of the rows.
+        data = [["n", [3, 1, 2, 5, 4]], ["k", ["b", "a", "b", "a", "b"]], ["v", [30, 10, 20, Nothing, 40]]]
+        memory = Table.new data
+
+        ## A table of the connection's database, gone when `action` is done.
+        with_table columns primary_key action =
+            connection = setup.default_connection.get
+            name = "row_order_"+(Random.uuid.replace "-" "" . take 10)
+            table = Table.new columns . select_into_database_table connection name primary_key=primary_key temporary=False
+            Panic.with_finalizer (connection.drop_table name) <|
+                action connection name table
+
+        same actual expected = actual.read.columns.map .to_vector . should_equal (expected.columns.map .to_vector)
+
+        group_builder.specify "is the order the rows were added in" <|
+            with_table data Nothing _-> _-> t->
+                operations = [t-> t.running ..Sum "v", t-> t.running ..Count, t-> t.slice 1 4, t-> t.reverse, t-> t.add_row_number, t-> t.take 2, t-> t.drop 2, t-> t.take (..Last 2), t-> t.fill_nothing ["v"] Previous_Value, t-> t.offset ["v"] -1, t-> t.set (t.at "v" . running ..Maximum) "m", t-> t.take 3 . running ..Sum "v"]
+                operations.each operation->
+                    same (operation t) (operation memory)
+                t.last_row.to_vector . should_equal memory.last_row.to_vector
+                t.at "n" . last . should_equal 4
+
+        group_builder.specify "stays through filters, and with columns left out" <|
+            with_table data Nothing _-> _-> t->
+                operation t = t.filter "n" (..Greater than=1) . select_columns ["v"] . running ..Sum "v"
+                same (operation t) (operation memory)
+
+        group_builder.specify "loses to a sort" <|
+            with_table data Nothing _-> _-> t->
+                operation t = t.sort "n" . running ..Sum "v"
+                same (operation t) (operation memory)
+                t.sort "k" . last_row . at "n" . should_equal (memory.sort "k" . last_row . at "n")
+
+        group_builder.specify "loses to a primary key" <|
+            with_table data ["n"] _-> _-> t->
+                t.running ..Sum "v" . sort "n" . at "n" . to_vector . should_equal [1, 2, 3, 4, 5]
+                t.running ..Sum "v" . read . at "n" . to_vector . should_equal [1, 2, 3, 4, 5]
+                t.last_row . at "n" . should_equal 5
+
+        group_builder.specify "follows rows that are deleted and added" <|
+            with_table data Nothing connection-> name-> _->
+                table = '"' + name + '"'
+                connection.execute_update "DELETE FROM "+table+' WHERE "n" IN (1, 4)'
+                connection.execute_update "INSERT INTO "+table+" VALUES (6, 'a', 60)"
+                t = connection.query name
+                t.running ..Count . read . at "n" . to_vector . should_equal [3, 2, 5, 6]
+                t.reverse . at "n" . to_vector . should_equal [6, 5, 2, 3]
+
+        group_builder.specify "is not taken from a column called rowid" <|
+            with_table [["rowid", [3, 1, 2]], ["v", [1, 2, 3]]] Nothing _-> _-> t->
+                t.running ..Sum "v" . should_fail_with Illegal_Argument
+                t.reverse . should_fail_with Illegal_Argument
+
+        group_builder.specify "is none for a view" <|
+            with_table data Nothing connection-> name-> _->
+                view = name + "_view"
+                connection.execute_update 'CREATE VIEW "'+view+'" AS SELECT * FROM "'+name+'"'
+                Panic.with_finalizer (connection.execute_update 'DROP VIEW "'+view+'"') <|
+                    connection.query view . running ..Sum "v" . should_fail_with Illegal_Argument
+
+        group_builder.specify "is none after a join, a union or groups, nor for a query" <|
+            with_table data Nothing connection-> name-> t->
+                [t.union t, t.join t on="n", t.aggregate ["k"] [..Sum "v"], connection.query (..Raw_SQL 'SELECT * FROM "'+name+'"')].each result->
+                    result.running ..Count . should_fail_with Illegal_Argument

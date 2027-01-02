@@ -33,6 +33,7 @@ import project.Internal.Common.Group_Number_Helpers
 import project.Internal.Common.Lookup_Query_Helper
 import project.Internal.Common.Offset_Helpers
 import project.Internal.Common.Ordering_Helpers
+import project.Internal.Common.Row_Id_Helpers
 import project.Internal.Common.Row_Number_Helpers
 import project.Internal.DB_Data_Link_Helpers
 from project.Internal.Data_Link_Setup import with_data_link_extension
@@ -130,13 +131,14 @@ type DB_Table
        Returns the default ordering used for operations like `add_row_number` or
        `take`.
        If the table was recently ordered by operations like `order_by`, that will
-       determine the ordering. Otherwise, the primary key is used if available.
+       determine the ordering. Otherwise, the primary key is used if available,
+       and else the row ids of a plain table, in a database that has them.
     default_ordering : Vector Order_Descriptor | Nothing
     default_ordering self =
         explicit_ordering = self.context.orders
         if explicit_ordering.not_empty then explicit_ordering else
             case self.get_primary_key of
-                Nothing -> Nothing
+                Nothing -> Row_Id_Helpers.row_id_ordering self
                 primary_key_column_names : Vector -> case self.context.from_spec of
                     SQL_IR_From_Part.Table _ _ alias _ ->
                         primary_key_column_names.map column_name->

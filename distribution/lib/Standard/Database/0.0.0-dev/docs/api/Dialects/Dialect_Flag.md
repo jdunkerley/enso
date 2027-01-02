@@ -16,6 +16,7 @@
     - NaN_Non_Comparable
     - Order_By_Unicode_Normalization_By_Default
     - Order_By_Unicode_Normalization_When_Case_Insensitive
+    - Plain_Tables_Have_Row_Id
     - Primary_Key_Allows_Nulls
     - Reads_Rows_In_Insertion_Order
     - Removes_Trailing_Whitespace_Casting_From_Char_To_Varchar

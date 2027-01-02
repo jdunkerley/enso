@@ -10,6 +10,8 @@ from Standard.Table.Errors import all
 
 from Standard.Database import all
 
+import Standard.Database.Dialects.Dialect_Flag.Dialect_Flag
+
 from Standard.Test import all
 
 import project.Database.Helpers.Name_Generator
@@ -70,15 +72,19 @@ private add_cross_tab_specs suite_builder setup =
 
         group_builder.specify "sorts the names as Enso does, where the table has no order" <|
             table = setup.table_builder [["N", ["b", "a", "ą", "c"]], ["V", [1, 2, 3, 4]]]
-            table.cross_tab [] "N" . column_names . should_equal (["b", "a", "ą", "c"].sort)
+            ## The rows of a plain table have an order where they have ids: the
+               names then come as in memory, by where they first are.
+            ordered = setup.flagged Dialect_Flag.Plain_Tables_Have_Row_Id
+            table.cross_tab [] "N" . column_names . should_equal (if ordered then ["b", "a", "ą", "c"] else ["a", "ą", "b", "c"])
             numbers = setup.table_builder [["N", [10, 9, -1]], ["V", [1, 2, 3]]]
-            numbers.cross_tab [] "N" . column_names . should_equal ["-1", "9", "10"]
+            numbers.cross_tab [] "N" . column_names . should_equal (if ordered then ["10", "9", "-1"] else ["-1", "9", "10"])
 
         group_builder.specify "writes Booleans as Enso does, as names and as values" <|
             table = setup.table_builder [["Sold", [True, False, False]]]
             named = table.cross_tab [] "Sold"
-            named.column_names . should_equal ["False", "True"]
-            named.read.rows.first.to_vector . should_equal [2, 1]
+            ordered = setup.flagged Dialect_Flag.Plain_Tables_Have_Row_Id
+            named.column_names . should_equal (if ordered then ["True", "False"] else ["False", "True"])
+            named.read.rows.first.to_vector . should_equal (if ordered then [1, 2] else [2, 1])
 
         group_builder.specify "of no rows has no new columns" <|
             nothing = setup.table_builder [["Id", [1]], ["Region", ["North"]], ["Kind", ["tea"]]] . filter "Id" (..Greater 100)

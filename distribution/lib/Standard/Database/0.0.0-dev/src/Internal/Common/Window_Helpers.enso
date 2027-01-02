@@ -485,14 +485,6 @@ duplicates table columns (case_sensitivity : Case_Sensitivity) (on_problems : Pr
 
 ## ==== The order of rows ====
 
-## Rows that tie in a sort are told apart by the primary key, where there is one.
-_primary_key_orders table -> Vector Order_Descriptor =
-    key = table.get_primary_key
-    if Nothing == key then [] else case table.context.from_spec of
-        SQL_IR_From_Part.Table _ _ alias _ -> key.map name->
-            Order_Descriptor.Value (SQL_IR_Expression.Column alias name) Sort_Direction.Ascending
-        _ -> []
-
 ## ---
    private: true
    ---
@@ -502,7 +494,10 @@ reverse table =
             ## A limit picks its rows by the order, so it stays inside.
             base = if Nothing == table.context.limit then table else table.as_ordered_subquery
             orders = base.default_ordering
-            ties = _primary_key_orders base . filter (key-> orders.any (o-> o.expression == key.expression) . not)
+            ## Rows that tie in a sort are told apart as the rows of a table
+               nobody sorted are: by its primary key, or its row ids.
+            unsorted = base.updated_context (base.context.set_orders [])
+            ties = unsorted.default_ordering.if_nothing [] . filter (key-> orders.any (o-> o.expression == key.expression) . not)
             base.updated_context (base.context.set_orders ((orders + ties).map .reverse))
 
 ## ---

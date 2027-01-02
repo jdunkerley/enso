@@ -6,6 +6,7 @@ from Standard.Table.Errors import all
 from Standard.Database import all
 from Standard.SQLite import all
 from Standard.Database.Errors import all
+import Standard.Database.Dialects.Dialect_Flag.Dialect_Flag
 import Standard.Database.Dialects.Feature.Feature
 
 from Standard.Test import all
@@ -47,8 +48,13 @@ add_specs (suite_builder : Suite_Builder) (prefix : Text) (create_connection_fn 
         group_builder.teardown <|
             data.teardown
 
-        group_builder.specify "will return Nothing if no primary key is defined" <|
+        if setup.flagged Dialect_Flag.Plain_Tables_Have_Row_Id . not then group_builder.specify "will return Nothing if no primary key is defined" <|
             data.db_table_without_key.default_ordering . should_equal Nothing
+
+        if setup.flagged Dialect_Flag.Plain_Tables_Have_Row_Id then group_builder.specify "will return the row ids if no primary key is defined" <|
+            ordering = data.db_table_without_key.default_ordering
+            ordering.length . should_equal 1
+            ordering.first.expression.name . should_equal "rowid"
 
         group_builder.specify "will return the key for a table with a primary key" <|
             v1 = data.db_table_with_key.default_ordering

@@ -52,6 +52,11 @@ private add_window_specs suite_builder setup =
     same (pair : Pair) operation =
         expect_same (operation pair.first) (operation pair.second) has_nan
 
+    ## A plain table has an order where its rows have ids; a union has none.
+    without_order columns =
+        table = setup.table_builder columns
+        if setup.flagged Dialect_Flag.Plain_Tables_Have_Row_Id then table.union table else table
+
     suite_builder.group prefix+"running totals" group_builder->
         pair = both
 
@@ -95,7 +100,7 @@ private add_window_specs suite_builder setup =
 
         group_builder.specify "needs an order of rows" <|
             if setup.is_database then
-                unsorted = setup.table_builder data
+                unsorted = without_order data
                 unsorted.running ..Sum "v" . should_fail_with Illegal_Argument
                 unsorted.at "v" . running ..Sum . should_fail_with Illegal_Argument
                 same pair (t-> t.running ..Sum "v" order_by="ix")
@@ -242,7 +247,7 @@ private add_window_specs suite_builder setup =
 
         group_builder.specify "reverse and slice need an order of rows" <|
             if setup.is_database then
-                unsorted = setup.table_builder data
+                unsorted = without_order data
                 unsorted.reverse . should_fail_with Illegal_Argument
                 unsorted.slice 1 3 . should_fail_with Illegal_Argument
 

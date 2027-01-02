@@ -753,6 +753,10 @@
 - [`update_rows` and `delete_rows` on a database table of another schema change
   that table. Before, they changed the table of the same name in the
   connection's own schema.][1307]
+- [In DuckDB and SQLite, what needs an order of rows, such as running totals,
+  `slice`, `reverse`, `last_row` and row numbers, now works on a plain table that
+  has not been sorted and has no primary key: the rows are in the order of their
+  row ids, usually the order they were added in.][NNNN]
 - [A `limit` on a database table is kept when the table is read or viewed.
   Before, `table.limit 2 . read` gave every row.][1307]
 - [`Date_Time`'s functions are documented with examples you can copy into the

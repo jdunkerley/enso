@@ -268,6 +268,13 @@ type Dialect_Flag
     ## ---
        private: true
        ---
+       Specifies if a plain table has an id for each of its rows, `rowid`, which
+       orders the rows where nothing else does. See `Row_Id_Helpers`.
+    Plain_Tables_Have_Row_Id
+
+    ## ---
+       private: true
+       ---
        Specifies if a name is taken, for creating a table, when it already means
        a relation on the connection's search path or a temporary one. If `False`,
        it is taken when a table of that name is in any schema.

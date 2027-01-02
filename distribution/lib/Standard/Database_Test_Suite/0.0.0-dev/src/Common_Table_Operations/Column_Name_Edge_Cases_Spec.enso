@@ -152,7 +152,9 @@ add_column_name_edge_cases_specs suite_builder setup =
                             True ->
                                 t1.should_fail_with Clashing_Column_Name
                                 text = t1.catch.to_display_text
-                                text . should_contain "The values 'A' and 'a' cannot both be names of columns"
+                                ## By where they first are, where the rows have an order.
+                                pair = if setup.flagged ..Plain_Tables_Have_Row_Id then "'a' and 'A'" else "'A' and 'a'"
+                                text . should_contain "The values "+pair+" cannot both be names of columns"
                                 text . should_not_contain "replace"
                             # The database takes the two for one value too.
                             False -> t1.column_count . should_equal 2

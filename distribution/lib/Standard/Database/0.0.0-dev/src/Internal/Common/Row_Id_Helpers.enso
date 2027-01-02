@@ -1,0 +1,45 @@
+## ---
+   private: true
+   ---
+   The order of the rows of a plain table that nobody sorted and that has no
+   primary key: that of their ids, where the database keeps one (DuckDB and
+   SQLite, `rowid`). The ids follow the order the rows were added in; a database
+   may give a row another one when it rewrites it.
+private
+
+from Standard.Base import all
+
+import project.Dialects.Dialect_Flag.Dialect_Flag
+import project.Internal.Base_Generator
+import project.Internal.IR.Order_Descriptor.Order_Descriptor
+import project.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
+import project.Internal.IR.SQL_IR_From_Part.SQL_IR_From_Part
+import project.SQL.SQL_Builder
+from project.Errors import SQL_Error
+
+## ---
+   private: true
+   ---
+   `Nothing` for anything but a plain table that has row ids: a join, a union,
+   groups or a query of the user have none.
+row_id_ordering table -> Vector Order_Descriptor | Nothing =
+    case table.context.from_spec of
+        SQL_IR_From_Part.Table name schema alias _ ->
+            connection = table.connection
+            asks = table.context.groups.is_empty && connection.dialect.flagged Dialect_Flag.Plain_Tables_Have_Row_Id
+            if asks && _has_row_id connection name schema then
+                [Order_Descriptor.Value (SQL_IR_Expression.Column alias "rowid") Sort_Direction.Ascending]
+            else Nothing
+        _ -> Nothing
+
+## The database is asked for the id beside all columns, which reads no row. It
+   refuses for a view, and for a SQLite table `WITHOUT ROWID`. A column of the
+   user's called `rowid` takes the name over, and orders nothing.
+_has_row_id connection (name : Text) (schema : Text) -> Boolean =
+    dialect = connection.dialect
+    alias = dialect.wrap_identifier "t"
+    query = SQL_Builder.code "SELECT " ++ alias ++ "." ++ dialect.wrap_identifier "rowid" ++ ", " ++ alias ++ ".* FROM " ++ Base_Generator.wrap_table_name dialect name schema ++ " AS " ++ alias ++ " LIMIT 0"
+    columns = connection.base_connection.fetch_columns query.build
+    names = columns.map .first
+    found = names.drop 1 . any (_.equals_ignore_case "rowid") . not
+    found.catch SQL_Error _->False

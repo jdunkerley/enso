@@ -9,6 +9,8 @@ from Standard.Database.Errors import all
 from Standard.Table import Sort_Column, Aggregate_Column
 from Standard.Table.Errors import Missing_Input_Columns, Duplicate_Output_Column_Names
 
+import Standard.Database.Dialects.Dialect_Flag.Dialect_Flag
+
 from Standard.Test import all
 
 
@@ -252,7 +254,9 @@ add_row_number_specs suite_builder setup =
             t2.at "Row" . to_vector . should_equal [4, 3, 2, 0, 1]
 
         group_builder.specify "will throw an error if there is no ordering" <|
-            t = table_builder [["X", [500, 400, 30, 1, 2]], ["Y", [10, 20, 30, 40, 50]]]
+            plain = table_builder [["X", [500, 400, 30, 1, 2]], ["Y", [10, 20, 30, 40, 50]]]
+            ## A plain table has an order where its rows have ids; a union has none.
+            t = if setup.flagged Dialect_Flag.Plain_Tables_Have_Row_Id then plain.union plain else plain
 
             err = t.add_row_number
             err.should_fail_with Illegal_Argument

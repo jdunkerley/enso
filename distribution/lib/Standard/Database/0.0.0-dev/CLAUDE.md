@@ -127,6 +127,13 @@ raw = conn.query (..Raw_SQL "SELECT id, name FROM users WHERE active = true")
   `take`) wraps it with `DB_Table.as_ordered_subquery`, not `as_subquery`: a
   database promises an order only by the `ORDER BY` of the outermost query (SQL
   Server ignores one in a subquery).
+- The order of rows (`DB_Table.default_ordering`): the sort, else the primary
+  key, else, where `Dialect_Flag.Plain_Tables_Have_Row_Id` (DuckDB, SQLite), the
+  `rowid` of a plain table, else none. `Row_Id_Helpers` asks the database for it
+  once for each operation that needs an order; a view, a `WITHOUT ROWID` table
+  (which has a key) and a column of the user's called `rowid` give none. Row ids
+  follow the order of insertion, but DuckDB may move a row it updates, and
+  `VACUUM` in SQLite may renumber them in the same order.
 - Operations over other rows (`running`, filling from `Previous_Value`, column
   and wrapping offsets, duplicates, `slice`, `reverse`) are all in
   `Internal/Common/Window_Helpers`, behind `Feature.Window_Operations`. A column

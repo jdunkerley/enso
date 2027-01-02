@@ -9,6 +9,8 @@ from Standard.Table.Errors import all
 import Standard.Database.Dialects.Feature.Feature
 from Standard.Database.Errors import all
 
+import Standard.Database.Dialects.Dialect_Flag.Dialect_Flag
+
 from Standard.Test import all
 
 from project.Util import all
@@ -324,9 +326,11 @@ add_take_drop_specs suite_builder setup =
                         result.catch . message . should_contain "The table has no existing ordering"
                     False -> result.row_count . should_be_a Integer
             positional = [Index_Sub_Range.Last 2, 2.up_to 4, Index_Sub_Range.By_Index 1, Index_Sub_Range.Every 2]
+            ## A plain table has an order where its rows have ids; a union has none.
+            without_order = if setup.is_database && setup.flagged Dialect_Flag.Plain_Tables_Have_Row_Id then unordered_table.union unordered_table else unordered_table
             positional.each range->
-                check (unordered_table.take range)
-                check (unordered_table.drop range)
+                check (without_order.take range)
+                check (without_order.drop range)
 
         group_builder.specify "later operations see only the rows taken" <|
             unordered_table =
@@ -546,5 +550,8 @@ add_take_drop_specs suite_builder setup =
                 table_builder [col1, col2]
             unordered_table.at "alpha" . take . to_vector . length . should_equal 1
             case setup.is_database of
-                True -> unordered_table.at "alpha" . take (..Last 2) . should_fail_with Illegal_Argument
+                True ->
+                    ## A plain table has an order where its rows have ids; a union has none.
+                    without_order = if setup.flagged Dialect_Flag.Plain_Tables_Have_Row_Id then unordered_table.union unordered_table else unordered_table
+                    without_order.at "alpha" . take (..Last 2) . should_fail_with Illegal_Argument
                 False -> unordered_table.at "alpha" . take (..Last 2) . to_vector . should_equal [7, 8]
