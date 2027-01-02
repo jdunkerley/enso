@@ -325,7 +325,7 @@ type Aggregate_With_Helper_Expressions
                 remap_input column =
                     _remap_input subquery_setup computed column . rename (column:Internal_Column).name
                 remapped_key_expressions = key_columns.map key_column->
-                    subquery_setup.remap_column key_column . expression
+                    remap_input key_column . expression
                 new_ctx = (SQL_IR_Source.for_subquery subquery_setup.subquery).set_groups remapped_key_expressions
 
                 # Mapping from a requested expression represented by (Pair Text SQL_IR_Expression) to the column generated for that expression, in the subquery.
