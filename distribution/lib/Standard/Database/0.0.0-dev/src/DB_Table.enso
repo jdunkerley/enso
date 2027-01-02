@@ -8,6 +8,7 @@ import Standard.Base.Errors.Common.Type_Error
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 import Standard.Base.Errors.Illegal_State.Illegal_State
 import Standard.Base.Errors.Unimplemented.Unimplemented
+import Standard.Base.Runtime.Ref.Ref
 import Standard.Base.Metadata.File_Type
 import Standard.Base.Metadata.Widget
 from Standard.Base.Runtime import assert
@@ -61,14 +62,16 @@ type DB_Table
         - `connection`: The connection with which the table is associated.
         - `internal_columns`: The internal representation of the table columns.
         - `context`: The context associated with this table.
-    private Value internal_name:Text connection:(Connection | Any) (internal_columns:(Vector Internal_Column)) context:SQL_IR_Source
+        - `stored_ordering`: Where `default_ordering` keeps what it found for a
+          table nobody sorted, as that takes queries to find.
+    private Value internal_name:Text connection:(Connection | Any) (internal_columns:(Vector Internal_Column)) context:SQL_IR_Source stored_ordering:Ref
 
     ## The internal constructor used to construct a DB_Table instance.
        It can perform some additional operations, like refining the type, so it
        should always be preferred over calling `DB_Table.Value` directly.
     private new (internal_name:Text) connection:(Connection | Any) (internal_columns:(Vector Internal_Column)) context:SQL_IR_Source =
         DB_Table_Refinements.refine_table <|
-            DB_Table.Value internal_name connection internal_columns context
+            DB_Table.Value internal_name connection internal_columns context (Ref.new _NOT_ASKED)
 
     ## ---
        group: Standard.Base.Metadata
@@ -136,8 +139,18 @@ type DB_Table
     default_ordering : Vector Order_Descriptor | Nothing
     default_ordering self =
         explicit_ordering = self.context.orders
-        if explicit_ordering.not_empty then explicit_ordering else
-            case self.get_primary_key of
+        if explicit_ordering.not_empty then explicit_ordering else self.unsorted_ordering
+
+    ## ---
+       private: true
+       ---
+       The order of the rows if nobody sorted them: that of the primary key,
+       else of the row ids.
+    unsorted_ordering : Vector Order_Descriptor | Nothing
+    unsorted_ordering self =
+        stored = self.stored_ordering.get
+        if stored != _NOT_ASKED then stored else
+            ordering = case self.get_primary_key of
                 Nothing -> Row_Id_Helpers.row_id_ordering self
                 primary_key_column_names : Vector -> case self.context.from_spec of
                     SQL_IR_From_Part.Table _ _ alias _ ->
@@ -145,6 +158,9 @@ type DB_Table
                             column_expression = SQL_IR_Expression.Column alias column_name
                             Order_Descriptor.Value column_expression Sort_Direction.Ascending
                     _ -> Nothing
+            ordering.if_not_error <|
+                self.stored_ordering.put ordering
+                ordering
 
     ## ---
        private: true
@@ -414,3 +430,8 @@ make_literal_table connection column_vectors column_names alias =
                     connection.dialect.make_cast base_column mapping sql_type infer_type_from_database
 
             DB_Table.new alias connection internal_columns context
+
+## ---
+   private: true
+   ---
+private _NOT_ASKED = "not asked"

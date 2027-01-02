@@ -262,6 +262,30 @@ type DuckDB_Dialect
     ## ---
        private: true
        ---
+       Whether `name` means a table with row ids: not a view, a file read by its
+       name, or a table with a column of its own called `rowid`. The catalogue is
+       asked, as a query that asks for a `rowid` that is not there fails, which
+       ends a transaction that is open.
+    table_has_row_id self connection name:Text schema:Text -> Boolean =
+        places table_name kind from_function = SQL_Builder.code "SELECT database_name, schema_name, temporary, " ++ kind ++ " AS is_table, current_database(), current_schema() FROM " ++ from_function ++ " WHERE NOT internal AND lower(" ++ table_name ++ ") = lower(" ++ SQL_Builder.interpolation name ++ ")"
+        named = places "table_name" "true" "duckdb_tables()" ++ " UNION ALL " ++ places "view_name" "false" "duckdb_views()"
+        found = connection.base_connection.read_statement named.build
+        found.if_not_error <|
+            rows = found.rows.to_vector . map .to_vector
+            wanted = if schema == "" then rows else rows.filter row-> (row.at 1).equals_ignore_case schema
+            # A temporary table hides the others, and then the current schema.
+            temporary = wanted.filter row-> row.at 2
+            current = wanted.filter row-> (row.at 0 == row.at 4) && (row.at 1 == row.at 5)
+            own = if temporary.not_empty then temporary else
+                if current.not_empty then current else wanted
+            if own.length != 1 || own.first.at 3 . not then False else
+                table = own.first
+                column = SQL_Builder.code "SELECT count(*) FROM duckdb_columns() WHERE database_name = " ++ SQL_Builder.interpolation (table.at 0) ++ " AND schema_name = " ++ SQL_Builder.interpolation (table.at 1) ++ " AND lower(table_name) = lower(" ++ SQL_Builder.interpolation name ++ ") AND lower(column_name) = 'rowid'"
+                connection.base_connection.read_statement column.build . at 0 . at 0 == 0
+
+    ## ---
+       private: true
+       ---
        Checks a dialect flag
     flagged self flag:Dialect_Flag -> Boolean =
         case flag of

@@ -1440,6 +1440,12 @@ type Table
 
        ### Missing Values
        Missing (`Nothing`) values are sorted as less than any other object.
+
+       ### Equal Values
+       In memory, rows with equal values stay in the order they were in. In a
+       database they come in no particular order, and `reverse`, `last_row` and
+       running statistics may take them another way than the sorted table shows
+       them: sort by more columns to fix the order.
     @columns (Widget.Order_By)
     sort self (columns : Vector Sort_Column | Sort_Column = Missing_Argument.throw "columns") text_ordering:Text_Ordering=..Default error_on_missing_columns:Boolean=True on_problems:Problem_Behavior=..Report_Warning -> Table & Any ! Incomparable_Values | No_Input_Columns_Selected | Missing_Input_Columns = _profile_time_execution "Table.sort" <|
         self.implementation.sort self.underlying columns text_ordering error_on_missing_columns on_problems
@@ -2961,7 +2967,7 @@ type Table
        Returns the last row of the table.
        In a database, only the last row is read if the rows have an order (a sort
        or a primary key), and the whole table otherwise.
-       Rows that tie in a sort come in no fixed order, unless the table has a primary key or row ids.
+       Rows that tie in a sort come in no fixed order in a database: `reverse` and `last_row` may order them another way than the sorted table shows them.
     last_row self -> Row ! Index_Out_Of_Bounds =
         self.implementation.last_row self.underlying
 
@@ -3707,7 +3713,7 @@ type Table
        ---
        Returns a table with a continuous sub-range of rows taken.
        In a database, the rows need an order: sort the table, or give it a primary key.
-       DuckDB and SQLite otherwise use the row ids of a plain table.
+       DuckDB and SQLite otherwise use the row ids of a plain table (in DuckDB, an updated row may move).
     slice : Integer -> Integer -> Table
     slice self start end =
         self.implementation.slice self.underlying start end
@@ -3719,8 +3725,8 @@ type Table
        Returns a table containing the rows of `self` table with their order
        reversed.
        In a database, the rows need an order: sort the table, or give it a primary key.
-       DuckDB and SQLite otherwise use the row ids of a plain table.
-       Rows that tie in a sort come in no fixed order, unless the table has a primary key or row ids.
+       DuckDB and SQLite otherwise use the row ids of a plain table (in DuckDB, an updated row may move).
+       Rows that tie in a sort come in no fixed order in a database: `reverse` and `last_row` may order them another way than the sorted table shows them.
 
        ## Examples
        ### Reverse the rows in a table.
@@ -3864,7 +3870,7 @@ type Table
           first rows may stay `Nothing` if they do not have a previous value to
           use.
           A database needs an order of rows for this: a sort or a primary key.
-          DuckDB and SQLite otherwise use the row ids of a plain table.
+          DuckDB and SQLite otherwise use the row ids of a plain table (in DuckDB, an updated row may move).
         - `error_on_missing_columns`: If `True`, an error is raised if any of the
           specified columns are not found in the table. If `False`, missing
           columns are ignored.
@@ -3902,7 +3908,7 @@ type Table
           replaced with the previous value in the column. Note that the first
           rows may stay empty if they do not have a previous value to use.
           A database needs an order of rows for this: a sort or a primary key.
-          DuckDB and SQLite otherwise use the row ids of a plain table.
+          DuckDB and SQLite otherwise use the row ids of a plain table (in DuckDB, an updated row may move).
         - `error_on_missing_columns`: If `True`, an error is raised if any of the
           specified columns are not found in the table. If `False`, missing
           columns are ignored.
@@ -4100,7 +4106,7 @@ type Table
        is calculated for each row, but the order of the rows itself is not
        changed by this operation. In a database, the rows need an order: from
        `order_by`, a sort or a primary key.
-       DuckDB and SQLite otherwise use the row ids of a plain table.
+       DuckDB and SQLite otherwise use the row ids of a plain table (in DuckDB, an updated row may move).
     @group_by (Widget.Column_Names)
     @order_by (Widget.Order_By)
     @of (Widget.Column_Name)
@@ -4166,7 +4172,7 @@ type Table
        they are offset, but the order of the rows itself is not changed by this
        operation. In a database, the rows need an order: from `order_by`, a sort
        or a primary key.
-       DuckDB and SQLite otherwise use the row ids of a plain table.
+       DuckDB and SQLite otherwise use the row ids of a plain table (in DuckDB, an updated row may move).
     @columns (Widget.Column_Names regex=True by_type=True)
     @n (Widget.Numeric_Input)
     @group_by (Widget.Column_Names regex=True)

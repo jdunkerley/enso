@@ -14,6 +14,7 @@
     - table_name_schema self -> Standard.Base.Any.Any
     - to_select_query self -> Standard.Base.Any.Any
     - to_sql self -> Standard.Database.SQL.SQL_Statement
+    - unsorted_ordering self -> Standard.Base.Any.Any
     - updated_columns self internal_columns:Standard.Base.Any.Any -> Standard.Base.Any.Any
     - updated_context self ctx:Standard.Base.Any.Any -> Standard.Base.Any.Any
     - updated_context_and_columns self ctx:Standard.Base.Any.Any internal_columns:Standard.Base.Any.Any subquery:Standard.Base.Any.Any= -> Standard.Base.Any.Any

@@ -357,6 +357,24 @@ type SQLite_Dialect
     ## ---
        private: true
        ---
+       Whether `name` means a table with row ids: not a view, a table `WITHOUT
+       ROWID`, or one with a column of its own called `rowid`.
+    table_has_row_id self connection name:Text schema:Text -> Boolean =
+        named = SQL_Builder.code 'SELECT "schema", "type", "wr" FROM pragma_table_list WHERE lower("name") = lower(' ++ SQL_Builder.interpolation name ++ ")"
+        found = connection.base_connection.read_statement named.build
+        found.if_not_error <|
+            rows = found.rows.to_vector . map .to_vector
+            wanted = if schema == "" then rows else rows.filter row-> row.first.equals_ignore_case schema
+            # A temporary table hides the others, and `main` those of attached files.
+            table = (wanted.find (row-> row.first == "temp") if_missing=Nothing) . if_nothing <|
+                (wanted.find (row-> row.first == "main") if_missing=Nothing) . if_nothing (wanted.get 0)
+            if Nothing == table || table.at 1 != "table" || table.at 2 != 0 then False else
+                column = SQL_Builder.code "SELECT count(*) FROM pragma_table_xinfo(" ++ SQL_Builder.interpolation name ++ ", " ++ SQL_Builder.interpolation table.first ++ ") WHERE lower(name) = 'rowid'"
+                connection.base_connection.read_statement column.build . at 0 . at 0 == 0
+
+    ## ---
+       private: true
+       ---
        Checks a dialect flag
     flagged self flag:Dialect_Flag -> Boolean =
         case flag of

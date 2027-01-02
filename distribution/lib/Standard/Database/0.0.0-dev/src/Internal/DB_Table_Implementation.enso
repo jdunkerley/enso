@@ -1084,13 +1084,12 @@ private _resolve_grouping_columns columns_helper:Table_Column_Helper group_by pr
 private _resolve_order_descriptors table ordering operation_name:Text =
     Ordering_Helpers.require_ordering table operation_name ordering=ordering <|
         dialect = table.connection.dialect
-        default_ordering = table.default_ordering
         case ordering.is_empty of
             False -> ordering.map element->
                 column = element.column
                 associated_selector = element.associated_selector
                 dialect.prepare_order_descriptor column:Internal_Column associated_selector.direction text_ordering=Nothing
-            True -> default_ordering
+            True -> table.default_ordering
 
 _join_or_cross_join (this_table : Table & DB_Table) (right : Table & DB_Table) join_kind on right_prefix on_problems =
     can_proceed = Helpers.ensure_same_connection "table" [this_table, right] <|

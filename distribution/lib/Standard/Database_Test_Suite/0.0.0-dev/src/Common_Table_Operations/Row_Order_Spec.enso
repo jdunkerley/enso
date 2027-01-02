@@ -90,6 +90,17 @@ private add_row_id_specs suite_builder setup =
                 Panic.with_finalizer (connection.execute_update 'DROP VIEW "'+view+'"') <|
                     connection.query view . running ..Sum "v" . should_fail_with Illegal_Argument
 
+        group_builder.specify "is not asked of a view by trying, which would spoil a transaction" <|
+            with_table data Nothing connection-> name-> _->
+                view = name + "_view"
+                connection.execute_update 'CREATE VIEW "'+view+'" AS SELECT * FROM "'+name+'"'
+                Panic.with_finalizer (connection.execute_update 'DROP VIEW "'+view+'"') <|
+                    connection.execute_update "BEGIN"
+                    connection.execute_update 'INSERT INTO "'+name+'" VALUES (6, '+"'a'"+', 60)'
+                    connection.query view . running ..Sum "v" . should_fail_with Illegal_Argument
+                    connection.execute_update "COMMIT"
+                    connection.query name . row_count . should_equal 6
+
         group_builder.specify "is none after a join, a union or groups, nor for a query" <|
             with_table data Nothing connection-> name-> t->
                 [t.union t, t.join t on="n", t.aggregate ["k"] [..Sum "v"], connection.query (..Raw_SQL 'SELECT * FROM "'+name+'"')].each result->

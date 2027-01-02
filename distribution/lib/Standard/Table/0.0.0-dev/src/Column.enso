@@ -1542,7 +1542,7 @@ type Column
           first rows may stay `Nothing` if they do not have a previous value to
           use.
           A database needs an order of rows for this: a sort or a primary key.
-          DuckDB and SQLite otherwise use the row ids of a plain table.
+          DuckDB and SQLite otherwise use the row ids of a plain table (in DuckDB, an updated row may move).
 
        ## Examples
        ### Fill missing values in a column with the value 20.5.
@@ -1583,7 +1583,7 @@ type Column
           replaced with the previous value in the column. Note that the first
           rows may stay empty if they do not have a previous value to use.
           A database needs an order of rows for this: a sort or a primary key.
-          DuckDB and SQLite otherwise use the row ids of a plain table.
+          DuckDB and SQLite otherwise use the row ids of a plain table (in DuckDB, an updated row may move).
 
        ## Examples
        ### Fill empty values in a column with the value "hello".
@@ -3341,7 +3341,7 @@ type Column
        ---
        Returns a column with a continuous sub-range of rows taken.
        In a database, the rows need an order: sort the table, or give it a primary key.
-       DuckDB and SQLite otherwise use the row ids of a plain table.
+       DuckDB and SQLite otherwise use the row ids of a plain table (in DuckDB, an updated row may move).
     slice : Integer -> Integer -> Column & Any
     slice self start end =
         self.implementation.slice self start end
@@ -3378,7 +3378,7 @@ type Column
        If the column is empty, this method will return a dataflow error
        containing an `Index_Out_Of_Bounds`.
        In a database, it is the last element by the table's order.
-       Rows that tie in a sort come in no fixed order, unless the table has a primary key or row ids.
+       Rows that tie in a sort come in no fixed order in a database: `reverse` and `last_row` may order them another way than the sorted table shows them.
 
        ## Examples
        ### Get the last element of a column.
@@ -3403,8 +3403,8 @@ type Column
        Returns a column containing the values of `self` column with their order
        reversed.
        In a database, the rows need an order: sort the table, or give it a primary key.
-       DuckDB and SQLite otherwise use the row ids of a plain table.
-       Rows that tie in a sort come in no fixed order, unless the table has a primary key or row ids.
+       DuckDB and SQLite otherwise use the row ids of a plain table (in DuckDB, an updated row may move).
+       Rows that tie in a sort come in no fixed order in a database: `reverse` and `last_row` may order them another way than the sorted table shows them.
 
        ## Examples
        ### Reverse the row order of a column to produce a new column.
@@ -3435,7 +3435,7 @@ type Column
        Returns a column of numbers, in which every entry denotes how many times
        the value at the given position occurred before.
        In a database, the rows need an order: sort the table, or give it a primary key.
-       DuckDB and SQLite otherwise use the row ids of a plain table.
+       DuckDB and SQLite otherwise use the row ids of a plain table (in DuckDB, an updated row may move).
 
        ## Examples
        ### Count duplicate occurrences of values in a column.
@@ -3536,7 +3536,7 @@ type Column
        Compute a single running statistic on the column (ignoring Nothing and NaN
        values). Except for a count, there is a warning if Nothing values were ignored.
        In a database, the rows need an order: sort the table, or give it a primary key. A database gives no such warning.
-       DuckDB and SQLite otherwise use the row ids of a plain table.
+       DuckDB and SQLite otherwise use the row ids of a plain table (in DuckDB, an updated row may move).
 
        ## Arguments
         - `statistic`: Statistic to calculate.
@@ -3568,7 +3568,7 @@ type Column
           rotated.
 
           In a database, the rows need an order: sort the table, or give it a primary key.
-          DuckDB and SQLite otherwise use the row ids of a plain table.
+          DuckDB and SQLite otherwise use the row ids of a plain table (in DuckDB, an updated row may move).
     @n (self-> Numeric_Input minimum=0-self.row_count maximum=self.row_count)
     offset self n:Integer=-1 fill_with:Fill_With=..Nothing -> Column & Any =
         self.implementation.offset self n fill_with
