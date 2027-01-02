@@ -23,6 +23,17 @@ type Date_Period_Metadata
 ## ---
    private: true
    ---
+   For `WINDOW`, whose arguments are the function, the `partition_count`
+   expressions to partition by and then the orders.
+type Window_Metadata
+    ## ---
+       private: true
+       ---
+    Value partition_count:Integer running:Boolean
+
+## ---
+   private: true
+   ---
    Marks the value of a column that was made for a name in the data, as
    `cross_tab` does: see `Reshape_Helpers.has_columns_from_data`.
 type Column_From_Data_Metadata

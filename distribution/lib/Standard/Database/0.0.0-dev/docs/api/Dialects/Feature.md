@@ -22,4 +22,6 @@
     - Spatial
     - Text_Cleanse
     - Union
+    - Window_Operations
+    - Window_Variance
     - if_supported_else_throw self dialect:Standard.Base.Any.Any error_name:Standard.Base.Data.Text.Text ~action:Standard.Base.Any.Any -> Standard.Base.Any.Any

@@ -209,8 +209,20 @@ type Known_Differences
         bad_stops = "A text that is no number stops the query."
         list.append (Known_Difference.Value "text that is no integer" ["DuckDB", "PostgreSQL", "SQL Server"] bad_stops "a result" "error: SQL_Error")
 
-        wrap = "Not built for databases."
-        list.append_vector_range (Known_Difference.refused ["the second row of each", "offset, around"] ["DuckDB", "PostgreSQL", "SQLite", "SQL Server"] wrap)
+        no_warning = "Memory warns of the empty values it leaves out; a database is not asked to count them."
+        running_cases = ["running sum", "running sum of floats in groups", "running mean, in another order", "running minimum", "running maximum in groups", "a running column"]
+        running_cases.each name->
+            list.append (Known_Difference.Value name ["DuckDB", "PostgreSQL", "SQLite", "SQL Server"] no_warning "warnings: Ignored_Nothing_Values" "warnings: none")
+
+        spread_cases = ["running variance", "running standard deviation in groups"]
+        spread_cases.each name->
+            list.append (Known_Difference.Value name ["DuckDB", "PostgreSQL", "SQL Server"] no_warning "warnings: Ignored_Nothing_Values" "warnings: none")
+        list.append (Known_Difference.Value "running sample standard deviation" ["DuckDB", "PostgreSQL"] no_warning "warnings: Ignored_Nothing_Values" "warnings: none")
+
+        no_nan = "SQL Server has no NaN, which memory has for the sample variance of one value."
+        one_value = "1 | 'a' | 1 | 3 | 1.5 | 'x' | "
+        list.append (Known_Difference.Value "running sample variance" ["SQL Server"] no_nan (one_value+"NaN") (one_value+"Nothing"))
+        list.append (Known_Difference.Value "running sample standard deviation" ["SQL Server"] no_nan (one_value+"NaN; warnings: Ignored_Nothing_Values") (one_value+"Nothing; warnings: none"))
 
         one_type = "A column of a database has one type, so columns of different types become text, with a warning."
         list.append (Known_Difference.Value "transpose, columns of different types" ["DuckDB", "PostgreSQL", "SQLite", "SQL Server"] one_type "Value: Mixed; 1 | 'i' | 7; 1 | 'b' | True; 2 | 'i' | -7; 2 | 'b' | False; warnings: none" "Value: Char; 1 | 'i' | '7'; 1 | 'b' | 'True'; 2 | 'i' | '-7'; 2 | 'b' | 'False'; warnings: No_Common_Type")

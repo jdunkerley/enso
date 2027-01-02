@@ -415,19 +415,21 @@ private add_error_specs suite_builder setup =
         unsupported name ~action =
             group_builder.specify name+" should say so" <| action . should_fail_with Unsupported_Database_Operation
 
+        ## Where a database has windows, `Window_Spec` covers these.
+        if setup.is_feature_supported Feature.Window_Operations . not then
+            unsupported "Column.running" <| data.get.at "X" . running Statistic.Sum
+            unsupported "Column.last" <| data.get.at "X" . last
+            unsupported "Column.reverse_rows" <| data.get.at "X" . reverse_rows
+            unsupported "Column.slice" <| data.get.at "X" . slice 0 2
+            unsupported "Column.duplicate_count" <| data.get.at "X" . duplicate_count
+            unsupported "Table.reverse" <| data.get.reverse
+            unsupported "Table.slice" <| data.get.slice 0 2
+            unsupported "Table.running" <| data.get.running Statistic.Sum "X"
         unsupported "Column.compute" <| data.get.at "X" . compute Statistic.Sum
         unsupported "Column.compute_bulk" <| data.get.at "X" . compute_bulk [Statistic.Sum]
-        unsupported "Column.running" <| data.get.at "X" . running Statistic.Sum
-        unsupported "Column.last" <| data.get.at "X" . last
-        unsupported "Column.reverse_rows" <| data.get.at "X" . reverse_rows
-        unsupported "Column.slice" <| data.get.at "X" . slice 0 2
-        unsupported "Column.duplicate_count" <| data.get.at "X" . duplicate_count
         unsupported "Column.randbetween" <| data.get.at "X" . randbetween 10
         unsupported "Column.parse_json" <| data.get.at "J" . parse_json
         unsupported "Column.to_case with a locale" <| data.get.at "T" . to_case Case.Upper (Locale.new "tr")
-        unsupported "Table.reverse" <| data.get.reverse
-        unsupported "Table.slice" <| data.get.slice 0 2
         unsupported "Table.to_csv" <| data.get.to_csv
-        unsupported "Table.running" <| data.get.running Statistic.Sum "X"
         if setup.is_operation_supported "CUSTOM_SQL" . not then
             unsupported "a column from a SQL function" <| data.get.set (..SQL "abs" [..Name "X"]) as="Y"

@@ -26,6 +26,7 @@ from Standard.Table.Internal.Column_Type_Helpers import get_underlying_from_colu
 import project.Connection.Connection.Connection
 import project.DB_Column.DB_Column
 import project.DB_Table.DB_Table
+import project.Internal.Common.Window_Helpers
 import project.Internal.DB_Viz_Source.DB_Viz_Source
 import project.Internal.Helpers
 import project.Internal.IR.Internal_Column.Internal_Column
@@ -58,7 +59,7 @@ type DB_Column_Implementation
     to_js_object_implementation (this_column : Column & DB_Column) = this_column.to_sql.to_js_object
 
     to_table (this_column : Column & DB_Column) =
-        DB_Table.new this_column.name this_column.connection [Internal_Column.from this_column] this_column.context
+        Window_Helpers.wrap_windows (DB_Table.new this_column.name this_column.connection [Internal_Column.from this_column] this_column.context)
 
     info (this_column : Column & DB_Column) = this_column.to_table.column_info
 
@@ -210,7 +211,10 @@ type DB_Column_Implementation
             op_result = make_op this_column "IIF" [when_true, when_false] new_name
             adapt_unified_column op_result common_type
 
-    const (this_column : Column & DB_Column) value = this_column.to_table.make_constant_column value
+    const (this_column : Column & DB_Column) value =
+        ## Not `to_table`, which wraps a window: the constant would not be of the same rows.
+        rows = DB_Table.new this_column.name this_column.connection [Internal_Column.from this_column] this_column.context
+        rows.make_constant_column value
 
     round (this_column : Column & DB_Column) decimal_places:Integer (rounding_mode : Rounding_Mode) =
         Value_Type_Checks.is_numeric this_column
@@ -332,22 +336,21 @@ type DB_Column_Implementation
         result.rename new_name
 
     fill_nothing (this_column : Column & DB_Column) (default : Column | Previous_Value | Any) =
-        if Previous_Value == default then Error.throw (Unsupported_Database_Operation.Error "Previous_Value argument") else
+        if Previous_Value == default then Window_Helpers.fill_previous_column this_column empty=False else
             common_type = Value_Type_Helpers.find_common_type_for_arguments [this_column, default]
             common_type.if_not_error <|
                 op_result = make_binary_op this_column "FILL_NULL" default this_column.name
                 adapt_unified_column op_result common_type
 
     fill_empty (this_column : Column & DB_Column) (default : Column | Previous_Value | Any) =
-        if Previous_Value == default then Error.throw (Unsupported_Database_Operation.Error "The Previous_Value argument") else
+        if Previous_Value == default then Window_Helpers.fill_previous_column this_column empty=True else
             Value_Type_Checks.is_text this_column
             Value_Type_Checks.is_text default
             result = this_column.is_empty.iif default this_column
             result.rename this_column.name
 
     offset (this_column : Column & DB_Column) n:Integer fill_with:Fill_With =
-        _ = [this_column, n, fill_with]
-        Error.throw (Unsupported_Database_Operation.Error "offset")
+        Window_Helpers.offset_column this_column n fill_with
 
     rename (this_column : Column & DB_Column) name:Text = (naming_helper this_column).ensure_name_is_valid name <|
         DB_Column.new name this_column.connection this_column.sql_type_reference this_column.expression this_column.context
@@ -366,6 +369,16 @@ type DB_Column_Implementation
     take (this_column : Column & DB_Column) (range : Index_Sub_Range | Range | Integer) = this_column.to_table.take range . at 0
 
     drop (this_column : Column & DB_Column) (range : Index_Sub_Range | Range | Integer) = this_column.to_table.drop range . at 0
+
+    running (this_column : Column & DB_Column) statistic:Statistic name:Text = Window_Helpers.running_column this_column statistic name
+
+    duplicate_count (this_column : Column & DB_Column) = Window_Helpers.duplicate_count this_column
+
+    slice (this_column : Column & DB_Column) start end = this_column.to_table.slice start end . at 0
+
+    reverse_rows (this_column : Column & DB_Column) = this_column.to_table.reverse . at 0
+
+    last (this_column : Column & DB_Column) = this_column.to_table.last_row . at 0
 
     starts_with (this_column : Column & DB_Column) (other : Column | Text | Any) case_sensitivity:Case_Sensitivity =
         new_name = (naming_helper this_column).function_name "starts_with" [this_column, other]
@@ -594,26 +607,6 @@ type DB_Column_Implementation
     compute_bulk (this_column : Column & DB_Column) statistics =
         _ = [this_column, statistics]
         Error.throw (Unsupported_Database_Operation.Error "`compute_bulk`")
-
-    running (this_column : Column & DB_Column) statistic name =
-        _ = [this_column, statistic, name]
-        Error.throw (Unsupported_Database_Operation.Error "`running`")
-
-    duplicate_count (this_column : Column & DB_Column) =
-        _ = this_column
-        Error.throw (Unsupported_Database_Operation.Error "`duplicate_count`")
-
-    slice (this_column : Column & DB_Column) start end =
-        _ = [this_column, start, end]
-        Error.throw (Unsupported_Database_Operation.Error "`slice`")
-
-    last (this_column : Column & DB_Column) =
-        _ = this_column
-        Error.throw (Unsupported_Database_Operation.Error "`last`")
-
-    reverse_rows (this_column : Column & DB_Column) =
-        _ = this_column
-        Error.throw (Unsupported_Database_Operation.Error "`reverse_rows`")
 
     default_row_limit_for_read = ..First_With_Warning 1000
 

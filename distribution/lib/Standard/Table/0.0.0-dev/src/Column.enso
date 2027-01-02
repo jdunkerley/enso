@@ -1125,7 +1125,7 @@ type Column
              column.const 42
        ```
     const self value:Any -> Column & Any =
-        self.to_table.make_constant_column value
+        self.implementation.const self value
 
     ## ---
        group: Standard.Base.Math
@@ -1541,6 +1541,7 @@ type Column
           will be replaced with the previous value in the column. Note that the
           first rows may stay `Nothing` if they do not have a previous value to
           use.
+          A database needs an order of rows for this: a sort or a primary key.
 
        ## Examples
        ### Fill missing values in a column with the value 20.5.
@@ -1580,6 +1581,7 @@ type Column
           be used. If this argument is `Previous_Value`, the empty values will be
           replaced with the previous value in the column. Note that the first
           rows may stay empty if they do not have a previous value to use.
+          A database needs an order of rows for this: a sort or a primary key.
 
        ## Examples
        ### Fill empty values in a column with the value "hello".
@@ -3321,6 +3323,7 @@ type Column
        private: true
        ---
        Returns a column with a continuous sub-range of rows taken.
+       In a database, the rows need an order: sort the table, or give it a primary key.
     slice : Integer -> Integer -> Column & Any
     slice self start end =
         self.implementation.slice self start end
@@ -3356,6 +3359,8 @@ type Column
        Returns the last element in the column, if it exists.
        If the column is empty, this method will return a dataflow error
        containing an `Index_Out_Of_Bounds`.
+       In a database, it is the last element by the table's order.
+       Rows that tie in a sort come in no fixed order, unless the table has a primary key.
 
        ## Examples
        ### Get the last element of a column.
@@ -3379,6 +3384,8 @@ type Column
        ---
        Returns a column containing the values of `self` column with their order
        reversed.
+       In a database, the rows need an order: sort the table, or give it a primary key.
+       Rows that tie in a sort come in no fixed order, unless the table has a primary key.
 
        ## Examples
        ### Reverse the row order of a column to produce a new column.
@@ -3408,6 +3415,7 @@ type Column
        ---
        Returns a column of numbers, in which every entry denotes how many times
        the value at the given position occurred before.
+       In a database, the rows need an order: sort the table, or give it a primary key.
 
        ## Examples
        ### Count duplicate occurrences of values in a column.
@@ -3507,6 +3515,7 @@ type Column
        ---
        Compute a single running statistic on the column (ignoring Nothing and NaN
        values). Except for a count, there is a warning if Nothing values were ignored.
+       In a database, the rows need an order: sort the table, or give it a primary key. A database gives no such warning.
 
        ## Arguments
         - `statistic`: Statistic to calculate.
@@ -3536,6 +3545,8 @@ type Column
         - `-`: ..Wrap_Around - In this mode values that slide off the top or
           bottom reappear at the other end. So no values get lost they are just
           rotated.
+
+          In a database, the rows need an order: sort the table, or give it a primary key.
     @n (self-> Numeric_Input minimum=0-self.row_count maximum=self.row_count)
     offset self n:Integer=-1 fill_with:Fill_With=..Nothing -> Column & Any =
         self.implementation.offset self n fill_with

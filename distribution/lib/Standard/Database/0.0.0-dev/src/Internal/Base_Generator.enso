@@ -3,6 +3,7 @@ import Standard.Base.Errors.Illegal_State.Illegal_State
 import Standard.Base.Runtime.Ref.Ref
 
 import project.Column_Constraint.Column_Constraint
+import project.Internal.Common.Window_Helpers
 import project.Internal.IR.Nulls_Order.Nulls_Order
 import project.Internal.IR.Order_Descriptor.Order_Descriptor
 import project.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
@@ -15,7 +16,7 @@ import project.SQL.SQL_Builder
 import project.SQL.SQL_Statement
 from project.Dialects.Dialect import Dialect, Temp_Table_Style
 from project.Errors import Unsupported_Database_Operation
-from project.Internal.IR.Operation_Metadata import Row_Number_Metadata
+from project.Internal.IR.Operation_Metadata import Row_Number_Metadata, Window_Metadata
 
 type Dialect_Operations
 
@@ -194,6 +195,10 @@ type SQL_Generator
        - `ctx`: A description of the SELECT clause.
     generate_select_query_sql : Dialect -> Vector (Pair Text SQL_IR_Expression) -> SQL_IR_Source -> SQL_Builder
     generate_select_query_sql self dialect columns ctx =
+        lowered = if columns.is_nothing then Pair.new columns ctx else Window_Helpers.lower_nested columns ctx
+        self.generate_lowered_select_sql dialect lowered.first lowered.second
+
+    private generate_lowered_select_sql self dialect columns ctx =
         gen_exprs exprs = exprs.map (expr-> dialect.generate_expression self expr for_select=False)
         gen_group_exprs exprs = exprs.map (expr-> dialect.generate_expression self expr for_select=True)
         gen_column pair = (dialect.generate_expression self expr=pair.second for_select=True) ++ alias dialect pair.first
@@ -521,7 +526,7 @@ base_dialect_operations =
     contains = [["IS_IN", make_is_in], ["IS_IN_COLUMN", make_is_in_column]]
     types = [simple_cast]
     windows = [["ROW_NUMBER", make_row_number], ["ROW_NUMBER_IN_GROUP", make_row_number_in_group], ["GROUP_NUMBER", make_group_number], ["GROUP_NUMBER_EQUAL_COUNT", make_group_number_equal_count], ["GROUP_NUMBER_EQUAL_SUM", make_group_number_equal_sum], ["GROUP_NUMBER_STANDARD_DEVIATION_POPULATION", make_group_number_standard_deviation "STDDEV_POP"], ["GROUP_NUMBER_STANDARD_DEVIATION_SAMPLE", make_group_number_standard_deviation "STDDEV_SAMP"]]
-    leadlag = [["LEAD", _make_lead_lag "LEAD"], ["LAG", _make_lead_lag "LAG"], ["LEAD_CLOSEST", _make_lead_lag_closest_value "LEAD"], ["LAG_CLOSEST", _make_lead_lag_closest_value "LAG"]]
+    leadlag = [["LEAD", _make_lead_lag "LEAD"], ["LAG", _make_lead_lag "LAG"], ["LEAD_CLOSEST", _make_lead_lag_closest_value "LEAD"], ["LAG_CLOSEST", _make_lead_lag_closest_value "LAG"], ["WINDOW", make_window], ["WINDOW_CALL", make_custom_sql], ["RUNNING_VAR_POP", make_function "VAR_POP"], ["RUNNING_VAR_SAMP", make_function "VAR_SAMP"], ["RUNNING_STDDEV_POP", make_function "STDDEV_POP"], ["RUNNING_STDDEV_SAMP", make_function "STDDEV_SAMP"]]
     trig = [["SIN", make_function "SIN"], ["ASIN", make_function "ASIN"], ["COS", make_function "COS"], ["ACOS", make_function "ACOS"], ["TAN", make_function "TAN"], ["ATAN", make_function "ATAN"], ["SINH", make_function "SINH"], ["COSH", make_function "COSH"], ["TANH", make_function "TANH"]]
     base_dict = Dictionary.from_vector (arith + logic + compare + functions + agg + counts + text + nulls + contains + types + windows + leadlag + trig)
     Dialect_Operations.Value base_dict
@@ -634,6 +639,20 @@ make_row_number (arguments : Vector) (metadata : Row_Number_Metadata) = if argum
     group_part = if grouping.length == 0 then "" else
         SQL_Builder.code "PARTITION BY " ++ SQL_Builder.join ", " grouping
     SQL_Builder.code "(row_number() OVER (" ++ group_part ++ " ORDER BY " ++ SQL_Builder.join ", " ordering ++ ") * " ++ step.paren ++ " + " ++ offset.paren ++ ")"
+
+## ---
+   private: true
+   ---
+make_window : Vector SQL_Builder -> Window_Metadata -> SQL_Builder
+make_window (arguments : Vector) (metadata : Window_Metadata) =
+    call = arguments.first
+    partition = arguments.drop 1 . take metadata.partition_count
+    ordering = arguments.drop 1+metadata.partition_count
+    partition_part = (SQL_Builder.join ", " partition) . prefix_if_present "PARTITION BY "
+    order_part = if ordering.is_empty then SQL_Builder.empty else
+        (SQL_Builder.code (if partition.is_empty then "" else " ")) ++ "ORDER BY " ++ SQL_Builder.join ", " ordering
+    frame = if metadata.running then " ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW" else ""
+    (call ++ " OVER (" ++ partition_part ++ order_part ++ frame ++ ")").paren
 
 ## ---
    private: true

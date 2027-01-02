@@ -1,0 +1,341 @@
+from Standard.Base import all
+import Standard.Base.Errors.Common.Floating_Point_Equality
+import Standard.Base.Errors.Common.Index_Out_Of_Bounds
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
+
+from Standard.Table import all
+
+from Standard.Database import all
+
+import Standard.Database.Dialects.Dialect_Flag.Dialect_Flag
+import Standard.Database.Dialects.Feature.Feature
+from Standard.Database.Errors import Unsupported_Database_Operation
+
+from Standard.Test import all
+
+from project.Common_Table_Operations.Util import run_default_backend
+
+main filter=Nothing = run_default_backend add_specs filter
+
+## ---
+   private: true
+   ---
+   The operations that look at other rows. Each is run on the backend's table and
+   on the same table in memory, and they are to give the same.
+add_specs suite_builder setup =
+    if setup.is_feature_supported Feature.Window_Operations then
+        add_window_specs suite_builder setup
+        add_once_wrong_specs suite_builder setup
+    else
+        suite_builder.group setup.prefix+"Operations over the order of rows" group_builder->
+            group_builder.specify "are reported as unsupported" <|
+                t = setup.light_table_builder [["ix", [1, 2, 3]], ["v", [1, 2, 3]]] . sort "ix"
+                t.running ..Sum "v" . should_fail_with Unsupported_Database_Operation
+                t.duplicates ["v"] . should_fail_with Unsupported_Database_Operation
+                t.reverse . should_fail_with Unsupported_Database_Operation
+                t.slice 0 2 . should_fail_with Unsupported_Database_Operation
+                t.at "v" . duplicate_count . should_fail_with Unsupported_Database_Operation
+                t.at "v" . running ..Sum . should_fail_with Unsupported_Database_Operation
+                t.fill_nothing ["v"] Previous_Value . should_fail_with Unsupported_Database_Operation
+
+private add_window_specs suite_builder setup =
+    prefix = setup.prefix
+
+    ## The rows are sorted by `ix`, which is not the order they are uploaded in.
+    data = [["ix", [4, 1, 6, 2, 8, 3, 7, 5]], ["g", ["b", "a", "b", "a", "a", "b", "b", "a"]], ["v", [4, Nothing, 6, 2, 8, 3, Nothing, 5]], ["f", [0.5, 1.5, Nothing, -2.0, 4.0, 2.5, 1.0, 3.0]], ["t", ["x", "", Nothing, "y", "Y", "", "z", Nothing]]]
+
+    ## Both tables, sorted the same way.
+    both columns=data =
+        Pair.new (setup.table_builder columns . sort "ix") (Table.new columns . sort "ix")
+
+    has_nan = setup.flagged Dialect_Flag.Supports_Separate_NaN
+    same (pair : Pair) operation =
+        expect_same (operation pair.first) (operation pair.second) has_nan
+
+    suite_builder.group prefix+"running totals" group_builder->
+        pair = both
+
+        statistics = [Statistic.Count, Statistic.Sum, Statistic.Mean, Statistic.Minimum, Statistic.Maximum]
+        statistics.each statistic->
+            group_builder.specify "of a table: "+statistic.to_text <|
+                same pair (t-> t.running statistic "v")
+                same pair (t-> t.running statistic "f" as="r")
+                same pair (t-> t.running statistic "v" group_by="g" set_mode=..Update)
+                same pair (t-> t.running statistic "v" order_by=[..Name "ix" ..Descending])
+
+            group_builder.specify "of a column: "+statistic.to_text <|
+                ## A column in memory has NaN where there is no value yet, which
+                   not every database has.
+                ## Without NaN, the rows are taken from the first value on.
+                from_first t = if has_nan then t else t.filter "ix" (..Greater than=1)
+                with_running t =
+                    rows = from_first t
+                    rows.set (rows.at "v" . running statistic) "r"
+                same pair with_running
+
+        spreads = [Statistic.Variance False, Statistic.Variance True, Statistic.Standard_Deviation False, Statistic.Standard_Deviation True]
+        spreads.each statistic->
+            group_builder.specify "of a table: "+statistic.to_text <|
+                if setup.is_feature_supported Feature.Window_Variance then
+                    same pair (t-> t.running statistic "f" as="r")
+                    same pair (t-> t.running statistic "v" as="r" group_by="g")
+                else
+                    pair.first.running statistic "f" . should_fail_with Unsupported_Database_Operation
+
+        group_builder.specify "counts the rows of any column" <|
+            same pair (t-> t.running ..Count "t")
+
+        group_builder.specify "skips NaN as it skips nothing" pending=(if setup.flagged Dialect_Flag.Supports_Separate_NaN . not then "The database has no NaN.") <|
+            nans = both [["ix", [1, 2, 3, 4]], ["f", [Number.nan, 1.0, Number.nan, 2.0]]]
+            same nans (t-> t.running ..Sum "f" as="sum" . running ..Maximum "f" as="max")
+
+        if setup.is_database then group_builder.specify "refuses what a database cannot do" <|
+            pair.first.running ..Product "v" . should_fail_with Unsupported_Database_Operation
+            pair.first.at "v" . running ..Product . should_fail_with Unsupported_Database_Operation
+
+        group_builder.specify "needs an order of rows" <|
+            if setup.is_database then
+                unsorted = setup.table_builder data
+                unsorted.running ..Sum "v" . should_fail_with Illegal_Argument
+                unsorted.at "v" . running ..Sum . should_fail_with Illegal_Argument
+                same pair (t-> t.running ..Sum "v" order_by="ix")
+
+        group_builder.specify "can be filtered, aggregated and totalled again" <|
+            same pair (t-> t.filter (t.at "v" . running ..Sum) (..Greater than=9))
+            same pair (t-> t.set (t.at "v" . running ..Sum) "r" . filter "r" (..Greater than=9) . remove_columns "v")
+            same pair (t-> t.set (t.at "v" . running ..Sum) "r" . running ..Sum "r" as="rr")
+            same pair (t-> t.set (t.at "v" . running ..Sum . running ..Maximum) "r")
+            same pair (t-> t.set (t.at "v" . running ..Sum + t.at "ix") "r")
+            same pair (t-> t.running ..Sum "v" as="r" . aggregate [] [..Sum "r", ..Count])
+            (pair.first.at "v" . running ..Sum . to_vector) . should_equal (pair.second.at "v" . running ..Sum . to_vector)
+
+        group_builder.specify "of the first rows of a table" <|
+            same pair (t-> t.take 4 . running ..Sum "v" as="r")
+            numbered t =
+                first = t.take 4
+                first.set (first.at "v" . duplicate_count) "r"
+            same pair numbered
+            same pair (t-> t.take 4 . reverse)
+
+    suite_builder.group prefix+"filling from the previous value" group_builder->
+        pair = both
+
+        group_builder.specify "fills the nothings of a column" <|
+            same pair (t-> t.set (t.at "v" . fill_nothing Previous_Value) "v")
+            same pair (t-> t.set (t.at "t" . fill_nothing Previous_Value) "t")
+
+        group_builder.specify "fills the nothings and empty texts of a column" <|
+            same pair (t-> t.set (t.at "t" . fill_empty Previous_Value) "t")
+
+        group_builder.specify "fills columns of a table" <|
+            same pair (t-> t.fill_nothing ["v", "f"] Previous_Value)
+            same pair (t-> t.fill_empty ["t"] Previous_Value)
+
+        ## A value and a missing one at each place of the order, so the missing
+           one may get its neighbour's value or the one before.
+        tied values missing =
+            pairs = 1.up_to 101 . to_vector . flat_map i->
+                gap = [i, missing i]
+                if i % 2 == 0 then [[i, values i], gap] else [gap, [i, values i]]
+            rows = [[0, values 0]] + pairs
+            ix = 0.up_to rows.length . to_vector
+            setup.table_builder [["ix", ix], ["k", rows.map .first], ["v", rows.map .second]] . sort "k"
+
+        check_tied table filled values missing =
+            before = table.sort "ix" . read
+            after = filled.sort "ix" . read . at "v" . to_vector
+            keys = before.at "k" . to_vector
+            before.at "v" . to_vector . each_with_index i-> value->
+                k = keys.at i
+                if value != (missing k) then after.at i . should_equal value else
+                    [values k, values k-1] . should_contain (after.at i)
+
+        group_builder.specify "fills a nothing among rows that tie" <|
+            values i = i * 10
+            missing _ = Nothing
+            t = tied values missing
+            check_tied t (t.fill_nothing ["v"] Previous_Value) values missing
+
+        group_builder.specify "fills an empty text among rows that tie" <|
+            values i = "a" + i.to_text
+            missing _ = ""
+            t = tied values missing
+            check_tied t (t.fill_empty ["v"] Previous_Value) values missing
+
+        group_builder.specify "keeps what comes before the first value" <|
+            leading = both [["ix", [1, 2, 3, 4, 5]], ["t", ["", Nothing, "a", "", "b"]]]
+            same leading (t-> t.fill_empty ["t"] Previous_Value)
+            same leading (t-> t.fill_nothing ["t"] Previous_Value)
+
+    suite_builder.group prefix+"offsets" group_builder->
+        pair = both
+
+        [-9, -2, -1, 0, 1, 3, 9].each n->
+            group_builder.specify "of a column by "+n.to_text <|
+                same pair (t-> t.set (t.at "v" . offset n) "r")
+                same pair (t-> t.set (t.at "v" . offset n ..Closest_Value) "r")
+                same pair (t-> t.set (t.at "v" . offset n ..Wrap_Around) "r")
+
+            group_builder.specify "of a table, wrapping around groups, by "+n.to_text <|
+                same pair (t-> t.offset ["v", "t"] n ..Wrap_Around group_by="g" set_mode=..Update)
+
+        group_builder.specify "of a column has the name it has in memory" <|
+            pair.first.at "v" . offset . name . should_equal (pair.second.at "v" . offset . name)
+
+        group_builder.specify "of several columns of a table" <|
+            same pair (t-> t.offset ["v", "f", "t"] -1)
+
+    suite_builder.group prefix+"duplicates" group_builder->
+        pair = both [["ix", [1, 2, 3, 4, 5, 6, 7, 8]], ["a", ["x", "y", "x", Nothing, "X", Nothing, "z", "y"]], ["n", [1, 2, 1, 3, 1, 3, 4, 5]]]
+
+        group_builder.specify "keeps every row whose values another row has" <|
+            same pair (t-> t.duplicates ["a"])
+            same pair (t-> t.duplicates ["a", "n"])
+            same pair (t-> t.duplicates ["n"])
+            same pair (t-> t.duplicates ["a"] case_sensitivity=..Insensitive)
+            same pair (t-> t.duplicates ["ix"])
+
+        group_builder.specify "can be worked on further" <|
+            same pair (t-> t.duplicates ["a"] . filter "n" (..Less than=3) . sort "n")
+
+        group_builder.specify "numbers the values of a column that came before" <|
+            same pair (t-> t.set (t.at "a" . duplicate_count) "r")
+            same pair (t-> t.set (t.at "n" . duplicate_count) "r")
+
+        group_builder.specify "reports unknown columns" <|
+            pair.first.duplicates ["nope"] . should_fail_with Standard.Table.Errors.Missing_Input_Columns
+
+        group_builder.specify "warns about equality of floating-point values" <|
+            floats = setup.table_builder [["ix", [1, 2]], ["f", [1.5, 1.5]]] . sort "ix"
+            Problems.expect_warning Floating_Point_Equality (floats.duplicates ["f"])
+
+    suite_builder.group prefix+"slice, reverse and last" group_builder->
+        pair = both
+
+        [[0, 3], [2, 5], [0, 100], [6, 100], [5, 2], [-3, 2], [20, 30]].each bounds->
+            group_builder.specify "slice "+bounds.to_text <|
+                same pair (t-> t.slice bounds.first bounds.second)
+                column_slice t = t.at "v" . slice bounds.first bounds.second . to_vector
+                column_slice pair.first . should_equal (column_slice pair.second)
+
+        group_builder.specify "reverse of a table" <|
+            same pair (t-> t.reverse)
+            same pair (t-> t.reverse.reverse)
+            same pair (t-> t.reverse . take 3)
+            same pair (t-> t.take 3 . reverse)
+            same pair (t-> t.reverse . running ..Sum "v" as="r")
+
+        group_builder.specify "reverse of a table sorted by values with nothings" <|
+            same pair (t-> t.sort "v" . reverse . select_columns "v")
+            same pair (t-> t.sort [..Name "f" ..Descending] . reverse . select_columns "f")
+
+        group_builder.specify "reverse of a column" <|
+            pair.first.at "v" . reverse_rows . to_vector . should_equal (pair.second.at "v" . reverse_rows . to_vector)
+
+        group_builder.specify "the last row and the last value" <|
+            pair.first.last_row.to_vector . should_equal pair.second.last_row.to_vector
+            pair.first.at "v" . last . should_equal (pair.second.at "v" . last)
+            pair.first.sort "g" . at "ix" . last . should_equal (pair.second.sort "g" . at "ix" . last)
+
+        group_builder.specify "the last row of no rows" <|
+            pair.first.filter "ix" (..Greater than=100) . last_row . should_fail_with Index_Out_Of_Bounds
+
+        group_builder.specify "reverse and slice need an order of rows" <|
+            if setup.is_database then
+                unsorted = setup.table_builder data
+                unsorted.reverse . should_fail_with Illegal_Argument
+                unsorted.slice 1 3 . should_fail_with Illegal_Argument
+
+## ---
+   private: true
+   ---
+   Results that were once wrong.
+private add_once_wrong_specs suite_builder setup =
+    suite_builder.group setup.prefix+"running, offsets and what is made of them" group_builder->
+        data = [["ix", [1, 2, 3]], ["v", [1, 2, 6]], ["f", [4, 5, 6]], ["t", ["a", "b", "c"]]]
+        both columns=data =
+            Pair.new (setup.table_builder columns . sort "ix") (Table.new columns . sort "ix")
+        pair = both
+        has_nan = setup.flagged Dialect_Flag.Supports_Separate_NaN
+        same (rows : Pair) operation = expect_same (operation rows.first) (operation rows.second) has_nan
+
+        group_builder.specify "a window that a later operation names more than once" <|
+            same pair (t-> t.set (t.at "v" . running ..Mean . round 2) "r")
+            same pair (t-> t.set (t.at "v" . offset -1 . round 0) "r")
+
+        group_builder.specify "a comparison with a row that has no value" <|
+            same pair (t-> t.set (t.at "v" > (t.at "v" . offset -1)) "r")
+            same pair (t-> t.set (t.at "v" == (t.at "v" . offset 1)) "r")
+            same pair (t-> t.set (t.at "v" + (t.at "v" . offset -1)) "r")
+
+        group_builder.specify "a new column is checked as `set` checks it" <|
+            [pair.first, pair.second].each t->
+                check name =
+                    by_set = t.set (t.at "v") name
+                    by_running = t.running ..Sum "v" as=name
+                    if by_set.is_error then by_running.is_error . should_be_true else
+                        by_running.column_names . should_contain name
+                check "V"
+                check "a"*1000
+
+        group_builder.specify "the default name of a long column fits" <|
+            long = "x"*60
+            rows = both [["ix", [1, 2]], [long, [1, 2]]]
+            rows.first.running ..Sum long . column_count . should_equal 3
+            rows.first.set (rows.first.at long . running ..Sum) . column_count . should_equal 3
+
+        group_builder.specify "a long sum of integers is exact in a column" <|
+            rows = both [["ix", [1, 2]], ["v", [9007199254740993, 1]]]
+            same rows (t-> t.set (t.at "v" . running ..Sum) "r")
+
+        if setup.is_database && setup.flagged Dialect_Flag.Supports_Decimal_Type then group_builder.specify "sums and means of decimals are not cut to the type of the column" <|
+            narrow = Value_Type.Decimal 4 2
+            connection = setup.default_connection.get
+            loaded = setup.table_builder [["ix", [1, 2, 3]], ["v", [Decimal.new "99.99", Decimal.new "99.99", Decimal.new "0.01"], narrow]] connection=connection . sort "ix"
+            ## An upload from memory widens the type, so the database narrows it.
+            rows = loaded.set (loaded.at "v" . cast narrow) "v" set_mode=..Update
+            result = rows.running ..Sum "v" as="sum" . running ..Mean "v" as="mean"
+            uploaded = result.select_into_database_table connection ("windows_"+(Random.uuid.replace "-" "" . take 8)) primary_key=Nothing temporary=True
+            read = uploaded.sort "ix" . read
+            read.at "sum" . to_vector . map (x-> x.to_float . round 2) . should_equal [99.99, 199.98, 199.99]
+            read.at "mean" . to_vector . map (x-> x.to_float . round 2) . should_equal [99.99, 99.99, 66.66]
+
+        group_builder.specify "a constant beside a window" <|
+            same pair (t-> t.set (t.at "v" . offset -1 . const 5) "r")
+
+        if setup.flagged Dialect_Flag.Date_Time then group_builder.specify "a date of another row" <|
+            rows = both [["ix", [1, 2, 3]], ["d", [Date.new 2024 1 3, Date.new 2024 2 14, Date.new 2024 3 1]]]
+            same rows (t-> t.set (t.at "d" . offset -1 . first_of_week) "r")
+
+        group_builder.specify "a window as the value for several columns" <|
+            rows = both [["ix", [1, 2, 3]], ["a", [Nothing, 2, Nothing]], ["b", [1, Nothing, Nothing]]]
+            same rows (t-> t.fill_nothing ["a", "b"] (t.at "ix" . offset -1))
+            texts = both [["ix", [1, 2, 3]], ["a", ["", "x", ""]], ["b", ["y", "", ""]], ["c", ["p", "q", "r"]]]
+            same texts (t-> t.fill_empty ["a", "b"] (t.at "c" . offset -1 ..Closest_Value))
+            replaced t = t.text_replace ["a", "b"] "x" (t.at "c" . offset -1 ..Closest_Value)
+            if replaced texts.first . is_error then replaced texts.first . should_fail_with Unsupported_Database_Operation else
+                same texts replaced
+
+        if setup.is_database then group_builder.specify "the last of the rows that tie is the last by the primary key" <|
+            rows = Table.new [["id", [3, 1, 2]], ["k", [1, 1, 1]]]
+            name = "windows_"+(Random.uuid.replace "-" "" . take 8)
+            ## Not a temporary table: SQL Server does not report the key of one.
+            connection = setup.default_connection.get
+            keyed = rows.select_into_database_table connection name primary_key=["id"] temporary=False
+            Panic.with_finalizer (connection.drop_table name) <|
+                sorted = keyed.sort "k"
+                sorted.last_row.to_vector . should_equal [3, 1]
+                sorted.reverse . at "id" . to_vector . should_equal [3, 2, 1]
+                sorted.at "id" . last . should_equal 3
+
+private expect_same actual expected has_nan =
+    read = actual.read
+    read.column_names . should_equal expected.column_names
+    values table = table.columns.map c-> c.to_vector.map (comparable _ has_nan)
+    values read . should_equal (values expected)
+
+## Sums of floats differ in their last digits, and NaN equals nothing. A
+   database without NaN has nothing where memory has it.
+private comparable value has_nan = case value of
+    number : Float -> if number.is_nan then (if has_nan then "NaN" else Nothing) else number.round 6
+    _ -> value

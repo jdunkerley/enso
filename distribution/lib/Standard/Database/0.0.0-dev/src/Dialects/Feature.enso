@@ -119,6 +119,20 @@ type Feature
     ## ---
        private: true
        ---
+       operations that look at other rows, and need an order of rows: running
+       totals, filling from the previous value, offsets of a column,
+       duplicates, slice and reverse.
+    Window_Operations
+
+    ## ---
+       private: true
+       ---
+       running variance and standard deviation
+    Window_Variance
+
+    ## ---
+       private: true
+       ---
        generate rows from a range
     Generate_Rows
 

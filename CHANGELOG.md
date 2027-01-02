@@ -732,6 +732,11 @@
   multiplies the values of a column. Weights that add up to 0 give `Nothing`,
   with a warning on an in-memory table. Database tables support
   `Weighted_Average`; only DuckDB can compute a `Product`.
+- [PostgreSQL, DuckDB, SQLite and SQL Server tables can now do running totals,
+  fill from the previous value, offset a column, also wrapping around, find
+  duplicates, and `slice`, `reverse` and take the `last` row, without reading
+  the table. The rows need an order: sort the table, or give it a primary
+  key.][NNNN]
 - [`update_rows` and `delete_rows` on a database table of another schema change
   that table. Before, they changed the table of the same name in the
   connection's own schema.][1307]
@@ -857,6 +862,7 @@
 [1211]: https://github.com/jdunkerley/enso/pull/1211
 [1201]: https://github.com/jdunkerley/enso/pull/1201
 [1307]: https://github.com/jdunkerley/enso/pull/1307
+[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
 [1327]: https://github.com/jdunkerley/enso/pull/1327
 [1290]: https://github.com/jdunkerley/enso/pull/1290
 [1234]: https://github.com/jdunkerley/enso/pull/1234
