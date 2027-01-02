@@ -740,6 +740,15 @@ add_specs suite_builder =
             Table.new [["x", [10^30, 3*10^30]]] . running Statistic.Mean "x" "r" . at "r" . to_vector . should_equal [10.0^30, 2*10.0^30]
         group_builder.specify "Running sum does not work over a string column" <|
             (table.running Statistic.Sum "Passenger").should_fail_with Invalid_Value_Type
+    suite_builder.group "running statistics of a long column" group_builder->
+        group_builder.specify "should still be those of the rows so far, where a product of row counts passes 32 bits" <|
+            # Three counts pass it at about 1300 rows, two at about 46 000.
+            data = Vector.new 50000 i-> ((i % 10) * (i % 10)) . to_float
+            table = Table.new [["x", data]]
+            [Statistic.Skew, Statistic.Skew True, Statistic.Kurtosis].each statistic->
+                running = table.running statistic "x" "r" . at "r"
+                running.at 1999 . should_equal ((data.take 2000).compute statistic) epsilon=0.000001
+                running.at 49999 . should_equal (data.compute statistic) epsilon=0.000001
     suite_builder.group "Unsupported statistics" group_builder->
         data = Data.setup
         group_builder.specify "RSquared is not supported" <|
