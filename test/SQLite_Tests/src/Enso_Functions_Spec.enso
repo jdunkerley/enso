@@ -66,6 +66,18 @@ add_specs suite_builder =
                 from_sql = data.for_each TEXTS 'enso_regex_match("x", \''+pattern+'\')'
                 from_sql.map (v-> if v.is_nothing then Nothing else v == 1) . should_equal (column.regex_match pattern . to_vector)
 
+        group_builder.specify "the parts of a text, as an array in JSON" <|
+            data.value "enso_split('a,b;;c', '[,;]')" . should_equal '["a","b","","c"]'
+            data.value "enso_split('', ',')" . should_equal '[""]'
+            data.value "enso_tokenize('a1 b22', '[a-z]([0-9]+)')" . should_equal '["a1","b22"]'
+            data.value "enso_tokenize('a1 b22', '([a-z])([0-9]+)', 2, 1)" . should_equal '["1a","22b"]'
+            data.value "enso_matches('a1 b', '([a-z])([0-9])?', 1, 2)" . should_equal '[["a","1"],["b",null]]'
+            data.value "enso_matches('a b', '[a-z]')" . should_equal '[["a"],["b"]]'
+            data.value "enso_split(NULL, ',')" . should_equal Nothing
+            # What has a meaning in JSON comes back as it was.
+            special = 'say "hi" \\ \t\n\u0001 é🙂'
+            data.for_each [special] 'json_extract(enso_split("x", \'#\'), \'$[0]\')' . should_equal [special]
+
         group_builder.specify "REGEXP works in the user's own SQL, and finds a part of the text" <|
             data.value "'abc' REGEXP 'b'" . should_equal 1
             data.value "'abc' REGEXP '^b'" . should_equal 0

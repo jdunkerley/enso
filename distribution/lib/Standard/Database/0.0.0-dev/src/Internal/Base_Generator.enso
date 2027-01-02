@@ -161,7 +161,8 @@ type SQL_Generator
             sub.paren ++ alias dialect as_name
         SQL_IR_From_Part.Row_Items source operation arguments as_name ->
             items = dialect.dialect_operations.operations_dict.get operation (Error.throw <| Unsupported_Database_Operation.Error operation)
-            self.generate_from_part dialect source ++ " " ++ items (arguments.map (self.generate_expression dialect)) ++ alias dialect as_name
+            name = SQL_Builder.code "" ++ dialect.wrap_identifier as_name
+            self.generate_from_part dialect source ++ " " ++ items ((arguments.map (self.generate_expression dialect))+[name])
 
     ## ---
        private: true

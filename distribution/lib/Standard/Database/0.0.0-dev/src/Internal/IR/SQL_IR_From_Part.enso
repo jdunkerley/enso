@@ -108,7 +108,8 @@ type SQL_IR_From_Part
        ## Arguments
         - `source`: the source of the rows.
         - `operation`: the operation of the dialect that gives the items of a
-          row. Its SQL is a join, without an alias, that may refer to `source`.
+          row. Its SQL is a join that may refer to `source`, and it gets the
+          `alias` as its last argument.
         - `arguments`: the arguments of the operation.
         - `alias`: the name by which the items, with the columns "key" and
           "value", can be referred to in other parts of the query.

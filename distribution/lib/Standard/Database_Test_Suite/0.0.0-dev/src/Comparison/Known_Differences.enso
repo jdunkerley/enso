@@ -93,6 +93,12 @@ type Known_Differences
         list.append (Known_Difference.Value "text_left([t], [n])" ["DuckDB", "PostgreSQL", "SQLite", "SQL Server"] letters "7 | 'cafe\u0301'" "7 | 'cafe'")
         list.append (Known_Difference.Value "text_right([t], [n])" ["DuckDB", "PostgreSQL", "SQLite", "SQL Server"] letters "7 | 'cafe\u0301'" "7 | 'afe\u0301'")
         list.append (Known_Difference.Value "reverse([t])" ["PostgreSQL", "SQL Server"] letters "7 | 'e\u0301fac'" "7 | '\u0301efac'")
+        list.append (Known_Difference.Value "split_to_columns, two columns" ["DuckDB", "PostgreSQL", "SQLite", "SQL Server"] letters "7 | 'cafe\u0301' | Nothing | 'é' | Nothing | 4" "7 | 'caf' | '\u0301' | 'é' | Nothing | 4")
+        list.append (Known_Difference.Value "tokenize_to_columns" ["DuckDB", "PostgreSQL", "SQLite"] letters "7 | 'c' | 'a' | 'f' | 'e\u0301' | Nothing | Nothing | Nothing | Nothing | 'é' | 4" "7 | 'c' | 'a' | 'f' | 'e' | Nothing | Nothing | Nothing | Nothing | 'é' | 4")
+        list.append (Known_Difference.Value "tokenize_to_columns, without case" ["DuckDB", "PostgreSQL", "SQLite"] letters "7 | 'c' | 'a' | 'e\u0301' | 'é' | 4" "7 | 'c' | 'a' | 'e' | 'é' | 4")
+        list.append (Known_Difference.Value "tokenize_to_rows" ["DuckDB", "PostgreSQL", "SQLite"] letters "7 | 'cafe\u0301' | 'é' | 4" "7 | 'cafe' | 'é' | 4")
+        list.append (Known_Difference.Value "tokenize_to_rows, groups" ["DuckDB", "PostgreSQL", "SQLite"] letters "7 | 'fe\u0301' | 'é' | 4" "7 | 'fe' | 'é' | 4")
+        list.append (Known_Difference.Value "parse_to_columns" ["DuckDB", "PostgreSQL", "SQLite"] letters "7 | 'f' | 'e\u0301' | 'é' | 4" "7 | 'f' | 'e' | 'é' | 4")
 
         normal = "A database does not take a letter with an accent for the same as the letter and the accent after one another."
         list.append (Known_Difference.Value "replace by a column" ["DuckDB", "PostgreSQL", "SQL Server"] normal "7 | 'caf!'" "7 | 'cafe\u0301'")

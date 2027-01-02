@@ -45,6 +45,8 @@ public final class SQLiteFunctions {
 
   private static final int PURE = Function.FLAG_DETERMINISTIC;
 
+  private static final int ANY_NUMBER = -1;
+
   private SQLiteFunctions() {}
 
   /**
@@ -79,6 +81,10 @@ public final class SQLiteFunctions {
             "regexp", withPattern((pattern, call) -> pattern.matcher(call.text(1)).find(), 0)),
         2,
         PURE);
+
+    add(sqlite, "enso_split", 2, withPattern((pattern, call) -> split(pattern, call.text(0)), 1));
+    add(sqlite, "enso_tokenize", ANY_NUMBER, withPattern(SQLiteFunctions::tokenize, 1));
+    add(sqlite, "enso_matches", ANY_NUMBER, withPattern(SQLiteFunctions::matches, 1));
 
     add(sqlite, "enso_to_integer", 1, SQLiteFunctions::toInteger);
     add(sqlite, "enso_to_float", 1, SQLiteFunctions::toFloat);
@@ -173,6 +179,83 @@ public final class SQLiteFunctions {
         return body.apply(pattern, call);
       }
     };
+  }
+
+  /** {@code enso_split(text, pattern)}: the parts between the matches, as an array in JSON. */
+  private static String split(Pattern delimiter, String text) {
+    var json = new StringBuilder("[");
+    var matcher = delimiter.matcher(text);
+    int start = 0;
+    while (matcher.find()) {
+      appendJson(json, text.substring(start, matcher.start())).append(',');
+      start = matcher.end();
+    }
+    return appendJson(json, text.substring(start)).append(']').toString();
+  }
+
+  /**
+   * {@code enso_tokenize(text, pattern, group...)}: the texts that match, as an array in JSON. With
+   * groups, each is what the groups matched, put together.
+   */
+  private static String tokenize(Pattern pattern, ScalarFunction call) throws SQLException {
+    var json = new StringBuilder("[");
+    var matcher = pattern.matcher(call.text(0));
+    while (matcher.find()) {
+      var token = new StringBuilder();
+      for (int i = 2; i < call.count(); i++) {
+        var group = matcher.group(groupNumber(call, i));
+        if (group != null) {
+          token.append(group);
+        }
+      }
+      appendJson(
+          json.length() == 1 ? json : json.append(','),
+          call.count() == 2 ? matcher.group() : token.toString());
+    }
+    return json.append(']').toString();
+  }
+
+  /**
+   * {@code enso_matches(text, pattern, group...)}: for each match an array of its groups, or of the
+   * whole match if there are none, as an array in JSON. A group that is not a part of it is {@code
+   * null}.
+   */
+  private static String matches(Pattern pattern, ScalarFunction call) throws SQLException {
+    var json = new StringBuilder("[");
+    var matcher = pattern.matcher(call.text(0));
+    while (matcher.find()) {
+      json.append(json.length() == 1 ? "[" : ",[");
+      if (call.count() == 2) {
+        appendJson(json, matcher.group());
+      }
+      for (int i = 2; i < call.count(); i++) {
+        appendJson(i == 2 ? json : json.append(','), matcher.group(groupNumber(call, i)));
+      }
+      json.append(']');
+    }
+    return json.append(']').toString();
+  }
+
+  private static int groupNumber(ScalarFunction call, int argument) throws SQLException {
+    return ((Number) call.value(argument)).intValue();
+  }
+
+  private static StringBuilder appendJson(StringBuilder json, String text) {
+    if (text == null) {
+      return json.append("null");
+    }
+    json.append('"');
+    for (int i = 0; i < text.length(); i++) {
+      char character = text.charAt(i);
+      if (character == '"' || character == '\\') {
+        json.append('\\').append(character);
+      } else if (character < ' ') {
+        json.append(String.format("\\u%04x", (int) character));
+      } else {
+        json.append(character);
+      }
+    }
+    return json.append('"');
   }
 
   /** The whole number that the value is, or the whole part of a number; missing if it is none. */

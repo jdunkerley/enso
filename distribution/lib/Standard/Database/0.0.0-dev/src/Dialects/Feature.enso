@@ -137,6 +137,19 @@ type Feature
     ## ---
        private: true
        ---
+       split texts at a delimiter: `split_to_columns` and `split_to_rows`
+    Split
+
+    ## ---
+       private: true
+       ---
+       take texts apart with a regular expression: `tokenize_to_columns`,
+       `tokenize_to_rows` and `parse_to_columns`
+    Tokenize
+
+    ## ---
+       private: true
+       ---
        Check if a feature is supported by a dialect, and throw an error if it is
        not.
     if_supported_else_throw self dialect:Any error_name:Text ~action = 

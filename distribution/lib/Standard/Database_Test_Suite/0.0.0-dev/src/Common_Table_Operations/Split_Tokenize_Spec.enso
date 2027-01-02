@@ -1,18 +1,54 @@
 from Standard.Base import all
+import Standard.Base.Data.Text.Regex.Regex_Syntax_Error
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 
 import Standard.Test.Extensions
 
 from Standard.Table import Table, Value_Type
 from Standard.Table.Columns_To_Add import Columns_To_Add
-from Standard.Table.Errors import Invalid_Value_Type, Column_Count_Exceeded, Duplicate_Output_Column_Names, Missing_Input_Columns, No_Such_Column
+from Standard.Table.Errors import Column_Count_Exceeded, Duplicate_Output_Column_Names, Invalid_Value_Type, Missing_Input_Columns, No_Such_Column
+import Standard.Database.Dialects.Feature.Feature
+from Standard.Database.Errors import Unsupported_Database_Operation
 from Standard.Test import all
-from Standard.Database_Test_Suite.Util import all
 
-add_specs suite_builder =
-    suite_builder.group "Table.split" group_builder->
+from project.Common_Table_Operations.Util import run_default_backend
+import project.Common_Table_Operations.Util
+from project.Util import all
+
+main filter=Nothing = run_default_backend add_specs filter
+
+add_specs suite_builder setup =
+    prefix = setup.prefix
+    build = Util.build_sorted_table setup
+    build_rows names rows = build (names.map_with_index i-> name-> [name, rows.map (_.at i)])
+    can_split = setup.is_feature_supported Feature.Split
+    can_tokenize = setup.is_feature_supported Feature.Tokenize
+    pending_split = if can_split then Nothing else "It is not supported by this backend."
+    pending_tokenize = if can_tokenize then Nothing else "It is not supported by this backend."
+
+    if can_split.not then suite_builder.group prefix+"Table.split where the database does not support it" group_builder->
+        group_builder.specify "says so" <|
+            t = build [["bar", ["a|c"]]]
+            t.split_to_columns "bar" "|" . should_fail_with Unsupported_Database_Operation
+            t.split_to_rows "bar" "|" . should_fail_with Unsupported_Database_Operation
+    if can_tokenize.not then suite_builder.group prefix+"Table.tokenize where the database does not support it" group_builder->
+        group_builder.specify "says so" <|
+            t = build [["bar", ["a1"]]]
+            t.tokenize_to_columns "bar" "a" . should_fail_with Unsupported_Database_Operation
+            t.tokenize_to_rows "bar" "a" . should_fail_with Unsupported_Database_Operation
+            t.parse_to_columns "bar" "a" . should_fail_with Unsupported_Database_Operation
+
+    ## A database does not find out the types of the new values, so they are
+       compared as texts.
+    parse_to_columns table column pattern case_sensitivity:Case_Sensitivity=..Sensitive =
+        table.parse_to_columns column pattern case_sensitivity parse_values=setup.is_database.not
+    check actual expected = if setup.is_database.not then actual.should_equal expected else
+        actual.should_equal (expected.cast expected.column_names Value_Type.Char)
+
+    suite_builder.group prefix+"Table.split" pending=pending_split group_builder->
         group_builder.specify "can do split_to_columns" <|
             cols = [["foo", [0, 1, 2]], ["bar", ["a|c", "c|d|ef", "gh|ij|u"]]]
-            t = Table.new cols
+            t = build cols
             expected_rows = [[0, "a", "c", Nothing], [1, "c", "d", "ef"], [2, "gh", "ij", "u"]]
             expected = Table.from_rows ["foo", "bar 1", "bar 2", "bar 3"] expected_rows
             t2 = t.split_to_columns "bar" "|"
@@ -20,7 +56,7 @@ add_specs suite_builder =
 
         group_builder.specify "can do split_to_columns by index" <|
             cols = [["foo", [0, 1, 2]], ["bar", ["a|c", "c|d|ef", "gh|ij|u"]]]
-            t = Table.new cols
+            t = build cols
             expected_rows = [[0, "a", "c", Nothing], [1, "c", "d", "ef"], [2, "gh", "ij", "u"]]
             expected = Table.from_rows ["foo", "bar 1", "bar 2", "bar 3"] expected_rows
             t2 = t.split_to_columns 1 "|"
@@ -28,7 +64,7 @@ add_specs suite_builder =
 
         group_builder.specify "can do split_to_columns where split character, first, last and only character" <|
             cols = [["foo", [0, 1, 2]], ["bar", ["|cb", "ab|", "|"]]]
-            t = Table.new cols
+            t = build cols
             expected_rows = [[0, "", "cb"], [1, "ab", ""], [2, "", ""]]
             expected = Table.from_rows ["foo", "bar 1", "bar 2"] expected_rows
             t2 = t.split_to_columns "bar" "|"
@@ -36,7 +72,7 @@ add_specs suite_builder =
 
         group_builder.specify "can do split_to_columns where split character, first, last and only character and mismatch in number of split characters" <|
             cols = [["foo", [0, 1, 2]], ["bar", ["|c|", "ab|", "|"]]]
-            t = Table.new cols
+            t = build cols
             expected_rows = [[0, "", "c", ""], [1, "ab", "", Nothing], [2, "", "", Nothing]]
             expected = Table.from_rows ["foo", "bar 1", "bar 2", "bar 3"] expected_rows
             t2 = t.split_to_columns "bar" "|"
@@ -44,7 +80,7 @@ add_specs suite_builder =
 
         group_builder.specify "can do split_to_rows" <|
             cols = [["foo", [0, 1, 2]], ["bar", ["a|c", "c|d|ef", "gh|ij|u"]]]
-            t = Table.new cols
+            t = build cols
             expected_rows = [[0, "a"], [0, "c"], [1, "c"], [1, "d"], [1, "ef"], [2, "gh"], [2, "ij"], [2, "u"]]
             expected = Table.from_rows ["foo", "bar"] expected_rows
             t2 = t.split_to_rows "bar" "|"
@@ -52,7 +88,7 @@ add_specs suite_builder =
 
         group_builder.specify "can do split_to_rows by index" <|
             cols = [["foo", [0, 1, 2]], ["bar", ["a|c", "c|d|ef", "gh|ij|u"]]]
-            t = Table.new cols
+            t = build cols
             expected_rows = [[0, "a"], [0, "c"], [1, "c"], [1, "d"], [1, "ef"], [2, "gh"], [2, "ij"], [2, "u"]]
             expected = Table.from_rows ["foo", "bar"] expected_rows
             t2 = t.split_to_rows 1 "|"
@@ -60,7 +96,7 @@ add_specs suite_builder =
 
         group_builder.specify "can do split_to_rows where split character, first, last and only character" <|
             cols = [["foo", [0, 1, 2]], ["bar", ["|cb", "ab|", "|"]]]
-            t = Table.new cols
+            t = build cols
             expected_rows = [[0, ""], [0, "cb"], [1, "ab"], [1, ""], [2, ""], [2, ""]]
             expected = Table.from_rows ["foo", "bar"] expected_rows
             t2 = t.split_to_rows "bar" "|"
@@ -68,7 +104,7 @@ add_specs suite_builder =
 
         group_builder.specify "can do split_to_columns with some Nothings and Empty Strings" <|
             cols = [["foo", [0, 1, 2, 3, 4]], ["bar", ["a|c", "c|d|ef", Nothing, "gh|ij|u", ""]]]
-            t = Table.new cols
+            t = build cols
             expected_rows = [[0, "a", "c", Nothing], [1, "c", "d", "ef"], [2, Nothing, Nothing, Nothing], [3, "gh", "ij", "u"], [4, "", Nothing, Nothing]]
             expected = Table.from_rows ["foo", "bar 1", "bar 2", "bar 3"] expected_rows
             t2 = t.split_to_columns "bar" "|"
@@ -76,7 +112,7 @@ add_specs suite_builder =
 
         group_builder.specify "can do split_to_rows with some Nothings and Empty Strings" <|
             cols = [["foo", [0, 1, 2, 3, 4]], ["bar", ["a|c", "c|d|ef", Nothing, "gh|ij|u", ""]]]
-            t = Table.new cols
+            t = build cols
             expected_rows = [[0, "a"], [0, "c"], [1, "c"], [1, "d"], [1, "ef"], [2, Nothing], [3, "gh"], [3, "ij"], [3, "u"], [4, ""]]
             expected = Table.from_rows ["foo", "bar"] expected_rows
             t2 = t.split_to_rows "bar" "|"
@@ -84,7 +120,7 @@ add_specs suite_builder =
 
         group_builder.specify "can do split_to_columns with one output column, no column suffix added" <|
             cols = [["foo", [0, 1, 2, 3, 4]], ["bar", ["abc", "cbdbef", "ghbijbu", Nothing, ""]]]
-            t = Table.new cols
+            t = build cols
             expected_rows = [[0, "abc"], [1, "cbdbef"], [2, "ghbijbu"], [3, Nothing], [4, ""]]
             expected = Table.from_rows ["foo", "bar"] expected_rows
             t2 = t.split_to_columns "bar" "|"
@@ -92,16 +128,16 @@ add_specs suite_builder =
 
         group_builder.specify "can do split_to_columns on a vector of newlines" <|
             cols = [["foo", [0, 1, 2, 3, 4]], ["bar", ['a\nbc', 'cbd\r\nbef', 'ghb\nijbu', Nothing, ""]]]
-            t = Table.new cols
+            t = build cols
             expected_rows = [[0, "a", "bc"], [1, "cbd", "bef"], [2, "ghb", "ijbu"], [3, Nothing, Nothing], [4, "", Nothing]]
             expected = Table.from_rows ["foo", "bar 1", "bar 2"] expected_rows
             t2 = t.split_to_columns "bar" ['\n', '\r\n', '\r']
             t2.should_equal expected
 
-    suite_builder.group "Table.tokenize" group_builder->
+    suite_builder.group prefix+"Table.tokenize" pending=pending_tokenize group_builder->
         group_builder.specify "can do tokenize_to_columns" <|
             cols = [["foo", [0, 1, 2]], ["bar", ["a12b34r5", "23", "2r4r55"]]]
-            t = Table.new cols
+            t = build cols
             expected_rows = [[0, "12", "34", "5"], [1, "23", Nothing, Nothing], [2, "2", "4", "55"]]
             expected = Table.from_rows ["foo", "bar 1", "bar 2", "bar 3"] expected_rows
             t2 = t.tokenize_to_columns "bar" "\d+"
@@ -109,7 +145,7 @@ add_specs suite_builder =
 
         group_builder.specify "can do tokenize_to_columns by index" <|
             cols = [["foo", [0, 1, 2]], ["bar", ["a12b34r5", "23", "2r4r55"]]]
-            t = Table.new cols
+            t = build cols
             expected_rows = [[0, "12", "34", "5"], [1, "23", Nothing, Nothing], [2, "2", "4", "55"]]
             expected = Table.from_rows ["foo", "bar 1", "bar 2", "bar 3"] expected_rows
             t2 = t.tokenize_to_columns 1 "\d+"
@@ -117,7 +153,7 @@ add_specs suite_builder =
 
         group_builder.specify "can do tokenize_to_rows" <|
             cols = [["foo", [0, 1, 2]], ["bar", ["a12b34r5", "23", "2r4r55"]]]
-            t = Table.new cols
+            t = build cols
             expected_rows = [[0, "12"], [0, "34"], [0, "5"], [1, "23"], [2, "2"], [2, "4"], [2, "55"]]
             expected = Table.from_rows ["foo", "bar"] expected_rows
             t2 = t.tokenize_to_rows "bar" "\d+"
@@ -125,7 +161,7 @@ add_specs suite_builder =
 
         group_builder.specify "can do tokenize_to_rows by index" <|
             cols = [["foo", [0, 1, 2]], ["bar", ["a12b34r5", "23", "2r4r55"]]]
-            t = Table.new cols
+            t = build cols
             expected_rows = [[0, "12"], [0, "34"], [0, "5"], [1, "23"], [2, "2"], [2, "4"], [2, "55"]]
             expected = Table.from_rows ["foo", "bar"] expected_rows
             t2 = t.tokenize_to_rows 1 "\d+"
@@ -133,7 +169,7 @@ add_specs suite_builder =
 
         group_builder.specify "can do tokenize_to_columns with some nothings" <|
             cols = [["foo", [0, 1, 2, 3]], ["bar", ["a12b34r5", Nothing, "23", "2r4r55"]]]
-            t = Table.new cols
+            t = build cols
             expected_rows = [[0, "12", "34", "5"], [1, Nothing, Nothing, Nothing], [2, "23", Nothing, Nothing], [3, "2", "4", "55"]]
             expected = Table.from_rows ["foo", "bar 1", "bar 2", "bar 3"] expected_rows
             t2 = t.tokenize_to_columns "bar" "\d+"
@@ -141,7 +177,7 @@ add_specs suite_builder =
 
         group_builder.specify "can do tokenize_to_rows with some Nothings" <|
             cols = [["foo", [0, 1, 2, 3]], ["bar", ["a12b34r5", Nothing, "23", "2r4r55"]]]
-            t = Table.new cols
+            t = build cols
             expected_rows = [[0, "12"], [0, "34"], [0, "5"], [2, "23"], [3, "2"], [3, "4"], [3, "55"]]
             expected = Table.from_rows ["foo", "bar"] expected_rows
             t2 = t.tokenize_to_rows "bar" "\d+"
@@ -149,7 +185,7 @@ add_specs suite_builder =
 
         group_builder.specify "can do tokenize_to_columns with one output column, no column suffix needed" <|
             cols = [["foo", [0, 1, 2]], ["bar", ["a12b", "23", "2r"]]]
-            t = Table.new cols
+            t = build cols
             expected_rows = [[0, "12"], [1, "23"], [2, "2"]]
             expected = Table.from_rows ["foo", "bar"] expected_rows
             t2 = t.tokenize_to_columns "bar" "\d+"
@@ -157,7 +193,7 @@ add_specs suite_builder =
 
         group_builder.specify "can do tokenize_to_rows with some rows that have no matches" <|
             cols = [["foo", [0, 1, 2, 3]], ["bar", ["a12b34r5", "23", "q", "2r4r55"]]]
-            t = Table.new cols
+            t = build cols
             expected_rows = [[0, "12"], [0, "34"], [0, "5"], [1, "23"], [3, "2"], [3, "4"], [3, "55"]]
             expected = Table.from_rows ["foo", "bar"] expected_rows
             t2 = t.tokenize_to_rows "bar" "\d+"
@@ -165,7 +201,7 @@ add_specs suite_builder =
 
         group_builder.specify "can do tokenize_to_columns with groups" <|
             cols = [["foo", [0, 1]], ["bar", ["r a-1, b-12,qd-50", "ab-10:bc-20c"]]]
-            t = Table.new cols
+            t = build cols
             expected_rows = [[0, "a1", "b12", "d50"], [1, "b10", "c20", Nothing]]
             expected = Table.from_rows ["foo", "bar 1", "bar 2", "bar 3"] expected_rows
             t2 = t.tokenize_to_columns "bar" "([a-z]).(\d+)"
@@ -173,7 +209,7 @@ add_specs suite_builder =
 
         group_builder.specify "can do tokenize_to_rows with groups" <|
             cols = [["foo", [0, 1]], ["bar", ["r a-1, b-12,qd-50", "ab-10:bc-20c"]]]
-            t = Table.new cols
+            t = build cols
             expected_rows = [[0, "a1"], [0, "b12"], [0, "d50"], [1, "b10"], [1, "c20"]]
             expected = Table.from_rows ["foo", "bar"] expected_rows
             t2 = t.tokenize_to_rows "bar" "([a-z]).(\d+)"
@@ -181,7 +217,7 @@ add_specs suite_builder =
 
         group_builder.specify "can do tokenize_to_columns case-insensitively" <|
             cols = [["foo", [0, 1, 2]], ["bar", ["aBqcE", "qcBr", "cCb"]]]
-            t = Table.new cols
+            t = build cols
             expected_rows = [[0, "B", "c", Nothing], [1, "c", "B", Nothing], [2, "c", "C", "b"]]
             expected = Table.from_rows ["foo", "bar 1", "bar 2", "bar 3"] expected_rows
             t2 = t.tokenize_to_columns "bar" "[bc]" case_sensitivity=Case_Sensitivity.Insensitive
@@ -189,28 +225,28 @@ add_specs suite_builder =
 
         group_builder.specify "can do tokenize_to_rows case-insensitively" <|
             cols = [["foo", [0, 1, 2]], ["bar", ["aBqcE", "qcBr", "cCb"]]]
-            t = Table.new cols
+            t = build cols
             expected_rows = [[0, "B"], [0, "c"], [1, "c"], [1, "B"], [2, "c"], [2, "C"], [2, "b"]]
             expected = Table.from_rows ["foo", "bar"] expected_rows
             t2 = t.tokenize_to_rows "bar" "[bc]" case_sensitivity=Case_Sensitivity.Insensitive
             t2.should_equal expected
 
         group_builder.specify "can do tokenize_to_rows with at_least_one_row=True" <|
-            input = Table.from_rows ["foo", "bar"] [[0, "a12b34r5"], [1, "qqq"], [2, "2r4r55"]]
+            input = build_rows ["foo", "bar"] [[0, "a12b34r5"], [1, "qqq"], [2, "2r4r55"]]
             expected = Table.from_rows ["foo", "bar"] [[0, "12"], [0, "34"], [0, "5"], [1, Nothing], [2, "2"], [2, "4"], [2, "55"]]
             actual = input.tokenize_to_rows "bar" "\d+" at_least_one_row=True
             actual.should_equal expected
 
         group_builder.specify "can do tokenize_to_rows with at_least_one_row=True, with groups" <|
-            input = Table.from_rows ["foo", "bar"] [[0, "a12b34r5"], [1, "qqq"], [2, "2r44r55"], [3, Nothing]]
+            input = build_rows ["foo", "bar"] [[0, "a12b34r5"], [1, "qqq"], [2, "2r44r55"], [3, Nothing]]
             expected = Table.from_rows ["foo", "bar"] [[0, "12"], [0, "34"], [1, Nothing], [2, "44"], [2, "55"], [3, Nothing]]
             actual = input.tokenize_to_rows "bar" "(\d)(\d)" at_least_one_row=True
             actual.should_equal expected
 
-    suite_builder.group "Table.split/tokenize column count" group_builder->
+    suite_builder.group prefix+"Table.split/tokenize column count" pending=pending_split group_builder->
         group_builder.specify "should generate extra empty columns if column_count is set with Columns_To_Add" <|
             cols = [["foo", [0, 1, 2]], ["bar", ["abc", "cbdbef", "ghbijbu"]]]
-            t = Table.new cols
+            t = build cols
             expected_rows = [[0, "a", "c", Nothing, Nothing], [1, "c", "d", "ef", Nothing], [2, "gh", "ij", "u", Nothing]]
             expected = Table.from_rows ["foo", "bar 1", "bar 2", "bar 3", "bar 4"] expected_rows . cast "bar 4" Value_Type.Char
             t2 = t.split_to_columns "bar" "b" column_count=(Columns_To_Add.First 4)
@@ -219,7 +255,7 @@ add_specs suite_builder =
 
         group_builder.specify "should generate extra empty columns if column_count is set without Columns_To_Add" <|
             cols = [["foo", [0, 1, 2]], ["bar", ["abc", "cbdbef", "ghbijbu"]]]
-            t = Table.new cols
+            t = build cols
             expected_rows = [[0, "a", "c", Nothing, Nothing], [1, "c", "d", "ef", Nothing], [2, "gh", "ij", "u", Nothing]]
             expected = Table.from_rows ["foo", "bar 1", "bar 2", "bar 3", "bar 4"] expected_rows . cast "bar 4" Value_Type.Char
             t2 = t.split_to_columns "bar" "b" column_count=4
@@ -228,7 +264,7 @@ add_specs suite_builder =
 
         group_builder.specify "split should limit columns and return problems when exceeding the column limit with Columns_To_Add" <|
             cols = [["foo", [0, 1, 2]], ["bar", ["abc", "cbdbef", "ghbijbu"]]]
-            t = Table.new cols
+            t = build cols
             expected_rows = [[0, "a", "c"], [1, "c", "d"], [2, "gh", "ij"]]
             expected = Table.from_rows ["foo", "bar 1", "bar 2"] expected_rows
             action = t.split_to_columns "bar" "b" column_count=(Columns_To_Add.First 2) on_problems=_
@@ -238,7 +274,7 @@ add_specs suite_builder =
 
         group_builder.specify "split should limit columns and return problems when exceeding the column limit without Columns_To_Add" <|
             cols = [["foo", [0, 1, 2]], ["bar", ["abc", "cbdbef", "ghbijbu"]]]
-            t = Table.new cols
+            t = build cols
             expected_rows = [[0, "a", "c"], [1, "c", "d"], [2, "gh", "ij"]]
             expected = Table.from_rows ["foo", "bar 1", "bar 2"] expected_rows
             action = t.split_to_columns "bar" "b" column_count=2 on_problems=_
@@ -246,9 +282,9 @@ add_specs suite_builder =
             problems = [Column_Count_Exceeded.Error 2 3]
             Problems.test_problem_handling action problems tester    
 
-        group_builder.specify "tokenize should limit columns and return problems when exceeding the column limit" <|
+        if can_tokenize then group_builder.specify "tokenize should limit columns and return problems when exceeding the column limit" <|
             cols = [["foo", [0, 1]], ["bar", ["r a-1, b-12,qd-50", "ab-10:bc-20c"]]]
-            t = Table.new cols
+            t = build cols
             expected_rows = [[0, "a1", "b12", "d50"], [1, "b10", "c20", Nothing]]
             expected = Table.from_rows ["foo", "bar 1", "bar 2"] expected_rows
             action = t.tokenize_to_columns "bar" "([a-z]).(\d+)" column_count=(Columns_To_Add.First 2) on_problems=_
@@ -256,9 +292,9 @@ add_specs suite_builder =
             problems = [Column_Count_Exceeded.Error 2 3]
             Problems.test_problem_handling action problems tester
 
-        group_builder.specify "tokenize should limit columns and return problems when exceeding the column limit not using Columns_To_Add type" <|
+        if can_tokenize then group_builder.specify "tokenize should limit columns and return problems when exceeding the column limit not using Columns_To_Add type" <|
             cols = [["foo", [0, 1]], ["bar", ["r a-1, b-12,qd-50", "ab-10:bc-20c"]]]
-            t = Table.new cols
+            t = build cols
             expected_rows = [[0, "a1", "b12", "d50"], [1, "b10", "c20", Nothing]]
             expected = Table.from_rows ["foo", "bar 1", "bar 2"] expected_rows
             action = t.tokenize_to_columns "bar" "([a-z]).(\d+)" column_count=2 on_problems=_
@@ -268,7 +304,7 @@ add_specs suite_builder =
 
         group_builder.specify "should generate extra empty columns if column_count is set (with rows in a different order)" <|
             cols = [["foo", [0, 1, 2]], ["bar", ["ghbijbu", "cbdbef", "abc"]]]
-            t = Table.new cols
+            t = build cols
             expected_rows = [[0, "gh", "ij", "u", Nothing], [1, "c", "d", "ef", Nothing], [2, "a", "c", Nothing, Nothing]]
             expected = Table.from_rows ["foo", "bar 1", "bar 2", "bar 3", "bar 4"] expected_rows . cast "bar 4" Value_Type.Char
             t2 = t.split_to_columns "bar" "b" column_count=(Columns_To_Add.First 4)
@@ -277,44 +313,44 @@ add_specs suite_builder =
 
         group_builder.specify "should generate extra empty columns if column_count is set (with rows in a different order) not using Columns_To_Add" <|
             cols = [["foo", [0, 1, 2]], ["bar", ["ghbijbu", "cbdbef", "abc"]]]
-            t = Table.new cols
+            t = build cols
             expected_rows = [[0, "gh", "ij", "u", Nothing], [1, "c", "d", "ef", Nothing], [2, "a", "c", Nothing, Nothing]]
             expected = Table.from_rows ["foo", "bar 1", "bar 2", "bar 3", "bar 4"] expected_rows . cast "bar 4" Value_Type.Char
             t2 = t.split_to_columns "bar" "b" column_count=4
             t2.should_equal expected
             t2.at "bar 3" . value_type . is_text . should_be_true    
 
-    suite_builder.group "Table.split/tokenize errors" group_builder->
+    suite_builder.group prefix+"Table.split/tokenize errors" pending=pending_split group_builder->
         group_builder.specify "won't work on a non-text column" <|
             cols = [["foo", [0, 1]], ["bar", ["r a-1, b-12,qd-50", "ab-10:bc-20c"]]]
-            t = Table.new cols
+            t = build cols
             t.split_to_columns "foo" "x" . should_fail_with Invalid_Value_Type
             t.split_to_rows "foo" "x" . should_fail_with Invalid_Value_Type
-            t.tokenize_to_columns "foo" "x" . should_fail_with Invalid_Value_Type
-            t.tokenize_to_rows "foo" "x" . should_fail_with Invalid_Value_Type
+            if can_tokenize then t.tokenize_to_columns "foo" "x" . should_fail_with Invalid_Value_Type
+            if can_tokenize then t.tokenize_to_rows "foo" "x" . should_fail_with Invalid_Value_Type
 
-        group_builder.specify "won't work on a mixed column" <|
+        if setup.is_database.not then group_builder.specify "won't work on a mixed column" <|
             cols = [["foo", [0, 1]], ["bar", [500, "ab-10:bc-20c"]]]
-            t = Table.new cols
+            t = build cols
             t.split_to_columns "bar" "x" . should_fail_with Invalid_Value_Type
             t.split_to_rows "bar" "x" . should_fail_with Invalid_Value_Type
             t.tokenize_to_columns "bar" "x" . should_fail_with Invalid_Value_Type
             t.tokenize_to_rows "bar" "x" . should_fail_with Invalid_Value_Type
 
-        group_builder.specify "*_to_columns handles missing input column" <|
+        if can_tokenize then group_builder.specify "*_to_columns handles missing input column" <|
             cols = [["foo", [0, 1]], ["bar", ["r a-1, b-12,qd-50", "ab-10:bc-20c"]]]
-            t = Table.new cols
+            t = build cols
             t.tokenize_to_columns "invalid_name" "([a-z]).(\d+)" . should_fail_with Missing_Input_Columns
 
-        group_builder.specify "*_to_rows handles missing input column" <|
+        if can_tokenize then group_builder.specify "*_to_rows handles missing input column" <|
             cols = [["foo", [0, 1]], ["bar", ["r a-1, b-12,qd-50", "ab-10:bc-20c"]]]
-            t = Table.new cols
+            t = build cols
             t.tokenize_to_rows "invalid_name" "([a-z]).(\d+)" . should_fail_with No_Such_Column
 
-    suite_builder.group "Table.split/tokenize name conflicts" group_builder->
+    suite_builder.group prefix+"Table.split/tokenize name conflicts" pending=pending_split group_builder->
         group_builder.specify "split will make column names unique" <|
             cols = [["foo", [0, 1, 2]], ["bar", ["abc", "cbdbef", "ghbijbu"]], ["bar 1", ["a", "b", "c"]]]
-            t = Table.new cols
+            t = build cols
             expected_rows = [[0, "a", "c", Nothing, "a"], [1, "c", "d", "ef", "b"], [2, "gh", "ij", "u", "c"]]
             expected = Table.from_rows ["foo", "bar 1 1", "bar 2", "bar 3", "bar 1"] expected_rows
             action = t.split_to_columns "bar" "b" on_problems=_
@@ -322,9 +358,9 @@ add_specs suite_builder =
             problems = [Duplicate_Output_Column_Names.Error ["bar 1"]]
             Problems.test_problem_handling action problems tester
 
-        group_builder.specify "tokenize will make column names unique" <|
+        if can_tokenize then group_builder.specify "tokenize will make column names unique" <|
             cols = [["foo", [0, 1, 2]], ["bar", ["a12b34r5", "23", "2r4r55"]], ["bar 1", ["a", "b", "c"]]]
-            t = Table.new cols
+            t = build cols
             expected_rows = [[0, "12", "34", "5", "a"], [1, "23", Nothing, Nothing, "b"], [2, "2", "4", "55", "c"]]
             expected = Table.from_rows ["foo", "bar 1 1", "bar 2", "bar 3", "bar 1"] expected_rows
             action = t.tokenize_to_columns "bar" "\d+"  on_problems=_
@@ -332,112 +368,217 @@ add_specs suite_builder =
             problems = [Duplicate_Output_Column_Names.Error ["bar 1"]]
             Problems.test_problem_handling action problems tester
 
-    suite_builder.group "Table.split/tokenize column order" group_builder->
+    suite_builder.group prefix+"Table.split/tokenize column order" pending=pending_split group_builder->
         group_builder.specify "preserves column order" <|
             cols = [["foo", [0, 1, 2]], ["bar", ["abc", "cbdbef", "ghbijbu"]], ["baz", [1, 2, 3]]]
-            t = Table.new cols
+            t = build cols
             expected_rows = [[0, "a", "c", Nothing, 1], [1, "c", "d", "ef", 2], [2, "gh", "ij", "u", 3]]
             expected = Table.from_rows ["foo", "bar 1", "bar 2", "bar 3", "baz"] expected_rows
             t2 = t.split_to_columns "bar" "b"
             t2.should_equal expected
 
-    suite_builder.group "Table.parse_to_columns" group_builder->
+    suite_builder.group prefix+"Table.parse_to_columns" pending=pending_tokenize group_builder->
         group_builder.specify "can parse to columns" <|
-            t = Table.from_rows ["foo", "bar", "baz"] [["x", "12 34p q56", "y"], ["xx", "a48 59b", "yy"]]
+            t = build_rows ["foo", "bar", "baz"] [["x", "12 34p q56", "y"], ["xx", "a48 59b", "yy"]]
             expected = Table.from_rows ["foo", "bar 1", "bar 2", "baz"] [["x", 1, 2, "y"], ["x", 3, 4, "y"], ["x", 5, 6, "y"], ["xx", 4, 8, "yy"], ["xx", 5, 9, "yy"]]
-            actual = t.parse_to_columns "bar" "(\d)(\d)"
-            actual.should_equal expected
+            actual = parse_to_columns t "bar" "(\d)(\d)"
+            check actual expected
 
         group_builder.specify "can parse to columns by index" <|
-            t = Table.from_rows ["foo", "bar", "baz"] [["x", "12 34p q56", "y"], ["xx", "a48 59b", "yy"]]
+            t = build_rows ["foo", "bar", "baz"] [["x", "12 34p q56", "y"], ["xx", "a48 59b", "yy"]]
             expected = Table.from_rows ["foo", "bar 1", "bar 2", "baz"] [["x", 1, 2, "y"], ["x", 3, 4, "y"], ["x", 5, 6, "y"], ["xx", 4, 8, "yy"], ["xx", 5, 9, "yy"]]
-            actual = t.parse_to_columns 1 "(\d)(\d)"
-            actual.should_equal expected
+            actual = parse_to_columns t 1 "(\d)(\d)"
+            check actual expected
 
         group_builder.specify "no regex groups" <|
-            t = Table.from_rows ["foo", "bar", "baz"] [["x", "12 34p q56", "y"], ["xx", "a48 59b", "yy"]]
+            t = build_rows ["foo", "bar", "baz"] [["x", "12 34p q56", "y"], ["xx", "a48 59b", "yy"]]
             expected = Table.from_rows ["foo", "bar", "baz"] [["x", 12, "y"], ["x", 34, "y"], ["x", 56, "y"], ["xx", 48, "yy"], ["xx", 59, "yy"]]
-            actual = t.parse_to_columns "bar" "\d\d"
-            actual.should_equal expected
+            actual = parse_to_columns t "bar" "\d\d"
+            check actual expected
 
         group_builder.specify "named groups" <|
-            t = Table.from_rows ["foo", "bar", "baz"] [["x", "12 34p q56", "y"], ["xx", "a48 59b", "yy"]]
+            t = build_rows ["foo", "bar", "baz"] [["x", "12 34p q56", "y"], ["xx", "a48 59b", "yy"]]
             expected = Table.from_rows ["foo", "xomt", "biff", "baz"] [["x", 1, 2, "y"], ["x", 3, 4, "y"], ["x", 5, 6, "y"], ["xx", 4, 8, "yy"], ["xx", 5, 9, "yy"]]
-            actual = t.parse_to_columns "bar" "(?<xomt>\d)(?<biff>\d)"
-            actual.should_equal expected
+            actual = parse_to_columns t "bar" "(?<xomt>\d)(?<biff>\d)"
+            check actual expected
 
         group_builder.specify "non-participating groups" <|
-            t = Table.from_rows ["foo", "bar", "baz"] [["x", "q1", "y"], ["xx", "qp", "yy"]]
+            t = build_rows ["foo", "bar", "baz"] [["x", "q1", "y"], ["xx", "qp", "yy"]]
             expected = Table.from_rows ["foo", "bar 1", "bar 2", "bar 3", "baz"] [["x", "1", 1, Nothing, "y"], ["xx", "p", Nothing, "p", "yy"]]
-            actual = t.parse_to_columns "bar" "q((\d)|([a-z]))"
-            actual.should_equal expected
+            actual = parse_to_columns t "bar" "q((\d)|([a-z]))"
+            check actual expected
 
         group_builder.specify "case-insensitive" <|
-            t = Table.from_rows ["foo", "bar", "baz"] [["x", "qq", "y"], ["xx", "qQ", "yy"]]
+            t = build_rows ["foo", "bar", "baz"] [["x", "qq", "y"], ["xx", "qQ", "yy"]]
             expected = Table.from_rows ["foo", "bar 1", "baz"] [["x", "q", "y"], ["xx", "Q", "yy"]]
-            actual = t.parse_to_columns "bar" "q(q)" case_sensitivity=Case_Sensitivity.Insensitive
-            actual.should_equal expected
+            actual = parse_to_columns t "bar" "q(q)" case_sensitivity=Case_Sensitivity.Insensitive
+            check actual expected
 
         group_builder.specify "no post-parsing" <|
-            t = Table.from_rows ["foo", "bar", "baz"] [["x", "12 34p q56", "y"], ["xx", "a48 59b", "yy"]]
+            t = build_rows ["foo", "bar", "baz"] [["x", "12 34p q56", "y"], ["xx", "a48 59b", "yy"]]
             expected = Table.from_rows ["foo", "bar 1", "bar 2", "baz"] [["x", "1", "2", "y"], ["x", "3", "4", "y"], ["x", "5", "6", "y"], ["xx", "4", "8", "yy"], ["xx", "5", "9", "yy"]]
             actual = t.parse_to_columns "bar" "(\d)(\d)" parse_values=False
             actual.should_equal expected
 
         group_builder.specify "column name clash" <|
-            t = Table.from_rows ["foo", "bar", "bar 1"] [["x", "12 34p q56", "y"], ["xx", "a48 59b", "yy"]]
+            t = build_rows ["foo", "bar", "bar 1"] [["x", "12 34p q56", "y"], ["xx", "a48 59b", "yy"]]
             expected = Table.from_rows ["foo", "bar 1 1", "bar 2", "bar 1"] [["x", 1, 2, "y"], ["x", 3, 4, "y"], ["x", 5, 6, "y"], ["xx", 4, 8, "yy"], ["xx", 5, 9, "yy"]]
-            actual = t.parse_to_columns "bar" "(\d)(\d)"
-            actual.should_equal expected
+            actual = parse_to_columns t "bar" "(\d)(\d)"
+            check actual expected
 
         group_builder.specify "column and group name clash" <|
-            t = Table.from_rows ["foo", "bar", "baz"] [["x", "123", "y"]]
+            t = build_rows ["foo", "bar", "baz"] [["x", "123", "y"]]
             expected = Table.from_rows ["foo", "bar", "baz 1", "quux", "baz"] [["x", 1, 2, 3, "y"]]
-            actual = t.parse_to_columns "bar" "(?<bar>\d)(?<baz>\d)(?<quux>\d)"
-            actual.should_equal expected
+            actual = parse_to_columns t "bar" "(?<bar>\d)(?<baz>\d)(?<quux>\d)"
+            check actual expected
 
         group_builder.specify "empty table" <|
-            t = Table.from_rows ["foo", "bar", "baz"] [["x", "a", "y"]] . take 0
+            t = build_rows ["foo", "bar", "baz"] [["x", "a", "y"]] . take 0
             expected = Table.from_rows ["foo", "bar", "baz"] []
-            actual = t.parse_to_columns "bar" "\d+"
-            actual.should_equal expected
+            actual = parse_to_columns t "bar" "\d+"
+            check actual expected
 
         group_builder.specify "empty table, with regex groups" <|
-            t = Table.from_rows ["foo", "bar", "baz"] [["x", "a", "y"]] . take 0
+            t = build_rows ["foo", "bar", "baz"] [["x", "a", "y"]] . take 0
             expected = Table.from_rows ["foo", "bar 1", "bar 2", "baz"] []
-            actual = t.parse_to_columns "bar" "(\d)(\d)"
-            actual.should_equal expected
+            actual = parse_to_columns t "bar" "(\d)(\d)"
+            check actual expected
 
         group_builder.specify "empty table, with named and unnamed regex groups" <|
-            t = Table.from_rows ["foo", "bar", "baz"] [["x", "a", "y"]] . take 0
+            t = build_rows ["foo", "bar", "baz"] [["x", "a", "y"]] . take 0
             expected = Table.from_rows ["foo", "quux", "bar 1", "foo 1", "bar 2", "baz"] []
-            actual = t.parse_to_columns "bar" "(?<quux>)(\d)(?<foo>\d)(\d)"
-            actual.should_equal expected
+            actual = parse_to_columns t "bar" "(?<quux>)(\d)(?<foo>\d)(\d)"
+            check actual expected
 
         group_builder.specify "input with no matches" <|
-            t = Table.from_rows ["foo", "bar", "baz"] [["x", "a", "y"], ["xx", "q12", "yy"], ["xxx", "34r", "yyyy"]]
+            t = build_rows ["foo", "bar", "baz"] [["x", "a", "y"], ["xx", "q12", "yy"], ["xxx", "34r", "yyyy"]]
             expected = Table.from_rows ["foo", "bar", "baz"] [["x", Nothing, "y"], ["xx", 12, "yy"], ["xxx", 34, "yyyy"]]
-            actual = t.parse_to_columns "bar" "\d+"
-            actual.should_equal expected
+            actual = parse_to_columns t "bar" "\d+"
+            check actual expected
 
-            t2 = Table.new [["amount", ["$1.23B", "$1.3M", "$2.32M $3.43B", "None"]]]
+            t2 = build [["amount", ["$1.23B", "$1.3M", "$2.32M $3.43B", "None"]]]
             expected2 = Table.from_rows ["Raised", "Scale"] [[1.23, "B"], [1.3, "M"], [2.32, "M"], [3.43, "B"], [Nothing, Nothing]]
-            actual2 = t2.parse_to_columns "amount" "\$(?<Raised>\d+(?:.\d+)?)(?<Scale>B|M)"
-            actual2.should_equal expected2
+            actual2 = parse_to_columns t2 "amount" "\$(?<Raised>\d+(?:.\d+)?)(?<Scale>B|M)"
+            check actual2 expected2
 
         group_builder.specify "input with no matches, with regex groups" <|
-            t = Table.from_rows ["foo", "bar", "baz"] [["x", "a", "y"]]
+            t = build_rows ["foo", "bar", "baz"] [["x", "a", "y"]]
             expected = Table.from_rows ["foo", "bar 1", "bar 2", "baz"] [["x", Nothing, Nothing, "y"]]
-            actual = t.parse_to_columns "bar" "(\d)(\d)"
-            actual.should_equal expected
+            actual = parse_to_columns t "bar" "(\d)(\d)"
+            check actual expected
 
         group_builder.specify "input with no matches, with named and unnamed regex groups" <|
-            t = Table.from_rows ["foo", "bar", "baz"] [["x", "a", "y"]]
+            t = build_rows ["foo", "bar", "baz"] [["x", "a", "y"]]
             expected = Table.from_rows ["foo", "quux", "bar 1", "foo 1", "bar 2", "baz"] [["x", Nothing, Nothing, Nothing, Nothing, "y"]]
-            actual = t.parse_to_columns "bar" "(?<quux>)(\d)(?<foo>\d)(\d)"
-            actual.should_equal expected
+            actual = parse_to_columns t "bar" "(?<quux>)(\d)(?<foo>\d)(\d)"
+            check actual expected
 
-main filter=Nothing =
-    suite = Test.build suite_builder->
-        add_specs suite_builder
-    suite.run_with_filter filter
+    suite_builder.group prefix+"Table.split of unusual texts" pending=pending_split group_builder->
+        group_builder.specify "a delimiter stands for itself only" <|
+            t = build [["bar", ["a.b", "axb", "aXb", "a%b_c"]]]
+            parts delimiter = t.split_to_rows "bar" delimiter . at "bar" . to_vector
+            parts "." . should_equal ["a", "b", "axb", "aXb", "a%b_c"]
+            parts "x" . should_equal ["a.b", "a", "b", "aXb", "a%b_c"]
+            parts "%" . should_equal ["a.b", "axb", "aXb", "a", "b_c"]
+            parts "_" . should_equal ["a.b", "axb", "aXb", "a%b", "c"]
+
+        group_builder.specify "a delimiter can be longer than one character" <|
+            t = build [["bar", ["a--b-c", "--", "-", "x---y"]]]
+            t.split_to_rows "bar" "--" . at "bar" . to_vector . should_equal ["a", "b-c", "", "", "-", "x", "-y"]
+            t.split_to_columns "bar" "--" . at 1 . to_vector . should_equal ["b-c", "", Nothing, "-y"]
+
+        group_builder.specify "each part comes out as it was" <|
+            texts = ['quote " and \'', 'back\\slash', 'line\nend\ttab', 'größe 🙂', " spaces ", "[1,2]", "{}", "null"]
+            t = build [["bar", [texts.join "|"]]]
+            t.split_to_rows "bar" "|" . at "bar" . to_vector . should_equal texts
+            t.split_to_columns "bar" "|" . columns . map (c-> c.to_vector.first) . should_equal texts
+
+        group_builder.specify "of several delimiters, the first in the list that matches is taken" <|
+            t = build [["bar", ['a\r\nb\nc\rd', "a;b, c"]]]
+            t.split_to_rows "bar" ['\n', '\r\n', '\r'] . at "bar" . to_vector . should_equal ["a", "b", "c", "d", "a;b, c"]
+            t.split_to_rows "bar" [";", ", "] . at "bar" . to_vector . drop 1 . should_equal ["a", "b", "c"]
+            t.split_to_rows "bar" [",", ", "] . at "bar" . to_vector . drop 1 . should_equal ["a;b", " c"]
+
+        group_builder.specify "delimiters that overlap" <|
+            t = build [["bar", ["1abc2", "3bc4"]]]
+            result = t.split_to_rows "bar" ["ab", "bc"]
+            # (SQL Server cannot.)
+            if result.is_error then result.should_fail_with Unsupported_Database_Operation else
+                result.at "bar" . to_vector . should_equal ["1", "c2", "3", "4"]
+
+        group_builder.specify "an empty delimiter is an error" <|
+            t = build [["bar", ["abc"]]]
+            t.split_to_rows "bar" "" . should_fail_with Illegal_Argument
+            t.split_to_columns "bar" "" . should_fail_with Illegal_Argument
+            t.split_to_rows "bar" ["a", ""] . should_fail_with Illegal_Argument
+
+        group_builder.specify "the rows follow the order of the table, also where it has equal rows" <|
+            t = build [["k", [2, 1, 2, 1]], ["bar", ["a|b", "c|d", "e|f", "g"]]]
+            r = t.sort "k" . split_to_rows "bar" "|"
+            r.at "k" . to_vector . should_equal [1, 1, 1, 2, 2, 2, 2]
+            # The parts of a row stay together. Databases may give equal rows in another order.
+            parts = r.at "bar" . to_vector
+            ["cd", "ab", "ef"].each pair->
+                i = parts.index_of (pair.take 1)
+                parts.at i+1 . should_equal (pair.drop 1)
+
+        group_builder.specify "only the rows that the table has are split" <|
+            t = build [["bar", ["a|b", "c", "d|e|f"]]]
+            t.take 2 . split_to_columns "bar" "|" . column_names . should_equal ["bar 1", "bar 2"]
+            t.take 2 . split_to_rows "bar" "|" . at "bar" . to_vector . should_equal ["a", "b", "c"]
+
+        group_builder.specify "the result can be worked with" <|
+            t = build [["id", [1, 2]], ["bar", ["3|5", "4"]]]
+            rows = t.split_to_rows "bar" "|"
+            rows.filter "bar" (..Equal "5") . at "id" . to_vector . should_equal [1]
+            rows.aggregate ["id"] [..Count "n"] . sort "id" . at "n" . to_vector . should_equal [2, 1]
+            (rows.at "bar" . parse Value_Type.Integer + 1).to_vector . should_equal [4, 6, 5]
+            columns = t.split_to_columns "bar" "|"
+            columns.filter "bar 2" ..Is_Nothing . at "id" . to_vector . should_equal [2]
+            (columns.at "bar 1" + columns.at "bar 2").to_vector . should_equal ["35", Nothing]
+            columns.aggregate ["bar 2"] [..Maximum "bar 1" "m", ..Count "n"] . sort "m" . at "m" . to_vector . should_equal ["3", "4"]
+            columns.sort [..Name "bar 1" ..Descending] . at "id" . to_vector . should_equal [2, 1]
+            columns.join t on=(..Equals "id") . row_count . should_equal 2
+            # Splitting again, and the other column.
+            t2 = build [["a", ["1;2|3", "4"]], ["b", ["x|y", "z"]]]
+            t2.split_to_rows "a" "|" . split_to_rows "a" ";" . at "a" . to_vector . should_equal ["1", "2", "3", "4"]
+            t2.split_to_columns ["a", "b"] "|" . column_names . should_equal ["a 1", "a 2", "b 1", "b 2"]
+
+        group_builder.specify "a table without rows, or without a text" <|
+            t = build [["id", [1, 2]], ["bar", ["3|5", "4"]]]
+            t.filter "id" (..Greater 5) . split_to_rows "bar" "|" . row_count . should_equal 0
+            t.filter "id" (..Greater 5) . split_to_columns "bar" "|" column_count=2 . column_names . should_equal ["id", "bar 1", "bar 2"]
+            t.filter "id" (..Greater 5) . split_to_columns "bar" "|" . column_names . should_equal ["id"]
+
+        if setup.is_database then group_builder.specify "at most 250 columns are made" <|
+            t = build [["bar", [Vector.fill 251 "x" . join "|"]]]
+            t.split_to_columns "bar" "|" . should_fail_with Illegal_Argument
+            t.split_to_columns "bar" "|" column_count=3 on_problems=..Ignore . column_count . should_equal 3
+
+    suite_builder.group prefix+"Table.tokenize with groups and unusual texts" pending=pending_tokenize group_builder->
+        group_builder.specify "a group inside of another one is not taken twice" <|
+            t = build [["bar", ["q1 qa", "-"]]]
+            t.tokenize_to_rows "bar" "q((\d)|([a-z]))" . at "bar" . to_vector . should_equal ["1", "a"]
+            t.tokenize_to_rows "bar" "(?:q)(\d)?([a-z])?" . at "bar" . to_vector . should_equal ["1", "a"]
+            t.tokenize_to_rows "bar" "(?<letter>q)[(]?(?<other>.)" . at "bar" . to_vector . should_equal ["q1", "qa"]
+
+        group_builder.specify "each part comes out as it was" <|
+            t = build [["bar", ['"a" \\b\\ \'c\' größe']]]
+            t.tokenize_to_rows "bar" "[^ ]+" . at "bar" . to_vector . should_equal ['"a"', '\\b\\', "'c'", "größe"]
+
+        group_builder.specify "a point is any character, and ^ and $ are the ends of the text" <|
+            t = build [["bar", ['a\nb']]]
+            t.tokenize_to_rows "bar" "a.b" . at "bar" . to_vector . should_equal ['a\nb']
+            t.tokenize_to_rows "bar" "^." . at "bar" . to_vector . should_equal ["a"]
+            t.tokenize_to_rows "bar" ".$" . at "bar" . to_vector . should_equal ["b"]
+
+        group_builder.specify "a wrong pattern is an error" <|
+            t = build [["bar", ["abc"]]]
+            t.tokenize_to_rows "bar" "(a" . should_fail_with Regex_Syntax_Error
+            t.parse_to_columns "bar" "(a" . should_fail_with Regex_Syntax_Error
+
+        if setup.is_database then group_builder.specify "parse_to_columns leaves texts, with a warning, where the database finds out no types" <|
+            t = build [["bar", ["1-2"]]]
+            r = t.parse_to_columns "bar" "(\d)-(\d)"
+            r.column_names . should_equal ["bar 1", "bar 2"]
+            if r.at "bar 1" . value_type . is_text then Problems.expect_warning Illegal_Argument r

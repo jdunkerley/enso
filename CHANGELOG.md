@@ -713,6 +713,10 @@
   without reading the table: a row for each number or date of a range, such as
   each day of a stay or each month of a contract. A row with a missing start or
   end is left out, in memory too, where it was an error.][NNNN]
+- [`split_to_columns` and `split_to_rows` work on tables in PostgreSQL, DuckDB,
+  SQLite and SQL Server, without reading the table. So do `tokenize_to_columns`,
+  `tokenize_to_rows` and `parse_to_columns`, but for SQL Server, which has no
+  regular expressions.][MMMM]
 - [DuckDB's spatial functions work again, and distances and areas are right:
   London to Washington is 5,913 km, not 8,574 km. DuckDB and Parquet files need
   no network: the spatial extension is downloaded when it is first needed.
@@ -876,6 +880,7 @@
 [1290]: https://github.com/jdunkerley/enso/pull/1290
 [1325]: https://github.com/jdunkerley/enso/pull/1325
 [NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
+[MMMM]: https://github.com/jdunkerley/enso/pull/MMMM
 [1234]: https://github.com/jdunkerley/enso/pull/1234
 [1157]: https://github.com/jdunkerley/enso/pull/1157
 [1247]: https://github.com/jdunkerley/enso/pull/1247

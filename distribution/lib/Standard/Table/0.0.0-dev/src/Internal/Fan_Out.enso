@@ -308,7 +308,8 @@ private map_columns_to_multiple input_column function column_count problem_build
 
             max_output_length = maximum output_lengths
 
-            if max_output_length > column_count then
+            # (There is no longest one in a table without rows.)
+            if max_output_length.is_nothing.not && max_output_length > column_count then
                 problem = Column_Count_Exceeded.Error column_count max_output_length
                 problem_builder.report_other_warning problem
 

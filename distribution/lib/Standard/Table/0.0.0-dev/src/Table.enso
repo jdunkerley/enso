@@ -2013,29 +2013,60 @@ type Table
        group: Standard.Base.Conversions
        icon: split
        ---
-       Creates a new table by splitting the chosen column of text, by the
-       specified delimiter into a set of new columns. The original column will be
-       removed from the table.
-       The new columns will be named with the name of the input column with a
-       incrementing number after.
+       Splits texts at a delimiter, into a column for each part.
 
-       Returns
-       - Returns a Table with the newly split columns and the original removed.
+       The new columns take the place of the column that is split. They have its
+       name with a number, or the name itself if there is only one.
 
        ## Arguments
         - `columns`: The name or index of the column(s) to split the text of.
-        - `delimiter`: The term or terms used to split the text.
-        - `column_count`: The number of columns to split to. If `All_Columns`
-          then columns will be added to fit all data.
-        - `on_problems`: Specifies the behavior when a problem occurs,
+        - `delimiter`: The text to split at, or a list of them.
+        - `column_count`: The number of columns to make. With `..All_Columns` (the
+          default) there are as many as the text with the most parts needs.
+        - `on_problems`: Specifies how to handle problems if they occur,
           reporting them as warnings by default.
         - `error_on_missing_columns`: If `True`, an error is raised if a
           specified column is not found. If `False`, the missing column is
           ignored.
 
+       ## Returns
+       - A Table with the new columns. A text with fewer parts has `Nothing` in the
+         last ones.
+
+       ## Examples
+       ### Split a list of colours.
+
+       ```
+             table = Table.new [["Id", [1, 2]], ["Colours", ["red,green", "blue"]]]
+             table.split_to_columns "Colours" ","
+       ```
+
+       Returns a Table
+
+             | Id | Colours 1 | Colours 2 |
+             |----|-----------|-----------|
+             | 1  | red       | green     |
+             | 2  | blue      | Nothing   |
+
+       ## Remarks
+
+       ### In a Database
+       PostgreSQL, DuckDB, SQLite and SQL Server split the texts without reading
+       the table. The result is the same as in memory, except
+       that:
+
+       - With `..All_Columns`, the number of columns is found with one query, when
+         this component runs. If a text with more parts is added later, they are
+         left out until the component runs again. A Data Link to the result keeps
+         its columns.
+       - At most 250 columns can be made.
+       - SQL Server cannot split at delimiters of which one can begin inside of
+         another, such as `ab` and `bc`.
+
        ## Errors
-        - If the data exceeds the `column_count`, a `Column_Count_Exceeded` will
-          be reported according to the `on_problems` behavior.
+        - If the delimiter is empty, an `Illegal_Argument` error is raised.
+        - If a text has more parts than `column_count`, a `Column_Count_Exceeded`
+          is reported according to the `on_problems` setting.
     @columns (Widget.Column_Names kinds=[Column_Kind.Textual] regex=True by_type=True)
     @delimiter make_delimiter_selector
     split_to_columns self (columns : Table_Selector = Missing_Argument.throw "columns") (delimiter : Text | Vector = Missing_Argument.throw "delimiter") column_count:Columns_To_Add=..All_Columns on_problems:Problem_Behavior=..Report_Warning error_on_missing_columns:Boolean=True -> Table & Any = _profile_time_execution "Table.split_to_columns" <|
@@ -2048,16 +2079,50 @@ type Table
        group: Standard.Base.Conversions
        icon: split
        ---
-       Creates a new table by splitting the chosen column of text, by the
-       specified delimiter into a set of new rows.
-       The values of other columns are repeated for the new rows.
+       Splits texts at a delimiter, into a row for each part.
 
-       Returns
-       - Returns a Table with the newly generated rows.
+       The values of the other columns are repeated for the new rows.
 
        ## Arguments
         - `column`: The name or index of the column to split the text of.
-        - `delimiter`: The term or terms used to split the text.
+        - `delimiter`: The text to split at, or a list of them.
+
+       ## Returns
+       - A Table with a row for each part. An empty text gives one row with an
+         empty text, and a missing one gives one row with `Nothing`.
+
+       ## Examples
+       ### A row for each tag, and how often each is used, in a database.
+
+       ```
+             from Standard.Database import all
+             from Standard.DuckDB import all
+
+             connection = Database.connect DuckDB.In_Memory
+             pages = Table.new [["Page", ["Home", "Help"]], ["Tags", ["new;blue", "blue"]]]
+             in_database = pages.select_into_database_table connection "pages"
+             in_database.split_to_rows "Tags" ";" . aggregate ["Tags"] [..Count "Pages"] . sort "Tags"
+       ```
+
+       Returns a Table
+
+             | Tags | Pages |
+             |------|-------|
+             | blue | 2     |
+             | new  | 1     |
+
+       ## Remarks
+
+       ### In a Database
+       PostgreSQL, DuckDB, SQLite and SQL Server split the texts without reading
+       the table, and with the same result as in memory. SQL Server cannot split at
+       delimiters of which one can begin inside of another, such as `ab` and `bc`.
+
+       The rows follow the last `sort` of the table, or its primary key, and the
+       parts of a text come in their order. Without either they come in no order.
+
+       ## Errors
+        - If the delimiter is empty, an `Illegal_Argument` error is raised.
     @column (Widget.Column_Name kinds=[Column_Kind.Textual])
     @delimiter make_delimiter_selector
     split_to_rows self (column : Text | Integer = Missing_Argument.throw "column") (delimiter : Text | Vector = Missing_Argument.throw "delimiter") -> Table & Any = _profile_time_execution "Table.split_to_rows" <|
@@ -2068,30 +2133,67 @@ type Table
        group: Standard.Base.Conversions
        icon: split
        ---
-       Creates a new Table with the chosen column of Text split by the `pattern`
-       regular expression into a set of new columns. If the pattern contains
-       marked groups, the values are concatenated together; otherwise the whole
-       match is returned.
-       The values of other columns are repeated for the new rows.
+       Finds the parts of texts that match a regular expression, and makes a column
+       for each of them.
 
-       Returns
-       - Returns a Table with the newly split columns.
+       If the pattern has groups in brackets, each part is what they matched, put
+       together; otherwise it is the whole match. The new columns take the place of
+       the column that is searched.
 
        ## Arguments
-        - `columns`: The name or index of the column(s) to tokenize the text of.
-        - `pattern`: The pattern used to find within the text.
+        - `columns`: The name or index of the column(s) to search.
+        - `pattern`: The regular expression to find.
         - `case_sensitivity`: Specifies if the text values should be compared
           case sensitively.
-        - `column_count`: The number of columns to split to. If `Nothing` then
-          columns will be added to fit all data.
-        - `on_problems`: Specifies the behavior when a problem occurs.
+        - `column_count`: The number of columns to make. With `..All_Columns` (the
+          default) there are as many as the text with the most parts needs.
+        - `on_problems`: Specifies how to handle problems if they occur,
+          reporting them as warnings by default.
         - `error_on_missing_columns`: If `True`, an error is raised if a
           specified column is not found. If `False`, the missing column is
           ignored.
 
+       ## Returns
+       - A Table with the new columns. A text with fewer matches has `Nothing` in
+         the last ones.
+
+       ## Examples
+       ### The numbers in a text.
+
+       ```
+             table = Table.new [["Size", ["12 x 30 cm", "7 cm"]]]
+             table.tokenize_to_columns "Size" "\d+"
+       ```
+
+       Returns a Table
+
+             | Size 1 | Size 2  |
+             |--------|---------|
+             | 12     | 30      |
+             | 7      | Nothing |
+
+       ## Remarks
+
+       ### In a Database
+       PostgreSQL, DuckDB and SQLite search the texts without reading the table.
+       SQL Server 2022 has no regular expressions. The result is the same as in memory, except
+       that:
+
+       - With `..All_Columns`, the number of columns is found with one query, when
+         this component runs. If a text with more parts is added later, they are
+         left out until the component runs again. A Data Link to the result keeps
+         its columns.
+       - At most 250 columns can be made.
+       - The database searches for the pattern, with regular expressions of its
+         own. They differ in the details: PostgreSQL takes the longest of several
+         alternatives (`a|ab`) and not the first, and DuckDB has no `(?=…)` and no
+         `\1`.
+
        ## Errors
-        - If the data exceeds the `column_count`, a `Column_Count_Exceeded` will
-          be reported according to the `on_problems` behavior.
+        - If the pattern is not valid, a `Regex_Syntax_Error` is raised.
+        - If a text has more matches than `column_count`, a
+          `Column_Count_Exceeded` is reported according to the `on_problems`
+          setting.
     @columns (Widget.Column_Names kinds=[Column_Kind.Textual] regex=True by_type=True)
     tokenize_to_columns self (columns : Table_Selector = Missing_Argument.throw "columns") (pattern : Text = Missing_Argument.throw "pattern") case_sensitivity:Case_Sensitivity=..Sensitive column_count:Columns_To_Add=..All_Columns on_problems:Problem_Behavior=..Report_Warning error_on_missing_columns:Boolean=True -> Table & Any = _profile_time_execution "Table.tokenize_to_columns" <|
         columns.act_if_any self error_on_missing_columns selected->
@@ -2103,24 +2205,57 @@ type Table
        group: Standard.Base.Conversions
        icon: split
        ---
-       Creates a new Table with the chosen column of Text split by the `pattern`
-       regular expression into a set of new rows. If the pattern contains marked
-       groups, the values are concatenated together; otherwise the whole match is
-       returned.
-       The values of other columns are repeated for the new rows.
+       Finds the parts of texts that match a regular expression, and makes a row
+       for each of them.
 
-       Returns
-       - Returns a Table with the newly split rows.
+       If the pattern has groups in brackets, each part is what they matched, put
+       together; otherwise it is the whole match. The values of the other columns
+       are repeated for the new rows.
 
        ## Arguments
-        - `column`: The name or index of the column to tokenize the text of.
-        - `pattern`: The pattern used to find within the text.
+        - `column`: The name or index of the column to search.
+        - `pattern`: The regular expression to find.
         - `case_sensitivity`: Specifies if the text values should be compared
           case sensitively.
-        - `at_least_one_row`: If True, a tokenization that returns no values will
-          still produce at least one row, with `Nothing` for the output column
-          values. Equivalent to converting a tokenization output of [] to
-          [Nothing].
+        - `at_least_one_row`: If `True`, a text without a match has one row, with
+          `Nothing`. By default it has none.
+
+       ## Returns
+       - A Table with a row for each match.
+
+       ## Examples
+       ### The words that begin with a `#`.
+
+       ```
+             table = Table.new [["Id", [1, 2, 3]], ["Message", ["a #red #car", "no tag", "#blue"]]]
+             table.tokenize_to_rows "Message" "#[a-z]+"
+       ```
+
+       Returns a Table
+
+             | Id | Message |
+             |----|---------|
+             | 1  | #red    |
+             | 1  | #car    |
+             | 3  | #blue   |
+
+       ## Remarks
+
+       ### In a Database
+       PostgreSQL, DuckDB and SQLite search the texts without reading the table. SQL
+       Server 2022 has no regular expressions. The result is the same as in memory,
+       except that:
+
+       - The rows follow the last `sort` of the table, or its primary key, and the
+         matches of a text come in their order. Without either they come in no
+         order.
+       - The database searches for the pattern, with regular expressions of its
+         own. They differ in the details: PostgreSQL takes the longest of several
+         alternatives (`a|ab`) and not the first, and DuckDB has no `(?=…)` and no
+         `\1`.
+
+       ## Errors
+        - If the pattern is not valid, a `Regex_Syntax_Error` is raised.
     @column (Widget.Column_Name kinds=[Column_Kind.Textual])
     tokenize_to_rows self (column : Text | Integer = Missing_Argument.throw "column") (pattern : Text = Missing_Argument.throw "pattern") case_sensitivity:Case_Sensitivity=..Sensitive at_least_one_row:Boolean=False -> Table & Any = _profile_time_execution "Table.tokenize_to_rows" <|
         self.implementation.tokenize_to_rows self.underlying column pattern case_sensitivity at_least_one_row
@@ -2130,30 +2265,64 @@ type Table
        group: Standard.Base.Conversions
        icon: split
        ---
-       Converts a Text column into new columns using a regular expression
-       pattern.
-       Each match becomes a row in the table.
-       The values of other columns are repeated for the new rows.
-       If there are no marked groups, a single column with whole content of match
-       is added. Otherwise, each group becomes a column (with group name if named
-       in Regex).
+       Takes texts apart with a regular expression: each match becomes a row, and
+       each group of the pattern a column.
+
+       The new columns take the place of the column that is searched. A group with
+       a name (`(?<Name>…)`) gives it to its column. The others have the name of
+       the column that is searched, with a number. Without groups, there is one
+       column with the whole match. If a name is in use already, a number is added
+       to it.
 
        ## Arguments
-        - `column`: The column to split the text of.
-        - `pattern`: The pattern used to search within the text.
+        - `column`: The name or index of the column to take apart.
+        - `pattern`: The regular expression to find.
         - `case_sensitivity`: Specifies if the text values should be compared
           case sensitively.
-        - `parse_values`: Parse any values using the default value parser.
+        - `parse_values`: If `True`, texts that are numbers, dates or the like are
+          turned into them.
+        - `on_problems`: Specifies how to handle problems if they occur, raising
+          an error by default.
+
+       ## Returns
+       - A Table with a row for each match, or one with `Nothing` in the new
+         columns for a text that has none.
+
+       ## Examples
+       ### Amounts and their units.
+
+       ```
+             table = Table.new [["Recipe", ["200g flour, 3 eggs", "salt"]]]
+             table.parse_to_columns "Recipe" "(?<Amount>\d+)g? (?<What>\w+)"
+       ```
+
+       Returns a Table
+
+             | Amount  | What    |
+             |---------|---------|
+             | 200     | flour   |
+             | 3       | eggs    |
+             | Nothing | Nothing |
 
        ## Remarks
 
-       ### Column Names
-       If no marked group, the new column will have the same name as the input.
-       If the marked groups are named, the names will be used otherwise the
-       column will be named `<Input Column> <N>` where `N` is the number of the
-       marked group.
-       If the new name is already in use it will be renamed following the normal
-       suffixing strategy.
+       ### In a Database
+       PostgreSQL, DuckDB and SQLite search the texts without reading the table. SQL
+       Server 2022 has no regular expressions. The result is the same as in memory,
+       except that:
+
+       - The new columns stay texts, with a warning, if the database does not find
+         out their types. Use `parse` with a type for them.
+       - The rows follow the last `sort` of the table, or its primary key. Without
+         either they come in no order.
+       - In DuckDB a group that matched an empty text is `Nothing`.
+       - The database searches for the pattern, with regular expressions of its
+         own. They differ in the details: PostgreSQL takes the longest of several
+         alternatives (`a|ab`) and not the first, and DuckDB has no `(?=…)` and no
+         `\1`.
+
+       ## Errors
+        - If the pattern is not valid, a `Regex_Syntax_Error` is raised.
     @column (Widget.Column_Name kinds=[Column_Kind.Textual])
     @pattern Widget.Text_Input
     parse_to_columns self (column : Text | Integer = Missing_Argument.throw "column") (pattern : Text | Regex = Missing_Argument.throw "pattern") case_sensitivity:Case_Sensitivity=..Sensitive parse_values:Boolean=True on_problems:Problem_Behavior=..Report_Error -> Table & Any = _profile_time_execution "Table.parse_to_columns" <|

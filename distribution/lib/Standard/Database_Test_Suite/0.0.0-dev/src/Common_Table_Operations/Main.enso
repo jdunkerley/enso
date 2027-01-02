@@ -38,6 +38,7 @@ import project.Common_Table_Operations.Offset_Spec
 import project.Common_Table_Operations.Order_By_Spec
 import project.Common_Table_Operations.Same_As_In_Memory_Spec
 import project.Common_Table_Operations.Select_Columns_Spec
+import project.Common_Table_Operations.Split_Tokenize_Spec
 import project.Common_Table_Operations.Take_Drop_Spec
 import project.Common_Table_Operations.Temp_Column_Spec
 import project.Common_Table_Operations.Text_Cleanse_Spec
@@ -156,6 +157,7 @@ add_specs suite_builder setup =
     Expression_Spec.add_specs suite_builder detailed=False setup
     Filter_Spec.add_specs suite_builder setup
     Generate_Rows_Spec.add_specs suite_builder setup
+    Split_Tokenize_Spec.add_specs suite_builder setup
     Integration_Tests.add_specs suite_builder setup
     Join_Spec.add_specs suite_builder setup
     Lookup_Spec.add_specs suite_builder setup

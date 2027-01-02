@@ -14,7 +14,8 @@ split_to_columns : Table -> Text | Integer -> Text -> Columns_To_Add -> Problem_
 split_to_columns table input_column_id delimiter="," column_count:Columns_To_Add=..All_Columns on_problems:Problem_Behavior=..Report_Error =
     column = table.at input_column_id
     Value_Type_Checks.is_text column
-    fan_out_to_columns table column.name (handle_nothing (_.split delimiter)) column_count on_problems=on_problems
+    checked_arguments (_.split delimiter) <|
+        fan_out_to_columns table column.name (handle_nothing (_.split delimiter)) column_count on_problems=on_problems
 
 ## ---
    private: true
@@ -25,7 +26,8 @@ split_to_rows : Table -> Text | Integer -> Text -> Table
 split_to_rows table input_column_id:(Text | Integer) delimiter="," =
     column = table.at input_column_id
     Value_Type_Checks.is_text column
-    fan_out_to_rows table column.name (handle_nothing (_.split delimiter)) at_least_one_row=True
+    checked_arguments (_.split delimiter) <|
+        fan_out_to_rows table column.name (handle_nothing (_.split delimiter)) at_least_one_row=True
 
 ## ---
    private: true
@@ -37,7 +39,8 @@ tokenize_to_columns : Table -> Text | Integer -> Text -> Case_Sensitivity -> Col
 tokenize_to_columns table input_column_id pattern case_sensitivity column_count on_problems:Problem_Behavior =
     column = table.at input_column_id
     Value_Type_Checks.is_text column
-    fan_out_to_columns table column.name (handle_nothing (_.tokenize pattern case_sensitivity)) column_count on_problems=on_problems
+    checked_arguments (_.tokenize pattern case_sensitivity) <|
+        fan_out_to_columns table column.name (handle_nothing (_.tokenize pattern case_sensitivity)) column_count on_problems=on_problems
 
 ## ---
    private: true
@@ -48,7 +51,8 @@ tokenize_to_rows : Table -> Text | Integer -> Text -> Case_Sensitivity -> Boolea
 tokenize_to_rows table input_column_id pattern="." case_sensitivity=Case_Sensitivity.Sensitive at_least_one_row=False =
     column = table.at input_column_id
     Value_Type_Checks.is_text column
-    fan_out_to_rows table column.name (handle_nothing (_.tokenize pattern case_sensitivity)) at_least_one_row=at_least_one_row
+    checked_arguments (_.tokenize pattern case_sensitivity) <|
+        fan_out_to_rows table column.name (handle_nothing (_.tokenize pattern case_sensitivity)) at_least_one_row=at_least_one_row
 
 ## ---
    private: true
@@ -65,12 +69,12 @@ parse_to_columns table input_column_id (pattern:(Text | Regex)=".") case_sensiti
 
     column = table.at input_column_id
 
-    fun = handle_nothing (regex_parse_to_vectors regex)
-    column_names = regex_to_column_names regex column.name
-
     Value_Type_Checks.is_text column
-    new_table = fan_out_to_rows_and_columns table column.name fun column_names at_least_one_row=True on_problems=on_problems
-    if parse_values then new_table.parse on_problems=on_problems else new_table
+    regex.if_not_error <|
+        fun = handle_nothing (regex_parse_to_vectors regex)
+        column_names = regex_to_column_names regex column.name
+        new_table = fan_out_to_rows_and_columns table column.name fun column_names at_least_one_row=True on_problems=on_problems
+        if parse_values then new_table.parse on_problems=on_problems else new_table
 
 ## ---
    private: true
@@ -112,6 +116,13 @@ regex_to_column_names pattern original_column_name =
                         original_column_name + " " + (suffix+1).to_text
                     name : Text ->
                         name
+
+## ---
+   private: true
+   ---
+   Gives the error of a wrong delimiter or pattern, and the result only without
+   one. Inside of the loop over the rows it would be a panic.
+private checked_arguments function ~result = function "" . if_not_error result
 
 ## ---
    private: true

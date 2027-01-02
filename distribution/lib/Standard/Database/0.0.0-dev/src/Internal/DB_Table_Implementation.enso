@@ -69,6 +69,7 @@ import project.Internal.Common.Offset_Helpers
 import project.Internal.Common.Ordering_Helpers
 import project.Internal.Common.Reshape_Helpers
 import project.Internal.Common.Row_Number_Helpers
+import project.Internal.Common.Split_Helpers
 import project.Internal.DB_Data_Link_Helpers
 import project.Internal.DB_Viz_Source.DB_Viz_Source
 import project.Internal.Helpers
@@ -743,24 +744,19 @@ type DB_Table_Implementation
             table.set new_column as=column_to_format.name set_mode=Set_Mode.Update
 
     split_to_columns (this_table : Table & DB_Table) (column : Text | Integer) (delimiter : Text | Vector) column_count:Columns_To_Add on_problems:Problem_Behavior =
-        _ = [this_table, column, delimiter, column_count.columns_to_split, on_problems]
-        Error.throw (Unsupported_Database_Operation.Error "split_to_columns")
+        Feature.Split.if_supported_else_throw this_table.connection.dialect "split_to_columns" (Split_Helpers.to_columns this_table column (Split_Helpers.Pieces.split delimiter) column_count on_problems)
 
     split_to_rows (this_table : Table & DB_Table) (column : Text | Integer) (delimiter : Text | Vector) =
-        _ = [this_table, column, delimiter]
-        Error.throw (Unsupported_Database_Operation.Error "split_to_rows")
+        Feature.Split.if_supported_else_throw this_table.connection.dialect "split_to_rows" (Split_Helpers.to_rows this_table column (Split_Helpers.Pieces.split delimiter) at_least_one_row=True)
 
     tokenize_to_columns (this_table : Table & DB_Table) (column : Text | Integer) pattern:Text case_sensitivity:Case_Sensitivity column_count:Columns_To_Add on_problems:Problem_Behavior =
-        _ = [this_table, column, pattern, case_sensitivity, column_count, on_problems]
-        Error.throw (Unsupported_Database_Operation.Error "tokenize_to_columns")
+        Feature.Tokenize.if_supported_else_throw this_table.connection.dialect "tokenize_to_columns" (Split_Helpers.to_columns this_table column (Split_Helpers.Pieces.tokens pattern case_sensitivity) column_count on_problems)
 
     tokenize_to_rows (this_table : Table & DB_Table) (column : Text | Integer) (pattern : Text) case_sensitivity:Case_Sensitivity at_least_one_row:Boolean =
-        _ = [this_table, column, pattern, case_sensitivity, at_least_one_row]
-        Error.throw (Unsupported_Database_Operation.Error "tokenize_to_rows")
+        Feature.Tokenize.if_supported_else_throw this_table.connection.dialect "tokenize_to_rows" (Split_Helpers.to_rows this_table column (Split_Helpers.Pieces.tokens pattern case_sensitivity) at_least_one_row)
 
     parse_to_columns (this_table : Table & DB_Table) (column : Text | Integer) (pattern : Text | Regex) case_sensitivity:Case_Sensitivity parse_values:Boolean on_problems:Problem_Behavior =
-        _ = [this_table, column, pattern, case_sensitivity, parse_values, on_problems]
-        Error.throw (Unsupported_Database_Operation.Error "parse_to_columns")
+        Feature.Tokenize.if_supported_else_throw this_table.connection.dialect "parse_to_columns" (Split_Helpers.parse_to_columns this_table column pattern case_sensitivity parse_values on_problems)
 
     expand_column (this_table : Table & DB_Table) (column : Text | Integer) (fields : (Vector Text) | Nothing) prefix:Prefix_Name =
             _ = [this_table, column, fields, prefix]

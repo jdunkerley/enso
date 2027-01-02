@@ -97,6 +97,17 @@ raw = conn.query (..Raw_SQL "SELECT id, name FROM users WHERE active = true")
   - A missing or negative number of items has to give no row. SQL Server's
     `GENERATE_SERIES` counts down instead, unless it is given the step 1. It
     needs a database of compatibility level 160 (SQL Server 2022).
+- `src/Internal/Common/Split_Helpers.enso` — `split_to_…` (`Feature.Split`),
+  `tokenize_to_…` and `parse_to_columns` (`Feature.Tokenize`). A dialect gives
+  the pieces of a text with the operations listed at `Pieces`; PostgreSQL has
+  them as an array, DuckDB as a list, SQLite as JSON from Enso's own functions,
+  and SQL Server from `STRING_SPLIT`.
+  - Patterns reach a dialect without the names of their groups, and with `(?i)`
+    in front to ignore case. It adapts the rest (`Regex_Translation.map_text`).
+  - The number of columns is queried once, when the component runs. The columns
+    are marked with `Column_From_Data_Metadata`.
+  - New columns go into a subquery: in SQL Server each is a query itself, which
+    cannot stand inside of an aggregate.
 - **Reads while writing is disabled** may run SQL that writes: a user's raw SQL,
   which some backends also run to learn its columns, or a function or condition
   given as SQL. The SQL built from them is marked

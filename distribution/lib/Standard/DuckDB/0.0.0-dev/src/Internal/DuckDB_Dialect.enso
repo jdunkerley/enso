@@ -469,7 +469,7 @@ private duckdb_overrides =
     scalars = [["ROUND_FLOAT", Base_Generator.make_function "ROUND"], mod_op, decimal_div, decimal_mod, ["ROUND_BANKERS", Base_Generator.make_function "ROUND_EVEN"], ["GROUP_NUMBER_EQUAL_COUNT", make_group_number_equal_count], modulus]
     date_ops = [["quarter", make_quarter],["date_diff", make_date_diff], ["date_add", make_date_add]]
     aggs = [make_first_aggr, make_first_aggr not_null=True, make_last_aggr, make_last_aggr not_null=True, agg_shortest, agg_longest, agg_median, agg_stddev, agg_stddev_pop, agg_mode, agg_unary_function "ST_UNION_AGG", agg_unary_function "ST_INTERSECTION_AGG", agg_unary_function "ST_EXTENT_AGG", agg_array_agg "ARRAY_AGG", agg_array_agg "ARRAY_AGG_NOT_NULL"]
-    other = [["RUNTIME_ERROR", make_runtime_error_op], ["CHECKED_TEXT", checked_text], items_numbers, make_st_to_geojson, make_st_distance_spheroid, ["PRODUCT", Base_Generator.make_function "product"]]
+    other = [["RUNTIME_ERROR", make_runtime_error_op], ["CHECKED_TEXT", checked_text], items_numbers, make_st_to_geojson, make_st_distance_spheroid, ["PRODUCT", Base_Generator.make_function "product"]]+pieces_of_text
     text_ops + scalars + date_ops + aggs + other
 
 ## ---
@@ -878,5 +878,58 @@ make_runtime_error_op arguments =
    private: true
    ---
    The items of a row that are the numbers from 0 on. See `Row_Items`.
-items_numbers = Base_Generator.lift_unary_op "NUMBERS" count->
-    SQL_Builder.code 'CROSS JOIN LATERAL (SELECT unnest(range(CAST(' ++ count ++ ' AS BIGINT))) AS "key")'
+items_numbers = Base_Generator.lift_binary_op "NUMBERS" count-> name->
+    SQL_Builder.code 'CROSS JOIN LATERAL (SELECT unnest(range(CAST(' ++ count ++ ' AS BIGINT))) AS "key") AS ' ++ name
+
+## ---
+   private: true
+   ---
+   The pieces of a text: see `Split_Helpers.Pieces`. They are a list.
+private pieces_of_text =
+    group = Base_Generator.lift_binary_op "MATCH_GROUP" match-> number->
+        SQL_Builder.code "struct_extract(" ++ match ++ ", 'g" ++ number ++ "')"
+    _of_list "SPLIT" _split_list + _of_list "TOKENS" _tokens_list + _item_joins "MATCHES" _matches_list + [group]
+
+private _of_list kind make_list =
+    item arguments = SQL_Builder.code "(" ++ make_list (arguments.drop (..Last 1)) ++ ")[" ++ arguments.last ++ " + 1]"
+    length arguments = SQL_Builder.code "COALESCE(len(" ++ make_list arguments ++ "), 0)"
+    [[kind+"_LENGTH", length], [kind+"_ITEM", item]]+(_item_joins kind make_list)
+
+private _item_joins kind make_list =
+    rows arguments =
+        list = make_list (arguments.drop (..Last 1))
+        SQL_Builder.code "LATERAL (SELECT unnest(range(len(" ++ list ++ '))) AS "key", unnest(' ++ list ++ ') AS "value") AS ' ++ arguments.last
+    cross arguments = SQL_Builder.code "CROSS JOIN " ++ rows arguments
+    outer arguments = SQL_Builder.code "LEFT JOIN " ++ rows arguments ++ " ON TRUE"
+    [[kind+"_ROWS", cross], [kind+"_ROWS_OR_NOTHING", outer]]
+
+private _split_list arguments =
+    if arguments.length == 3 then SQL_Builder.code "string_split(" ++ arguments.at 0 ++ ", " ++ arguments.at 2 ++ ")" else
+        SQL_Builder.code "string_split_regex(" ++ arguments.at 0 ++ ", " ++ arguments.at 1 ++ ")"
+
+## The texts that the group of each match has.
+private _group_list arguments number =
+    # A `.` is any character in memory, also the end of a line.
+    pattern = Regex_Translation.map_text (arguments.at 1) ("(?s)"+_) (x-> x)
+    SQL_Builder.code "regexp_extract_all(" ++ arguments.at 0 ++ ", " ++ pattern ++ ", " ++ number ++ ")"
+
+private _for_each_match arguments make_value =
+    groups = arguments.drop 2
+    lists = if groups.is_empty then [_group_list arguments "0"] else groups.map (_group_list arguments)
+    # The lists are zipped and not read by index, as a lambda would make them again for each match.
+    values = lists.map_with_index i-> _-> SQL_Builder.code "struct_extract(m, "+(i+1).to_text+")"
+    SQL_Builder.code "list_transform(list_zip(" ++ SQL_Builder.join ", " lists ++ "), lambda m: " ++ make_value values ++ ")"
+
+private _tokens_list arguments =
+    groups = arguments.drop 2
+    if groups.length <= 1 then _group_list arguments (if groups.is_empty then "0" else groups.first) else
+        _for_each_match arguments values->
+            SQL_Builder.code "concat(" ++ SQL_Builder.join ", " values ++ ")"
+
+private _matches_list arguments =
+    _for_each_match arguments values->
+        ## DuckDB gives an empty text for a group that is not a part of the match.
+           One that matched an empty text cannot be told from it.
+        fields = values.map_with_index i-> value->
+            SQL_Builder.code "'g"+(i+1).to_text+"': NULLIF(" ++ value ++ ", '')"
+        SQL_Builder.code "{" ++ SQL_Builder.join ", " fields ++ "}"

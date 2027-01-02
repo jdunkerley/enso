@@ -23,7 +23,7 @@ all_groups -> Vector Case_Group =
     columns = [arithmetic, division_by_zero, mathematics, decimal_numbers, conditions, missing_values, without_numbers, text_functions, text_comparisons, conversions, date_functions, time_functions, clock_functions]
     tables = [filters, text_filters, sorting, text_sorting, distinct_rows, row_numbers, group_numbers, offsets, samples, generated_rows, generated_dates, column_selections, cleansing, constant_tables]
     combining = [joins, range_joins, cross_joins, unions, merges, replacements]
-    reshaping = [pivots, pivots_by_text, pivots_by_date, pivots_by_number, pivots_by_time, unpivots, unpivots_of_texts, unpivots_of_dates]
+    reshaping = [pivots, pivots_by_text, pivots_by_date, pivots_by_number, pivots_by_time, unpivots, unpivots_of_texts, unpivots_of_dates, splits, tokens]
     columns + tables + aggregates + combining + reshaping
 
 arithmetic = Case_Group.build "arithmetic" numbers Feature.Column_Operations cases->
@@ -468,3 +468,22 @@ unpivots_of_texts = Case_Group.build "transpose of texts" texts Feature.Reshape 
 
 unpivots_of_dates = Case_Group.build "transpose of dates" dates Feature.Reshape cases->
     cases.table "transpose, dates" (t-> t.select_columns ["id", "d", "e"] . transpose "id")
+
+splits = Case_Group.build "splits" texts Feature.Split cases->
+    cases.table "split_to_columns" (t-> t.split_to_columns "t" "p")
+    cases.table "split_to_columns, the first two" (t-> t.split_to_columns "t" "p" column_count=2)
+    cases.table "split_to_columns, two columns" (t-> t.split_to_columns ["t", "u"] "e")
+    cases.table "split_to_columns, and then a group" (t-> t.split_to_columns "t" "p" . aggregate ["t 2"] [..Count "n"])
+    cases.table "split_to_rows" (t-> t.sort "id" . split_to_rows "t" " ") ordered=True
+    cases.table "split_to_rows, the last rows first" (t-> t.sort [..Name "id" ..Descending] . split_to_rows "t" "a") ordered=True
+    cases.table "split_to_rows, one of several" (t-> t.sort "id" . split_to_rows "t" ["_", "*", "%", '\\', "'"]) ordered=True
+    cases.table "split_to_rows, a symbol" (t-> t.sort "id" . split_to_rows "t" "😀") ordered=True
+
+tokens = Case_Group.build "tokens" texts Feature.Tokenize cases->
+    cases.table "tokenize_to_columns" (t-> t.tokenize_to_columns "t" "[a-z]")
+    cases.table "tokenize_to_columns, without case" (t-> t.tokenize_to_columns "t" "[a-e]" case_sensitivity=..Insensitive)
+    cases.table "tokenize_to_rows" (t-> t.sort "id" . tokenize_to_rows "t" "[a-z]+") ordered=True
+    cases.table "tokenize_to_rows, each text" (t-> t.sort "id" . tokenize_to_rows "t" "pp|o" at_least_one_row=True) ordered=True
+    cases.table "tokenize_to_rows, groups" (t-> t.sort "id" . tokenize_to_rows "t" "([a-z])[^a-z]?([a-z])") ordered=True
+    cases.table "parse_to_columns" (t-> t.sort "id" . parse_to_columns "t" "(?<first>[a-z])(?<second>[a-z])?" parse_values=False) ordered=True
+    cases.table "parse_to_columns, without groups" (t-> t.sort "id" . parse_to_columns "t" "..." parse_values=False) ordered=True

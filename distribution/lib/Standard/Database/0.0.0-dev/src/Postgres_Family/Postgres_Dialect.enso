@@ -494,7 +494,7 @@ make_dialect_operations =
     stats = [agg_median, agg_mode, agg_percentile, stddev_pop, stddev_samp]
     date_ops = [make_extract_as_int "year", make_extract_as_int "quarter", make_extract_as_int "month", make_extract_as_int "week", make_extract_as_int "day", make_extract_as_int "day_of_week" "isodow", make_extract_as_int "day_of_year" "doy", make_extract_as_int "hour", make_extract_as_int "minute", make_extract_fractional_as_int "second", make_extract_fractional_as_int "millisecond" modulus=1000, make_extract_fractional_as_int "microsecond" modulus=1000, ["date_add", make_date_add], ["date_diff", make_date_diff], ["date_trunc_to_day", make_date_trunc_to_day], ["first_of_month", make_first_of_month], ["end_of_month", make_end_of_month]]
     special_overrides = [is_null, is_empty]
-    other = [["RUNTIME_ERROR", make_runtime_error_op], items_numbers]
+    other = [["RUNTIME_ERROR", make_runtime_error_op], items_numbers]+pieces_of_text
     my_mappings = text + counts + stats + first_last_aggregators + arith_extensions + bool + date_ops + special_overrides + other
     Base_Generator.base_dialect_operations . extend_with my_mappings
 
@@ -1209,5 +1209,46 @@ postgres_dialect_name = "PostgreSQL"
    ---
    The items of a row that are the numbers from 0 on, as many as the argument.
    See `Row_Items`.
-items_numbers = Base_Generator.lift_unary_op "NUMBERS" count->
-    SQL_Builder.code 'CROSS JOIN LATERAL (SELECT i AS "key" FROM generate_series(0::bigint, (' ++ count ++ ')::bigint - 1) AS numbers(i))'
+items_numbers = Base_Generator.lift_binary_op "NUMBERS" count-> name->
+    SQL_Builder.code 'CROSS JOIN LATERAL (SELECT i AS "key" FROM generate_series(0::bigint, (' ++ count ++ ')::bigint - 1) AS numbers(i)) AS ' ++ name
+
+## ---
+   private: true
+   ---
+   The pieces of a text: see `Split_Helpers.Pieces`. They are an array.
+private pieces_of_text =
+    _of_array "SPLIT" _split_array + _of_array "TOKENS" _tokens_array + _matches
+
+private _of_array kind make_array =
+    item arguments = SQL_Builder.code "(" ++ make_array (arguments.drop (..Last 1)) ++ ")[" ++ arguments.last ++ " + 1]"
+    length arguments = SQL_Builder.code "COALESCE(cardinality(" ++ make_array arguments ++ "), 0)"
+    rows arguments = SQL_Builder.code 'SELECT i - 1 AS "key", v AS "value" FROM unnest(' ++ make_array arguments ++ ') WITH ORDINALITY AS pieces(v, i)'
+    [[kind+"_LENGTH", length], [kind+"_ITEM", item]]+(_item_joins kind rows)
+
+private _item_joins kind rows =
+    cross arguments = SQL_Builder.code "CROSS JOIN LATERAL (" ++ rows (arguments.drop (..Last 1)) ++ ") AS " ++ arguments.last
+    outer arguments = SQL_Builder.code "LEFT JOIN LATERAL (" ++ rows (arguments.drop (..Last 1)) ++ ") AS " ++ arguments.last ++ " ON TRUE"
+    [[kind+"_ROWS", cross], [kind+"_ROWS_OR_NOTHING", outer]]
+
+private _split_array arguments =
+    text = SQL_Builder.code "CAST(" ++ arguments.at 0 ++ " AS text)"
+    # An empty text has one part, which is empty, but `string_to_array` gives none.
+    if arguments.length == 3 then SQL_Builder.code "CASE WHEN " ++ text ++ " = '' THEN ARRAY[''] ELSE string_to_array(" ++ text ++ ", " ++ arguments.at 2 ++ ") END" else
+        SQL_Builder.code "regexp_split_to_array(" ++ text ++ ", " ++ arguments.at 1 ++ ")"
+
+private _matches_of arguments =
+    pattern = Regex_Translation.map_text (arguments.at 1) _own_word_boundaries (x-> x)
+    SQL_Builder.code "regexp_matches(CAST(" ++ arguments.at 0 ++ " AS text), " ++ pattern ++ ", 'g') WITH ORDINALITY AS matches(m, i)"
+
+private _tokens_array arguments =
+    groups = arguments.drop 2
+    # Without a group, the whole match is in the place of the first one.
+    token = if groups.is_empty then "m[1]" else
+        SQL_Builder.code "array_to_string(ARRAY[" ++ SQL_Builder.join ", " (groups.map (g-> SQL_Builder.code "m[" ++ g ++ "]")) ++ "], '')"
+    SQL_Builder.code "ARRAY(SELECT " ++ token ++ " FROM " ++ _matches_of arguments ++ " ORDER BY i)"
+
+private _matches =
+    rows arguments = SQL_Builder.code 'SELECT i - 1 AS "key", m AS "value" FROM ' ++ _matches_of arguments
+    group = Base_Generator.lift_binary_op "MATCH_GROUP" match-> number->
+        SQL_Builder.code "(" ++ match ++ ")[" ++ number ++ "]"
+    _item_joins "MATCHES" rows + [group]

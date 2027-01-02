@@ -459,14 +459,12 @@ add_specs suite_builder prefix create_connection_func setup =
                 Test.with_clue "zip test will have to be amended once it is implemented: " <|
                     db_a.zip db_b . should_fail_with Unsupported_Database_Operation
 
-                Test.with_clue "parse_to_columns test will have to be amended once it is implemented: " <|
-                    db_a.parse_to_columns name_a delimiter="," . should_fail_with Unsupported_Database_Operation
-
-                Test.with_clue "split_to_columns test will have to be amended once it is implemented: " <|
-                    db_a.split_to_columns name_a delimiter="," . should_fail_with Unsupported_Database_Operation
-
-                Test.with_clue "tokenize_to_columns test will have to be amended once it is implemented: " <|
-                    db_a.tokenize_to_columns name_a . should_fail_with Unsupported_Database_Operation
+                if data.connection.dialect.is_feature_supported Feature.Split then Test.with_clue "split_to_columns: " <|
+                    split = db_a.split_to_columns name_a "," column_count=2
+                    split.column_names.length . should_equal 2
+                    split.column_names.distinct.length . should_equal 2
+                    # The database gives the columns the names that the table has.
+                    split.read.column_names . should_equal split.column_names
 
                 Test.with_clue "use_first_row_as_names test will have to be amended once it is implemented:" <|
                     name_1 = "x" * (max_column_name_length + 1) + "A"

@@ -1,0 +1,226 @@
+## The SQL of `split_to_…`, `tokenize_to_…` and `parse_to_columns`, for every
+   dialect with `Feature.Split` and `Feature.Tokenize`.
+private
+
+from Standard.Base import all
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
+
+import Standard.Table.Internal.Problem_Builder.Problem_Builder
+import Standard.Table.Internal.Split_Tokenize
+import Standard.Table.Internal.Value_Type_Checks
+from Standard.Table import Table, Value_Type
+import Standard.Table.Columns_To_Add.Columns_To_Add
+from Standard.Table.Errors import Column_Count_Exceeded, No_Output_Columns
+
+import project.DB_Table.DB_Table
+import project.Internal.Common.Reshape_Helpers
+import project.Internal.Common.Row_Items
+import project.Internal.Common.Row_Items.Source_Of_Items
+import project.Internal.IR.Internal_Column.Internal_Column
+import project.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
+import project.Internal.SQL_Type_Reference.SQL_Type_Reference
+from project.Errors import Unsupported_Database_Operation
+from project.Internal.IR.Operation_Metadata import Column_From_Data_Metadata
+
+## ---
+   private: true
+   ---
+   The pieces of a text, as operations of the dialect. Each is called `kind`
+   and one of
+
+    - `_LENGTH`: how many pieces a text has,
+    - `_ITEM`: the piece at a position, which is the last argument and counts
+      from 0, or `NULL`,
+    - `_ROWS`: a join that gives a row for each piece (see `Row_Items`),
+    - `_ROWS_OR_NOTHING`: the same, with one row for a text that has none.
+
+   ## Arguments
+    - `kind`: `SPLIT`, `TOKENS`, or `MATCHES`, which has only rows.
+    - `arguments`: What the operations take after the text. For `SPLIT`, a
+      pattern that finds every delimiter, and then the delimiters. For the
+      others, a pattern, and then the numbers of the groups that are a part of
+      the piece, or none if it is the whole match.
+type Pieces
+    private Value (kind : Text) (arguments : Vector SQL_IR_Expression)
+
+    ## The parts between delimiters.
+    split (delimiter : Text | Vector) -> Pieces =
+        delimiters = case delimiter of
+            _ : Vector -> delimiter
+            _ -> [delimiter]
+        is_valid = delimiters.not_empty && (delimiters.all (d-> d.is_a Text && d.not_empty))
+        if is_valid.not then Error.throw (Illegal_Argument.Error "The delimiter cannot be empty.") else
+            ## Where two of them match, the first in the list is taken. So one that
+               begins with one before it never is.
+            used = delimiters.fold [] used-> next->
+                if used.any (earlier-> next.starts_with earlier) then used else used+[next]
+            pattern = used.map Regex.escape . join "|"
+            Pieces.Value "SPLIT" [SQL_IR_Expression.Constant pattern]+(used.map SQL_IR_Expression.Constant)
+
+    ## The texts that match a pattern, or its groups put together.
+    tokens pattern:Text case_sensitivity:Case_Sensitivity -> Pieces =
+        groups = Pattern_Groups.read pattern
+        # A group inside of another one is a part of it already.
+        outer = groups.is_outer.zip (1.up_to groups.is_outer.length+1) Pair.new . filter .first . map .second
+        Pieces._of_pattern "TOKENS" pattern groups outer case_sensitivity
+
+    ## The groups of each text that matches a pattern.
+    matches pattern:Text case_sensitivity:Case_Sensitivity -> Pieces =
+        groups = Pattern_Groups.read pattern
+        Pieces._of_pattern "MATCHES" pattern groups (1.up_to groups.is_outer.length+1 . to_vector) case_sensitivity
+
+    private _of_pattern kind pattern groups numbers case_sensitivity =
+        ## The pattern is checked here, so that a mistake in it has the same error
+           as in memory.
+        checked = Regex.compile pattern case_insensitive=case_sensitivity.is_case_insensitive_in_memory
+        checked.if_not_error <|
+            ignoring_case = if case_sensitivity.is_case_insensitive_in_memory then "(?i)" else ""
+            Pieces.Value kind [SQL_IR_Expression.Constant ignoring_case+groups.pattern]+(numbers.map (n-> SQL_IR_Expression.Literal n.to_text))
+
+    operation self (text : Internal_Column) name:Text position:Vector=[] metadata=Nothing -> SQL_IR_Expression =
+        SQL_IR_Expression.Operation self.kind+name [text.expression]+self.arguments+position metadata
+
+## ---
+   private: true
+   ---
+   The groups of a pattern.
+
+   ## Arguments
+    - `pattern`: The pattern without the names of its groups, which databases
+      write in different ways or do not know.
+    - `is_outer`: For each group that is captured, whether it is not inside of
+      another one.
+type Pattern_Groups
+    private Value (pattern : Text) (is_outer : Vector Boolean)
+
+    read pattern:Text -> Pattern_Groups =
+        ## An escaped character, a set of characters, the begin of a group with a
+           name, of one that is not captured, of one that is, an end, or else a
+           single character.
+        part = "\\[\s\S]|\[\^?\]?(?:\\[\s\S]|[^\]\\])*\]|\(\?<(?![=!])[^>]+>|\(\?|\(|\)|[\s\S]"
+        parts = Regex.compile part . tokenize pattern
+        is_named text = text.length > 2 && text.starts_with "(?<"
+        state = parts.fold (Pair.new [] []) state-> next->
+            open = state.first
+            found = state.second
+            if next == "(?" then Pair.new open+[False] found else
+                if next == ")" then Pair.new (open.drop (..Last 1)) found else
+                    if next != "(" && (is_named next . not) then state else
+                        Pair.new open+[True] found+[open.any (x-> x) . not]
+        plain = parts.map (text-> if is_named text then "(" else text) . join ""
+        Pattern_Groups.Value plain state.second
+
+## ---
+   private: true
+   ---
+   Implementation of `split_to_columns` and `tokenize_to_columns`: the column
+   becomes one for each piece. To find how many there are, the largest number of
+   pieces is queried once.
+to_columns (table : Table & DB_Table) (column_id : Text | Integer) pieces:Pieces column_count:Columns_To_Add on_problems:Problem_Behavior =
+    column = table.at column_id
+    Value_Type_Checks.is_text column
+    pieces.if_not_error <|
+        text = Internal_Column.from column
+        problems = Problem_Builder.new
+        wanted = column_count.columns_to_split
+        found = if wanted.is_nothing.not && on_problems == Problem_Behavior.Ignore then 0 else _most_pieces table text pieces
+        number = found.if_not_error <|
+            if wanted.is_nothing then found else
+                if found > wanted then problems.report_other_warning (Column_Count_Exceeded.Error wanted found)
+                wanted
+        number.if_not_error <|
+            limit = Reshape_Helpers.max_columns
+            if number > limit then Error.throw (Illegal_Argument.Error "This would make more than "+limit.to_text+" columns. Use `column_count` to take the first ones, or use `.read`.") else
+                mark = if wanted.is_nothing then Column_From_Data_Metadata.Value else Nothing
+                names = if number == 1 then [text.name] else
+                    Vector.new number i-> text.name+" "+(i+1).to_text
+                expressions = Vector.new number i->
+                    pieces.operation text "_ITEM" [SQL_IR_Expression.Literal i.to_text] mark
+                columns = _new_columns table text names expressions problems
+                result = _replace_column table.internal_columns text columns
+                if result.is_empty then Error.throw No_Output_Columns.Error else
+                    problems.attach_problems_before on_problems <|
+                        # SQL Server cannot aggregate a piece where it is made.
+                        made = (table.updated_columns result).as_ordered_subquery
+                        made.to_sql.if_not_error made
+
+## ---
+   private: true
+   ---
+   Implementation of `split_to_rows` and `tokenize_to_rows`: each row is there
+   once for every piece, in their order.
+to_rows (table : Table & DB_Table) (column_id : Text | Integer) pieces:Pieces at_least_one_row:Boolean =
+    column = table.at column_id
+    Value_Type_Checks.is_text column
+    pieces.if_not_error <|
+        _with_rows table (Internal_Column.from column) pieces at_least_one_row text-> items->
+            [Internal_Column.Value text.name (_text_type table) items.value.expression]
+
+## ---
+   private: true
+   ---
+   Implementation of `parse_to_columns`: a row for each match, and a column for
+   each group.
+parse_to_columns (table : Table & DB_Table) (column_id : Text | Integer) (pattern : Text | Regex) case_sensitivity:Case_Sensitivity parse_values:Boolean on_problems:Problem_Behavior =
+    column = table.at column_id
+    pattern_text = case pattern of
+        _ : Regex -> pattern.pattern
+        _ -> pattern
+    Value_Type_Checks.is_text column
+    pieces = Pieces.matches pattern_text case_sensitivity
+    pieces.if_not_error <|
+        names = Split_Tokenize.regex_to_column_names (Regex.compile pattern_text) column.name
+        # As in memory, a name that is taken is made unique without a warning.
+        problems = Problem_Builder.new
+        new_names = _unique_names table column.name names problems
+        result = _with_rows table (Internal_Column.from column) pieces True _-> items->
+            new_names.map_with_index i-> name->
+                group = SQL_IR_Expression.Operation "MATCH_GROUP" [items.value.expression, SQL_IR_Expression.Literal (i+1).to_text]
+                Internal_Column.Value name (_text_type table) group
+        if parse_values then _parse_new_columns result new_names on_problems else result
+
+## The dialect reads values of the types it finds, or the columns stay texts with a
+   warning.
+private _parse_new_columns table names on_problems =
+    parsed = table.parse names on_problems=on_problems
+    case parsed.catch of
+        _ : Unsupported_Database_Operation ->
+            problem = Illegal_Argument.Error "The values are texts: a database does not find out their types. Use `parse` with a type for each column, or `parse_values=False` to leave them as they are."
+            Problem_Behavior.Report_Warning.attach_problem_after table problem
+        _ -> parsed
+
+private _with_rows table text pieces at_least_one_row make_columns =
+    rows = Source_Of_Items.prepare table
+    source_text = rows.source.column text
+    operation = if at_least_one_row then "_ROWS_OR_NOTHING" else "_ROWS"
+    items = Row_Items.join rows.source pieces.kind+operation [source_text.expression]+pieces.arguments
+    columns = _replace_column (table.internal_columns.map rows.source.column) text (make_columns text items)
+    result = rows.result items items.table.context columns
+    # What the dialect cannot do shows in the SQL, and not only when the rows are read.
+    result.to_sql.if_not_error result
+
+private _replace_column columns text new_columns =
+    columns.flat_map column-> if column.name == text.name then new_columns else [column]
+
+private _most_pieces table text pieces -> Integer =
+    integer_type = SQL_Type_Reference.from_constant (table.connection.type_mapping.value_type_to_sql Value_Type.Integer Problem_Behavior.Ignore)
+    # Not every database can aggregate what a subquery gives, so it is calculated in one of its own.
+    unordered = if table.context.limit.is_nothing then table.updated_context (table.context.set_orders []) else table
+    counted = unordered.updated_columns [Internal_Column.Value "n" integer_type (pieces.operation text "_LENGTH")] . as_subquery
+    most = counted.updated_columns [Internal_Column.Value "most" integer_type (SQL_IR_Expression.Operation "MAX" [counted.internal_columns.first.expression])]
+    most.read . at 0 . get 0 . if_nothing 0
+
+private _new_columns table text names expressions problems =
+    text_type = _text_type table
+    _unique_names table text.name names problems . zip expressions name-> expression->
+        Internal_Column.Value name text_type expression
+
+private _unique_names table replaced names problems =
+    unique = table.column_naming_helper.create_unique_name_strategy
+    unique.mark_used (table.column_names.filter (name-> name != replaced))
+    result = unique.make_all_unique names
+    problems.report_unique_name_strategy unique
+    result
+
+private _text_type table =
+    SQL_Type_Reference.from_constant (table.connection.type_mapping.value_type_to_sql Value_Type.Char Problem_Behavior.Ignore)

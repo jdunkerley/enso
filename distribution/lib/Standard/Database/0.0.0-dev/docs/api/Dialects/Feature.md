@@ -20,6 +20,8 @@
     - Select_Columns
     - Sort
     - Spatial
+    - Split
     - Text_Cleanse
+    - Tokenize
     - Union
     - if_supported_else_throw self dialect:Standard.Base.Any.Any error_name:Standard.Base.Data.Text.Text ~action:Standard.Base.Any.Any -> Standard.Base.Any.Any

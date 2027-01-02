@@ -55,6 +55,8 @@ private operation feature:Feature = case feature of
     Feature.Offset -> (_.offset "i")
     Feature.Generate_Rows -> (_.generate_rows (..Integer_Range 0 2))
     Feature.Reshape -> _.transpose
+    Feature.Split -> (_.split_to_rows "t" ",")
+    Feature.Tokenize -> (_.tokenize_to_rows "t" "a+")
     _ -> Nothing
 
 private features -> Vector Feature = Meta.meta Feature . constructors . map (_.new [])
