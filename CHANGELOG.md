@@ -739,6 +739,12 @@
   multiplies the values of a column. Weights that add up to 0 give `Nothing`,
   with a warning on an in-memory table. Database tables support
   `Weighted_Average`; only DuckDB can compute a `Product`.
+- [In PostgreSQL, DuckDB, SQL Server and SQLite, a value that `cast` or `parse`
+  cannot convert becomes empty, with a warning that counts such values. Before,
+  one bad value stopped the whole query, and SQLite turned it into 0. In SQL
+  Server, a time without a zone is one of your computer's time zone, and a
+  number keeps all its digits as text. A text with an exponent, such as `1e-05`,
+  is no longer read as a number: it was not in memory, either.][1336]
 - [`update_rows` and `delete_rows` on a database table of another schema change
   that table. Before, they changed the table of the same name in the
   connection's own schema.][1307]
@@ -886,6 +892,7 @@
 [1258]: https://github.com/jdunkerley/enso/pull/1258
 [1064]: https://github.com/jdunkerley/enso/pull/1064
 [1312]: https://github.com/jdunkerley/enso/pull/1312
+[1336]: https://github.com/jdunkerley/enso/pull/1336
 [1147]: https://github.com/jdunkerley/enso/pull/1147
 [1239]: https://github.com/jdunkerley/enso/pull/1239
 [1006]: https://github.com/jdunkerley/enso/pull/1006

@@ -68,8 +68,8 @@ get_lru_size = Replacer_Cache.INSTANCE.getLruSize
    private: true
    ---
    Look up a replacement string in the Replacer LRU cache. For testing.
-replacer_cache_lookup : Text -> Replacer | Nothing
-replacer_cache_lookup replacement_string = Replacer_Cache.INSTANCE.get replacement_string
+replacer_cache_lookup : Text -> Regex -> Replacer | Nothing
+replacer_cache_lookup replacement_string pattern = Replacer_Cache.INSTANCE.lookup replacement_string pattern.pattern
 
 ## ---
    private: true
@@ -82,11 +82,12 @@ group_reference_regex = Regex.compile "\$(([0-9]+)|(\$)|(&)|(<([^>]+)>))"
    Build a replacement vector.
    Parse the replacement string into an alternating series of literal strings and
    group reference numbers.
-   Uses Replacement_Cache to avoid rebuilding the vector for recently used
-   replacement strings.
+   Uses `Replacer_Cache` to avoid rebuilding the vector for recently used
+   replacement strings. The same string is another vector for another pattern,
+   which can have a group of that name at another place, or none.
 build_replacement_vector_cached : Text -> Regex -> Vector Replacement ! No_Such_Group
 build_replacement_vector_cached replacement_string pattern =
-    Replacer_Cache.INSTANCE.get_or_set replacement_string _->
+    Replacer_Cache.INSTANCE.getOrSet replacement_string pattern.pattern _->
         build_replacement_vector replacement_string pattern
 
 ## ---
