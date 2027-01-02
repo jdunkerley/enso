@@ -1,0 +1,9 @@
+dependencies:
+  - Standard.Base
+  - Standard.Test
+  - Standard.Database
+  - enso_dev.Base_Tests
+  - Standard.Database_Test_Suite
+  - Standard.Snowflake
+  - Standard.Table
+  - enso_dev.Cloud_Tests

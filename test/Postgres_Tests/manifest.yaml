@@ -1,0 +1,10 @@
+dependencies:
+  - Standard.SQLite
+  - Standard.Base
+  - Standard.Test
+  - Standard.Database
+  - Standard.Database_Test_Suite
+  - Standard.Postgres
+  - enso_dev.Base_Tests
+  - Standard.Table
+  - enso_dev.Cloud_Tests

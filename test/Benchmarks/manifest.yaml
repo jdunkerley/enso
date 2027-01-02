@@ -1,0 +1,14 @@
+dependencies:
+  - Standard.SQLite
+  - Standard.Test
+  - Standard.AWS
+  - Standard.Database
+  - Standard.Visualization
+  - enso_dev.Helpers
+  - Standard.Google
+  - Standard.Examples
+  - Standard.Snowflake
+  - Standard.DuckDB
+  - Standard.Table
+  - Standard.Generic_JDBC
+  - Standard.Base

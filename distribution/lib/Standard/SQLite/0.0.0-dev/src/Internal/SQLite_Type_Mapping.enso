@@ -260,7 +260,7 @@ operations_dict =
     same_as_first = ["TRUNCATE", "CEIL", "FLOOR", "FIRST", "LAST", "MODE", "ABS"]
     arithmetic_ops = ["ADD_NUMBER", "-", "*", "%", "SUM", "PRODUCT"]
     merge_input_types_ops = ["ROW_MAX", "ROW_MIN", "MAX", "MIN", "FILL_NULL", "COALESCE", "LEAD", "LAG", "LEAD_CLOSEST", "LAG_CLOSEST"]
-    others = [["IIF", handle_iif], ["CAST", handle_cast], ["CASE", handle_case], ["RUNTIME_ERROR", handle_runtime_error], ["CUSTOM_SQL", handle_custom_sql]]
+    others = [["IIF", handle_iif], ["CAST", handle_cast], ["SAFE_CAST", handle_cast], ["CASE", handle_case], ["RUNTIME_ERROR", handle_runtime_error], ["CUSTOM_SQL", handle_custom_sql]]
     Dictionary.from_vector <|
         v1 = always_boolean_ops.map [_, const SQLite_Types.boolean]
         v2 = always_floating_ops.map [_, const SQLite_Types.real]

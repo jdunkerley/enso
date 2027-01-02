@@ -1,0 +1,10 @@
+dependencies:
+  - Standard.SQLite
+  - Standard.Base
+  - Standard.Test
+  - Standard.Visualization
+  - Standard.Examples
+  - Standard.XML
+  - Standard.Table
+  - Standard.Image
+  - Standard.Database

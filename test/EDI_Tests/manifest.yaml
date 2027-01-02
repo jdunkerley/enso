@@ -1,0 +1,5 @@
+dependencies:
+  - Standard.Base
+  - Standard.Test
+  - Standard.EDI
+  - Standard.Table

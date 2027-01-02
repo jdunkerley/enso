@@ -1,0 +1,7 @@
+dependencies:
+  - Standard.Base
+  - Standard.Test
+  - Standard.Database_Test_Suite
+  - Standard.Examples
+  - Standard.Excel
+  - Standard.Table

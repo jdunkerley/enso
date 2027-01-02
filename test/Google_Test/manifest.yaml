@@ -1,0 +1,6 @@
+dependencies:
+  - Standard.Base
+  - Standard.Test
+  - Standard.Database_Test_Suite
+  - Standard.Google
+  - Standard.Table
