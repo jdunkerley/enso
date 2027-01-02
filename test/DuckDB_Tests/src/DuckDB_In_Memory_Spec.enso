@@ -75,6 +75,13 @@ add_specs suite_builder =
             mode "('NaN'::DOUBLE), ('NaN'::DOUBLE), (4), (5)" . is_nan . should_be_true
             mode "(NULL::INTEGER)" . should_equal Nothing
 
+        group_builder.specify "should take a column of any name" <|
+            # Names that the SQL could want for itself.
+            ["e", "E", "enso_entry", "v", "n"] . each name->
+                table = connection.query (..Raw_SQL 'SELECT * FROM (VALUES (1), (2), (2)) t("'+name+'")')
+                Test.with_clue name+" " <|
+                    table . aggregate [] [..Mode name "m"] . at "m" . to_vector . should_equal [2]
+
     suite_builder.group "[DuckDB] create_index" group_builder->
         connection = Database.connect DuckDB.In_Memory
         group_builder.teardown connection.close
