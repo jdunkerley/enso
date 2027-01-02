@@ -69,6 +69,14 @@ raw = conn.query (..Raw_SQL "SELECT id, name FROM users WHERE active = true")
   (`DB_Table.schema_of_trivial_query`): without it, it would change the table of
   the same name in the connection's own schema. `drop_table`, `truncate_table`
   and the uploads take a name, which the database resolves as `query` does.
+- `src/Internal/Common/Statistics_Helpers.enso` — `column_info`, `compute` and
+  `compute_bulk`, for every dialect that answers yes to
+  `Feature.Column_Statistics`. All statistics are aggregates of one query, read
+  with `read_statement`: `DB_Table.read` asks for the type of each column with a
+  query of its own. Mean and variance are made in Enso of the sum and the
+  deviation, so that they are as in memory.
+- `src/Internal/Common/First_Row_Helpers.enso` — `use_first_row_as_names`, which
+  reads the first row at once and refuses a table without an order.
 - `src/Internal/DB_Viz_Source.enso` — the conversion of `DB_Table` to
   `Viz_Table` and `SQL_Viz`.
 - `visualizations/SQL_Query.vue` — the SQL Query view of a `DB_Table` or

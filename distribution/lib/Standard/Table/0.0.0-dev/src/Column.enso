@@ -3162,7 +3162,7 @@ type Column
        icon: metadata
        ---
        Returns a Table describing this column's contents and type.
-       The table behaves like `Table.column_info.
+       The table behaves like `Table.column_info`.
     info self -> Table | Any =
         self.implementation.info self
 
@@ -3466,6 +3466,44 @@ type Column
 
        ## Arguments
         - `statistic`: Statistic to calculate.
+
+       ## Examples
+       ### Get the mean of a column.
+
+       ```
+             table = Table.new [["Amount", [10, 20, Nothing, 60]]]
+             table.at "Amount" . compute ..Mean
+       ```
+
+       Returns a Float
+
+             30.0
+
+       ### Get the largest value of a column in a database.
+
+       ```
+             from Standard.Database import all
+             from Standard.DuckDB import all
+
+             connection = Database.connect DuckDB.In_Memory
+             sales = Table.new [["Amount", [10, 20, 60]]]
+             in_database = sales.select_into_database_table connection "sales"
+             in_database.at "Amount" . compute ..Maximum
+       ```
+
+       Returns an Integer
+
+             60
+
+       ## Remarks
+
+       ### In a Database
+       PostgreSQL, DuckDB, SQLite and SQL Server compute the statistic without
+       reading the column. The result is the same as in memory, except that:
+
+       - Skew, kurtosis and the statistics that compare with another series are
+         not supported. Use `.read` for them.
+       - Only DuckDB has the product, as a floating point number.
     compute self statistic:Statistic=..Count -> Any =
         self.implementation.compute self statistic
 
@@ -3478,6 +3516,27 @@ type Column
 
        ## Arguments
         - `statistics`: Set of statistics to calculate.
+
+       ## Examples
+       ### Get the number of values, their sum and their mean.
+
+       ```
+             table = Table.new [["Amount", [10, 20, Nothing, 60]]]
+             table.at "Amount" . compute_bulk [..Count, ..Sum, ..Mean]
+       ```
+
+       Returns a Table
+
+             | Count | Sum | Mean |
+             |-------|-----|------|
+             | 3     | 90  | 30.0 |
+
+       ## Remarks
+
+       ### In a Database
+       PostgreSQL, DuckDB, SQLite and SQL Server compute all the statistics in one
+       query, without reading the column. Not all of them are supported, see
+       `compute`.
     @statistics (Statistic.bulk_widget)
     compute_bulk self (statistics : Vector Statistic = [Statistic.Count, Statistic.Sum]) -> Table | Any =
         self.implementation.compute_bulk self statistics

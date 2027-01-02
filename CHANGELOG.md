@@ -655,6 +655,10 @@
 - [Uploading to PostgreSQL is much faster: `select_into_database_table`,
   `update_rows` and the new `bulk_load` use `COPY`. Times are now cut to the
   microsecond, with a warning, rather than rounded.][1317]
+- [`Column.compute` and `Table.use_first_row_as_names` work on tables in
+  PostgreSQL, DuckDB, SQLite and SQL Server, and `Table.column_info` gives
+  missing and distinct values, minimum and maximum there too, without reading
+  the table.][NNNN]
 - [`REGEXP` works in your own SQL on a SQLite database][1314]:
   `name REGEXP '^A'` finds a regular expression anywhere in the text.
 - [Operations on database tables give the same results as in memory in many
@@ -834,6 +838,7 @@
 [1201]: https://github.com/jdunkerley/enso/pull/1201
 [1307]: https://github.com/jdunkerley/enso/pull/1307
 [1327]: https://github.com/jdunkerley/enso/pull/1327
+[NNNN]: https://github.com/jdunkerley/enso/pull/NNNN
 [1290]: https://github.com/jdunkerley/enso/pull/1290
 [1234]: https://github.com/jdunkerley/enso/pull/1234
 [1157]: https://github.com/jdunkerley/enso/pull/1157
