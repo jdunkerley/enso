@@ -1341,9 +1341,13 @@ private _safe_cast arguments:Vector metadata:Safe_Cast_Metadata -> SQL_Builder =
 private _strip_text arguments:Vector -> SQL_Builder =
     SQL_Builder.code "TRIM(N'"+Conversion_Helpers.white_space_text+"' FROM CAST(" ++ arguments.first ++ " AS NVARCHAR(MAX)) COLLATE Latin1_General_100_BIN2) COLLATE DATABASE_DEFAULT"
 
-## `LIKE` takes no more than 4,000 characters.
+## `LIKE` takes no more than 4,000 characters. A text that may be longer is cut only
+   after its white space is gone. To do so with each takes twice as long.
 private _stripped_text_to_read arguments:Vector -> SQL_Builder =
-    SQL_Builder.code "CAST(" ++ _strip_text arguments ++ " AS NVARCHAR(4000)) COLLATE Latin1_General_100_BIN2"
+    text = arguments.first
+    of_long = SQL_Builder.code "CAST(" ++ _strip_text arguments ++ " AS NVARCHAR(4000)) COLLATE Latin1_General_100_BIN2"
+    of_short = SQL_Builder.code "TRIM(N'"+Conversion_Helpers.white_space_text+"' FROM CAST(" ++ text ++ " AS NVARCHAR(4000)) COLLATE Latin1_General_100_BIN2)"
+    SQL_Builder.code "(CASE WHEN DATALENGTH(" ++ text ++ ") > 4000 THEN " ++ of_long ++ " ELSE " ++ of_short ++ " END)"
 
 ## The value of a text that `_stripped_text_to_read` gave, or `NULL`.
 private _read_text text:SQL_Builder type_name:SQL_Builder target:Value_Type -> SQL_Builder =

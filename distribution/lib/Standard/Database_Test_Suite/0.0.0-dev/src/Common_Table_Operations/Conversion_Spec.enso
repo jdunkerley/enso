@@ -897,6 +897,7 @@ add_conversion_specs suite_builder setup =
         group_builder.specify "should look at the selected columns and the rows of the table only" <|
             table.get.auto_cast ["large"] . at "whole" . value_type . is_floating_point . should_be_true
             table.get.auto_cast [..By_Type ..Float] . at "whole" . value_type . should_equal (Value_Type.Integer Bits.Bits_64)
+            table.get.auto_value_types ["whole"] . at "whole" . value_type . should_equal (Value_Type.Integer Bits.Bits_64)
             table.get.take 1 . auto_cast . at "fraction" . value_type . should_equal (Value_Type.Integer Bits.Bits_64)
             table.get.filter "O" (..Equal 3) . auto_cast . at "whole" . value_type . is_floating_point . should_be_true
 
@@ -955,6 +956,10 @@ add_conversion_specs suite_builder setup =
             t3.at "strs" . value_type . should_equal Value_Type.Char
             t3.at "ints" . value_type . should_equal Value_Type.Mixed
             t3.at "floats" . value_type . should_equal Value_Type.Mixed
+
+            old_name = t1.auto_value_types ["strs"]
+            old_name.at "strs" . value_type . should_equal Value_Type.Char
+            old_name.at "ints" . value_type . should_equal Value_Type.Mixed
 
             # should match ints and floats but not strs
             t4 = t1.auto_cast "[if].*".to_regex

@@ -4,6 +4,9 @@
     - Error op_name:Standard.Base.Data.Text.Text
     - to_display_text self -> Standard.Base.Data.Text.Text
     - to_text self -> Standard.Base.Data.Text.Text
+- type Column_Left_As_Text
+    - Warning column:Standard.Base.Data.Text.Text value_type:Standard.Table.Value_Type.Value_Type example:(Standard.Base.Data.Text.Text|Standard.Base.Nothing.Nothing) database:Standard.Base.Data.Text.Text
+    - to_display_text self -> Standard.Base.Data.Text.Text
 - type Different_Connections
     - Error
     - to_display_text self -> Standard.Base.Data.Text.Text

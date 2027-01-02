@@ -210,7 +210,7 @@ type Table_Column_Helper
         is_exact = case case_sensitivity of
             Case_Sensitivity.Insensitive _ -> False
             _ -> True
-        by_name = if is_exact && vector.length > 1 then Dictionary.from_vector (self.columns.map column-> [column.name, [column]]) else Nothing
+        by_name = if is_exact && vector.length > 1 then Dictionary.from_vector (self.columns.map column-> [column.name, [column]]) error_on_duplicates=False else Nothing
 
         resolve_selector selector:(Text | Integer | Regex | By_Type) =
             case selector of

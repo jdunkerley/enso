@@ -3,6 +3,7 @@
 - aggregates -> Standard.Base.Any.Any
 - all_groups -> (Standard.Base.Data.Vector.Vector Standard.Database_Test_Suite.Comparison.Comparison_Case.Case_Group)
 - arithmetic -> Standard.Base.Any.Any
+- auto_casts -> Standard.Base.Any.Any
 - cleansing -> Standard.Base.Any.Any
 - clock_functions -> Standard.Base.Any.Any
 - column_selections -> Standard.Base.Any.Any
@@ -37,4 +38,6 @@
 - text_sorting -> Standard.Base.Any.Any
 - time_functions -> Standard.Base.Any.Any
 - unions -> Standard.Base.Any.Any
+- untyped_dates -> Standard.Base.Any.Any
+- untyped_texts -> Standard.Base.Any.Any
 - without_numbers -> Standard.Base.Any.Any
