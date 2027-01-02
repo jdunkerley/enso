@@ -13,6 +13,8 @@ import project.Internal.Common.Row_Items
 import project.Internal.Common.Row_Items.Source_Of_Items
 import project.Internal.Helpers
 import project.Internal.IR.Internal_Column.Internal_Column
+import project.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
+import project.Internal.SQL_Type_Reference.SQL_Type_Reference
 from project.Errors import Integrity_Error
 
 ## ---
@@ -73,21 +75,21 @@ private _series table over on_problems -> Series = case over of
     Generate_Rows_Range.Integer_Range from to include_end step -> _check_step (0.up_to 1 step=step) <|
         ends = _ends table from to Value_Type.Integer on_problems
         ends.if_not_error <|
+            # In 64 bits, or the difference of two small numbers may not fit in their type.
+            wide = ends.map end-> if end.value_type == Value_Type.Integer then end else _widened table end
             count ends =
                 difference = ends.second - ends.first
                 _whole_steps (if include_end then difference + 1 else difference) step
-            Series.Value ends count (ends-> key-> ends.first + key*step) (_-> _-> Nothing)
+            Series.Value wide count (ends-> key-> ends.first + key*step) (_-> _-> Nothing)
     Generate_Rows_Range.Date_Range from to include_end step ->
         period = if step.is_a Date_Period then step.to_period else step
         any_day = Date.new 2000
         _check_step (any_day.up_to any_day step=step) <|
             ends = _ends table from to Value_Type.Date on_problems
             ends.if_not_error <|
-                # The day that ends the range and is not in it.
-                exclusive ends = if include_end then ends.second.date_add 1 ..Day else ends.second
                 condition = if period.total_months == 0 || period.days == 0 then (_-> _-> Nothing) else
-                    ends-> value-> value < exclusive ends
-                Series.Value ends (ends-> _count_dates ends.first (exclusive ends) period) (ends-> key-> _add_periods ends.first key period 1) condition
+                    ends-> value-> if include_end then value <= ends.second else value < ends.second
+                Series.Value ends (ends-> _count_dates ends.first ends.second include_end period) (ends-> key-> _add_periods ends.first key period 1) condition
     Generate_Rows_Range.Integer_Column column ->
         checked = if Helpers.check_integrity table column then column else Error.throw (Integrity_Error.Error "Column "+column.name)
         checked.if_not_error <|
@@ -102,6 +104,13 @@ private _series table over on_problems -> Series = case over of
         ends = if range.is_a Date_Range then [table.make_constant_column range.start] else []
         Series.Value ends (_-> range.length) value (_-> _-> Nothing)
 
+## A plain cast: a whole number has room in 64 bits, or the query fails.
+private _widened table end =
+    mapping = table.connection.type_mapping
+    integer_type = mapping.value_type_to_sql Value_Type.Integer Problem_Behavior.Ignore
+    table.make_column <|
+        table.connection.dialect.make_cast (Internal_Column.from end) mapping integer_type (_-> SQL_Type_Reference.from_constant integer_type)
+
 private _check_step range ~action = range.if_not_error action
 
 private _ends table from to value_type on_problems =
@@ -114,19 +123,35 @@ private _check_type column value_type argument_name =
 ## The number of steps that begin before `difference`, or a number below 1 if
    there is none.
 private _whole_steps difference step:Integer =
-    if step == 1 then difference else ((difference + (step - 1)) / step).floor.cast Value_Type.Integer
+    if step == 1 then difference else
+        (difference > 0).iif (_integer_division (difference - 1) step + 1) 0
 
-## How many dates there are from `start` on, before `end`, `period` apart.
-private _count_dates start end period:Period =
-    days = start.date_diff end ..Day
+## Divides without a detour through floating point numbers, which do not have
+   every whole number beyond 2^53.
+private _integer_division (number : DB_Column) divisor:Integer =
+    integer_type = (number : Internal_Column).sql_type_reference
+    expression = SQL_IR_Expression.Operation "INTEGER_DIV" [number.expression, SQL_IR_Expression.Constant divisor]
+    DB_Column.new "quotient" number.connection integer_type expression number.context
+
+## How many dates there are from `start` on, before `end` or with it, `period`
+   apart. A day is never added to `end`, which may be the last that there is.
+private _count_dates start end include_end:Boolean period:Period =
+    days_before = start.date_diff end ..Day
+    days = if include_end then days_before + 1 else days_before
     if period.total_months == 0 then _whole_steps days period.days else
         # Each step is this long at least, so this is one of them too many at most for each that is longer.
         if period.days != 0 then _whole_steps days (period.total_months*28 + period.days) else
             months = (end.year - start.year)*12 + (end.month - start.month)
             steps = _whole_steps months period.total_months
-            # In the month of `end`, the date is before it if its day is.
-            is_in_last_month = (months % period.total_months == 0) && (start.day < end.day)
+            # In the month of `end`, the date is before it if its day is. A month that is too short ends with its last day.
+            is_before = if include_end.not then start.day < end.day else
+                is_last_day = _choose (end.day == 31) True ((end.date_add 1 ..Day).day == 1)
+                (start.day <= end.day) || is_last_day
+            is_in_last_month = (months % period.total_months == 0) && is_before
             (months < 0).iif 0 (is_in_last_month.iif (steps + 1) steps)
+
+## The `iif` of a condition on columns. (The lint takes a comparison for a Boolean.)
+private _choose condition when_true when_false = condition.iif when_true when_false
 
 ## As `Date_Range` does, the months first and then the days.
 private _add_periods start key period:Period sign:Integer =

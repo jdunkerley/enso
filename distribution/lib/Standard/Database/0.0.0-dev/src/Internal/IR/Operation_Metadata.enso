@@ -23,6 +23,16 @@ type Date_Period_Metadata
 ## ---
    private: true
    ---
+   What `SAFE_CAST` converts, and into what.
+type Safe_Cast_Metadata
+    ## ---
+       private: true
+       ---
+    Value (source : Value_Type) (target : Value_Type)
+
+## ---
+   private: true
+   ---
    Marks the value of a column that was made for what is in the data, as
    `cross_tab` and `split_to_columns` do: see
    `Reshape_Helpers.has_columns_from_data`.

@@ -82,9 +82,9 @@ public final class SQLiteFunctions {
         2,
         PURE);
 
-    add(sqlite, "enso_split", 2, withPattern((pattern, call) -> split(pattern, call.text(0)), 1));
-    add(sqlite, "enso_tokenize", ANY_NUMBER, withPattern(SQLiteFunctions::tokenize, 1));
-    add(sqlite, "enso_matches", ANY_NUMBER, withPattern(SQLiteFunctions::matches, 1));
+    add(sqlite, "enso_split", 2, withParts((pattern, call) -> split(pattern, call.text(0))));
+    add(sqlite, "enso_tokenize", ANY_NUMBER, withParts(SQLiteFunctions::tokenize));
+    add(sqlite, "enso_matches", ANY_NUMBER, withParts(SQLiteFunctions::matches));
 
     add(sqlite, "enso_to_integer", 1, SQLiteFunctions::toInteger);
     add(sqlite, "enso_to_float", 1, SQLiteFunctions::toFloat);
@@ -158,8 +158,22 @@ public final class SQLiteFunctions {
     Object apply(Pattern pattern, ScalarFunction call) throws SQLException;
   }
 
-  /** Keeps the last pattern compiled: it is nearly always the same one for all rows. */
   private static ScalarFunction.Body withPattern(PatternBody body, int patternArgument) {
+    return withPattern(body, patternArgument, TextPredicates::createRegexPattern);
+  }
+
+  /**
+   * For what finds parts of a text, as {@code Text.tokenize}. The in-memory table compiles the
+   * pattern for that in another way than for {@code regex_match}: ICU would read a set of
+   * characters by rules of its own, where {@code [\s\S]} is not every character.
+   */
+  private static ScalarFunction.Body withParts(PatternBody body) {
+    return withPattern(body, 1, pattern -> Pattern.compile(pattern, Pattern.DOTALL));
+  }
+
+  /** Keeps the last pattern compiled: it is nearly always the same one for all rows. */
+  private static ScalarFunction.Body withPattern(
+      PatternBody body, int patternArgument, java.util.function.Function<String, Pattern> compile) {
     return new ScalarFunction.Body() {
       private String source;
       private Pattern pattern;
@@ -169,7 +183,7 @@ public final class SQLiteFunctions {
         var wanted = call.text(patternArgument);
         if (!wanted.equals(source)) {
           try {
-            pattern = TextPredicates.createRegexPattern(wanted);
+            pattern = compile.apply(wanted);
           } catch (PatternSyntaxException e) {
             throw new IllegalArgumentException(
                 "`" + wanted + "` is not a valid regular expression: " + e.getDescription() + ".");

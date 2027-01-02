@@ -13,6 +13,7 @@ import Standard.Table.Columns_To_Add.Columns_To_Add
 from Standard.Table.Errors import Column_Count_Exceeded, No_Output_Columns
 
 import project.DB_Table.DB_Table
+import project.Internal.Common.Pattern_Reader.Pattern_Reader
 import project.Internal.Common.Reshape_Helpers
 import project.Internal.Common.Row_Items
 import project.Internal.Common.Row_Items.Source_Of_Items
@@ -59,23 +60,22 @@ type Pieces
 
     ## The texts that match a pattern, or its groups put together.
     tokens pattern:Text case_sensitivity:Case_Sensitivity -> Pieces =
-        groups = Pattern_Groups.read pattern
         # A group inside of another one is a part of it already.
-        outer = groups.is_outer.zip (1.up_to groups.is_outer.length+1) Pair.new . filter .first . map .second
-        Pieces._of_pattern "TOKENS" pattern groups outer case_sensitivity
+        Pieces._of_pattern "TOKENS" pattern case_sensitivity .is_outer
 
     ## The groups of each text that matches a pattern.
     matches pattern:Text case_sensitivity:Case_Sensitivity -> Pieces =
-        groups = Pattern_Groups.read pattern
-        Pieces._of_pattern "MATCHES" pattern groups (1.up_to groups.is_outer.length+1 . to_vector) case_sensitivity
+        Pieces._of_pattern "MATCHES" pattern case_sensitivity (_-> True)
 
-    private _of_pattern kind pattern groups numbers case_sensitivity =
+    private _of_pattern kind pattern case_sensitivity takes_group =
         ## The pattern is checked here, so that a mistake in it has the same error
            as in memory.
         checked = Regex.compile pattern case_insensitive=case_sensitivity.is_case_insensitive_in_memory
         checked.if_not_error <|
+            reader = Pattern_Reader.read pattern
             ignoring_case = if case_sensitivity.is_case_insensitive_in_memory then "(?i)" else ""
-            Pieces.Value kind [SQL_IR_Expression.Constant ignoring_case+groups.pattern]+(numbers.map (n-> SQL_IR_Expression.Literal n.to_text))
+            numbers = (1.up_to reader.groups.length+1).filter number-> takes_group (reader.groups.at number-1)
+            Pieces.Value kind [SQL_IR_Expression.Constant ignoring_case+reader.portable]+(numbers.map (n-> SQL_IR_Expression.Literal n.to_text))
 
     operation self (text : Internal_Column) name:Text position:Vector=[] metadata=Nothing -> SQL_IR_Expression =
         SQL_IR_Expression.Operation self.kind+name [text.expression]+self.arguments+position metadata
@@ -83,44 +83,19 @@ type Pieces
 ## ---
    private: true
    ---
-   The groups of a pattern.
-
-   ## Arguments
-    - `pattern`: The pattern without the names of its groups, which databases
-      write in different ways or do not know.
-    - `is_outer`: For each group that is captured, whether it is not inside of
-      another one.
-type Pattern_Groups
-    private Value (pattern : Text) (is_outer : Vector Boolean)
-
-    read pattern:Text -> Pattern_Groups =
-        ## An escaped character, a set of characters, the begin of a group with a
-           name, of one that is not captured, of one that is, an end, or else a
-           single character.
-        part = "\\[\s\S]|\[\^?\]?(?:\\[\s\S]|[^\]\\])*\]|\(\?<(?![=!])[^>]+>|\(\?|\(|\)|[\s\S]"
-        parts = Regex.compile part . tokenize pattern
-        is_named text = text.length > 2 && text.starts_with "(?<"
-        state = parts.fold (Pair.new [] []) state-> next->
-            open = state.first
-            found = state.second
-            if next == "(?" then Pair.new open+[False] found else
-                if next == ")" then Pair.new (open.drop (..Last 1)) found else
-                    if next != "(" && (is_named next . not) then state else
-                        Pair.new open+[True] found+[open.any (x-> x) . not]
-        plain = parts.map (text-> if is_named text then "(" else text) . join ""
-        Pattern_Groups.Value plain state.second
-
-## ---
-   private: true
-   ---
    Implementation of `split_to_columns` and `tokenize_to_columns`: the column
    becomes one for each piece. To find how many there are, the largest number of
    pieces is queried once.
-to_columns (table : Table & DB_Table) (column_id : Text | Integer) pieces:Pieces column_count:Columns_To_Add on_problems:Problem_Behavior =
-    column = table.at column_id
+to_columns (input : Table & DB_Table) (column_id : Text | Integer) pieces:Pieces column_count:Columns_To_Add on_problems:Problem_Behavior =
+    column = input.at column_id
     Value_Type_Checks.is_text column
     pieces.if_not_error <|
-        text = Internal_Column.from column
+        # Each new column refers to the text. One that is computed would be written, with its parameters, for each.
+        is_computed = case (column : Internal_Column).expression of
+            SQL_IR_Expression.Column _ _ -> False
+            _ -> True
+        table = if is_computed then input.as_ordered_subquery else input
+        text = Internal_Column.from (table.at column.name)
         problems = Problem_Builder.new
         wanted = column_count.columns_to_split
         found = if wanted.is_nothing.not && on_problems == Problem_Behavior.Ignore then 0 else _most_pieces table text pieces
@@ -205,7 +180,10 @@ private _replace_column columns text new_columns =
 private _most_pieces table text pieces -> Integer =
     integer_type = SQL_Type_Reference.from_constant (table.connection.type_mapping.value_type_to_sql Value_Type.Integer Problem_Behavior.Ignore)
     # Not every database can aggregate what a subquery gives, so it is calculated in one of its own.
-    unordered = if table.context.limit.is_nothing then table.updated_context (table.context.set_orders []) else table
+    ## The order does not matter, unless it says which rows a limited table has.
+       That can be the order of the primary key, as in the result.
+    orders = if table.context.limit.is_nothing then [] else table.default_ordering.if_nothing []
+    unordered = table.updated_context (table.context.set_orders orders)
     counted = unordered.updated_columns [Internal_Column.Value "n" integer_type (pieces.operation text "_LENGTH")] . as_subquery
     most = counted.updated_columns [Internal_Column.Value "most" integer_type (SQL_IR_Expression.Operation "MAX" [counted.internal_columns.first.expression])]
     most.read . at 0 . get 0 . if_nothing 0

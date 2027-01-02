@@ -159,7 +159,7 @@ type Snowflake_Dialect
     prepare_distinct self table key_columns case_sensitivity problem_builder =
         table_connection = Internals_Access.get_connection table
         table_name_deduplicator = table_connection.base_connection.table_naming_helper.create_unique_name_strategy
-        table_name_deduplicator.mark_used table.name
+        table_name_deduplicator.mark_used [table.name]
         inner_table_alias = table_name_deduplicator.make_unique table.name+"_inner"
         setup = (Internals_Access.get_context table).as_subquery inner_table_alias [Internals_Access.internal_columns table]
         new_columns = setup.new_columns.first
@@ -351,6 +351,7 @@ type Snowflake_Dialect
             Dialect_Flag.Enforces_Primary_Key_Uniqueness -> False
             Dialect_Flag.Rolls_Back_Reads_In_Design_Mode -> False
             Dialect_Flag.Table_Names_Follow_Search_Path -> False
+            Dialect_Flag.Supports_Safe_Conversions -> False
 
     ## ---
        private: true

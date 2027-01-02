@@ -6,3 +6,5 @@
     - Value period:(Standard.Base.Data.Time.Date_Period.Date_Period|Standard.Base.Data.Time.Time_Period.Time_Period) input_value_type:Standard.Table.Value_Type.Value_Type
 - type Row_Number_Metadata
     - Value groupings_count:Standard.Base.Data.Numbers.Integer
+- type Safe_Cast_Metadata
+    - Value source:Standard.Table.Value_Type.Value_Type target:Standard.Table.Value_Type.Value_Type

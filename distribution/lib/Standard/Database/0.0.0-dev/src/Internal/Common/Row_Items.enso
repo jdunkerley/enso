@@ -32,11 +32,12 @@ type Source_Of_Items
        The rows of a table that was not sorted are in the order of its primary
        key, and ordered by its columns. So a database can give the first rows
        without numbering all of them, which the order of a `sort` takes, as rows
-       can be equal in it.
+       can be equal in it. So can they in a primary key that may have missing
+       values, as in SQLite.
     prepare (table : Table & DB_Table) -> Source_Of_Items =
         is_sorted = table.context.orders.not_empty || table.context.limit.is_nothing.not
         keys = if is_sorted then [] else table.default_ordering.if_nothing []
-        if keys.is_empty then _numbered table else
+        if keys.is_empty || (_may_have_equal_keys table keys) then _numbered table else
             naming = (table : Table).column_naming_helper.create_unique_name_strategy
             naming.mark_used (table : Table).column_names
             key_columns = keys.map key->
@@ -49,6 +50,14 @@ type Source_Of_Items
     result self (items : Items_Of_Rows) (context : SQL_IR_Source) (columns : Vector Internal_Column) =
         orders = if self.orders.is_empty then [] else self.orders+[items.key]
         self.source.result context columns orders
+
+## In SQLite, a key may be missing in several rows, unless it is an `INTEGER
+   PRIMARY KEY`, which is the number of the row.
+private _may_have_equal_keys table keys -> Boolean =
+    if table.connection.dialect.flagged ..Primary_Key_Allows_Nulls . not then False else
+        key_column = if keys.length != 1 then Nothing else
+            table.internal_columns.find (column-> column.expression == keys.first.expression) if_missing=Nothing
+        key_column.is_nothing || (key_column.sql_type_reference.get.name != "INTEGER")
 
 private _numbered table =
     source = Reshape_Source.prepare table
@@ -84,7 +93,7 @@ join source:Reshape_Source operation:Text arguments:Vector -> Items_Of_Rows =
         expression : SQL_IR_Expression -> expression
         constant -> SQL_IR_Expression.Constant constant
     table_naming = connection.base_connection.table_naming_helper.create_unique_name_strategy
-    table_naming.mark_used source.table.name
+    table_naming.mark_used [source.table.name]
     alias = table_naming.make_unique "items"
     context = SQL_IR_Source.for_subquery (SQL_IR_From_Part.Row_Items source.table.context.from_spec operation expressions alias)
 

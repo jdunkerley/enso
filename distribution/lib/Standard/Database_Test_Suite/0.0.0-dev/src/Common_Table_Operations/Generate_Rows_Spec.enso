@@ -4,7 +4,7 @@ from Standard.Table import all
 
 from Standard.Database.Errors import Integrity_Error, Unsupported_Database_Operation
 import Standard.Database.Dialects.Feature.Feature
-from Standard.Table.Errors import No_Such_Column, Duplicate_Output_Column_Names
+from Standard.Table.Errors import Clashing_Column_Name, Duplicate_Output_Column_Names, No_Such_Column
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 import Standard.Base.Errors.Illegal_State.Illegal_State
 
@@ -92,6 +92,38 @@ add_generate_rows_specs suite_builder setup =
             # The two may name their parts differently, but the comparison of them has to end.
             if result.is_error then result.should_fail_with Integrity_Error else
                 result.at "R" . to_vector . should_equal [0, 1, 0, 1, 0, 1]
+        group_builder.specify "The new column can have any name, also one that the query uses itself" <|
+            ["key", "KEY", "row_order", "range", "items", "value"].each name-> Test.with_clue name+": " <|
+                down = t2.generate_rows (5.down_to 0 step=2) as=name
+                down.column_names.last . should_equal name
+                down.at name . to_vector . should_equal [5, 3, 1, 5, 3, 1, 5, 3, 1]
+                sorted = t2.sort [..Name "Text Values" ..Descending] . generate_rows 2 as=name
+                sorted.at name . to_vector . should_equal [0, 1, 0, 1, 0, 1]
+                sorted.at "Text Values" . to_vector . should_equal ["C", "C", "B", "B", "A", "A"]
+            clash = build_sorted_table [["key", [1, 2]], ["row_order", [3, 4]]]
+            clash.generate_rows 2 . at "row_order" . to_vector . should_equal [3, 3, 4, 4]
+        group_builder.specify "A name that differs only in case from another column is refused where columns ignore case" <|
+            result = t2.generate_rows 2 as="NUMROWS"
+            if setup.is_database && (setup.flagged ..Supports_Case_Sensitive_Columns . not) then result.should_fail_with Clashing_Column_Name else
+                result.at "NUMROWS" . to_vector . should_equal [0, 1, 0, 1, 0, 1]
+                result.at "NumRows" . to_vector . should_equal [1, 1, 0, 0, 2, 2]
+        group_builder.specify "An end can be a condition" <|
+            t2.generate_rows (..Integer_Range 0 (expr "if [NumRows] == 2 || [NumRows] == 0 then [NumRows] + 1 else 0")) . at "Text Values" . to_vector . should_equal ["B", "C", "C", "C"]
+        group_builder.specify "Large numbers and steps are counted exactly" <|
+            one = build_sorted_table [["X", [1]]]
+            one.generate_rows (..Integer_Range 0 10368000000000000 step=86400000000000) . row_count . should_equal 120
+            one.generate_rows (..Integer_Range 0 9007199254740993 step=9007199254740992) . row_count . should_equal 2
+            one.generate_rows (..Integer_Range 0 9007199254740992 step=9007199254740992) . row_count . should_equal 1
+            one.generate_rows (..Integer_Range 9223372036854775800 9223372036854775807) . at "Generated Row" . to_vector . should_equal (9223372036854775800.up_to 9223372036854775807 . to_vector)
+            # A range that is longer than 64 bits is right, or an error.
+            long = one.generate_rows (..Integer_Range -9000000000000000000 9000000000000000000 step=4000000000000000000) . at "Generated Row" . to_vector
+            if long.is_error.not then long.should_equal [-9000000000000000000, -5000000000000000000, -1000000000000000000, 3000000000000000000, 7000000000000000000]
+        group_builder.specify "Columns of small integers work, also where the end is before the start" <|
+            t5 = build_sorted_table [["S", [5, 100]], ["E", [2, 103]], ["Low", [-30000, 0]], ["High", [30000, -32000]]]
+            bytes = t5.cast ["S", "E"] Value_Type.Byte on_problems=..Ignore
+            if bytes.is_error.not then bytes.generate_rows (..Integer_Range (..Name "S") (..Name "E")) . at "Generated Row" . to_vector . should_equal [100, 101, 102]
+            shorts = t5.cast ["Low", "High"] (Value_Type.Integer Bits.Bits_16) on_problems=..Ignore
+            if shorts.is_error.not then shorts.generate_rows (..Integer_Range (..Name "Low") (..Name "High") step=20000) . at "Generated Row" . to_vector . should_equal [-30000, -10000, 10000]
         group_builder.specify "Can be filtered and grouped" <|
             t2.generate_rows (..Integer_Range 0 (..Name 'NumRows') include_end=True) . filter "Generated Row" (..Greater 0) . should_equal
                 Table.new [["Text Values", ["A", "C", "C"]], ["NumRows", [1, 2, 2]], ["Generated Row", [1, 1, 2]]]
@@ -191,6 +223,12 @@ add_generate_rows_specs suite_builder setup =
                 steps.each step-> [False, True].each include_end-> Test.with_clue "(step="+step.to_text+", include_end="+include_end.to_text+") " <|
                     expected = starts.zip ends s-> e-> (s.up_to e include_end step).to_vector
                     t2.generate_rows (..Date_Range (..Name "S") (..Name "E") include_end step) . at "Generated Row" . to_vector . should_equal expected.flatten
+            group_builder.specify "Can end with the last date there is" <|
+                last = Date.new 9999 12 31
+                t2 = build_sorted_table [["S", [Date.new 9999 12 30, Date.new 9999 10 31]], ["E", [last, last]]]
+                t2.take 1 . generate_rows (..Date_Range (..Name "S") (..Name "E") include_end=True) . at "Generated Row" . to_vector . should_equal [Date.new 9999 12 30, last]
+                t2.generate_rows (..Date_Range (..Name "S") (..Name "E") include_end=True step=..Month) . at "Generated Row" . to_vector . should_equal [Date.new 9999 12 30, Date.new 9999 10 31, Date.new 9999 11 30, last]
+                t2.take 1 . generate_rows (..Date_Range last last include_end=True step=..Month) . row_count . should_equal 1
             group_builder.specify "A missing date gives no rows" <|
                 t2 = build_sorted_table [["S", [Date.new 2024, Nothing, Date.new 2024]], ["E", [Date.new 2024 1 2, Date.new 2024 1 2, Nothing]]]
                 t2.generate_rows (..Date_Range (..Name "S") (..Name "E")) . at "Generated Row" . to_vector . should_equal [Date.new 2024]

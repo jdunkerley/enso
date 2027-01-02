@@ -1,4 +1,5 @@
 from Standard.Base import all
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 
 from Standard.Table import all
 from Standard.Table.Errors import all
@@ -133,6 +134,14 @@ private add_text_specs suite_builder setup =
                 c = column ["john smith", "mary ann jones", "x"]
                 c.text_replace (regex "(\w+) (\w+)") "$2, $1" . to_vector . should_equal ["smith, john", "ann, mary jones", "x"]
                 c.text_replace (regex "(\w)(\w+)") "$1" only_first=True . to_vector . should_equal ["j smith", "m ann jones", "x"]
+
+            group_builder.specify "should replace the text that a pattern finds in memory, or refuse the pattern" <|
+                c = column ["ab-123-4", "x"]
+                # (PostgreSQL cannot take little in one part and much in another.)
+                replaced = c.text_replace (regex "(.*?)-(\d+)") "$2"
+                if replaced.is_error then replaced.should_fail_with Illegal_Argument else replaced.to_vector . should_equal ["1234", "x"]
+                c.text_replace (regex "([^-]*)-(\d+)") "$2" . to_vector . should_equal ["1234", "x"]
+                c.text_replace (regex "[a-z]+?") "_" . to_vector . should_equal ["__-123-4", "_"]
 
             group_builder.specify "should know word boundaries in a pattern" <|
                 column ["one two", "twos two"] . text_replace (regex "\btwo\b") "2" . to_vector . should_equal ["one 2", "twos 2"]

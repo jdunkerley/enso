@@ -35,7 +35,7 @@ make_distinct_expression text_case_sensitivity problem_builder key_column value_
 first_row_of_each_group table key_columns case_sensitivity problem_builder =
     connection = table.connection
     alias_strategy = connection.base_connection.table_naming_helper.create_unique_name_strategy
-    alias_strategy.mark_used table.name
+    alias_strategy.mark_used [table.name]
     alias = alias_strategy.make_unique table.name+"_inner"
     columns = table.internal_columns
     wrapped = Ordering_Helpers.subquery_keeping_orderings connection table.context alias columns table.context.orders

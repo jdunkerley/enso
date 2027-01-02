@@ -1069,6 +1069,15 @@ add_aggregate_specs suite_builder setup =
 
     suite_builder.group prefix+"Table.aggregate Concatenate" (pending = resolve_pending test_selection.text_concat) group_builder->
         build_sorted_table = Util.build_sorted_table setup
+        if test_selection.first_last then group_builder.specify "should follow the order of the table, whatever else is aggregated" <|
+            table = setup.table_builder [["G", [1, 1, 1, 2]], ["T", ["c", "a", "b", "d"]], ["O", [1, 2, 3, 4]]] . sort "T"
+            others = [..First "O" ignore_nothing=False order_by="O", ..Last "T" ignore_nothing=False order_by="O"]
+            result = table.aggregate ["G"] [..Concatenate "T"]+others+[..Concatenate "T" as="quoted" separator="," quote_char="'"] . sort "G"
+            result.read.rows.map .to_vector . to_vector . should_equal [[1, "abc", 1, "b", "a,b,c"], [2, "d", 4, "d", "d"]]
+            # Grouped by a formula, which is computed in a subquery of its own.
+            by_formula = table.set (expr "[G] * 2") "H" . aggregate ["H"] [..Concatenate "T"]+others . sort "H"
+            by_formula.read.rows.map .to_vector . to_vector . should_equal [[2, "abc", 1, "b"], [4, "d", 4, "d"]]
+
         group_builder.specify "should insert the separator, add prefix and suffix" <|
             table = build_sorted_table [["A", ["foo", "bar", "foo", "foo"]], ["B", ["a", "b", "c", "d"]]]
             result = table.aggregate ["A"] [..Concatenate "B" prefix="[[" suffix="]]" separator="; "]

@@ -93,7 +93,12 @@ raw = conn.query (..Raw_SQL "SELECT id, name FROM users WHERE active = true")
   `generate_rows` for every dialect that answers yes to `Feature.Generate_Rows`.
   - The number of values of a range is calculated from its ends, and each value
     from the start and its key. So nothing is counted one after the other, and
-    no query runs first.
+    no query runs first. It divides with `INTEGER_DIV`: a `/` goes through
+    floating point numbers, which skip whole numbers beyond 2^53.
+  - The rows are ordered by the columns of the primary key, where it has no
+    missing values: a row number would number the whole table for the first
+    rows. The names of the order columns are made different from those of the
+    result (`Reshape_Source.result`), which the user chooses.
   - A missing or negative number of items has to give no row. SQL Server's
     `GENERATE_SERIES` counts down instead, unless it is given the step 1. It
     needs a database of compatibility level 160 (SQL Server 2022).
@@ -102,12 +107,29 @@ raw = conn.query (..Raw_SQL "SELECT id, name FROM users WHERE active = true")
   the pieces of a text with the operations listed at `Pieces`; PostgreSQL has
   them as an array, DuckDB as a list, SQLite as JSON from Enso's own functions,
   and SQL Server from `STRING_SPLIT`.
-  - Patterns reach a dialect without the names of their groups, and with `(?i)`
-    in front to ignore case. It adapts the rest (`Regex_Translation.map_text`).
+  - Patterns reach a dialect as `Pattern_Reader.portable` writes them: without
+    the names of their groups, and with `\w`, `\d` and `\s` as the characters
+    that they are in memory (JavaScript's). `(?i)` in front ignores case. The
+    dialect adapts the rest: SQLite's `$` is Java's `\z`, and PostgreSQL's `\b`
+    is `\y`.
+  - PostgreSQL decides once for a whole expression whether it takes as much or
+    as little as it can. So a pattern that mixes `*?` with `*` or `|` is refused
+    where the text that is found matters, in `text_replace` too
+    (`_pattern_to_find`), and so is a group inside of a `(?=…)`. Whether a text
+    matches does not depend on it.
+  - SQL Server gets the delimiters as literals: a query may have 2,100
+    parameters, and each new column writes them again. A text that is computed
+    goes into a subquery first for the same reason.
   - The number of columns is queried once, when the component runs. The columns
     are marked with `Column_From_Data_Metadata`.
   - New columns go into a subquery: in SQL Server each is a query itself, which
     cannot stand inside of an aggregate.
+- `src/Internal/Common/Conversion_Helpers.enso` — `cast` and `parse`. A value
+  that cannot be converted is `Nothing` where the dialect has
+  `Supports_Safe_Conversions` and the operation `SAFE_CAST`, and one query for
+  all columns counts such values for the warning. Which texts are a number or a
+  date is decided there (`text_pattern`), not by the database. `make_cast`, the
+  plain cast, is for where the library itself needs another type.
 - **Reads while writing is disabled** may run SQL that writes: a user's raw SQL,
   which some backends also run to learn its columns, or a function or condition
   given as SQL. The SQL built from them is marked
@@ -144,9 +166,10 @@ raw = conn.query (..Raw_SQL "SELECT id, name FROM users WHERE active = true")
   database promises an order only by the `ORDER BY` of the outermost query (SQL
   Server ignores one in a subquery).
 - `Concatenate` orders its rows inside the function (`CONCAT_IN_ORDER`, for
-  PostgreSQL and DuckDB), by a row number that `Aggregate_Helper` adds to the
-  table. A sorted subquery is not enough: DuckDB puts 400,000 rows together in
-  several threads, and the text then began in the middle.
+  PostgreSQL, DuckDB and SQLite), by a row number that `Aggregate_Helper` adds
+  to the table. A sorted subquery is not enough: DuckDB puts 400,000 rows
+  together in several threads, and the text then began in the middle; SQLite
+  reads the rows in the order of a window next to it, as `First` has one.
 - A column of a subquery, a union or a literal table is called
   `name_in_subquery name` inside of it (`SQL_IR_Source.enso`), not `name`:
   SQLite cannot read one named `True` or `False` there.

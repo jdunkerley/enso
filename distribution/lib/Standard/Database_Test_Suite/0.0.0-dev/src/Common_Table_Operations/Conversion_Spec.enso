@@ -1,8 +1,8 @@
 from Standard.Base import all
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 
-from Standard.Table import Value_Type, Bits
-from Standard.Table.Errors import Loss_Of_Decimal_Precision, Loss_Of_Integer_Precision, Missing_Input_Columns, Conversion_Failure
+from Standard.Table import Bits, Column, Value_Type
+from Standard.Table.Errors import Conversion_Failure, Invalid_Format, Invalid_Value_Type, Loss_Of_Decimal_Precision, Loss_Of_Integer_Precision, Missing_Input_Columns
 
 from Standard.Database.Errors import Unsupported_Database_Operation, Unsupported_Database_Type
 
@@ -32,7 +32,7 @@ add_conversion_specs suite_builder setup =
     prefix = setup.prefix
     materialize = setup.materialize
     supports_dates = setup.flagged ..Date_Time
-    supports_conversion_failure_reporting = setup.is_database.not
+    supports_conversion_failure_reporting = setup.is_database.not || setup.flagged ..Supports_Safe_Conversions
     table_builder = build_sorted_table setup
     suite_builder.group prefix+"(Conversion_Spec) Table/Column.cast - to text" group_builder->
         table = Lazy_Ref.Value <|
@@ -118,7 +118,9 @@ add_conversion_specs suite_builder setup =
                 c1.to_vector . should_equal ["15 ", "100", "123", "100", "100"]
                 w1 = Problems.expect_warning Conversion_Failure c1
                 w1.affected_rows_count . should_equal 4
-                w1.to_display_text . should_contain "['1000000', '123456', '1000' and 1 other case] have a text representation that does not fit the target type"
+                # A database gives the smallest and the largest value as the examples.
+                examples = if setup.is_database then "['1000', '123456' and 2 other cases]" else "['1000000', '123456', '1000' and 1 other case]"
+                w1.to_display_text . should_contain examples+" have a text representation that does not fit the target type"
 
                 c2 = t.at "X" . cast (Value_Type.Char size=3 variable_length=True)
                 c2.value_type . should_equal (Value_Type.Char size=3 variable_length=True)
@@ -303,7 +305,7 @@ add_conversion_specs suite_builder setup =
                 Problems.expect_warning Loss_Of_Decimal_Precision t
                 Problems.expect_warning Loss_Of_Integer_Precision t
 
-        if setup.is_database.not then
+        if supports_conversion_failure_reporting then
             group_builder.specify "should report Conversion_Failure if converting a huge float to an integer overflows it" <|
                 max_long = Java_Long.MAX_VALUE
                 too_big_double = (max_long + 1.0) * 1000.0
@@ -669,6 +671,105 @@ add_conversion_specs suite_builder setup =
             r3 = t.parse ["X", "Y"] Value_Type.Integer
             r3.should_fail_with Missing_Input_Columns
             r3.catch.criteria . should_equal ["Y"]
+
+    if setup.is_database && supports_conversion_failure_reporting then suite_builder.group prefix+"(Conversion_Spec) values that cannot be converted" group_builder->
+        table = Lazy_Ref.Value <|
+            table_builder [["X", ["1", "b", "3", "a", Nothing, "c"]], ["Y", ["5", "6", "z", "8", "9", "9.5"]], ["Z", ["1", "2", "3", "4", "5", "6"]]]
+
+        group_builder.specify "should count them for every column, and give the smallest and the largest" <|
+            t = table.get.parse ["X", "Y", "Z"] Value_Type.Integer
+            t.at "X" . to_vector . should_equal [1, Nothing, 3, Nothing, Nothing, Nothing]
+            t.at "Y" . to_vector . should_equal [5, 6, Nothing, 8, 9, Nothing]
+            t.at "Z" . to_vector . should_equal [1, 2, 3, 4, 5, 6]
+            t.column_names . should_equal table.get.column_names
+            warnings = Problems.get_attached_warnings t
+            warnings.length . should_equal 2
+            x = warnings.find (w-> w.column == "X")
+            x.should_be_a Invalid_Format
+            x.count . should_equal 3
+            x.cells . should_equal ["a", "c"]
+            y = warnings.find (w-> w.column == "Y")
+            y.count . should_equal 2
+            y.cells . should_equal ["9.5", "z"]
+
+        group_builder.specify "should say nothing if there are none" <|
+            Problems.assume_no_problems (table.get.parse ["Z"] Value_Type.Integer)
+
+        group_builder.specify "should follow `on_problems`" <|
+            x = table.get.at "X"
+            ignored = x.parse Value_Type.Integer on_problems=..Ignore
+            Problems.assume_no_problems ignored
+            ignored.to_vector . should_equal [1, Nothing, 3, Nothing, Nothing, Nothing]
+            x.parse Value_Type.Integer on_problems=..Report_Error . should_fail_with Invalid_Format
+            table.get.parse ["Z", "X"] Value_Type.Integer on_problems=..Report_Error . should_fail_with Invalid_Format
+
+        group_builder.specify "should look only at the rows of the table" <|
+            Problems.assume_no_problems (table.get.filter "X" (..Is_In ["1", "3"]) . parse ["X"] Value_Type.Integer)
+            first_rows = table.get.take 2 . at "X" . parse Value_Type.Integer
+            first_rows.to_vector . should_equal [1, Nothing]
+            Problems.expect_warning Invalid_Format first_rows . count . should_equal 1
+
+        group_builder.specify "should be as any other `Nothing` afterwards" <|
+            x = table.get.parse ["X"] Value_Type.Integer
+            (x.at "X" + 1) . to_vector . should_equal [2, Nothing, 4, Nothing, Nothing, Nothing]
+            x.filter "X" ..Is_Nothing . row_count . should_equal 4
+            x.filter "X" (..Greater 1) . at "Z" . to_vector . should_equal ["3"]
+            counts = x.aggregate ["X"] [..Count] . read
+            counts.filter "X" ..Is_Nothing . at "Count" . to_vector . should_equal [4]
+            twice = x.at "X" . cast Value_Type.Char . parse Value_Type.Float
+            twice.to_vector . should_equal [1.0, Nothing, 3.0, Nothing, Nothing, Nothing]
+
+        group_builder.specify "should allow any operation on a parsed Boolean" <|
+            flag = table_builder [["F", ["True", "false", "x", Nothing]]] . at "F" . parse Value_Type.Boolean
+            flag.to_vector . should_equal [True, False, Nothing, Nothing]
+            flag.not . to_vector . should_equal [False, True, Nothing, Nothing]
+            flag.iif 1 2 . to_vector . should_equal [1, 2, Nothing, Nothing]
+            flag.cast Value_Type.Char . to_vector . should_equal ["True", "False", Nothing, Nothing]
+            flag.fill_nothing False . to_vector . should_equal [True, False, False, False]
+            (flag || True) . to_vector . should_equal [True, True, True, True]
+
+        group_builder.specify "should ignore the white space that the in-memory table ignores" <|
+            check type texts = Test.with_clue type.to_display_text+" " <|
+                in_memory = Column.from_vector "W" texts . parse type . to_vector
+                table_builder [["W", texts]] . at "W" . parse type . to_vector . should_equal in_memory
+            check Value_Type.Integer ['\u300012', '12\u3000', '\u200312', '12\r\n', '\u202812', '\u001c12', '\u205f12\t']
+            # A space that does not break is none for a Boolean. (For a number, memory takes it for a currency.)
+            check Value_Type.Boolean ['\u3000True', 'true\r\n', '\u00a0True']
+            if supports_dates then
+                check Value_Type.Date ['\u30002024-02-29', '2024-02-29\u2003']
+
+        group_builder.specify "should not fail for a number that is too large or too small for the type" <|
+            texts = table_builder [["T", ["1.5", "1"*40, "0."+("0"*50)+"1", "1"*400]]] . at "T"
+            parsed = texts.parse (Value_Type.Float Bits.Bits_32)
+            single = parsed.to_vector
+            single.first . should_equal 1.5
+            # SQLite has no smaller type than 64 bits, where this fits.
+            if parsed.value_type == (Value_Type.Float Bits.Bits_32) then single.at 1 . should_equal Nothing
+            (single.at 2 < 0.000001) . should_be_true
+            single.at 3 . should_equal Nothing
+            double = texts.parse Value_Type.Float . to_vector
+            double.first . should_equal 1.5
+            double.at 3 . should_equal Nothing
+            # A decimal without a size has one in some databases.
+            texts.parse Value_Type.Decimal . to_vector . first . to_float . should_equal 1.5
+            floats = table_builder [["F", [1.5, 10.0^39, Nothing, Number.positive_infinity]]] . at "F" . cast Value_Type.Decimal . to_vector
+            floats.first . to_float . should_equal 1.5
+            floats.at 2 . should_equal Nothing
+
+        group_builder.specify "should report a wrong column as the error of that column" <|
+            t = table_builder [["X", ["1", "2"]], ["I", [1, 2]]]
+            t.parse ["X", "I"] Value_Type.Boolean . catch Any . should_be_a Invalid_Value_Type
+            t.cast ["I", "X"] Value_Type.Boolean . catch Any . should_be_a Illegal_Argument
+
+        if supports_dates then
+            group_builder.specify "should keep the last moment of the year 9999, and the first of the year 1" <|
+                t = table_builder [["O", [1, 2, 3, 4]], ["T", ["9999-12-31 23:59:59.9999999", "9999-12-31", "0001-01-01 00:00:00", "0001-01-01"]]] . sort "O"
+                moments = t.at "T" . parse Value_Type.Date_Time
+                Problems.assume_no_problems moments
+                moments.is_nothing.to_vector . should_equal [False, False, False, False]
+                (moments < (Date_Time.new 9999 12 30)) . to_vector . should_equal [False, False, True, True]
+                days = table_builder [["O", [1, 2]], ["D", [Date.new 9999 12 31, Date.new 1 1 1]]] . sort "O"
+                days.at "D" . cast Value_Type.Date_Time . is_nothing . to_vector . should_equal [False, False]
 
     if setup.is_database then suite_builder.group prefix+"(Conversion_Spec) Table/Column auto value type" group_builder->
         group_builder.specify "should report unsupported" <|

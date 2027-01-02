@@ -7,7 +7,7 @@ import Standard.Database.Dialects.Feature.Feature
 from Standard.Database.Errors import all
 
 from Standard.Table import Sort_Column, Aggregate_Column
-from Standard.Table.Errors import Missing_Input_Columns, Duplicate_Output_Column_Names
+from Standard.Table.Errors import Clashing_Column_Name, Duplicate_Output_Column_Names, Missing_Input_Columns
 
 from Standard.Test import all
 
@@ -45,6 +45,13 @@ add_row_number_specs suite_builder setup =
 
     suite_builder.group prefix+"Table.add_row_number (common)" group_builder->
         table_builder = setup.table_builder
+        group_builder.specify "should refuse a name that differs only in case, where columns ignore it" <|
+            t = table_builder [["month", [5, 6, 7]]] . sort "month"
+            result = t.add_row_number name="Month" from=1
+            if setup.is_database && (setup.flagged ..Supports_Case_Sensitive_Columns . not) then result.should_fail_with Clashing_Column_Name else
+                result.at "Month" . to_vector . should_equal [1, 2, 3]
+                result.at "month" . to_vector . should_equal [5, 6, 7]
+
         group_builder.specify "should rename existing column upon a name clash" <|
             t1 = table_builder [["X", ['a', 'b']], ["Y", ['c', 'd']], ["Z", [40, 20]]]
             t2 = t1.add_row_number name="Y" order_by=["X"] |> materialize |> _.sort "X"

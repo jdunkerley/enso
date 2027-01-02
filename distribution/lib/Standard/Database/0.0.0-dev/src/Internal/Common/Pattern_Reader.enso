@@ -1,0 +1,127 @@
+from Standard.Base import all
+
+## ---
+   private: true
+   ---
+   A regular expression taken apart, to write it for a database whose regular
+   expressions are not those of the in-memory table.
+
+   ## Arguments
+    - `parts`: The expression in pieces, see `part_pattern`. Put together they are
+      the expression again.
+    - `groups`: The groups that are captured, in their order.
+type Pattern_Reader
+    private Value (parts : Vector Text) (groups : Vector Pattern_Group)
+
+    ## Takes an expression apart. It has to be a valid one.
+    read pattern:Text -> Pattern_Reader =
+        parts = Regex.compile part_pattern . tokenize pattern
+        state = parts.fold (Reading.Value [] []) state-> part-> case part of
+            ")" -> Reading.Value (state.open.drop (..Last 1)) state.groups
+            "(" -> state.capture Nothing
+            "(?" -> state.open_group Opened.Plain
+            _ -> if _is_look_around part then state.open_group Opened.Look_Around else
+                if _is_named_group part then state.capture (part.drop (..First 3) . drop (..Last 1)) else state
+        Pattern_Reader.Value parts state.groups
+
+    ## The expression with each part changed.
+    map_parts self (change : Text -> Text) -> Text = self.parts.map change . join ""
+
+    ## The expression as most databases read it like the in-memory table.
+
+       The groups lose their names, which databases write in different ways or do
+       not know. `\w`, `\d` and `\s` are written out, as PostgreSQL takes an `é`
+       for a letter of `\w` and the in-memory table does not, and a `[` in a set
+       of characters is marked, as it begins another set in Java.
+    portable self -> Text =
+        names = self.groups.map .name
+        number_of name = names.index_of name + 1
+        self.map_parts part->
+            if _is_named_group part then "(" else
+                if part.starts_with "\k<" then "(?:\" + (number_of (part.drop (..First 3) . drop (..Last 1))).to_text + ")" else
+                    if _is_set part then _portable_set part else
+                        if sets.contains_key part then "[" + (sets.at part) + "]" else
+                            if negated_sets.contains_key part then "[^" + (negated_sets.at part) + "]" else part
+
+    ## Whether some quantifiers take as little as they can (`*?`) and others, or an
+       `|`, as much as they can.
+    mixes_lazy_and_greedy self -> Boolean =
+        # (`{3}` is neither.)
+        quantifiers = self.parts.filter (part-> _is_quantifier part && (Regex.compile "\{\d+\}\??" . matches part . not))
+        lazy = quantifiers.any (part-> part.length > 1 && part.ends_with "?")
+        greedy = quantifiers.any (part-> part.length == 1 || (part.ends_with "?" . not))
+        lazy && (greedy || (self.parts.contains "|"))
+
+    ## Whether a group is captured inside of a `(?=…)` or the like.
+    captures_in_look_around self -> Boolean = self.groups.any .in_look_around
+
+## ---
+   private: true
+   ---
+   ## Arguments
+    - `name`: The name of the group, or `Nothing`.
+    - `is_outer`: Whether it is not inside of another one that is captured.
+    - `in_look_around`: Whether it is inside of a `(?=…)` or the like.
+type Pattern_Group
+    Value (name : Text | Nothing) (is_outer : Boolean) (in_look_around : Boolean)
+
+## ---
+   private: true
+   ---
+   What a bracket that is still open began with.
+type Opened
+    ## A group that is captured.
+    Captured
+    ## A `(?:…)` or the like.
+    Plain
+    ## A `(?=…)`, `(?!…)`, `(?<=…)` or `(?<!…)`.
+    Look_Around
+
+## ---
+   private: true
+   ---
+   How far an expression is read: the brackets that are open, and the groups.
+type Reading
+    Value (open : Vector Opened) (groups : Vector Pattern_Group)
+
+    open_group self kind = Reading.Value self.open+[kind] self.groups
+
+    capture self name =
+        is_open kind = self.open.any (_ == kind)
+        group = Pattern_Group.Value name (is_open Opened.Captured . not) (is_open Opened.Look_Around)
+        Reading.Value self.open+[Opened.Captured] self.groups+[group]
+
+## The parts of an expression. What is none of the others is a single character.
+private part_pattern =
+    escaped = "\\k<[^>]+>|\\[\s\S]"
+    set = "\[\^?\]?(?:\\[\s\S]|[^\]\\])*\]"
+    group = "\(\?<?[=!]|\(\?<[^>]+>|\(\?|\(|\)"
+    quantifier = "[*+?]\??|\{\d+(?:,\d*)?\}\??"
+    [escaped, set, group, quantifier, "[\s\S]"].join "|"
+
+private _is_look_around part = ["(?=", "(?!", "(?<=", "(?<!"].contains part
+
+private _is_named_group part = part.length > 4 && part.starts_with "(?<"
+
+private _is_set part = part.length > 1 && part.starts_with "["
+
+private _is_quantifier part = ["*", "+", "?"].any part.starts_with || (part.length > 2 && part.starts_with "{")
+
+## What JavaScript's `\w`, `\d` and `\s` are, which the in-memory table uses.
+private sets =
+    spaces = '\t\n\u000B\f\r \u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF'
+    Dictionary.from_vector [["\w", "A-Za-z0-9_"], ["\d", "0-9"], ["\s", spaces]]
+
+private negated_sets = Dictionary.from_vector (sets.to_vector.map pair-> [pair.first.to_case ..Upper, pair.second])
+
+## What the negated ones are inside of a set, where not every database knows them.
+private ranges_outside = Dictionary.from_vector [["\W", '\u0001-/:-@\\[-\\^\u0060{-\u{10FFFF}'], ["\D", '\u0001-/:-\u{10FFFF}'], ["\S", '\u0001-\u0008\u000E-\u001F!-\u009F\u00A1-\u167F\u1681-\u1FFF\u200B-\u2027\u202A-\u202E\u2030-\u205E\u2060-\u2FFF\u3001-\uFEFE\uFF00-\u{10FFFF}']]
+
+private _portable_set set =
+    begin = if set.starts_with "[^" then 2 else 1
+    inside = Regex.compile "\\[\s\S]|[\s\S]" . tokenize (set.drop (..First begin) . drop (..Last 1))
+    portable = inside.map part-> case part of
+        "[" -> "\["
+        "&" -> "\&"
+        _ -> sets.get part (ranges_outside.get part part)
+    set.take begin + portable.join "" + "]"

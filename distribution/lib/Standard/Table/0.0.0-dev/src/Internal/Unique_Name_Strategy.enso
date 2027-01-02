@@ -197,5 +197,5 @@ type Unique_Name_Strategy
        Takes a list of names and marks them as used, so that any further names
        clashing with those will have a prefix added.
     mark_used : Vector Text -> Nothing
-    mark_used self names = Naming_Properties_Module.recover_panics <|
+    mark_used self (names : Vector) = Naming_Properties_Module.recover_panics <|
         names.each (self.deduplicator.markUsed _)

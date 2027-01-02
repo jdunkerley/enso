@@ -658,6 +658,23 @@ type In_Memory_Column_Implementation
             new_column = CastOperation.apply this_column.java_column target_storage_type java_problem_aggregator
             In_Memory_Column.from_java_column new_column
 
+    ## ---
+       private: true
+       ---
+       A cast that the library makes, of values that it knows can all be
+       converted. A database then does not look for any that cannot.
+    cast_unchecked (this_column : Column & In_Memory_Column) value_type:Value_Type =
+        In_Memory_Column_Implementation.cast this_column value_type Problem_Behavior.Ignore
+
+    ## ---
+       private: true
+       ---
+       Calls `callback` with the column, which uses it more than once. In the SQL
+       of a database that can name a value, the column is then written only once.
+    bind (this_column : Column & In_Memory_Column) name:Text callback =
+        _ = name
+        callback this_column
+
     auto_cast (this_column : Column & In_Memory_Column) shrink_types:Boolean =
         new_value_type = Storage.to_value_type <|
             CastOperation.inferPreciseType this_column.java_column (PreciseTypeOptions.forAutoCast shrink_types)

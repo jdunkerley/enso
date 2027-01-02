@@ -74,7 +74,10 @@ parse_to_columns table input_column_id (pattern:(Text | Regex)=".") case_sensiti
         fun = handle_nothing (regex_parse_to_vectors regex)
         column_names = regex_to_column_names regex column.name
         new_table = fan_out_to_rows_and_columns table column.name fun column_names at_least_one_row=True on_problems=on_problems
-        if parse_values then new_table.parse on_problems=on_problems else new_table
+        if parse_values.not then new_table else
+            # Only the new columns, which are in the place of the old one: a text such as `007` in another column stays.
+            first = table.column_names.index_of column.name
+            new_table.parse (first.up_to first+column_names.length . to_vector) on_problems=on_problems
 
 ## ---
    private: true

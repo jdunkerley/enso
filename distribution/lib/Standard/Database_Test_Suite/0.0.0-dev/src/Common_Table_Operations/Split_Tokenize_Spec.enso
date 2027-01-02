@@ -4,15 +4,17 @@ import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 
 import Standard.Test.Extensions
 
-from Standard.Table import Table, Value_Type
+from Standard.Table import expr, Table, Value_Type
 from Standard.Table.Columns_To_Add import Columns_To_Add
 from Standard.Table.Errors import Column_Count_Exceeded, Duplicate_Output_Column_Names, Invalid_Value_Type, Missing_Input_Columns, No_Such_Column
 import Standard.Database.Dialects.Feature.Feature
-from Standard.Database.Errors import Unsupported_Database_Operation
+import Standard.Database.Extensions.Upload_Table
+from Standard.Database.Errors import SQL_Error, Unsupported_Database_Operation
 from Standard.Test import all
 
 from project.Common_Table_Operations.Util import run_default_backend
 import project.Common_Table_Operations.Util
+import project.Database.Helpers.Name_Generator
 from project.Util import all
 
 main filter=Nothing = run_default_backend add_specs filter
@@ -436,19 +438,25 @@ add_specs suite_builder setup =
             t = build_rows ["foo", "bar", "baz"] [["x", "a", "y"]] . take 0
             expected = Table.from_rows ["foo", "bar", "baz"] []
             actual = parse_to_columns t "bar" "\d+"
-            check actual expected
+            actual.column_names.should_equal expected.column_names
+            actual.row_count . should_equal 0
+            actual.at "foo" . value_type . is_text . should_be_true
 
         group_builder.specify "empty table, with regex groups" <|
             t = build_rows ["foo", "bar", "baz"] [["x", "a", "y"]] . take 0
             expected = Table.from_rows ["foo", "bar 1", "bar 2", "baz"] []
             actual = parse_to_columns t "bar" "(\d)(\d)"
-            check actual expected
+            actual.column_names.should_equal expected.column_names
+            actual.row_count . should_equal 0
+            actual.at "foo" . value_type . is_text . should_be_true
 
         group_builder.specify "empty table, with named and unnamed regex groups" <|
             t = build_rows ["foo", "bar", "baz"] [["x", "a", "y"]] . take 0
             expected = Table.from_rows ["foo", "quux", "bar 1", "foo 1", "bar 2", "baz"] []
             actual = parse_to_columns t "bar" "(?<quux>)(\d)(?<foo>\d)(\d)"
-            check actual expected
+            actual.column_names.should_equal expected.column_names
+            actual.row_count . should_equal 0
+            actual.at "foo" . value_type . is_text . should_be_true
 
         group_builder.specify "input with no matches" <|
             t = build_rows ["foo", "bar", "baz"] [["x", "a", "y"], ["xx", "q12", "yy"], ["xxx", "34r", "yyyy"]]
@@ -539,6 +547,8 @@ add_specs suite_builder setup =
             columns.aggregate ["bar 2"] [..Maximum "bar 1" "m", ..Count "n"] . sort "m" . at "m" . to_vector . should_equal ["3", "4"]
             columns.sort [..Name "bar 1" ..Descending] . at "id" . to_vector . should_equal [2, 1]
             columns.join t on=(..Equals "id") . row_count . should_equal 2
+            # A text that is computed, with a condition in it.
+            t.set (expr "if [id] == 1 || [id] == 3 then [bar] else '6|7'") "bar" set_mode=..Update . split_to_rows "bar" "|" . at "bar" . to_vector . should_equal ["3", "5", "6", "7"]
             # Splitting again, and the other column.
             t2 = build [["a", ["1;2|3", "4"]], ["b", ["x|y", "z"]]]
             t2.split_to_rows "a" "|" . split_to_rows "a" ";" . at "a" . to_vector . should_equal ["1", "2", "3", "4"]
@@ -549,6 +559,25 @@ add_specs suite_builder setup =
             t.filter "id" (..Greater 5) . split_to_rows "bar" "|" . row_count . should_equal 0
             t.filter "id" (..Greater 5) . split_to_columns "bar" "|" column_count=2 . column_names . should_equal ["id", "bar 1", "bar 2"]
             t.filter "id" (..Greater 5) . split_to_columns "bar" "|" . column_names . should_equal ["id"]
+
+        if setup.is_database then group_builder.specify "the columns are those of the rows that a limited table has" <|
+            # In the order of its primary key, which is not the one of its rows.
+            source = Table.new [["k", ["c", "b", "a"]], ["bar", ["1", "2", "3|4|5"]]]
+            connection = setup.default_connection.get
+            name = Name_Generator.random_name "split-limit"
+            t = source.select_into_database_table connection name primary_key=["k"]
+            Panic.with_finalizer (connection.drop_table name if_exists=True) <|
+                r = t.limit 1 . split_to_columns "bar" "|"
+                r.column_names . should_equal ["k", "bar 1", "bar 2", "bar 3"]
+                r.at "bar 3" . to_vector . should_equal ["5"]
+
+        group_builder.specify "many delimiters and many columns, of a text that is computed" <|
+            delimiters = ["<1>", "<2>", "<3>", "<4>", "<5>", "<6>", "<7>", "<8>", "'?"]
+            t = build [["bar", [0.up_to 250 . map (i-> i.to_text + (delimiters.at (i % 9))) . join "" ]]]
+            r = t.set (t.at "bar" + "end") "bar" set_mode=..Update . split_to_columns "bar" delimiters column_count=250 on_problems=..Ignore
+            r.column_count . should_equal 250
+            r.at 249 . to_vector . should_equal ["249"]
+            r.at 9 . to_vector . should_equal ["9"]
 
         if setup.is_database then group_builder.specify "at most 250 columns are made" <|
             t = build [["bar", [Vector.fill 251 "x" . join "|"]]]
@@ -571,6 +600,77 @@ add_specs suite_builder setup =
             t.tokenize_to_rows "bar" "a.b" . at "bar" . to_vector . should_equal ['a\nb']
             t.tokenize_to_rows "bar" "^." . at "bar" . to_vector . should_equal ["a"]
             t.tokenize_to_rows "bar" ".$" . at "bar" . to_vector . should_equal ["b"]
+
+        group_builder.specify "a part that takes little, before one that takes much" <|
+            t = build [["bar", ["ab-123", "<x><y>"]]]
+            # (PostgreSQL cannot do both in one pattern, and says so.)
+            check_or_refused result check_result = if result.is_error then result.should_fail_with Illegal_Argument else check_result result
+            check_or_refused (t.parse_to_columns "bar" "(.*?)-(\d+)" parse_values=False) r->
+                r.at "bar 1" . to_vector . should_equal ["ab", Nothing]
+                r.at "bar 2" . to_vector . should_equal ["123", Nothing]
+            check_or_refused (t.tokenize_to_rows "bar" "a+?|b\d*") r-> r.at "bar" . to_vector . should_equal ["a", "b"]
+            check_or_refused (t.tokenize_to_columns "bar" "b.*?\d+") r-> r.at 0 . to_vector . should_equal ["b-123", Nothing]
+            # Only one kind is right everywhere.
+            t.tokenize_to_rows "bar" "<(.+?)>" . at "bar" . to_vector . should_equal ["x", "y"]
+            t.parse_to_columns "bar" "([^-]*)-(\d+)" parse_values=False . at "bar 2" . to_vector . should_equal ["123", Nothing]
+            t.tokenize_to_rows "bar" "<(.+?)>{1}" . at "bar" . to_vector . should_equal ["x", "y"]
+
+        group_builder.specify "a group inside of a look-ahead" <|
+            t = build [["bar", ["ab"]]]
+            result = t.parse_to_columns "bar" "a(?=(b))(.)" parse_values=False
+            # (PostgreSQL has no such groups, and DuckDB no look-ahead.)
+            if result.is_error then result.should_fail_with Illegal_Argument else
+                read = result.read
+                if read.is_error then read.should_fail_with SQL_Error else read.at "bar 2" . to_vector . should_equal ["b"]
+
+        group_builder.specify "the end of the text is not the end of a line" <|
+            t = build [["bar", ['a\nb\n', 'c']]]
+            t.tokenize_to_rows "bar" "[a-z]$" . at "bar" . to_vector . should_equal ["c"]
+            t.tokenize_to_rows "bar" "[\s\S]$" . at "bar" . to_vector . should_equal ['\n', "c"]
+            t.tokenize_to_rows "bar" "[$ab]" . at "bar" . to_vector . should_equal ["a", "b"]
+
+        group_builder.specify "letters, digits and spaces are the same ones everywhere" <|
+            t = build [["bar", ['caf\u00e9_1\u00a0x\u0661 [y] & z']]]
+            t.tokenize_to_rows "bar" "\w+" . at "bar" . to_vector . should_equal ["caf", "_1", "x", "y", "z"]
+            t.tokenize_to_rows "bar" "\d" . at "bar" . to_vector . should_equal ["1"]
+            t.tokenize_to_rows "bar" "[^\s]+" . at "bar" . to_vector . should_equal ['caf\u00e9_1', 'x\u0661', "[y]", "&", "z"]
+            t.tokenize_to_rows "bar" "\S+" . at "bar" . to_vector . should_equal ['caf\u00e9_1', 'x\u0661', "[y]", "&", "z"]
+            t.tokenize_to_rows "bar" "[\S]+" . at "bar" . to_vector . length . should_equal 5
+            t.tokenize_to_rows "bar" "[\W\d]+" . at "bar" . to_vector . should_equal ['é', '1 ', '١ [', '] & ']
+            t.tokenize_to_rows "bar" "[^\D]" . at "bar" . to_vector . should_equal ["1"]
+            t.tokenize_to_rows "bar" "[[\]&&]+" . at "bar" . to_vector . should_equal ["[", "]", "&"]
+            t.tokenize_to_rows "bar" "[^[]+$" . at "bar" . to_vector . should_equal ["y] & z"]
+
+        group_builder.specify "a group can be named in the pattern again" <|
+            t = build [["bar", ["xaax xaby"]]]
+            result = t.tokenize_to_rows "bar" "(?:x)(?<twice>[a-z])\k<twice>x" . read
+            # (DuckDB cannot.)
+            if result.is_error then result.should_fail_with SQL_Error else result.at "bar" . to_vector . should_equal ["a"]
+
+        group_builder.specify "the groups can have any name, also one that the query uses itself" <|
+            t = build [["id", [1, 2]], ["bar", ["z=1 a=2", "m=0"]]] . sort [..Name "id" ..Descending]
+            r = t.parse_to_columns "bar" "(?<key>\w+)=(?<value>\w+)" parse_values=False
+            r.column_names . should_equal ["id", "key", "value"]
+            r.at "key" . to_vector . should_equal ["m", "z", "a"]
+            r.at "value" . to_vector . should_equal ["0", "1", "2"]
+            u = t.parse_to_columns "bar" "(?<KEY>\w+)=(?<row_order>\w+)" parse_values=False
+            u.at "KEY" . to_vector . should_equal ["m", "z", "a"]
+            u.at "row_order" . to_vector . should_equal ["0", "1", "2"]
+
+        group_builder.specify "a group whose name differs only in case from a column gets its own column" <|
+            t = build [["name", ["x"]], ["bar", ["y"]]]
+            r = t.parse_to_columns "bar" "(?<Name>.)" parse_values=False
+            r.column_count . should_equal 2
+            r.at 0 . to_vector . should_equal ["x"]
+            r.at 1 . to_vector . should_equal ["y"]
+
+        group_builder.specify "parse_to_columns changes no other column" <|
+            t = build [["code", ["12", "34"]], ["bar", ["a1", "b2"]], ["bar 1", ["2024-02-28", "2024-02-29"]]]
+            r = t.parse_to_columns "bar" "([a-z])(\d)"
+            r.column_names . should_equal ["code", "bar 1 1", "bar 2", "bar 1"]
+            r.at "code" . to_vector . should_equal ["12", "34"]
+            r.at "bar 1" . to_vector . should_equal ["2024-02-28", "2024-02-29"]
+            if setup.is_database.not then r.at "bar 2" . to_vector . should_equal [1, 2]
 
         group_builder.specify "a wrong pattern is an error" <|
             t = build [["bar", ["abc"]]]
