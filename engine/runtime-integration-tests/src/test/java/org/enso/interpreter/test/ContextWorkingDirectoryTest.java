@@ -29,7 +29,7 @@ public class ContextWorkingDirectoryTest {
       main =
           relative = File.new "data/a.csv" . path
           current = File.current_directory . absolute . normalize . path
-          pwd = if Platform.os == Platform.OS.Windows then Process.run "cmd" ["/c", "cd"] else Process.run "pwd"
+          pwd = if Platform.os == Platform.OS.Windows then Process.run "cmd" ["/c", "cd"] write_operation=False else Process.run "pwd" write_operation=False
           [relative, current, pwd.stdout.trim]
       """;
 
