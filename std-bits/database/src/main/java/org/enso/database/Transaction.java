@@ -64,9 +64,9 @@ public final class Transaction {
   }
 
   /**
-   * Runs {@code action}, which only reads, in a transaction that is rolled back however it ends, and
-   * that the database is asked to keep read-only: nothing it writes is kept. A driver that cannot
-   * make a connection read-only still has the transaction rolled back.
+   * Runs {@code action}, which only reads, in a transaction that is rolled back however it ends,
+   * and that the database is asked to keep read-only: nothing it writes is kept. A driver that
+   * cannot make a connection read-only still has the transaction rolled back.
    */
   public static Value runRolledBack(Connection connection, Function<Transaction, Value> action)
       throws SQLException {
