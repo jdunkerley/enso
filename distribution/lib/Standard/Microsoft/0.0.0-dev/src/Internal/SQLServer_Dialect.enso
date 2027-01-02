@@ -264,7 +264,10 @@ type SQLServer_Dialect
                 if is_int (args.at 0) then "BIGINT" else Nothing
             # Nor is there an `INT` or `BIGINT` that a product soon fits in.
             "PRODUCT" ->
-                if is_int (args.at 0) then "DECIMAL(38,0)" else Nothing
+                ## A `PRODUCT` of decimals has six places only, in which small
+                   numbers are lost, so they are multiplied as floats.
+                if is_int (args.at 0) then "DECIMAL(38,0)" else
+                    if is_decimal (args.at 0) then "FLOAT" else Nothing
             _ -> Nothing
 
         if cast_to.is_nothing then expression else
@@ -421,6 +424,7 @@ type SQLServer_Dialect
             Dialect_Flag.Enforces_Primary_Key_Uniqueness -> True
             Dialect_Flag.Rolls_Back_Reads_In_Design_Mode -> True
             Dialect_Flag.Table_Names_Follow_Search_Path -> False
+            Dialect_Flag.Aggregates_Follow_Table_Order -> True
             Dialect_Flag.Supports_Safe_Conversions -> True
 
     ## ---
@@ -605,7 +609,9 @@ private _generate_expression dialect base_gen expr expression_kind:Expression_Ki
    leaves a condition inside it as T-SQL cannot read it. No `NULLS` clause is
    made for SQL Server.
 private _generate_order dialect base_gen descriptor =
-    expression = _generate_expression dialect base_gen descriptor.expression Expression_Kind.Value . first
+    ## With the check for missing values, as a condition is otherwise 0 where it
+       is unknown.
+    expression = _generate_expression dialect base_gen descriptor.expression Expression_Kind.Value materialize_null_check=True . first
     collation = if descriptor.collation.is_nothing then "" else dialect.generate_collate descriptor.collation
     direction = if descriptor.direction == Sort_Direction.Ascending then " ASC" else " DESC"
     expression ++ collation ++ direction

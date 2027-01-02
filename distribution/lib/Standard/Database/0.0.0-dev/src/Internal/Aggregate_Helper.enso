@@ -147,7 +147,12 @@ aggregate table:DB_Table group_by:(Vector | Text | Integer | Regex) columns:Vect
     if normalized_group_by.is_empty && columns.is_empty then Missing_Argument.throw "columns" "Provide a value for either the `group_by` or `columns` arguments." else
         ## This is a fix for #10321 - if the source query contains an ORDER BY,
            we need to push it into a subquery to not interfere with aggregations.
-        ordered_table = if table.context.orders.not_empty then table.as_subquery else table
+        ## A limit is pushed into one too, with the order that picks its rows:
+           windows and the aggregate itself would otherwise see all rows. The
+           primary key is only looked up where rows have to be in an order.
+        needs_order = (table.connection.dialect.flagged ..Aggregates_Follow_Table_Order) && columns.any _depends_on_order
+        ordered_table = if table.context.limit.is_nothing.not || needs_order then table.as_ordered_subquery.as_subquery else
+            if table.context.orders.not_empty then table.as_subquery else table
 
         validated = Aggregate_Column_Helper.prepare_aggregate_columns (ordered_table:Table).column_naming_helper normalized_group_by columns ordered_table error_on_missing_columns=error_on_missing_columns
 
@@ -185,6 +190,16 @@ aggregate table:DB_Table group_by:(Vector | Text | Integer | Regex) columns:Vect
                         result = base_table.updated_context_and_columns new_ctx new_columns subquery=True
                         if validated.old_style.not then result else
                             Warning.attach (Deprecated.Warning "Standard.Table.Aggregate_Column.Aggregate_Column" "Group_By" "Deprecated: `Group_By` constructor has been deprecated, use the `group_by` argument instead.") result
+
+## Whether the result depends on the order of the rows of a group.
+private _depends_on_order column -> Boolean = case column of
+    Aggregate_Column.First _ _ _ _ -> True
+    Aggregate_Column.Last _ _ _ _ -> True
+    Aggregate_Column.Mode _ _ -> True
+    Aggregate_Column.Shortest _ _ -> True
+    Aggregate_Column.Longest _ _ -> True
+    Aggregate_Column.Concatenate _ _ _ _ _ _ -> True
+    _ -> False
 
 ## The columns to group by: the very ones that are selected, as an expression
    resolved twice need not be equal to itself.

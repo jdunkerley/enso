@@ -507,6 +507,7 @@ type Redshift_Dialect
             Dialect_Flag.Enforces_Primary_Key_Uniqueness -> True
             Dialect_Flag.Rolls_Back_Reads_In_Design_Mode -> False
             Dialect_Flag.Table_Names_Follow_Search_Path -> False
+            Dialect_Flag.Aggregates_Follow_Table_Order -> False
             Dialect_Flag.Supports_Safe_Conversions -> False
 
     ## ---

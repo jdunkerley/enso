@@ -120,9 +120,10 @@ private _percentile p column partitions =
 private _first_order dialect column ignore_nothing order_by row_order =
     requested = order_by.map on_problems=No_Wrap.Value reference->
         dialect.prepare_order_descriptor reference.column reference.direction text_ordering=Nothing
-    ## Rows of a table with no order that are as early by `order_by` are taken by
-       their values, so that `Last` does not take the one `First` takes.
-    ties = if row_order.is_empty then [_ascending column.expression] else row_order
+    ## Rows that are as early by `order_by` and by the order of the table, which
+       a sort can leave so, are taken by their values: `Last` does not take the
+       one `First` takes.
+    ties = row_order + [_ascending column.expression]
     order = (requested.flat_map on_problems=No_Wrap.Value _without_nulls_order) + ties
     if ignore_nothing then [_ascending (_is_missing column.expression)] + order else order
 
@@ -159,27 +160,32 @@ private _count_of_first_rows columns row_number ignore_nothing =
     SQL_IR_Expression.Operation "CAST" [total, SQL_IR_Expression.Literal "BIGINT"]
 
 ## The table and the order of its rows. `aggregate` moves a sorted table into a
-   subquery, which leaves its order behind: the subquery is built again here,
-   with the expressions of the ordering among its columns.
+   subquery, and computed keys into another, which leave the order of their
+   source inside.
 private _with_table_order (table : DB_Table) =
-    context = Internals_Access.get_context table
-    case context.from_spec of
-        SQL_IR_From_Part.Sub_Query columns inner alias -> if inner.orders.is_empty then _own_order table else
-            orders = inner.orders.flat_map on_problems=No_Wrap.Value _without_nulls_order
-            names = orders.map_with_index i-> _-> "__enso_row_order_"+i.to_text
-            helpers = names.zip orders name-> order-> [name, order.expression]
-            # A limit picks its rows by the ordering, so that stays with it.
-            ordered_inner = if inner.limit.is_nothing then inner.set_orders [] else inner
-            new_from = SQL_IR_From_Part.Sub_Query columns+helpers ordered_inner alias
-            new_context = SQL_IR_Source.Value new_from context.where_filters context.orders context.groups context.limit context.extensions
-            outer = orders.zip names order-> name->
-                Order_Descriptor.Value (SQL_IR_Expression.Column alias name) order.direction collation=order.collation
-            Pair.new (table.updated_context new_context) outer
-        _ -> _own_order table
+    lifted = _lift_order (Internals_Access.get_context table)
+    orders = lifted.second
+    Pair.new (if orders.is_empty then table else table.updated_context lifted.first) orders
 
-private _own_order table =
-    orders = table.default_ordering.if_nothing []
-    Pair.new table (orders.flat_map on_problems=No_Wrap.Value _without_nulls_order)
+## Gives `source` back with the nearest ordering below it among the columns of
+   its subquery, and that ordering in terms of those.
+private _lift_order (source : SQL_IR_Source) -> Pair =
+    case source.from_spec of
+        SQL_IR_From_Part.Sub_Query columns inner alias ->
+            found = inner.orders.not_empty
+            below = if found then Pair.new inner (inner.orders.flat_map on_problems=No_Wrap.Value _without_nulls_order) else _lift_order inner
+            orders = below.second
+            if orders.is_empty then Pair.new source [] else
+                names = orders.map_with_index i-> _-> "__enso_row_order_"+i.to_text
+                helpers = names.zip orders name-> order-> [name, order.expression]
+                # A limit picks its rows by the ordering, so that stays with it.
+                new_inner = if found && inner.limit.is_nothing then inner.set_orders [] else below.first
+                new_from = SQL_IR_From_Part.Sub_Query columns+helpers new_inner alias
+                new_source = SQL_IR_Source.Value new_from source.where_filters source.orders source.groups source.limit source.extensions
+                outer = orders.zip names order-> name->
+                    Order_Descriptor.Value (SQL_IR_Expression.Column alias name) order.direction collation=order.collation
+                Pair.new new_source outer
+        _ -> Pair.new source []
 
 
 ## The columns that `Mode` of one column orders its rows by.

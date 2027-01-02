@@ -487,6 +487,8 @@ schema_black_list =
    say: Azure SQL reports an old one.
 private _has_product jdbc_connection =
     probe = jdbc_connection.with_connection java_connection->
-        java_connection.createStatement.executeQuery "SELECT PRODUCT([x]) FROM (VALUES (1)) AS t([x])"
-        True
+        statement = java_connection.createStatement
+        Panic.with_finalizer statement.close <|
+            statement.executeQuery "SELECT PRODUCT([x]) FROM (VALUES (1)) AS t([x])"
+            True
     probe.catch Any _->False

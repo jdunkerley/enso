@@ -234,6 +234,18 @@ add_specs suite_builder =
                     result.at "median" . to_vector . should_equal [3.5]
                     result.at "mode" . to_vector . should_equal [3]
 
+                group_builder.specify "should follow the primary key under a computed group key" <|
+                    name = Name_Generator.random_name "keyed"
+                    connection.execute 'CREATE TABLE "'+name+'" ("id" INT PRIMARY KEY, "t" NVARCHAR(5))' . should_succeed
+                    Panic.with_finalizer (connection.drop_table name) <|
+                        connection.execute 'INSERT INTO "'+name+'" VALUES (3, \'c\'), (1, \'a\'), (2, \'b\')' . should_succeed
+                        table = connection.query (..Table_Name name)
+                        keyed = table.set (expr "[id] > 0") "k"
+                        result = keyed.aggregate ["k"] [..Concatenate "t" separator=",", ..First "t" order_by="k" as="first", ..Last "t" order_by="k" as="last"] . read
+                        result.at "Concatenate t" . to_vector . should_equal ["a,b,c"]
+                        result.at "first" . to_vector . should_equal ["a"]
+                        result.at "last" . to_vector . should_equal ["c"]
+
                 group_builder.specify "should keep Product for a server that has it" <|
                     database = uploaded Nothing
                     result = database.aggregate columns=[..Product "x"]

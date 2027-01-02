@@ -272,6 +272,13 @@ type Dialect_Flag
        a relation on the connection's search path or a temporary one. If `False`,
        it is taken when a table of that name is in any schema.
     Table_Names_Follow_Search_Path
+
+    ## ---
+       private: true
+       ---
+       Specifies if `First`, `Last`, `Mode`, `Shortest`, `Longest` and
+       `Concatenate` of the backend follow the order of the table's rows.
+    Aggregates_Follow_Table_Order
     ## ---
        private: true
        ---

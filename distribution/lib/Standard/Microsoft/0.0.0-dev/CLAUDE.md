@@ -56,11 +56,15 @@ A table in SQL Server does not support `text_cleanse`, as it has no regex, so
 SQL (the connection probes for it). `Shortest` and `Longest` count code points.
 "The first row", which decides ties and the order of `Concatenate`, is by the
 table's sort or else its primary key; a table with neither has no such order,
-and `First` and `Last` then take tied rows by their values. T-SQL has no
-aggregate for most of these, so `src/Internal/SQLServer_Aggregates` numbers the
-rows of each group in a subquery. The shared comparison case `product` expects a
-refusal, as CI runs SQL Server 2022; on 2025 it differs in its type only
-(`Decimal`, which holds a large product, against `Integer`).
+and `First` and `Last` then take tied rows by their values. Each `Percentile` or
+`Median` of a query sorts the rows of each group for itself, so several cost as
+many sorts. A query takes at most 2,100 parameters, and a constant of a computed
+column is sent once for each place the column is written, which these subqueries
+do several times: many aggregates of computed columns can reach the limit. T-SQL
+has no aggregate for most of these, so `src/Internal/SQLServer_Aggregates`
+numbers the rows of each group in a subquery. The shared comparison case
+`product` expects a refusal, as CI runs SQL Server 2022; on 2025 it differs in
+its type only (`Decimal`, which holds a large product, against `Integer`).
 
 A temporary table gets a name starting with `#`, so use the returned table's
 `name`, not the one asked for. A text column of a primary key is limited to 450
