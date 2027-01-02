@@ -120,7 +120,8 @@ find_problems connection (context : SQL_IR_Source) (conversions : Vector Convers
    ## Arguments
     - `type`: The type to read the text as.
     - `around`: A pattern for what may stand before and after the value.
-text_pattern type:Value_Type around:Text="" -> Text =
+    - `also`: A pattern of other texts for a value, which the database writes.
+text_pattern type:Value_Type around:Text="" also:Text="" -> Text =
     digits = "[0-9]+(,[0-9]{3})*"
     signed number = "[+-]{0,1}(" + number + ")|[(](" + number + ")[)]"
     one_of_any_case word = word.characters.map (c-> "[" + c + c.to_case ..Upper + "]") . join
@@ -134,7 +135,7 @@ text_pattern type:Value_Type around:Text="" -> Text =
         Value_Type.Date -> _date_pattern
         Value_Type.Time -> time
         Value_Type.Date_Time _ -> "(" + _date_pattern + ")([ T]" + time + "(Z|[+-](0[0-9]|1[0-3]):[0-5][0-9]|[+-]14:00){0,1}){0,1}"
-    "^" + around + "(" + shape + ")" + around + "$"
+    "^" + around + "(" + shape + (if also == "" then "" else "|" + also) + ")" + around + "$"
 
 ## ---
    private: true

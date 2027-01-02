@@ -775,7 +775,8 @@ round_builtin this_column decimal_places rounding_mode =
         Rounding_Mode.Half_Up ->
             case decimal_places == 0 of
                 True ->
-                    make_unary_op this_column "ROUND" new_name
+                    op = if this_column.value_type.is_floating_point && this_column.connection.dialect.is_operation_supported "ROUND_FLOAT" then "ROUND_FLOAT" else "ROUND"
+                    make_unary_op this_column op new_name
                 False ->
                     make_binary_op this_column "ROUND" (SQL_IR_Expression.Literal decimal_places.to_text) new_name
 
