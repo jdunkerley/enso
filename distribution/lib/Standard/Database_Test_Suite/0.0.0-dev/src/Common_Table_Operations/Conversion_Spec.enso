@@ -740,9 +740,11 @@ add_conversion_specs suite_builder setup =
 
         group_builder.specify "should not fail for a number that is too large or too small for the type" <|
             texts = table_builder [["T", ["1.5", "1"*40, "0."+("0"*50)+"1", "1"*400]]] . at "T"
-            single = texts.parse (Value_Type.Float Bits.Bits_32) . to_vector
+            parsed = texts.parse (Value_Type.Float Bits.Bits_32)
+            single = parsed.to_vector
             single.first . should_equal 1.5
-            single.at 1 . should_equal Nothing
+            # SQLite has no smaller type than 64 bits, where this fits.
+            if parsed.value_type == (Value_Type.Float Bits.Bits_32) then single.at 1 . should_equal Nothing
             (single.at 2 < 0.000001) . should_be_true
             single.at 3 . should_equal Nothing
             double = texts.parse Value_Type.Float . to_vector
