@@ -30,5 +30,6 @@
     - to_js_object self -> Standard.Base.Any.Any
     - truncate_table self table_name:Standard.Base.Any.Any -> Standard.Base.Any.Any
     - type_mapping self -> Standard.Base.Any.Any
+- old_server_message edition:Standard.Base.Any.Any major:Standard.Base.Any.Any -> (Standard.Base.Data.Text.Text|Standard.Base.Nothing.Nothing)
 - schema_black_list -> Standard.Base.Any.Any
 - Standard.Visualization.Viz_Table.Viz_Table.from that:Standard.Microsoft.SQLServer_Connection.SQLServer_Connection -> Standard.Visualization.Viz_Table.Viz_Table
