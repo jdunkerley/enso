@@ -89,7 +89,8 @@ public class Percentile extends KnownTypeAggregator {
     return null;
   }
 
-  double interpolate(double first, double second, double alpha) {
+  /** A value between two of the sorted ones; also for the SQLite library. */
+  public static double interpolate(double first, double second, double alpha) {
     if (Double.isInfinite(first) && Double.isInfinite(second)) {
       if (first == second) return first;
       else return Double.NaN;

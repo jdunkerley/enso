@@ -666,6 +666,13 @@
   `query (..Table_Name "orders" "sales")`. `update_rows` also takes whole
   numbers into smaller integer columns, and the server refuses a number that
   does not fit.][1323]
+- [SQLite tables can do more, with the results of memory][1334]: `aggregate` has
+  `Median`, `Percentile`, `Mode`, `Product`, `Shortest` and `Longest`, and
+  `First` and `Last` can leave out missing values; `upper`, `lower` and `proper`
+  know accents and `ß`; `reverse` and `regex_match` work. A whole number that is
+  too large is `Nothing`, with a warning, and no longer the largest one there
+  is. These operations use functions of Enso: a query with them runs only
+  through Enso, and an index on `upper(name)` is not used.
 - [Uploading to PostgreSQL is much faster: `select_into_database_table`,
   `update_rows` and the new `bulk_load` use `COPY`. Times are now cut to the
   microsecond, with a warning, rather than rounded.][1317]
@@ -732,6 +739,12 @@
   multiplies the values of a column. Weights that add up to 0 give `Nothing`,
   with a warning on an in-memory table. Database tables support
   `Weighted_Average`; only DuckDB can compute a `Product`.
+- [In PostgreSQL, DuckDB, SQL Server and SQLite, a value that `cast` or `parse`
+  cannot convert becomes empty, with a warning that counts such values. Before,
+  one bad value stopped the whole query, and SQLite turned it into 0. In SQL
+  Server, a time without a zone is one of your computer's time zone, and a
+  number keeps all its digits as text. A text with an exponent, such as `1e-05`,
+  is no longer read as a number: it was not in memory, either.][1336]
 - [`update_rows` and `delete_rows` on a database table of another schema change
   that table. Before, they changed the table of the same name in the
   connection's own schema.][1307]
@@ -850,6 +863,7 @@
 [1323]: https://github.com/jdunkerley/enso/pull/1323
 [1317]: https://github.com/jdunkerley/enso/pull/1317
 [1246]: https://github.com/jdunkerley/enso/pull/1246
+[1334]: https://github.com/jdunkerley/enso/pull/1334
 [1314]: https://github.com/jdunkerley/enso/pull/1314
 [1211]: https://github.com/jdunkerley/enso/pull/1211
 [1201]: https://github.com/jdunkerley/enso/pull/1201
@@ -874,6 +888,7 @@
 [1258]: https://github.com/jdunkerley/enso/pull/1258
 [1064]: https://github.com/jdunkerley/enso/pull/1064
 [1312]: https://github.com/jdunkerley/enso/pull/1312
+[1336]: https://github.com/jdunkerley/enso/pull/1336
 [1147]: https://github.com/jdunkerley/enso/pull/1147
 [1239]: https://github.com/jdunkerley/enso/pull/1239
 [1006]: https://github.com/jdunkerley/enso/pull/1006
