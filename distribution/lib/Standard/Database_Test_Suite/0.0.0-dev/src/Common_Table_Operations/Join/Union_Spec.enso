@@ -408,8 +408,8 @@ run_union_tests group_builder setup call_union =
         m5.at "A" . to_vector . should_equal [1.0, 0.0, 1.0, 1.5, 0.0, 2.0]
 
     group_builder.specify "should warn about loss of precision when converting large Integer to Float" pending=(if setup.is_database then "Loss_Of_Integer_Precision not yet supported in DB.") <|
-        # 2^70 is not exactly representable as a Float.
-        t1 = build_table_with_maybe_rowid [["A", [2^70, 2^10, 2]]]
+        # 2^70+1 is not exactly representable as a Float, unlike 2^70.
+        t1 = build_table_with_maybe_rowid [["A", [2^70+1, 2^10, 2]]]
         t2 = build_table_with_maybe_rowid [["A", [1.5, 2.0, 2.5]]]
         t1.at "A" . value_type . is_decimal . should_be_true
         t2.at "A" . value_type . is_floating_point . should_be_true

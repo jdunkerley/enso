@@ -81,6 +81,46 @@ add_specs suite_builder =
             Problems.assume_no_problems c6
             c6.to_vector.map .to_text . should_equal ([x+1, 1.0, x+2, "a", x+3].map .to_text)
 
+        group_builder.specify "should be reported exactly when no Float is the number" <|
+            cast_to_float value = Column.from_vector "X" [value] . cast Value_Type.Float
+            max = 9223372036854775807
+            [max, 2^64+1].each value->
+                Problems.expect_only_warning Loss_Of_Integer_Precision (cast_to_float value)
+            [-(2^63), 2^63, 2^64].each value->
+                Problems.assume_no_problems (cast_to_float value)
+
+            # Built beside a Float, before and after it, and cast from a mixed column.
+            Problems.expect_only_warning Loss_Of_Integer_Precision (Column.from_vector "X" [max, 1.5])
+            Problems.expect_only_warning Loss_Of_Integer_Precision (Column.from_vector "X" [1.5, max])
+            mixed = Column.from_vector "X" [max, "a"] . take 1
+            Problems.expect_only_warning Loss_Of_Integer_Precision (mixed.cast Value_Type.Float)
+
+        group_builder.specify "should take a number beyond every Float to infinity, and say so" <|
+            huge = 10^400
+            cast = Column.from_vector "X" [huge] . cast Value_Type.Float
+            cast.to_vector . should_equal [Number.positive_infinity]
+            Problems.expect_only_warning Loss_Of_Integer_Precision cast
+
+            beside_a_float = Column.from_vector "X" [1.5, -huge]
+            beside_a_float.to_vector . should_equal [1.5, Number.negative_infinity]
+            Problems.expect_only_warning Loss_Of_Integer_Precision beside_a_float
+
+            mixed = Column.from_vector "X" [huge, "a"] . take 1 . cast Value_Type.Float
+            mixed.to_vector . should_equal [Number.positive_infinity]
+
+            # A Decimal cannot be infinite, so the column stays Float, as beside an infinite Float.
+            with_a_decimal = Column.from_vector "X" [1.5, huge, Decimal.new "2.5"]
+            with_a_decimal.value_type . should_equal Value_Type.Float
+            with_a_decimal.to_vector . should_equal [1.5, Number.positive_infinity, 2.5]
+
+        group_builder.specify "should keep whole numbers exact when a Float column becomes Decimal" <|
+            max = 9223372036854775807
+            column = Column.from_vector "X" [1.5, 2^70, max, 7, Nothing, Decimal.new "2.5"]
+            column.value_type . is_decimal . should_be_true
+            column.to_vector . should_equal [1.5, 2^70, max, 7, Nothing, 2.5]
+            # Nothing is lost, so what was said of it as a Float column no longer holds.
+            Problems.assume_no_problems column
+
         group_builder.specify "should not be reported when numeric operation mixes Float and Integer" <|
             t = table_builder [["A", [y]], ["B", [1.0]]]
             a = t.at "A"

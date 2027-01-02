@@ -11,7 +11,9 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.Test;
+import org.sqlite.Function;
 
 /** What the functions give is compared with the in-memory table in {@code test/SQLite_Tests}. */
 public class SQLiteFunctionsTest {
@@ -76,6 +78,47 @@ public class SQLiteFunctionsTest {
       var empty = column(connection, "SELECT enso_mode(a) FROM (SELECT 1 AS a) WHERE 0");
       assertEquals(1, empty.size());
       assertNull(empty.get(0));
+    }
+  }
+
+  @Test
+  public void equalNumbersAreCountedTogetherAlsoInASlidingWindow() throws SQLException {
+    try (var connection = connect()) {
+      var sql =
+          """
+          WITH t(k, v) AS (VALUES (1, 2), (2, 2.0), (3, 2.0), (4, 2.5), (5, 2.5))
+          SELECT enso_mode(v) OVER (ORDER BY k ROWS 1 PRECEDING) FROM t\
+          """;
+      // A whole number, if one of the equal ones is one.
+      assertEquals(List.<Object>of(2, 2, 2.0, 2.0, 2.5), column(connection, sql));
+    }
+  }
+
+  /** The driver keeps what computes a group until the query ends: it must not keep the values. */
+  @Test
+  public void aGroupThatIsDoneForgetsItsValues() throws SQLException {
+    var resets = new AtomicInteger();
+    try (var connection = connect()) {
+      var function =
+          new GroupFunction("counting") {
+            @Override
+            void reset() {
+              resets.incrementAndGet();
+            }
+
+            @Override
+            void add() {}
+
+            @Override
+            Object compute() {
+              return null;
+            }
+          };
+      Function.create(connection, "counting", function, 1, 0);
+      column(
+          connection, "WITH t(v) AS (VALUES (1), (2), (3)) SELECT counting(v) FROM t GROUP BY v");
+      // At the start and at the end of each of the three.
+      assertEquals(6, resets.get());
     }
   }
 

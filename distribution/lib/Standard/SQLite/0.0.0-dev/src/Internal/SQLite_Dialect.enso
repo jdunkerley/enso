@@ -36,6 +36,7 @@ import Standard.Database.Internal.SQL_Type_Reference.SQL_Type_Reference
 import Standard.Database.SQL.SQL_Builder
 import Standard.Database.SQL.SQL_Statement
 import Standard.Database.SQL.SQL_Type
+import project.Internal.SQLite_Type_Mapping.SQLite_Type_Mapping
 
 ## ---
    private: true
@@ -268,7 +269,18 @@ type SQLite_Dialect
        Add an extra cast to adjust the output type of aggregate operations.
        Some DBs do CAST(SUM(x) AS FLOAT) others do SUM(CAST(x AS FLOAT)).
     cast_aggregate_columns self op_kind:Text columns:(Vector Internal_Column) =
-        self.cast_op_type op_kind columns (SQL_IR_Expression.Operation op_kind (columns.map c->(c:Internal_Column).expression))
+        ## A column of floats may hold whole numbers, whose product would be an
+           exact one that fails where a float is large enough. A column of texts
+           may have a cell with binary data, which is no value for `enso_mode`.
+        input c =
+            column = c:Internal_Column
+            value_type = SQLite_Type_Mapping.sql_type_to_value_type column.sql_type_reference.get
+            storage_type = if op_kind == "PRODUCT" && value_type.is_integer.not then "REAL" else
+                if op_kind == "MODE" && value_type.is_text then "TEXT" else Nothing
+            if storage_type.is_nothing then column.expression else
+                SQL_IR_Expression.Operation "CAST" [column.expression, SQL_IR_Expression.Literal storage_type]
+        inputs = columns.map input
+        self.cast_op_type op_kind columns (SQL_IR_Expression.Operation op_kind inputs)
 
     ## ---
        private: true
@@ -297,27 +309,25 @@ type SQLite_Dialect
         Aggregate_Column.Count_Nothing _ _ -> True
         Aggregate_Column.Count_Not_Empty _ _ -> True
         Aggregate_Column.Count_Empty _ _ -> True
-        Aggregate_Column.Percentile _ _ _ -> unsupported "Percentile"
-        Aggregate_Column.Mode _ _ -> unsupported "Mode"
-        Aggregate_Column.First _ _ ignore_nothing order_by ->
-            if ignore_nothing then unsupported "First with ignore_nothing=True" else
-                if Aggregate_Helper.is_non_empty_selector order_by . not then Aggregate_Helper.throw_ordering_required "First" else
-                    True
-        Aggregate_Column.Last _ _ ignore_nothing order_by ->
-            if ignore_nothing then unsupported "Last with ignore_nothing=True" else
-                if Aggregate_Helper.is_non_empty_selector order_by . not then Aggregate_Helper.throw_ordering_required "Last" else
-                    True
+        Aggregate_Column.Percentile _ _ _ -> True
+        Aggregate_Column.Mode _ _ -> True
+        Aggregate_Column.First _ _ _ order_by ->
+            if Aggregate_Helper.is_non_empty_selector order_by . not then Aggregate_Helper.throw_ordering_required "First" else
+                True
+        Aggregate_Column.Last _ _ _ order_by ->
+            if Aggregate_Helper.is_non_empty_selector order_by . not then Aggregate_Helper.throw_ordering_required "Last" else
+                True
         Aggregate_Column.Maximum _ _ -> True
         Aggregate_Column.Minimum _ _ -> True
-        Aggregate_Column.Shortest _ _ -> unsupported "Shortest"
-        Aggregate_Column.Longest _ _ -> unsupported "Longest"
+        Aggregate_Column.Shortest _ _ -> True
+        Aggregate_Column.Longest _ _ -> True
         Aggregate_Column.Standard_Deviation _ _ _ -> True
         Aggregate_Column.Concatenate _ _ _ _ _ _ -> True
         Aggregate_Column.Sum _ _ -> True
-        Aggregate_Column.Product _ _ -> unsupported "Product"
+        Aggregate_Column.Product _ _ -> True
         Aggregate_Column.Average _ _ -> True
         Aggregate_Column.Weighted_Average _ _ _ -> True
-        Aggregate_Column.Median _ _ -> unsupported "Median"
+        Aggregate_Column.Median _ _ -> True
         Aggregate_Column.SQL name _ _ -> unsupported ("SQL aggregate " + name)
         Aggregate_Column.ST_Union _ _ -> unsupported "ST_Union"
         Aggregate_Column.ST_Intersection _ _ -> unsupported "ST_Intersection"
@@ -366,8 +376,8 @@ type SQLite_Dialect
             Dialect_Flag.Case_Insensitive_Ordering_By_Default -> False
             Dialect_Flag.Allows_Mixed_Type_Comparisons -> True
             Dialect_Flag.Supports_Unicode_Normalization -> False
-            Dialect_Flag.Supports_Unicode_Casing -> False
-            Dialect_Flag.Supports_Proper_Casing -> False
+            Dialect_Flag.Supports_Unicode_Casing -> True
+            Dialect_Flag.Supports_Proper_Casing -> True
             Dialect_Flag.NaN_Non_Comparable -> True
             Dialect_Flag.Distinct_Returns_First_Row_From_Group_If_Ordered -> True
             Dialect_Flag.Date_Time -> False
@@ -383,7 +393,7 @@ type SQLite_Dialect
             Dialect_Flag.Supports_Nanoseconds_In_Time -> False
             Dialect_Flag.Supports_Mixed_Columns -> False
             Dialect_Flag.Supports_Date_Time_Without_Timezone -> False
-            Dialect_Flag.Supports_Regex_Match -> False
+            Dialect_Flag.Supports_Regex_Match -> True
             Dialect_Flag.First_Last_Respects_Row_Order -> False
             Dialect_Flag.Reports_Aggregation_Problems -> False
             Dialect_Flag.Concatenate_Follows_Row_Order -> True
@@ -465,8 +475,12 @@ type SQLite_Dialect
        such aggregation functions out of the box, so instead we create a row
        number column in a subquery and compute the result based on that.
     custom_build_aggregate self =
-        create_row_number_for orderings key_columns =
-            order_descriptors = orderings.map o-> self.prepare_order_descriptor (o.column:Internal_Column) o.direction text_ordering=Nothing
+        ## With `ignore_nothing`, the missing values come after the others for
+           `First`, and before them for `Last`.
+        create_row_number_for orderings key_columns (column : Internal_Column) ignore_nothing:Boolean missing_direction:Sort_Direction =
+            is_missing = SQL_IR_Expression.Operation "IS_NULL" [column.expression]
+            missing_order = if ignore_nothing then [Order_Descriptor.Value is_missing missing_direction] else []
+            order_descriptors = missing_order + orderings.map o-> self.prepare_order_descriptor (o.column:Internal_Column) o.direction text_ordering=Nothing
             key_expressions_for_orderings = key_columns.map .expression
             expression = Row_Number_Helpers.make_row_number 1 1 order_descriptors key_expressions_for_orderings
             Pair.new "row-number" expression
@@ -480,12 +494,12 @@ type SQLite_Dialect
 
         create_helper_expressions aggregate_column key_columns =
             case aggregate_column of
-                Aggregate_Column.First _ _ _ order_by ->
+                Aggregate_Column.First column _ ignore_nothing order_by ->
                     if self.check_aggregate_support aggregate_column . is_error then [] else
-                        [create_row_number_for order_by key_columns]
-                Aggregate_Column.Last _ _ _ order_by ->
+                        [create_row_number_for order_by key_columns column ignore_nothing Sort_Direction.Ascending]
+                Aggregate_Column.Last column _ ignore_nothing order_by ->
                     if self.check_aggregate_support aggregate_column . is_error then [] else
-                        [create_row_number_for order_by key_columns, create_count_for key_columns]
+                        [create_row_number_for order_by key_columns column ignore_nothing Sort_Direction.Descending, create_count_for key_columns]
                 _ -> []
 
         make_aggregate aggregate_column as helper_expressions base_table infer_return_type problem_builder =
@@ -494,23 +508,17 @@ type SQLite_Dialect
                     Runtime.assert (Aggregate_Helper.is_non_empty_selector aggregate_column.order_by)
                     Runtime.assert (helper_expressions.length == 1)
                     row_number = helper_expressions.first
-                    op = case aggregate_column.ignore_nothing of
-                        False -> "FIRST"
-                        True  -> Panic.throw (Illegal_State.Error "First with ignore_nothing=True is not supported by SQLite.")
                     # We just inherit the type of the source column, as the FIRST/LAST element of a column should have the same type.
                     sql_type_reference = aggregate_column.column.sql_type_reference
-                    Internal_Column.Value as sql_type_reference (SQL_IR_Expression.Operation op [aggregate_column.column.expression, row_number.expression])
+                    Internal_Column.Value as sql_type_reference (SQL_IR_Expression.Operation "FIRST" [aggregate_column.column.expression, row_number.expression])
                 Aggregate_Column.Last _ _ _ _ -> self.check_aggregate_support aggregate_column . if_not_error <|
                     Runtime.assert (Aggregate_Helper.is_non_empty_selector aggregate_column.order_by)
                     Runtime.assert (helper_expressions.length == 2)
                     row_number = helper_expressions.first
                     count = helper_expressions.second
-                    op = case aggregate_column.ignore_nothing of
-                        False -> "LAST"
-                        True  -> Panic.throw (Illegal_State.Error "Last with ignore_nothing=True is not supported by SQLite.")
                     # We just inherit the type of the source column, as the FIRST/LAST element of a column should have the same type.
                     sql_type_reference = aggregate_column.column.sql_type_reference
-                    Internal_Column.Value as sql_type_reference (SQL_IR_Expression.Operation op [aggregate_column.column.expression, row_number.expression, count.expression])
+                    Internal_Column.Value as sql_type_reference (SQL_IR_Expression.Operation "LAST" [aggregate_column.column.expression, row_number.expression, count.expression])
                 _ -> Aggregate_Helper.make_aggregate_column base_table aggregate_column as self infer_return_type problem_builder
 
         setup = Aggregate_With_Helper_Expressions.Value create_helper_expressions make_aggregate
@@ -520,17 +528,28 @@ type SQLite_Dialect
 ## ---
    private: true
    ---
+   What SQLite has no function for, or one with other results than in memory, is
+   one of Enso's own functions: `SQLiteFunctions` in Java.
 make_dialect_operations =
-    cases = [["LOWER", Base_Generator.make_function "LOWER"], ["UPPER", Base_Generator.make_function "UPPER"]]
-    text = [starts_with, contains, ends_with, like, make_case_sensitive, ["REPLACE", replace], left, right, index_of, _make_pad "PAD_LEFT", _make_pad "PAD_RIGHT"]+concat_ops+cases+trim_ops
+    cases = [["LOWER", Base_Generator.make_function "enso_lower"], ["UPPER", Base_Generator.make_function "enso_upper"], ["PROPER", Base_Generator.make_function "enso_proper"]]
+    enso_text = [["REVERSE", Base_Generator.make_function "enso_reverse"], Base_Generator.lift_binary_sql_function "REGEX_MATCH" "enso_regex_match"]
+    # SQLite's own `median` and `percentile` fail on an infinite value.
+    enso_aggregates = [["MEDIAN", Base_Generator.make_function "enso_median"], percentile, ["MODE", Base_Generator.make_function "enso_mode"], ["PRODUCT", Base_Generator.make_function "enso_product"], ["SHORTEST", Base_Generator.make_function "enso_shortest"], ["LONGEST", Base_Generator.make_function "enso_longest"]]
+    text = [starts_with, contains, ends_with, like, make_case_sensitive, ["REPLACE", replace], left, right, index_of, _make_pad "PAD_LEFT", _make_pad "PAD_RIGHT"]+concat_ops+cases+trim_ops+enso_text
     counts = [agg_count_is_null, agg_count_empty, agg_count_not_empty, ["COUNT_DISTINCT", agg_count_distinct], ["COUNT_DISTINCT_INCLUDE_NULL", agg_count_distinct_include_null]]
     stats = [agg_stddev_pop, agg_stddev_samp, ["GROUP_NUMBER_STANDARD_DEVIATION_POPULATION", make_group_number_standard_deviation True], ["GROUP_NUMBER_STANDARD_DEVIATION_SAMPLE", make_group_number_standard_deviation False]]
     arith_extensions = [is_inf, is_finite, floating_point_div, mod_op, ["DECIMAL_DIV", floating_point_div.second], ["DECIMAL_MOD", mod_op.second], ["ROW_MIN", _make_row_extreme "min"], ["ROW_MAX", _make_row_extreme "max"]]
     other = [["RUNTIME_ERROR", make_runtime_error_op]]
 
     bool = [bool_or]
-    my_mappings = text + counts + stats + arith_extensions + bool + other + first_last_aggregators
+    my_mappings = text + counts + stats + arith_extensions + bool + other + first_last_aggregators + enso_aggregates
     Base_Generator.base_dialect_operations . extend_with my_mappings
+
+## ---
+   private: true
+   ---
+percentile = Base_Generator.lift_binary_op "PERCENTILE" p-> expr->
+    SQL_Builder.code "enso_percentile(" ++ expr ++ ", " ++ p ++ ")"
 
 ## ---
    private: true
@@ -614,8 +633,7 @@ make_group_number_standard_deviation (population : Boolean) (arguments : Vector)
 ## ---
    private: true
    ---
-   This is a prototype that doesn't work correctly. Left for reference for future
-   implementation.
+   `FIRST` and `LAST`, from the row numbers that `custom_build_aggregate` makes.
 first_last_aggregators =
     count_over_partition args =
         partition = if args.is_empty then SQL_Builder.code "" else
@@ -639,7 +657,6 @@ first_last_aggregators =
         # The MAX here is only used as an aggregating variant of COALESCE - it will select the single non-null value.
         SQL_Builder.code "MAX(CASE WHEN " ++ row_number ++ " == " ++ count ++ " THEN " ++ column ++ " END)"
 
-    # FIRST_NOT_NULL and LAST_NOT_NULL are currently not implemented.
     [["COUNT_OVER_PARTITION", count_over_partition], ["FIRST", first_agg], ["LAST", last_agg]]
 
 ## ---
