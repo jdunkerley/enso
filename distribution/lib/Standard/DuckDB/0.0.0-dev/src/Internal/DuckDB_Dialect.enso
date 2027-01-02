@@ -104,7 +104,8 @@ type DuckDB_Dialect
        the query
     get_limit_sql_modifier : Integer -> Any
     get_limit_sql_modifier self limit =
-        self.parent.get_limit_sql_modifier limit
+        # DuckDB reads a subquery with a limit in one thread: see Note [A Row For Each Value] in `Type_Detection`.
+        self.parent.get_limit_sql_modifier (if limit == Type_Detection.no_limit then Nothing else limit)
 
     ## ---
        private: true

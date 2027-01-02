@@ -119,7 +119,7 @@ type SQLServer_Dialect
        gets written in for the final SQL output If you add extensions using
        `SQL_IR_Source_Extension` you have to provide an order for them here.
     get_part_order self part:SQL_Part -> Integer =
-        [SQL_Part.Select, SQL_Part.Limit, SQL_Part.Columns, SQL_Part.From, SQL_Part.Where, SQL_Part.Group, SQL_Part.Order] . index_of part
+        [SQL_Part.Select, SQL_Part.Limit, SQL_Part.Columns, SQL_Part.From, SQL_Part.Extension "each_value", SQL_Part.Where, SQL_Part.Group, SQL_Part.Order] . index_of part
 
 
     ## ---
@@ -678,7 +678,7 @@ make_dialect_operations =
     stats = [stddev_pop, stddev_samp]
     date_ops = [["year", Base_Generator.make_function "year"], make_datepart "quarter", ["month", Base_Generator.make_function "month"], make_datepart "week" "iso_week", ["day", Base_Generator.make_function "day"], make_datepart "hour", make_datepart "minute", make_datepart "day_of_year" "dayofyear", make_day_of_week, make_datepart "second", make_datepart "millisecond", make_extract_microsecond, ["date_add", make_date_add], ["date_diff", make_date_diff], ["date_trunc_to_day", make_date_trunc_to_day], ["first_of_month", make_first_of_month], ["end_of_month", make_end_of_month]]
     special_overrides = [is_empty, ["IIF", _make_iif], ["IS_IN", _make_is_in], length]
-    other = [["RUNTIME_ERROR", make_runtime_error_op], ["SAFE_CAST", _safe_cast], ["STRIP_TEXT", _strip_text], ["STRIPPED_TEXT_TO_READ", _stripped_text_to_read], ["TEXT_CLASS", _text_class], ["STORED_LENGTH", _stored_length], ["FLOAT_TO_TEXT", _float_to_text], ["AT_LOCAL_TIME", _make_at_local_time], ["ROW_NUMBER_IN_GROUP", _make_row_number_in_group]]
+    other = [["RUNTIME_ERROR", make_runtime_error_op], ["SAFE_CAST", _safe_cast], ["STRIP_TEXT", _strip_text], ["STRIPPED_TEXT_TO_READ", _stripped_text_to_read], ["TEXT_CLASS", _text_class], ["STORED_LENGTH", _stored_length], ["EACH_VALUE", _each_value], ["FLOAT_TO_TEXT", _float_to_text], ["AT_LOCAL_TIME", _make_at_local_time], ["ROW_NUMBER_IN_GROUP", _make_row_number_in_group]]
     windows = [["LEAD", _make_lead_lag "LEAD"], ["LAG", _make_lead_lag "LAG"], ["LEAD_CLOSEST", _make_lead_lag_closest_value "LEAD"], ["LAG_CLOSEST", _make_lead_lag_closest_value "LAG"], ["GROUP_NUMBER_STANDARD_DEVIATION_POPULATION", make_group_number_standard_deviation "STDEVP"], ["GROUP_NUMBER_STANDARD_DEVIATION_SAMPLE", make_group_number_standard_deviation "STDEV"]]
     my_mappings = text + counts + arith_extensions + numbers + bool + stats + date_ops + special_overrides + other + windows
     Base_Generator.base_dialect_operations . extend_with my_mappings
@@ -1451,6 +1451,13 @@ private _text_class arguments:Vector -> SQL_Builder =
         add (SQL_Builder.code "" ++ like "%.%" ++ " AND " ++ can_be Value_Type.Float "FLOAT") Text_Class.float
         add (SQL_Builder.code "1 = 1") Text_Class.other_number
     SQL_Builder.code "CASE WHEN " ++ text ++ " IS NULL THEN NULL" ++ SQL_Builder.join "" cases ++ " END"
+
+## See Note [A Row For Each Value] in `Type_Detection`. `cells` has one row after
+   the other.
+private _each_value names:Vector alias:Text cells:Vector -> SQL_Builder =
+    rows = 0.up_to cells.length . with_step names.length . to_vector . map start->
+        SQL_Builder.join ", " (cells.slice start start+names.length) . paren
+    SQL_Builder.code " CROSS APPLY (VALUES " ++ SQL_Builder.join ", " rows ++ (") AS "+alias+"("+(names.join ", ")+")")
 
 ## The length that the size of a type counts: an emoji takes two characters.
 private _stored_length arguments:Vector -> SQL_Builder =

@@ -1686,13 +1686,12 @@ type Table
        the whole table; set `on_problems` to `..Ignore` to leave it out. In
        Snowflake and Redshift such a value fails the query with an `SQL_Error`
        instead.
-       Without a type, one query finds the types of all columns (one for each 250
-       columns), and reads the whole table. The types are those of memory. If the
-       database cannot read values that memory reads, as `1.234,5` or a date in
-       SQLite, the column stays text, with a warning. So does, without one, a
-       column with no values. The types stay as they were found if the data
-       changes: a later value of another type becomes `Nothing`. Snowflake and
-       Redshift need a type.
+       Without a type, one query finds the types of all columns, and reads the
+       whole table. The types are those of memory. If the database cannot read
+       values that memory reads, as `1.234,5` or a date in SQLite, the column
+       stays text, with a warning. A column with no values stays text, too. The
+       types stay as they were found if the data changes: a later value of
+       another type becomes `Nothing`. Snowflake and Redshift need a type.
 
        ### Default Number Parsing
        If the type is set to a number, the default parser will attempt to find
@@ -1973,15 +1972,14 @@ type Table
        255. Otherwise, the column size limit will stay unchanged.
 
        ### In a database
-       One query finds the types of all columns (one for each 250 columns), and
-       reads the whole table. There is none if no column could change. A type
-       that the database does not have is left out: SQLite has one size of
-       integers, and DuckDB and SQLite have no limit of a text. Texts of the same
-       length get that length as their limit, and not a fixed length, for which
-       a database adds spaces to shorter texts. The types stay as they were found
-       if the data changes: a later number that does not fit becomes `Nothing`, a
-       later fraction is cut off, and so is a text. Snowflake and Redshift do not
-       support this.
+       One query finds the types of all columns, and reads the whole table. There
+       is none if no column could change. A type that the database does not have
+       is left out: SQLite has one size of integers, and DuckDB and SQLite have
+       no limit of a text. Texts of the same length get that length as their
+       limit, and not a fixed length, for which a database adds spaces to shorter
+       texts. The types stay as they were found if the data changes: a later
+       number that does not fit becomes `Nothing`, a later fraction is cut off,
+       and so is a text. Snowflake and Redshift do not support this.
     @columns (Widget.Column_Names regex=True by_type=True)
     auto_cast self (columns : Table_Selector = self.column_names) shrink_types:Boolean=False error_on_missing_columns:Boolean=True on_problems:Problem_Behavior=..Report_Warning -> Table & Any = _profile_time_execution "Table.auto_cast" <|
         columns.act_if_any self error_on_missing_columns selected->

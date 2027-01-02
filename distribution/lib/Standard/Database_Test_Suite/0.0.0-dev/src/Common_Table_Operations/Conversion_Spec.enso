@@ -848,6 +848,10 @@ add_conversion_specs suite_builder setup =
             row first fraction text = 0.up_to count . map i->
                 if i % 3 == 0 then first else if i % 3 == 1 then fraction else text
             values.should_equal [row 1 1.5 "x", row 2 2.0 "2"]
+            numbers = setup.table_builder <| 0.up_to count . map i->
+                ["n"+i.to_text, if i % 2 == 0 then [1.0, 2.0] else [1.5, 2.0]]
+            types = numbers.auto_cast . columns . map c-> c.value_type.is_integer
+            types . should_equal (0.up_to count . map (i-> i % 2 == 0))
 
     if setup.is_database && supports_conversion_failure_reporting then suite_builder.group prefix+"(Conversion_Spec) Table/Column.auto_cast" group_builder->
         has_sizes = setup.flagged ..Different_Size_Integer_Types
