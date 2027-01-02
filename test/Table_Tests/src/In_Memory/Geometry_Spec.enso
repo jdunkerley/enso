@@ -2,7 +2,7 @@ from Standard.Base import all
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 
 from Standard.Table import all
-from Standard.Table.Errors import Conversion_Failure, Coordinate_System_Mismatch, Invalid_Value_Type, No_Common_Type
+from Standard.Table.Errors import Coordinate_System_Mismatch, Invalid_Value_Type
 
 import Standard.Visualization.Geo_Map
 import Standard.Visualization.Table.Visualization as Table_Visualization
