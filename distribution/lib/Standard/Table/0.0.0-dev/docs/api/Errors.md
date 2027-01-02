@@ -157,6 +157,9 @@
 - type Row_Count_Mismatch
     - Error left_rows:Standard.Base.Data.Numbers.Integer right_rows:Standard.Base.Data.Numbers.Integer
     - to_display_text self -> Standard.Base.Any.Any
+- type Swapped_Coordinates
+    - Warning longitude:Standard.Base.Data.Text.Text latitude:Standard.Base.Data.Text.Text
+    - to_display_text self -> Standard.Base.Data.Text.Text
 - type Too_Many_Column_Names_Provided
     - Error column_names:(Standard.Base.Data.Vector.Vector Standard.Base.Data.Text.Text)
     - to_display_text self -> Standard.Base.Any.Any
