@@ -139,7 +139,7 @@ public final class JDBCBatchInsert implements BulkInsert {
       throws SQLException {
     switch (value) {
       case null -> stmt.setNull(columnIndex, nullType);
-      case Boolean boolValue -> jdbcValueSetter.setBoolean(stmt, columnIndex, boolValue);
+      case Boolean boolValue -> stmt.setBoolean(columnIndex, boolValue);
       case Byte byteValue -> stmt.setLong(columnIndex, byteValue.longValue());
       case Short shortValue -> stmt.setLong(columnIndex, shortValue.longValue());
       case Integer integerValue -> stmt.setLong(columnIndex, integerValue.longValue());

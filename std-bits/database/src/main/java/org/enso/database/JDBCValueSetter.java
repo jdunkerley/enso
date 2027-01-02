@@ -52,12 +52,6 @@ public class JDBCValueSetter {
     stmt.setObject(columnIndex, localDate, Types.DATE);
   }
 
-  /** Sets a Boolean in a PreparedStatement. */
-  public void setBoolean(PreparedStatement stmt, int columnIndex, boolean value)
-      throws SQLException {
-    stmt.setBoolean(columnIndex, value);
-  }
-
   /** Sets a BigDecimal in a PreparedStatement. */
   public void setBigDecimal(PreparedStatement stmt, int columnIndex, BigDecimal value)
       throws SQLException {

@@ -69,10 +69,7 @@ type SQLServer_Details
         database = [Pair.new 'databaseName' self.database]
         credentials = self.credentials.to_jdbc_properties
         send_time_as_datetime = [Pair.new 'sendTimeAsDatetime' 'false']
-        ## Batches of inserts go through bulk copy. It would otherwise put the
-           column's default in place of a `NULL`, and skip checks and triggers.
-        bulk_copy = ['useBulkCopyForBatchInsert', 'bulkCopyForBatchInsertKeepNulls', 'bulkCopyForBatchInsertCheckConstraints', 'bulkCopyForBatchInsertFireTriggers'] . map name-> Pair.new name 'true'
-        account + database + credentials + send_time_as_datetime + bulk_copy
+        account + database + credentials + send_time_as_datetime
 
 ## ---
    private: true

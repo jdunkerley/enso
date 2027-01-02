@@ -29,7 +29,7 @@ import Standard.Database.SQL_Query.SQL_Query
 from Standard.Database.Connection.Connection import make_database_selector, make_schema_selector, make_structure_creator, make_table_name_selector, make_table_name_with_schema_selector, make_table_types_selector
 from Standard.Database.Errors import SQL_Error, Table_Already_Exists, Table_Not_Found
 from Standard.Database.Internal.Upload.Helpers.Default_Arguments import first_column_name_in_structure
-from Standard.Database.Internal.Upload.Helpers.Insert_In_Memory import attach_cut_time_warning, insert_in_memory_rows
+from Standard.Database.Internal.Upload.Helpers.Insert_In_Memory import attach_cut_time_warning, check_load_types, insert_in_memory_rows
 from Standard.Database.Internal.Upload.Operations.Create import create_table_implementation
 
 import project.Connection.SQLServer_Query.SQLServer_Query
@@ -301,8 +301,8 @@ type SQLServer_Connection
     ## ---
        icon: data_upload
        ---
-       Load a Table into a table of the database, in the current schema, with
-       SQL Server's bulk copy, which `select_into_database_table` uses too.
+       Load a Table into a table of the database, in the current schema. Many
+       rows are written with SQL Server's bulk copy, as every upload is.
 
        If the load fails or is interrupted, an existing table is left as it was,
        whatever `if_exists` says.
@@ -319,7 +319,9 @@ type SQLServer_Connection
              loading data into it.
            - `Append_To_Table` - data will be appended to the existing table.
           Data goes into the columns of the same names; a column of the table
-          that the input does not have gets its default value.
+          that the input does not have gets its default value. A column of an
+          existing table must take the type of the input's, as for
+          `update_rows`.
         - `temporary`: If set to `True`, the created table will be temporary,
           and its name starts with `#`. Defaults to `False`.
 
@@ -330,6 +332,9 @@ type SQLServer_Connection
         - `Illegal_Argument` if a `DB_Table` is given.
         - `Table_Already_Exists` if the table exists and `if_exists` is
           `Raise_Error`.
+        - `Unmatched_Columns` if the input has a column that the table lacks,
+          and `Column_Type_Mismatch` if a column cannot take the input's values.
+        - `SQL_Error` if a value does not fit, or the server refuses a row.
     bulk_load : Table -> Text -> Bulk_Load_Exists -> Boolean -> Table & DB_Table ! Table_Already_Exists
     bulk_load self table:Table=(Missing_Argument.throw "table") table_name:Text=(Missing_Argument.throw "table_name") if_exists:Bulk_Load_Exists=..Raise_Error temporary:Boolean=False = case table of
         _ : DB_Table ->
@@ -355,12 +360,16 @@ type SQLServer_Connection
                                 self.query (..Table_Name name)
 
                         target.if_not_error <|
-                            ## The values are written as the columns they go into take them.
-                            column_types = table.column_names.map column-> target.at column . value_type
-                            upload_status = column_types.if_not_error <|
-                                insert_in_memory_rows self name table column_types table.row_count
-                            upload_status.if_not_error <|
-                                attach_cut_time_warning upload_status target
+                            write _ =
+                                ## The values are written as the columns they go into take them.
+                                column_types = table.column_names.map column-> target.at column . value_type
+                                upload_status = column_types.if_not_error <|
+                                    insert_in_memory_rows self name table column_types table.row_count
+                                upload_status.if_not_error <|
+                                    attach_cut_time_warning upload_status target
+                            ## A table that was just made has the types of the input.
+                            new = exists.not || if_exists==Bulk_Load_Exists.Drop_Table
+                            if new then write Nothing else check_load_types table target (write Nothing)
 
     ## ---
        group: Standard.Base.Database
@@ -576,17 +585,29 @@ Viz_Table.from (that:SQLServer_Connection) =
 schema_black_list =
     ["INFORMATION_SCHEMA", "sys", "db_accessadmin", "db_backupoperator", "db_datareader", "db_datawriter", "db_ddladmin", "db_denydatareader", "db_denydatawriter", "db_owner", "db_securityadmin"]
 
-## SQL Server 2022 is the oldest one supported. Azure SQL Database (engine
-   edition 5) and Managed Instance (8) report the version number of an older
-   one, and are current.
+## A server that cannot be asked for its version is connected to without the
+   warning.
 private _warn_of_old_server connection result =
     statement = SQL_Builder.code "SELECT CAST(SERVERPROPERTY('EngineEdition') AS INT) AS edition, CAST(SERVERPROPERTY('ProductMajorVersion') AS INT) AS major"
-    server = connection.read_statement statement.build
-    edition = server.at "edition" . at 0
-    major = server.at "major" . at 0
-    if [5, 8].contains edition || major >= 16 then result else
-        message = "SQL Server 2022 or Azure SQL is the oldest supported, and this server is older (major version "+major.to_text+"): some operations will fail."
+    asked =
+        server = connection.read_statement statement.build
+        old_server_message (server.at "edition" . at 0) (server.at "major" . at 0)
+    message = asked.catch Any _->Nothing
+    if message.is_nothing then result else
         Warning.attach (Illegal_State.Error message) result
+
+## ---
+   private: true
+   ---
+   The warning for a server of this engine edition and major version, or
+   `Nothing` for a supported one. SQL Server 2022 is the oldest; Azure SQL
+   Database (edition 5) and Managed Instance (8) report the version number of an
+   older one, and are current. Servers before 2012 report none.
+old_server_message edition major -> Text | Nothing =
+    current = [5, 8].contains edition || (major.is_nothing.not && major >= 16)
+    if current then Nothing else
+        version = if major.is_nothing then "" else " (major version "+major.to_text+")"
+        "SQL Server 2022 or Azure SQL is the oldest supported, and this server is older"+version+": some operations will fail."
 
 ## The tables of `listed` with the temporary tables of this connection, which
    the driver lists only in `tempdb`, with their names padded to 128

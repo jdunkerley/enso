@@ -1,29 +1,43 @@
 package org.enso.microsoft;
 
+import com.microsoft.sqlserver.jdbc.ISQLServerBulkData;
+import com.microsoft.sqlserver.jdbc.SQLServerBulkCopy;
+import com.microsoft.sqlserver.jdbc.SQLServerBulkCopyOptions;
+import com.microsoft.sqlserver.jdbc.SQLServerConnection;
 import java.sql.Connection;
 import java.sql.SQLException;
-import java.util.Arrays;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
-import java.util.stream.Collectors;
+import org.enso.base.ProgressReporter;
 import org.enso.database.BulkInsert;
 import org.enso.database.JDBCBatchInsert;
 import org.enso.database.JDBCValueSetter;
+import org.enso.database.audit.LocalAuditedConnection;
 import org.enso.table.data.column.storage.ColumnStorage;
 import org.graalvm.polyglot.Value;
 
 /**
- * Uploads rows to SQL Server through its bulk copy. The driver turns a batch of inserts into one
- * where the connection's properties say so (see {@code SQLServer_Details}), which pays only in
- * large batches: in batches of a hundred rows it is slower than plain inserts.
+ * Uploads rows to SQL Server with its bulk copy, on the caller's connection and transaction. The
+ * columns are mapped by position and each value is converted and checked here ({@link
+ * SQLServerColumn}): the driver would otherwise match names that it has trimmed, cut numbers to the
+ * width of their column and hide why a value is refused.
+ *
+ * <p>Plain inserts are used for a few rows, which bulk copy takes longer to start than to write,
+ * and for whatever bulk copy would not write as an insert does.
  */
 public final class SQLServerBulkInsert implements BulkInsert {
+  /** Below this many rows, plain inserts are the quicker. */
+  static final int BULK_ROWS = 500;
+
   private static final int BATCH_ROWS = 10_000;
 
-  private final JDBCBatchInsert batches = new JDBCBatchInsert();
+  private final JDBCBatchInsert plain = new JDBCBatchInsert();
+  private final JDBCValueSetter values = new SQLServerJDBCValueSetter();
 
   @Override
   public String statement(String insertTemplate, String tableName, String[] columnNames) {
-    return batches.statement(insertTemplate, tableName, columnNames);
+    return plain.statement(insertTemplate, tableName, columnNames);
   }
 
   @Override
@@ -41,20 +55,25 @@ public final class SQLServerBulkInsert implements BulkInsert {
       boolean supportsSeparateNaN,
       boolean supportsInfinity,
       int numRows) {
-    JDBCValueSetter setter;
-    try {
-      setter = new SQLServerJDBCValueSetter(placesOfSeconds(connection, tableName, columnNames));
-    } catch (SQLException e) {
-      return JDBCBatchInsert.wrapException(e, insertTemplate);
+    if (numRows >= BULK_ROWS) {
+      try {
+        var columns = match(SQLServerColumn.of(connection, tableName), columnNames);
+        if (columns != null && checked(columns, storages, numRows)) {
+          copy(connection, insertTemplate, tableName, columns, storages, numRows);
+          return Value.asValue(null);
+        }
+      } catch (Exception e) {
+        return JDBCBatchInsert.wrapException(e, insertTemplate);
+      }
     }
-    return batches.batchInsert(
+    return plain.batchInsert(
         connection,
         insertTemplate,
         tableName,
         columnNames,
-        setter,
+        values,
         storages,
-        BATCH_ROWS,
+        batchSize,
         dateTimeWithTimezone,
         sqlTypeHintIds,
         useSqlTypeHintsForNullValues,
@@ -63,30 +82,138 @@ public final class SQLServerBulkInsert implements BulkInsert {
         numRows);
   }
 
-  private static final Set<String> TIMES =
-      Set.of("time", "datetime", "datetime2", "datetimeoffset", "smalldatetime");
-
-  /** For each column, the places of a second it keeps; -1 for one that is no time. */
-  private static int[] placesOfSeconds(
-      Connection connection, String tableName, String[] columnNames) throws SQLException {
-    var columns =
-        Arrays.stream(columnNames)
-            .map(SQLServerBulkInsert::quote)
-            .collect(Collectors.joining(", "));
-    try (var statement = connection.createStatement();
-        var empty =
-            statement.executeQuery("SELECT TOP 0 " + columns + " FROM " + quote(tableName))) {
-      var metadata = empty.getMetaData();
-      var places = new int[columnNames.length];
-      for (int i = 0; i < places.length; i++) {
-        boolean isTime = TIMES.contains(metadata.getColumnTypeName(i + 1));
-        places[i] = isTime ? metadata.getScale(i + 1) : -1;
+  /**
+   * The column of the table for each name, or {@code null} if bulk copy cannot write them all: a
+   * name that is none, or of more than one, or a column that bulk copy leaves to an insert.
+   */
+  private static SQLServerColumn[] match(List<SQLServerColumn> columns, String[] names) {
+    var matched = new SQLServerColumn[names.length];
+    for (int i = 0; i < names.length; i++) {
+      var name = names[i];
+      var found = columns.stream().filter(column -> column.name().equals(name)).toList();
+      if (found.isEmpty()) {
+        found = columns.stream().filter(column -> column.name().equalsIgnoreCase(name)).toList();
       }
-      return places;
+      if (found.size() != 1 || !found.get(0).isWritable()) {
+        return null;
+      }
+      matched[i] = found.get(0);
+    }
+    return matched;
+  }
+
+  /**
+   * Whether every value is of a kind that its column takes. A value that does not fit is an error
+   * here, before anything is sent: the driver would say only that it could not read the data.
+   */
+  private static boolean checked(
+      SQLServerColumn[] columns, ColumnStorage<?>[] storages, int numRows) throws SQLException {
+    for (int row = 0; row < numRows; row++) {
+      for (int c = 0; c < columns.length; c++) {
+        var value = storages[c].getItemBoxed(row);
+        if (value != null && !columns[c].takes(value)) {
+          return false;
+        }
+        columns[c].convert(value, row + 1);
+      }
+    }
+    return true;
+  }
+
+  private static void copy(
+      Connection connection,
+      String statement,
+      String tableName,
+      SQLServerColumn[] columns,
+      ColumnStorage<?>[] storages,
+      int numRows)
+      throws SQLException {
+    // The driver's own copy API passes the audit wrapper by, so the statement is logged here.
+    LocalAuditedConnection.auditStatement(connection, "bulk", statement);
+    var options = new SQLServerBulkCopyOptions();
+    // Without these a `NULL` would become the column's default, and checks and triggers be passed
+    // by.
+    options.setKeepNulls(true);
+    options.setCheckConstraints(true);
+    options.setFireTriggers(true);
+    options.setBatchSize(BATCH_ROWS);
+    options.setBulkCopyTimeout(0);
+    try (var bulk = new SQLServerBulkCopy(connection.unwrap(SQLServerConnection.class));
+        var progress = ProgressReporter.createWithStep("batchInsert", numRows, BATCH_ROWS)) {
+      bulk.setBulkCopyOptions(options);
+      bulk.setDestinationTableName(SQLServerColumn.quote(tableName));
+      for (int c = 0; c < columns.length; c++) {
+        bulk.addColumnMapping(c + 1, columns[c].position());
+      }
+      bulk.writeToServer(new Rows(columns, storages, numRows, progress));
     }
   }
 
-  private static String quote(String identifier) {
-    return '"' + identifier.replace("\"", "\"\"") + '"';
+  private static final class Rows implements ISQLServerBulkData {
+    private final SQLServerColumn[] columns;
+    private final ColumnStorage<?>[] storages;
+    private final int numRows;
+    private final ProgressReporter progress;
+    private int next = 0;
+
+    private Rows(
+        SQLServerColumn[] columns,
+        ColumnStorage<?>[] storages,
+        int numRows,
+        ProgressReporter progress) {
+      this.columns = columns;
+      this.storages = storages;
+      this.numRows = numRows;
+      this.progress = progress;
+    }
+
+    @Override
+    public Set<Integer> getColumnOrdinals() {
+      var ordinals = new LinkedHashSet<Integer>();
+      for (int i = 1; i <= columns.length; i++) {
+        ordinals.add(i);
+      }
+      return ordinals;
+    }
+
+    @Override
+    public String getColumnName(int column) {
+      return columns[column - 1].name();
+    }
+
+    @Override
+    public int getColumnType(int column) {
+      return columns[column - 1].jdbcType();
+    }
+
+    @Override
+    public int getPrecision(int column) {
+      return columns[column - 1].declaredPrecision();
+    }
+
+    @Override
+    public int getScale(int column) {
+      return columns[column - 1].scale();
+    }
+
+    @Override
+    public boolean next() {
+      return next++ < numRows;
+    }
+
+    @Override
+    public Object[] getRowData() {
+      var row = new Object[columns.length];
+      try {
+        for (int c = 0; c < columns.length; c++) {
+          row[c] = columns[c].convert(storages[c].getItemBoxed(next - 1), next);
+        }
+      } catch (SQLException e) {
+        // Not to be reached: every value was converted before the first was sent.
+        throw new IllegalStateException(e);
+      }
+      progress.advance();
+      return row;
+    }
   }
 }
