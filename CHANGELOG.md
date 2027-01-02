@@ -652,10 +652,6 @@
 
 #### Enso Standard Library
 
-- [`add_group_number ..Equal_Count` makes the number of groups you ask for in
-  memory too, their sizes differing by at most one, the larger first, as
-  databases do: 9 rows in 4 groups are 3, 2, 2 and 2, where memory made three
-  groups of 3. Existing workflows can get other group numbers.][1322]
 - [PostgreSQL tables of other schemas can be picked, queried and uploaded to:
   `query (..Table_Name "orders" "sales")`. `update_rows` also takes whole
   numbers into smaller integer columns, and the server refuses a number that
@@ -698,8 +694,6 @@
 - [SQL Server tables can be merged and cross joined, and values in them
   replaced. Deleting rows and filters with `and` or `or` work, and sums of whole
   numbers no longer overflow.][1272]
-- [A table in memory has `limit`, as a database table does, so a workflow with
-  it runs on both.][1322]
 - [Date columns have more functions: `quarter`, `week_of_year` and
   `year_of_week` (ISO weeks), conversions to and from Unix time and Excel's date
   numbers, `time_of_day` of a `Date_Time` column, and `work_days_until` and
@@ -751,6 +745,10 @@
   and every argument has a widget][800]
 - [`Date.yesterday` and `Date.tomorrow` give the day before and after
   today.][789]
+- [`add_group_number ..Equal_Count` makes the number of groups you ask for in
+  memory too, their sizes differing by at most one, the larger first, as
+  databases do: 9 rows in 4 groups are 3, 2, 2 and 2, where memory made three
+  groups of 3. Existing workflows can get other group numbers.][1322]
 - [EDI files are read by the new Standard.EDI library; add
   `from Standard.EDI import all` to use `EDI_Format` by name.][733]
 - [Fixed-width text files are read by the new Standard.Fixed_Width library; add
@@ -796,6 +794,8 @@
   (the IDE's Log SQL queries setting), each statement is logged with the
   connection's URL, with common forms of a password in it masked. Only the SQL
   text is logged, never the values bound to a query's parameters.
+- [A table in memory has `limit`, as a database table does, so a workflow with
+  it runs on both.][1322]
 - [`log_message` logs under a `User.` logger name, so the IDE can show your own
   log messages separately from the libraries'.][339]
 - [Database connections and tables can be saved as local datalinks][276]:
@@ -845,7 +845,6 @@
 [1243]: https://github.com/jdunkerley/enso/pull/1243
 [1012]: https://github.com/jdunkerley/enso/pull/1012
 [1256]: https://github.com/jdunkerley/enso/pull/1256
-[1322]: https://github.com/jdunkerley/enso/pull/1322
 [1145]: https://github.com/jdunkerley/enso/pull/1145
 [1249]: https://github.com/jdunkerley/enso/pull/1249
 [1126]: https://github.com/jdunkerley/enso/pull/1126
@@ -912,6 +911,7 @@
 [904]: https://github.com/jdunkerley/enso/pull/904
 [902]: https://github.com/jdunkerley/enso/pull/902
 [800]: https://github.com/jdunkerley/enso/pull/800
+[1322]: https://github.com/jdunkerley/enso/pull/1322
 [795]: https://github.com/jdunkerley/enso/pull/795
 [790]: https://github.com/jdunkerley/enso/pull/790
 [789]: https://github.com/jdunkerley/enso/pull/789
