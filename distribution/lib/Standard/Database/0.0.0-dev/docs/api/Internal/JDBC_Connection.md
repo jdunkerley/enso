@@ -5,6 +5,7 @@
     - close self -> Standard.Base.Any.Any
     - ensure_query_has_no_holes self raw_sql:Standard.Base.Data.Text.Text -> Standard.Base.Any.Any
     - roll_back_while_writing_is_disabled self sql:Standard.Base.Data.Text.Text ~action:Standard.Base.Any.Any -> Standard.Base.Any.Any
+    - run_and_roll_back self sql:Standard.Base.Data.Text.Text ~action:Standard.Base.Any.Any -> Standard.Base.Any.Any
     - run_maintenance_action_if_possible self callback:(Standard.Base.Nothing.Nothing -> Standard.Base.Any.Any) -> Standard.Base.Any.Any
     - run_within_transaction self ~action:Standard.Base.Any.Any -> Standard.Base.Any.Any
     - with_connection self action:(Standard.Database.Internal.JDBC_Connection.Connection -> Standard.Base.Any.Any) related_query:(Standard.Base.Nothing.Nothing|Standard.Base.Data.Text.Text)= -> Standard.Base.Any.Any

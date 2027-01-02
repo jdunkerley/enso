@@ -3,3 +3,5 @@
 - type In_Transaction
     - ensure_in_transaction -> Standard.Base.Any.Any
     - is_in_transaction -> Standard.Base.Any.Any
+    - is_rolled_back_read -> Standard.Base.Any.Any
+- type Rolled_Back_Read

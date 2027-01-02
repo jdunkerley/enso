@@ -14,7 +14,7 @@
     - execute self query:Standard.Base.Any.Any -> Standard.Base.Any.Any
     - execute_query self query:Standard.Base.Any.Any limit:Standard.Table.Rows_To_Read.Rows_To_Read= write_operation:Standard.Base.Data.Boolean.Boolean= -> Standard.Base.Any.Any
     - execute_update self query:Standard.Base.Any.Any write_operation:Standard.Base.Data.Boolean.Boolean= -> Standard.Base.Any.Any
-    - fetch_columns self statement:Standard.Base.Any.Any -> Standard.Base.Any.Any
+    - fetch_columns self statement:Standard.Base.Any.Any probe:Standard.Base.Any.Any= -> Standard.Base.Any.Any
     - fetch_primary_key self table_name:Standard.Base.Data.Text.Text schema_name:Standard.Base.Data.Text.Text= -> Standard.Base.Any.Any
     - get_tables_advanced self name_like:Standard.Base.Any.Any= database:Standard.Base.Any.Any= schema:Standard.Base.Any.Any= types:Standard.Base.Any.Any= all_fields:Standard.Base.Any.Any= include_hidden:Standard.Base.Any.Any= -> Standard.Base.Any.Any
     - internal_allocate_dry_run_table self table_name:Standard.Base.Any.Any connection:Standard.Base.Any.Any -> Standard.Base.Any.Any
