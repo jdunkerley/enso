@@ -4,7 +4,7 @@ from Standard.Table import all
 from Standard.Table.Errors import Inexact_Type_Coercion, Invalid_Format
 
 from Standard.Database import all
-from Standard.Database.Errors import SQL_Error, Table_Already_Exists
+from Standard.Database.Errors import Different_Connections, SQL_Error, Table_Already_Exists
 
 from Standard.DuckDB import all
 
@@ -96,6 +96,16 @@ add_specs suite_builder =
             connection.create_index table ["b"] as="replaced_index" replace_if_present=True . should_succeed
             indexed "replaced" . length . should_equal 1
             indexed "replaced" . first . should_contain "(b)"
+
+        group_builder.specify "should refuse a table of another connection" <|
+            make connection "theirs"
+            other = Database.connect DuckDB.In_Memory
+            Panic.with_finalizer other.close <|
+                theirs = make other "theirs"
+                connection.create_index theirs ["a"] . should_fail_with Different_Connections
+                connection.create_index theirs [] . should_fail_with Different_Connections
+                connection.create_spatial_index theirs "a" . should_fail_with Different_Connections
+            indexed "theirs" . should_equal []
 
     suite_builder.group "[DuckDB] parse" group_builder->
         texts values = Table.new [["X", values]] . select_into_database_table (Database.connect DuckDB.In_Memory) "texts" primary_key=[] . at "X"
