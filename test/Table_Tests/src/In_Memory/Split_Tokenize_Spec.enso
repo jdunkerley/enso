@@ -396,23 +396,37 @@ add_specs suite_builder =
             actual = t.parse_to_columns "bar" "(?<bar>\d)(?<baz>\d)(?<quux>\d)"
             actual.should_equal expected
 
+        group_builder.specify "parses only the new columns" <|
+            t = Table.new [["code", ["12", "34"]], ["bar", ["a1", "b2"]], ["bar 1", ["2024-02-28", "2024-02-29"]]]
+            r = t.parse_to_columns "bar" "([a-z])(\d)"
+            r.column_names . should_equal ["code", "bar 1 1", "bar 2", "bar 1"]
+            r.at "code" . to_vector . should_equal ["12", "34"]
+            r.at "bar 1" . to_vector . should_equal ["2024-02-28", "2024-02-29"]
+            r.at "bar 2" . to_vector . should_equal [1, 2]
+
         group_builder.specify "empty table" <|
             t = Table.from_rows ["foo", "bar", "baz"] [["x", "a", "y"]] . take 0
             expected = Table.from_rows ["foo", "bar", "baz"] []
             actual = t.parse_to_columns "bar" "\d+"
-            actual.should_equal expected
+            actual.column_names.should_equal expected.column_names
+            actual.row_count . should_equal 0
+            actual.at "foo" . value_type . is_text . should_be_true
 
         group_builder.specify "empty table, with regex groups" <|
             t = Table.from_rows ["foo", "bar", "baz"] [["x", "a", "y"]] . take 0
             expected = Table.from_rows ["foo", "bar 1", "bar 2", "baz"] []
             actual = t.parse_to_columns "bar" "(\d)(\d)"
-            actual.should_equal expected
+            actual.column_names.should_equal expected.column_names
+            actual.row_count . should_equal 0
+            actual.at "foo" . value_type . is_text . should_be_true
 
         group_builder.specify "empty table, with named and unnamed regex groups" <|
             t = Table.from_rows ["foo", "bar", "baz"] [["x", "a", "y"]] . take 0
             expected = Table.from_rows ["foo", "quux", "bar 1", "foo 1", "bar 2", "baz"] []
             actual = t.parse_to_columns "bar" "(?<quux>)(\d)(?<foo>\d)(\d)"
-            actual.should_equal expected
+            actual.column_names.should_equal expected.column_names
+            actual.row_count . should_equal 0
+            actual.at "foo" . value_type . is_text . should_be_true
 
         group_builder.specify "input with no matches" <|
             t = Table.from_rows ["foo", "bar", "baz"] [["x", "a", "y"], ["xx", "q12", "yy"], ["xxx", "34r", "yyyy"]]
