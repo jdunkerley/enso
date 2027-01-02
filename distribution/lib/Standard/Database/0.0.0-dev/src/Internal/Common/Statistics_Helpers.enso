@@ -17,9 +17,9 @@ from project.Errors import SQL_Error, Unsupported_Database_Operation
 ## ---
    private: true
    ---
-   The most columns that one query describes. Each takes up to five expressions,
-   and PostgreSQL allows 1,664 in a query.
-private columns_per_query = 300
+   The most columns that one query describes. DuckDB takes half a second to plan
+   50 distinct counts, 13 seconds for 200, and can crash with 300.
+private columns_per_query = 50
 
 ## ---
    private: true
