@@ -80,6 +80,10 @@
   Connections can be made between the components of a frame, from its
   parameters, and from components outside it; a value from inside a frame cannot
   be connected to a component outside it.][997]
+- [The Geo Map works with no account and no access token: its background map is
+  OpenFreeMap, and your data is never sent anywhere. Without a network your data
+  still shows, over the outlines of the countries. The Mapbox token setting is
+  gone.][1313]
 - [A function written in place as an argument, such as the `item-> ...` of
   `prices.map`, can be opened below its component as a frame of components: its
   parameters are inputs, each line of its body is a component, and values from
@@ -124,11 +128,6 @@
   while the list has the focus, adds each line, cell or comma-separated value of
   the clipboard as an item. Items that are added and have no room in the node
   are shown right away in the pop-up of the list.][1172]
-- [The pop-up of a long list scrolls through the whole list, without a button
-  for the next 200 items, and a list of thousands of items opens quickly. The
-  arrow keys, Page Up and Page Down go through it too.][1328] [A collapsed
-  component with a long text can be made wider by dragging its right edge, and
-  shows more of the text; drag it back for the width it had.][1328]
 - [Date, time and number pickers and other widgets now come from the argument's
   type in the standard library, so they also appear inside nested calls and for
   optional arguments such as `Integer | Nothing`.][912]
@@ -201,6 +200,11 @@
   into.][789]
 - [External agent apps (Claude Code, Codex, GitHub Copilot) can connect to the
   IDE over MCP and read the open project. Turn it on in Settings → AI.][782]
+- [The pop-up of a long list scrolls through the whole list, without a button
+  for the next 200 items, and a list of thousands of items opens quickly. The
+  arrow keys, Page Up and Page Down go through it too.][1328] [A collapsed
+  component with a long text can be made wider by dragging its right edge, and
+  shows more of the text; drag it back for the width it had.][1328]
 - [The help panel shows each argument's type, default, widget and description in
   a tooltip on the component's node, and can expand the node to list them.
   Examples have a Copy button that pastes them into the graph as
@@ -855,6 +859,7 @@
 [1249]: https://github.com/jdunkerley/enso/pull/1249
 [1126]: https://github.com/jdunkerley/enso/pull/1126
 [1225]: https://github.com/jdunkerley/enso/pull/1225
+[1313]: https://github.com/jdunkerley/enso/pull/1313
 [1202]: https://github.com/jdunkerley/enso/pull/1202
 [1235]: https://github.com/jdunkerley/enso/pull/1235
 [1258]: https://github.com/jdunkerley/enso/pull/1258
@@ -889,7 +894,6 @@
 [933]: https://github.com/jdunkerley/enso/pull/933
 [926]: https://github.com/jdunkerley/enso/pull/926
 [1172]: https://github.com/jdunkerley/enso/pull/1172
-[1328]: https://github.com/jdunkerley/enso/pull/1328
 [917]: https://github.com/jdunkerley/enso/pull/917
 [912]: https://github.com/jdunkerley/enso/pull/912
 [903]: https://github.com/jdunkerley/enso/pull/903
@@ -915,6 +919,7 @@
 [817]: https://github.com/jdunkerley/enso/pull/817
 [809]: https://github.com/jdunkerley/enso/pull/809
 [827]: https://github.com/jdunkerley/enso/pull/827
+[1328]: https://github.com/jdunkerley/enso/pull/1328
 [905]: https://github.com/jdunkerley/enso/pull/905
 [904]: https://github.com/jdunkerley/enso/pull/904
 [902]: https://github.com/jdunkerley/enso/pull/902

@@ -32,7 +32,11 @@ import {
   encodeControlMessage,
   parseControlMessage,
 } from 'ydoc-shared/ydocControl'
-import { DistributedProject, VISUALIZATIONS_SUBDOC_KEY } from 'ydoc-shared/yjsModel'
+import {
+  DistributedProject,
+  VISUALIZATIONS_SUBDOC_KEY,
+  type VisualizationMetadata,
+} from 'ydoc-shared/yjsModel'
 import { Doc, Map as YMap } from 'yjs'
 import mockDb from './data/mockSuggestions.json' with { type: 'json' }
 import { mockDataWSHandler } from './dataServer'
@@ -189,6 +193,7 @@ export interface MockNodeState {
   binding: string
   /** For a line of a function frame, its place in the frame, marked as one. */
   position?: { x: number; y: number; inFrame?: true; home?: true }
+  visualization?: VisualizationMetadata
   argumentRows?: boolean
   height?: number
   /** The width given by the user. */
@@ -213,12 +218,12 @@ function applyMockNodeStates(mod: Ast.MutableModule) {
     const state = ast instanceof Ast.Assignment ? byBinding.get(ast.pattern.code()) : undefined
     if (state && ast instanceof Ast.Assignment) lines.push([ast.expression.id, state])
   })
-  for (const [
-    id,
-    { position, argumentRows, height, width, isCollapsed, openCalls, sizes },
-  ] of lines) {
+  for (const [id, state] of lines) {
+    const { position, visualization, argumentRows, height, width, isCollapsed, openCalls, sizes } =
+      state
     const expression = mod.get(id)
     const metadata = expression.mutableNodeMetadata()
+    if (visualization) metadata.set('visualization', visualization)
     if (position)
       metadata.set('position', {
         ...position,
@@ -263,6 +268,36 @@ const fileTree = {
       ]).buffer
     },
   },
+}
+
+/**
+ * A library with visualizations of its own, loaded in the mock project: `files` are the `.vue`
+ * sources in its `visualizations/` folder, by file name.
+ */
+export interface MockLibraryVisualizations {
+  namespace: string
+  name: string
+  files: Record<string, string>
+}
+const mockLibraryRootId = '00000000-0000-0000-0000-00000000002a' as Uuid
+let mockLibrary: MockLibraryVisualizations | undefined
+
+/** Serve a library's visualizations from the next load on, until restored. */
+export function setMockLibraryVisualizations(library: MockLibraryVisualizations) {
+  mockLibrary = library
+}
+
+/** The entries of the mock library's folder at `segments`; undefined for no such folder. */
+function mockLibraryList(segments: readonly string[]) {
+  const entry = (type: 'File' | 'Directory', name: string) => ({
+    type,
+    name,
+    path: { rootId: mockLibraryRootId, segments: [...segments, name] },
+  })
+  if (!mockLibrary) return
+  if (segments.length === 0) return [entry('Directory', 'visualizations')]
+  if (segments.join('/') !== 'visualizations') return
+  return Object.keys(mockLibrary.files).map((file) => entry('File', file))
 }
 
 /** The names written to `images/` through the data connection, until {@link restoreMockImages}. */
@@ -1103,7 +1138,20 @@ export const mockLSHandler = async (
   switch (method) {
     case 'session/initProtocolConnection':
       return {
-        contentRoots: [{ type: 'Project', id: mockProjectId }],
+        contentRoots: [
+          { type: 'Project', id: mockProjectId },
+          ...(mockLibrary ?
+            [
+              {
+                type: 'Library' as const,
+                id: mockLibraryRootId,
+                namespace: mockLibrary.namespace,
+                name: mockLibrary.name,
+                version: '0.0.0-dev',
+              },
+            ]
+          : []),
+        ],
         ...(mockCallSamplesFeatureMissing ? {} : { features: ['callSamples'] }),
       } satisfies response.InitProtocolConnection
     case 'executionContext/create': {
@@ -1250,6 +1298,12 @@ export const mockLSHandler = async (
     case 'file/list': {
       const data_ = params as { path: Path }
       if (!data_.path) return Promise.reject(`'path' parameter missing in '${method}'`)
+      if (data_.path.rootId === mockLibraryRootId) {
+        const paths = mockLibraryList(data_.path.segments)
+        return paths ?
+            ({ paths } satisfies response.FileList)
+          : Promise.reject({ code: ErrorCode.FILE_NOT_FOUND, message: 'No such folder.' })
+      }
       if (data_.path.rootId !== mockProjectId)
         return Promise.reject(
           `Only the project's 'rootId' is supported, got '${data_.path.rootId}'`,
@@ -1779,6 +1833,11 @@ const directory = mockFsDirectoryHandle(fileTree, '(root)')
 
 export const mockDataHandler = mockDataWSHandler(async (segments) => {
   if (!segments.length) return
+  // (The mock tells the library's files by their path alone: the project has no such folder.)
+  const [folder, name] = segments
+  if (folder === 'visualizations' && name != null && mockLibrary?.files[name] != null) {
+    return new TextEncoder().encode(mockLibrary.files[name]).buffer as ArrayBuffer
+  }
   let file
   try {
     let dir = directory
@@ -1852,6 +1911,7 @@ function resetMockYdocServer() {
  * before each one.
  */
 export function resetMockState() {
+  mockLibrary = undefined
   restoreMockMainFile()
   restoreMockImages()
   restoreMockWidgetConfigurations()

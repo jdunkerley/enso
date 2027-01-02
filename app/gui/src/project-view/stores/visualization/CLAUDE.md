@@ -137,18 +137,17 @@ from the cache, so a later request tries again.
 
 ## Scripts
 
-A visualization may list `scripts` (URLs the view needs as globals, e.g. Geo
-Map's Mapbox GL). They load when the view is first requested, never when the
-file is compiled: a built-in's cached promise loads them itself
-(`resolveBuiltinVisualization`), and `get` wraps the promise of a `Library` or
-`CurrentProject` module the same way (`loadingScripts`, one wrapper per module
-promise). So opening a project downloads nothing, a visualization is offered
-(registered) without waiting for a CDN, and the library wait above is unchanged
-(the waiter resolves with the module; the scripts load on top). A URL loads once
-(`loadedScripts` holds its load promise, so concurrent requests wait for the
-same one); a script that fails to load is dropped from it, and its wrapper too,
-so a later `get` tries again, and the view opens regardless. Tested in
-`libraryVisualizations.test.ts`.
+A visualization may list `scripts` (URLs the view needs as globals). They load
+when the view is first requested, never when the file is compiled: a built-in's
+cached promise loads them itself (`resolveBuiltinVisualization`), and `get`
+wraps the promise of a `Library` or `CurrentProject` module the same way
+(`loadingScripts`, one wrapper per module promise). So opening a project
+downloads nothing, a visualization is offered (registered) without waiting for a
+CDN, and the library wait above is unchanged (the waiter resolves with the
+module; the scripts load on top). A URL loads once (`loadedScripts` holds its
+load promise, so concurrent requests wait for the same one); a script that fails
+to load is dropped from it, and its wrapper too, so a later `get` tries again,
+and the view opens regardless. Tested in `libraryVisualizations.test.ts`.
 
 ## Moved ids
 
@@ -171,13 +170,15 @@ Add a row when another built-in moves.
 The same as a project visualization: `vue`, `d3`, `sql-formatter` (a lazy chunk
 like `d3`; Standard.Database's SQL Query view formats with it), the GUI's
 `builtins` module (`util/visualizationBuiltins.ts`: `useVisualizationConfig`,
-`defineKeybinds`, and for the map the IDE's Mapbox token setting:
-`useMapboxToken`, `redactAccessToken` and the `MapboxTokenMissing` empty state,
-which stay IDE code because the token is a Settings → Local → Maps value, not
-library data; `util/__tests__/visualizationBuiltins.test.ts` checks the empty
-state's CSS reaches the shadow root), and scripts listed in `scripts`. Nothing
-wider; it runs in the IDE window with the trust of the library's own Enso and
-Java code.
+`defineKeybinds`, and for the map `loadMapLibre`, which imports
+`util/mapLibre.ts`: MapLibre GL JS bundled with the IDE, the country shapes for
+a map with no tiles, and `MapLibreStyles`, a component that brings MapLibre's
+CSS into the shadow root), and scripts listed in `scripts`. Nothing wider; it
+runs in the IDE window with the trust of the library's own Enso and Java code.
+
+A library that is bundled with the IDE is best given through a function of
+`builtins` that imports it, as the map is: an `import` of a bare name in the
+file is evaluated when the file is compiled, which is on every project open.
 
 The bare names are `BUILTIN_MODULE_NAMES` in `builtinModules.ts`, and nowhere
 else: `compilerMessaging.ts` provides one module per name (its table is
@@ -237,14 +238,16 @@ visualized node, so make what belongs in one line of components one chain.
   mounted with sample data: formatting, syntax colouring (keywords, strings,
   quoted identifiers, numbers, comments), coloured interpolations, escaping of
   the SQL and of its values, a placeholder-looking name in the SQL, Ctrl+C.
-- `__tests__/shippedGeoMap.test.ts` — Standard.Visualization's Geo Map view with
-  `mapbox-gl` stubbed: the Mapbox token and its empty state, the redacted error
-  log, the Replay block class (`GeoMapVisualization`, which `$/utils/redact`'s
-  `REPLAY_BLOCK_SELECTORS` depends on), and `toGeoJSONs` / `boundingBox` (in
-  place of `@turf/bbox`) against the Enso goldens.
+- `__tests__/shippedGeoMap.test.ts` — Standard.Visualization’s Geo Map view with
+  MapLibre faked (`__tests__/fakeMapLibre.ts`): the data on the plain background
+  and then on OpenFreeMap’s style, with no network or failing tiles, disposal,
+  and `toGeoJSONs` / `boundingBox` (in place of `@turf/bbox`) against the Enso
+  goldens. No test draws a real map.
 - `__tests__/shippedGeoMapStyle.test.ts` — the same file compiled with
   `compileSfc` and mounted in the real `VisualizationHost` custom element: its
-  scoped rules reach the shadow root.
+  scoped rules and the map’s CSS reach the shadow root.
+- `integration-test/project-view/geoMap.spec.ts` — the map in the app, with the
+  tile server faked, with and without it. It is where MapLibre really draws.
 
 Run from `app/gui`:
 `CI=true corepack pnpm exec vitest run src/project-view/stores/visualization`
