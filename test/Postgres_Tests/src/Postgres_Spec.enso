@@ -3,10 +3,12 @@ import Standard.Base.Enso_Cloud.Data_Link.Data_Link
 import Standard.Base.Errors.File_Error.File_Error
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 import Standard.Base.Errors.Illegal_State.Illegal_State
+import Standard.Base.Runtime.Context
 import Standard.Base.System.File.Data_Link_Access.Data_Link_Access
 
 from Standard.Table import Table, Value_Type, Aggregate_Column, Bits, expr
 from Standard.Table.Errors import Inexact_Type_Coercion, Duplicate_Output_Column_Names
+import Standard.Table.SQL_Function.SQL_Function
 
 from Standard.Database import all
 from Standard.Postgres import all
@@ -759,6 +761,84 @@ postgres_specific_spec suite_builder create_connection_fn db_name setup =
             do_round data 231 0 . should_be_a Float
             do_round data 231 . should_be_a Float
             do_round data 231 -1 . should_be_a Decimal
+
+    suite_builder.group "[PostgreSQL] Reads while writing is disabled" group_builder->
+        data = Basic_Test_Data.setup create_connection_fn
+
+        group_builder.teardown <|
+            data.teardown
+
+        with_wiping_function ~action =
+            name = Name_Generator.random_name "design-mode-function"
+            data.connection.execute 'CREATE TABLE "'+name+'" ("x" int)'
+            data.connection.execute 'INSERT INTO "'+name+'" VALUES (1)'
+            function = '"'+name+'-wipe"'
+            data.connection.execute ('CREATE FUNCTION '+function+'() RETURNS int LANGUAGE sql AS $body$DELETE FROM "'+name+'"; SELECT 1$body$')
+            Panic.with_finalizer (data.connection.execute 'DROP FUNCTION '+function+'(); DROP TABLE "'+name+'" CASCADE') <|
+                count = data.connection.read (..Raw_SQL 'SELECT * FROM "'+name+'"') . row_count
+                count . should_equal 1
+                action name function
+
+        rows name = data.connection.read (..Raw_SQL 'SELECT * FROM "'+name+'"') . row_count
+
+        group_builder.specify "should keep nothing that raw SQL writes" <|
+            with_wiping_function name-> function->
+                sql = "SELECT " + function + '() AS "n"'
+                Context.Output.with_disabled <|
+                    data.connection.read (..Raw_SQL sql) . at "n" . to_vector . should_equal [1]
+                    data.connection.query (..Raw_SQL sql) . read . at "n" . to_vector . should_equal [1]
+                rows name . should_equal 1
+
+                # Nothing is different while writing is enabled.
+                data.connection.read (..Raw_SQL sql) . at "n" . to_vector . should_equal [1]
+                rows name . should_equal 0
+
+        group_builder.specify "should keep nothing written by what is built on raw SQL" <|
+            with_wiping_function name-> function->
+                table = data.connection.query (..Raw_SQL ("SELECT " + function + '() AS "n"'))
+                Context.Output.with_disabled <|
+                    table.filter "n" (..Equal 1) . read . row_count . should_equal 1
+                    table.row_count . should_equal 1
+                rows name . should_equal 1
+
+        group_builder.specify "should keep nothing written by a function given as SQL" <|
+            with_wiping_function name-> function->
+                table = data.connection.query (..Table_Name name)
+                Context.Output.with_disabled <|
+                    table.set (SQL_Function.SQL function []) "n" . read . at "n" . to_vector . should_equal [1]
+                rows name . should_equal 1
+
+        group_builder.specify "should read a table or view as it is" <|
+            name = Name_Generator.random_name "design-mode-view"
+            data.connection.execute ('CREATE VIEW "'+name+'" AS SELECT set_config(' + "'enso.view_read', 'on', false) AS v") . should_succeed
+            Panic.with_finalizer (data.connection.execute ('DROP VIEW "'+name+'"')) <|
+                Context.Output.with_disabled <|
+                    data.connection.read (..Table_Name name) . row_count . should_equal 1
+                # No transaction was rolled back around it: the setting stayed.
+                data.connection.read (..Raw_SQL "SELECT current_setting('enso.view_read') AS v") . at "v" . to_vector . should_equal ["on"]
+
+        group_builder.specify "should still read what a read-only transaction would refuse" <|
+            with_wiping_function name-> _->
+                sequence = '"' + name + '-sequence"'
+                temporary = '"' + name + '-temporary"'
+                data.connection.execute ("CREATE SEQUENCE " + sequence) . should_succeed
+                data.connection.execute ('CREATE FUNCTION ' + temporary + '() RETURNS int LANGUAGE plpgsql AS $body$BEGIN CREATE TEMPORARY TABLE "design_mode_tmp" (x int) ON COMMIT DROP; RETURN 1; END$body$') . should_succeed
+                Panic.with_finalizer (data.connection.execute ("DROP SEQUENCE " + sequence + "; DROP FUNCTION " + temporary + "()")) <|
+                    Context.Output.with_disabled <|
+                        data.connection.read (..Raw_SQL ("SELECT nextval('" + sequence + "') AS n")) . at "n" . to_vector . should_equal [1]
+                        data.connection.read (..Raw_SQL ('SELECT * FROM "' + name + '" FOR SHARE')) . row_count . should_equal 1
+                        data.connection.read (..Raw_SQL ("SELECT " + temporary + "() AS n")) . at "n" . to_vector . should_equal [1]
+
+        group_builder.specify "should undo a setting made by a read, and keep one made by execute_query" <|
+            sql = "SELECT set_config('enso.design_mode', 'on', false) AS v"
+            setting _ = data.connection.read (..Raw_SQL "SELECT coalesce(current_setting('enso.design_mode', true), '') AS v") . at "v" . to_vector . first
+            setting Nothing . should_equal ""
+            Context.Output.with_disabled <|
+                data.connection.read (..Raw_SQL sql) . row_count . should_equal 1
+            setting Nothing . should_equal ""
+            Context.Output.with_disabled <|
+                data.connection.execute_query sql write_operation=False . row_count . should_equal 1
+            setting Nothing . should_equal "on"
 
 add_postgres_specs suite_builder create_connection_fn db_name =
     backend = Backend.Value "PostgreSQL" create_connection_fn known_differences=(Known_Differences.of "PostgreSQL")

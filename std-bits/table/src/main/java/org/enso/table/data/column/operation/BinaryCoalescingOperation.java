@@ -180,7 +180,8 @@ public class BinaryCoalescingOperation<T> extends BinaryOperationBase<T, T> {
         validType.asTypedStorage(left),
         false,
         makeStorageBuilder(left.getSize(), StorageType.ofStorage(left), null, problemAggregator),
-        (idx, value) -> zipOperation.apply(value, rightValueTyped));
+        (idx, value) ->
+            value == null ? rightValueTyped : zipOperation.apply(value, rightValueTyped));
   }
 
   @Override

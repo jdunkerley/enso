@@ -1,4 +1,5 @@
 from Standard.Base import all
+import Standard.Base.Runtime.Context
 
 from Standard.Test import all
 
@@ -65,6 +66,25 @@ add_specs suite_builder =
         group_builder.specify "should be able to create a connection via Database.connect" <|
             with_connection c->
                 c.should_be_a Generic_JDBC_Connection
+
+        group_builder.specify "should keep nothing that a read writes while writing is disabled" <|
+            with_connection conn-> cleanup_tables conn ["foo"] <|
+                conn.execute "create table foo (a int)"
+                r = Context.Output.with_disabled <|
+                    conn.read (SQL_Query.Raw_SQL "select * from final table (insert into foo (a) values (10))")
+                r.row_count . should_equal 1
+                conn.read (SQL_Query.Raw_SQL "select * from foo") . row_count . should_equal 0
+
+        group_builder.specify "should leave a transaction that is already open to its owner" <|
+            config.with_database url->
+                conn = Generic_JDBC_Connection.connect url+";AUTOCOMMIT=OFF"
+                Panic.with_finalizer conn.close <|
+                    conn.execute "create table foo (a int)"
+                    conn.execute "insert into foo (a) values (1)"
+                    Context.Output.with_disabled <|
+                        conn.read (SQL_Query.Raw_SQL "select * from foo") . row_count . should_equal 1
+                    # Rolling back would have dropped the row, which nothing committed.
+                    conn.read (SQL_Query.Raw_SQL "select * from foo") . row_count . should_equal 1
 
         group_builder.specify "should be able to get table info" <|
             with_connection conn-> cleanup_tables conn ["foo", "bar"] <|

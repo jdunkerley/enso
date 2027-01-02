@@ -293,6 +293,31 @@ add_specs suite_builder =
                     (x ^ 0.5) . to_vector . should_equal [Nothing, 0.0, 2.0]
                     (x * 1000).exp . to_vector . should_equal [0.0, 1.0, Nothing]
 
+                ## A table whose columns have a type with a limit, which an upload does not make.
+                own_table definition values =
+                    name = "#" + (Name_Generator.random_name "own")
+                    connection.execute 'CREATE TABLE "'+name+'" ('+definition+')'
+                    connection.execute 'INSERT INTO "'+name+'" '+values
+                    connection.query (SQL_Query.Table_Name name)
+
+                group_builder.specify "should answer Nothing to a division by zero" <|
+                    t = own_table '"o" INT, "i" INT, "f" FLOAT, "d" DECIMAL(10, 2)' "VALUES (1, 0, 0, 0), (2, 4, 4, 4)" . sort "o"
+                    ["i", "f", "d"].each name-> Test.with_clue name+" " <|
+                        column = t.at name
+                        (t.at "o" / column).to_vector . map (x-> if x.is_nothing then Nothing else x.to_float) . should_equal [Nothing, 0.5]
+                        (t.at "o" % column).to_vector . map (x-> if x.is_nothing then Nothing else x.to_float) . should_equal [Nothing, 2.0]
+
+                group_builder.specify "should keep more than six places of a quotient of decimals" <|
+                    t = own_table '"x" DECIMAL(10, 2), "y" DECIMAL(10, 4)' "VALUES (1, 3)"
+                    (t.at "x" / t.at "y").to_vector . first . to_float . should_equal 0.3333333333 epsilon=0.0000000001
+                    (t.at "x" / (Decimal.new "3")).to_vector . first . to_float . should_equal 0.3333333333 epsilon=0.0000000001
+
+                group_builder.specify "should concatenate the texts of a column of a limited length to a longer one" <|
+                    t = own_table '"s" NVARCHAR(50)' "SELECT TOP 300 REPLICATE(N'x', 50) FROM sys.all_objects"
+                    r = t.aggregate [] [..Concatenate "s" "c" separator=",", ..Concatenate "s" "q" separator="," quote_char='"']
+                    r.at "c" . to_vector . first . length . should_equal 300*50+299
+                    r.at "q" . to_vector . first . length . should_equal 300*50+299
+
                 group_builder.specify "should replace plain text exactly, unless case is ignored" <|
                     t = table [["o", [1, 2]], ["s", ['Hello hello', 'straße ss']]]
                     s = t.at "s"
@@ -423,6 +448,8 @@ add_sqlserver_specs suite_builder create_connection_fn =
         builder.append (Pending.Value "(Upload_Spec) Output Execution Context for Database operations" listed spec="will not show dry-run tables in the list by default")
         bounded = "A text column of a primary key is limited to 450 characters, so adding unbounded text to it warns"
         builder.append (Pending.Value "(Upload_Spec) Creating an empty table" bounded spec="should re-use the same temporary table name across dry runs but re-create it each time")
+        spaces = "`CAST` of SQL Server takes only spaces around a value, and not the end of a line"
+        builder.append (Pending.Value "(Same_As_In_Memory) conversions" spaces spec="parse should take the ends of lines and other spaces around a value")
     backend = Backend.Value "SQLServer" create_connection_fn known_failures=[Known_Issue.No_Literal_Tables] extra_pending=extra_pending parts=[Suite_Part.Common, Suite_Part.Table_Operations, Suite_Part.Upload, Suite_Part.Transactions, Suite_Part.Comparison] known_differences=(Known_Differences.of "SQL Server")
     Database_Test_Suite.add_specs suite_builder backend
 

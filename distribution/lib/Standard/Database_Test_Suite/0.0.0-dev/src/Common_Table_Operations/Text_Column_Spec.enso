@@ -1,7 +1,6 @@
 from Standard.Base import all
 import Standard.Base.Errors.Common.No_Such_Method
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
-import Standard.Base.Errors.Unimplemented.Unimplemented
 
 from Standard.Table import all
 from Standard.Table.Errors import all
@@ -61,9 +60,7 @@ add_text_columns_specs suite_builder setup =
 
         if setup.is_database then
             group_builder.specify "locale-specific to_case not implemented for database backend" <|
-                column = text_column.get
-                Test.expect_panic Unimplemented <|
-                    column.to_case ..Upper (Locale.new "tr")
+                text_column.get.to_case ..Upper (Locale.new "tr") . should_fail_with Unsupported_Database_Operation
 
     suite_builder.group prefix+"Text_Column (length)" group_builder->
         group_builder.specify "length works" <|

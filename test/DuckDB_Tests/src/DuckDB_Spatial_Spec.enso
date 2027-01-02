@@ -1,5 +1,6 @@
 from Standard.Base import all
 import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
+import Standard.Base.Runtime.Context
 
 from Standard.Table import all
 from Standard.Table.Errors import Coordinate_System_Mismatch, Invalid_Value_Type
@@ -72,6 +73,16 @@ add_specs suite_builder =
         sql text = connection.query (..Raw_SQL text)
         box = sql "SELECT 'box' AS name, ST_MakeEnvelope(0, 51, 1, 52) AS g"
         ## London, with a coordinate system in the type of the column
+        group_builder.specify "should load the extension for a first query run while writing is disabled" <|
+            fresh = Database.connect DuckDB.In_Memory
+            is_loaded fresh . should_be_false
+            Context.Output.with_disabled <|
+                query = "SELECT ST_AsText(ST_Point(1, 2)) AS p"
+                fresh.read (..Raw_SQL query) . at "p" . to_vector . should_equal ["POINT (1 2)"]
+                fresh.read (..Raw_SQL query) . at "p" . to_vector . should_equal ["POINT (1 2)"]
+            is_loaded fresh . should_be_true
+            fresh.close
+
         in_system system = sql ("SELECT 1 AS id, ST_Point(-0.1167, 51.5103)::GEOMETRY('" + system + "') AS a, ST_Point(-77.0090, 38.8899)::GEOMETRY('" + system + "') AS b, ST_MakeEnvelope(0, 51, 1, 52)::GEOMETRY('" + system + "') AS g")
 
         group_builder.specify "the first one loads the extension" <|
