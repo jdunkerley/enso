@@ -24,6 +24,8 @@ no JDBC driver: each backend library carries its own (`std-bits/postgres`,
   is what a read of user SQL runs in while writing is disabled: it runs plainly
   where there is no transaction to end, and keeps the read's own error.
 - `dryrun/` — synchronisation and hidden-table bookkeeping.
+- `RawSQL` — makes a user's SQL fit into a subquery (`Base_Generator`, every
+  dialect).
 
 ## Rules
 

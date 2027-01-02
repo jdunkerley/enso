@@ -210,6 +210,17 @@ add_specs suite_builder =
             values (read.st_to_wkt "geom" "w") "w" . first . should_equal "POINT (-0.1167 51.5103)"
             file.delete
 
+        group_builder.specify "a spatial index that cannot be replaced stays" <|
+            connection = Database.connect DuckDB.In_Memory
+            connection.execute_update "CREATE TABLE kept AS SELECT ST_Point(i, i) AS g, i AS id FROM range(5) r(i)"
+            indexes _ = connection.execute_query "SELECT sql FROM duckdb_indexes() WHERE table_name = 'kept'" write_operation=False . at "sql" . to_vector
+            connection.create_spatial_index "kept" "g" as="kept_index" . should_succeed
+            before = indexes Nothing
+            connection.create_spatial_index "kept" "id" as="kept_index" replace_if_present=True . should_fail_with SQL_Error
+            indexes Nothing . should_equal before
+            connection.create_spatial_index "kept" "g" as="kept_index" replace_if_present=True . should_succeed
+            indexes Nothing . should_equal before
+
         group_builder.specify "the extension loads inside a transaction" <|
             fresh = Database.connect DuckDB.In_Memory
             fresh.jdbc_connection.run_within_transaction <|

@@ -27,7 +27,7 @@ import Standard.Database.Internal.JDBC_Connection
 import Standard.Database.SQL.SQL_Statement
 from Standard.Database import Column_Description, DB_Table, SQL_Query, SQL_Query_With_Schema
 from Standard.Database.Connection.Connection import make_database_selector, make_schema_selector, make_structure_creator, make_table_name_selector, make_table_name_with_schema_selector, make_table_types_selector
-from Standard.Database.Errors import SQL_Error, Table_Already_Exists, Table_Not_Found
+from Standard.Database.Errors import Different_Connections, SQL_Error, Table_Already_Exists, Table_Not_Found
 from Standard.Database.Internal.Upload.Helpers.Default_Arguments import first_column_name_in_structure
 from Standard.Database.Internal.Upload.Operations.Create import create_table_implementation
 
@@ -374,11 +374,16 @@ type DuckDB_Connection
         - `table`: the table name or a `DB_Table` to create the index on.
         - `key_columns`: the names of the columns to use as the index.
         - `as`: the name of the index to create. Defaults to `<table>_INDEX`.
-        - `replace_if_present`: if set to `True`, will replace the index if it
-          already exists.
+        - `replace_if_present`: if set to `True`, an index of the same name is
+          replaced; it stays if the new one cannot be made.
 
        ## Returns
        A `DB_Table` referencing the newly created table.
+
+       ## Errors
+        - `Different_Connections` if `table` is a `DB_Table` of another
+          connection.
+        - `SQL_Error` if DuckDB cannot make the index.
     @table (make_table_name_selector add_custom=True)
     @key_columns _column_names_widget
     @as Text_Input
@@ -390,15 +395,12 @@ type DuckDB_Connection
         if table_name.is_error then table_name
 
         escaped_table = table_name.replace '"' '""'
-        index = if key_columns.length==0 then "" else
-            used_as = if as=="" then table_name + "_INDEX" else as
-            escaped_index = used_as.replace '"' '""'
-            drop = if replace_if_present then 'DROP INDEX IF EXISTS "'+ escaped_index + '"; ' else ""
-            base = 'CREATE INDEX "'+ escaped_index + '" ON "' + escaped_table + '" ('
-            cols = key_columns.map c-> '"'+(c.replace '"' '""')+'"'
-            drop + base + (cols.join ", ") + ");"
+        used_as = if as=="" then table_name + "_INDEX" else as
+        escaped_index = used_as.replace '"' '""'
+        cols = key_columns.map c-> '"'+(c.replace '"' '""')+'"'
+        create = 'CREATE INDEX "'+ escaped_index + '" ON "' + escaped_table + '" (' + (cols.join ", ") + ");"
         Context.Output.with_enabled <|
-            with_index = if index=="" then Nothing else self.execute_update index
+            with_index = if key_columns.is_empty then Nothing else _create_index self escaped_index create replace_if_present
             with_index.if_not_error <|
                 if table.is_a DB_Table then table else
                     self.query (SQL_Query.Table_Name table_name)
@@ -415,11 +417,16 @@ type DuckDB_Connection
         - `table`: the table name or a `DB_Table` to create the index on.
         - `column`: the name of the column to use as the index.
         - `as`: the name of the index to create. Defaults to `<table>_<column>_INDEX`.
-        - `replace_if_present`: if set to `True`, will replace the index if it
-          already exists.
+        - `replace_if_present`: if set to `True`, an index of the same name is
+          replaced; it stays if the new one cannot be made.
 
        ## Returns
        A `DB_Table` referencing the newly created table.
+
+       ## Errors
+        - `Different_Connections` if `table` is a `DB_Table` of another
+          connection.
+        - `SQL_Error` if DuckDB cannot make the index.
     @table (make_table_name_selector add_custom=True)
     @column _column_name_widget
     @as Text_Input
@@ -435,11 +442,10 @@ type DuckDB_Connection
         used_as = if as=="" then table_name + column + "_INDEX" else as
         escaped_index = used_as.replace '"' '""'
         escaped_column = column.replace '"' '""'
-        drop = if replace_if_present then 'DROP INDEX IF EXISTS "'+ escaped_index + '"; ' else ""
-        base = 'CREATE INDEX "'+ escaped_index + '" ON "' + escaped_table + '" USING RTREE("' + escaped_column + '");'
+        create = 'CREATE INDEX "'+ escaped_index + '" ON "' + escaped_table + '" USING RTREE("' + escaped_column + '");'
 
         Context.Output.with_enabled <|
-            with_index = self.execute_update (drop + base)
+            with_index = _create_index self escaped_index create replace_if_present
             with_index.if_not_error <|
                 if table.is_a DB_Table then table else
                     self.query (SQL_Query.Table_Name table_name)
@@ -875,6 +881,15 @@ Viz_Table.from (that:DuckDB_Connection) =
         False ->
             Viz_Table.from_columns [Viz_Header.Link "Table" "table" "query (..Table_Name {{@Table}})"] [tables.at "Name" . to_vector]
 
+## Runs `create`. With `replace`, the index of that name goes in the same
+   transaction, so that it stays if the new one cannot be made.
+private _create_index connection escaped_index:Text create:Text replace:Boolean =
+    if replace.not then connection.execute_update create else
+        connection.jdbc_connection.run_within_transaction <|
+            dropped = connection.execute_update ('DROP INDEX IF EXISTS "' + escaped_index + '";')
+            dropped.if_not_error <|
+                connection.execute_update create
+
 ## Whether the connection's own schema has the table or view, or it is a
    temporary one. DuckDB ignores the case of names.
 private _is_own_table connection table_name:Text -> Boolean =
@@ -892,6 +907,7 @@ private _is_only_in_another_schema connection table_name:Text -> Boolean =
 private _resolve_table connection table = case table of
     _ : Text -> table
     _ : DB_Table ->
+        if Connection.check_on_connection connection table . not then Error.throw Different_Connections.Error
         names = table.table_name_schema
         if names.is_nothing then Error.throw (Illegal_Argument.Error "Cannot use a non-trivial DB_Table to select table.")
         if names.length == 2 && names.first != connection.schema then Error.throw (Illegal_Argument.Error "Cannot use a DB_Table from a different schema to select table.")

@@ -17,6 +17,8 @@ from project.Dialects.Dialect import Dialect, Temp_Table_Style
 from project.Errors import Unsupported_Database_Operation
 from project.Internal.IR.Operation_Metadata import Row_Number_Metadata
 
+polyglot java import org.enso.database.RawSQL
+
 type Dialect_Operations
 
     ## ---
@@ -138,7 +140,7 @@ type SQL_Generator
                 prepared_statement : SQL_Statement ->
                     SQL_Builder.from_fragments prepared_statement.fragments
                 raw_code : Text ->
-                    SQL_Builder.code raw_code
+                    SQL_Builder.code (RawSQL.asSubquery raw_code)
             subquery.marked_as_user_sql.paren ++ alias dialect as_name
         SQL_IR_From_Part.Literal_Values vecs column_names as_name ->
             Runtime.assert (vecs.length == column_names.length) "Vectors and column names must have the same length"
