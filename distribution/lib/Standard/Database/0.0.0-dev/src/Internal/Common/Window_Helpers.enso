@@ -71,7 +71,14 @@ _children (expression : Any) -> Vector = case expression of
    private: true
    ---
 has_window (expression : Any) -> Boolean =
-    is_window expression || (_children expression . any has_window)
+    ## A loop, and no recursion: a condition on many columns is a deep tree, and
+       every `filter` and `set` asks this.
+    go pending = case pending of
+        List.Nil -> False
+        List.Cons node rest ->
+            if is_window node then True else
+                @Tail_Call go (_children node . fold rest tail-> child-> List.Cons child tail)
+    go (List.Cons expression List.Nil)
 
 ## The windows inside another window that themselves hold none.
 _inner_windows (expression : Any) (inside : Boolean) -> Vector =
@@ -115,9 +122,14 @@ _without_window_lets (expression : Any) -> Any =
    limit goes into the subquery as well. Returns the columns and the context to
    generate.
 lower_nested (given : Vector) (context : SQL_IR_Source) (depth : Integer = 0) -> Pair =
+    ## Most queries have no window: nothing below walks their expressions.
+    if given.any (pair-> has_window pair.second) . not then Pair.new given context else
+        _lower_windows given context depth
+
+_lower_windows (given : Vector) (context : SQL_IR_Source) (depth : Integer) -> Pair =
     columns = given.map pair-> Pair.new pair.first (_without_window_lets pair.second)
     inner = columns.flat_map pair-> _inner_windows pair.second False
-    limited = Nothing != context.limit && columns.any (pair-> has_window pair.second)
+    limited = Nothing != context.limit
     if inner.is_empty && limited.not then Pair.new columns context else
         helpers = inner.distinct
         expressions = columns.map .second
