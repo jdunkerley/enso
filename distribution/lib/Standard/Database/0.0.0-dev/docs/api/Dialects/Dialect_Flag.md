@@ -1,6 +1,7 @@
 ## Enso Signatures 1.0
 ## module Standard.Database.Dialects.Dialect_Flag
 - type Dialect_Flag
+    - Aggregates_Follow_Table_Order
     - Allows_Mixed_Type_Comparisons
     - Case_Insensitive_Ordering_By_Default
     - Case_Sensitive_Text_Comparison
