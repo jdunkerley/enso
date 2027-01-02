@@ -81,10 +81,15 @@ add_specs suite_builder =
         group_builder.specify "should read what the in-memory table reads" <|
             check type values = Test.with_clue type.to_display_text+" " <|
                 texts values . parse type . to_vector . should_equal (Column.from_vector "X" values . parse type . to_vector)
-            check Value_Type.Integer ["12", "-7", "+5", "007", "1,234", "12,345,678", " 8 ", Nothing]
+            check Value_Type.Integer ["12", "-7", "+5", "007", "1,234", "12,345,678", " 8 ", '12\r', '\u2003-3\u3000', Nothing]
             check Value_Type.Float ["12", "-7.5", "1,234.25", ".5", "Infinity", Nothing]
-            check Value_Type.Boolean ["True", "true", "FALSE", Nothing]
+            check Value_Type.Boolean ["True", 'true\r\n', "FALSE", Nothing]
             check Value_Type.Date ["2024-02-29", "1999-12-31", Nothing]
+
+        group_builder.specify "should read the numbers that it writes itself" <|
+            floats = Table.new [["X", [Number.positive_infinity, Number.negative_infinity, 1.5, 10.0^300, Nothing]]] . select_into_database_table (Database.connect DuckDB.In_Memory) "floats" primary_key=[] . at "X"
+            floats.cast Value_Type.Char . parse Value_Type.Float . to_vector . should_equal [Number.positive_infinity, Number.negative_infinity, 1.5, 10.0^300, Nothing]
+            texts ["nan", "NaN"] . parse Value_Type.Float . is_nan . to_vector . should_equal [True, True]
 
         group_builder.specify "should not read what the in-memory table does not read" <|
             check type values = values.each value-> Test.with_clue type.to_display_text+" "+value.pretty+" " <|
