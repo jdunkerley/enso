@@ -324,6 +324,18 @@ object ProgramExecutionSupport {
             "Executing instrumented call in function {}",
             callInfo.functionPointer().functionName()
           )
+          val hasOtherArguments = EnteredCall.enter(
+            contextId,
+            item.expressionId,
+            executionFrame.cache,
+            InstrumentFrame(
+              Api.StackItem.LocalCall(item.expressionId),
+              item.cache,
+              item.syncState
+            ),
+            isShown = tail.isEmpty
+          )
+          if (hasOtherArguments && tail.isEmpty) callSamples.argumentsChanged()
           val executionFrame =
             ExecutionFrame(
               ExecutionItem.CallData(item.expressionId, callInfo.ref()),

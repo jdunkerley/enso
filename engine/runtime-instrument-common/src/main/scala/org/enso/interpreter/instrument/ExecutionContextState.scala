@@ -1,5 +1,6 @@
 package org.enso.interpreter.instrument
 
+import org.enso.interpreter.instrument.job.EnteredCall
 import org.enso.interpreter.service.CallSampleGuard
 import org.enso.polyglot.debugger.IdExecutionService.SamplingSession
 import org.enso.polyglot.runtime.Runtime.Api
@@ -22,6 +23,12 @@ case class ExecutionContextState(
     * [A Node Is Run Once In Its Own Environment] in ExpressionExecutionState).
     */
   var lastInterrupt: Long = 0
+
+  /** The call that each entered function was last run with, by the cache of its
+    * frame.
+    */
+  val entered: java.util.Map[RuntimeCache, EnteredCall] =
+    new java.util.WeakHashMap()
 
   /** The selected calls (function frames): a parameter of the context,
     * written only by `SetCallSamplesCmd`, kept until the context goes.

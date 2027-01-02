@@ -381,6 +381,14 @@ final private[job] class CallSamplesOfRun(
       }
     }
 
+  /** The shown function is run with other arguments than those that the samples were
+    * made with: nothing is sent again.
+    */
+  def argumentsChanged(): Unit = {
+    ctx.contextManager.dropStoredSamples(contextId, params.selections.keySet)
+    replay = Map()
+  }
+
   /** The preparation failed: the run goes on unsampled and answers every
     * selection `notEvaluated`, after every selected host is invalidated as
     * far as that is possible, so the next run counts them again (Note
