@@ -61,6 +61,26 @@ add_specs suite_builder =
             Value_Type_Helpers.reconcile_types Value_Type.Boolean Value_Type.Byte . should_equal Value_Type.Mixed
             Value_Type_Helpers.reconcile_types (Value_Type.Float Bits.Bits_32) Value_Type.Boolean . should_equal Value_Type.Mixed
 
+        group_builder.specify "should find the same common type of several types in any order" <|
+            whole = Value_Type.Integer Bits.Bits_64
+            small = Value_Type.Decimal 6 2
+            exact = Value_Type.Decimal 38 20
+            permutations = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]
+            check types expected strict=True = permutations.each order->
+                ordered = order.map i-> types.at i
+                Test.with_clue ordered.to_text+": " <|
+                    Value_Type_Helpers.find_common_type ordered strict . should_equal expected
+            # No place is lost, and there is no more room for a larger whole number.
+            check [whole, small, exact] exact
+            check [whole, small, Value_Type.Byte] (Value_Type.Decimal 21 2)
+            # These two decimals do not both fit into one.
+            check [whole, Value_Type.Decimal 38 0, exact] Value_Type.Decimal
+            check [whole, small, Value_Type.Float] Value_Type.Float
+            check [whole, small, Value_Type.Null] (Value_Type.Decimal 21 2)
+            check [whole, small, Value_Type.Char] Nothing
+            check [whole, small, Value_Type.Char] Value_Type.Mixed strict=False
+            check [whole, small, Value_Type.Mixed] Value_Type.Mixed
+
         group_builder.specify "should be able to convert Boolean to and from BooleanType" <|
             boolean = Storage.closest_storage_type Value_Type.Boolean
             boolean.typeChar . should_equal "B"

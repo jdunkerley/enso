@@ -169,8 +169,12 @@ type Reshape_Source
         naming
 
     ## The table that selects `columns` from `context`, in the order of `orders`.
+       The user may have chosen the names of `columns`, so those of `orders` make
+       way: the query would be ordered by the user's column otherwise.
     result self (context : SQL_IR_Source) (columns : Vector Internal_Column) (orders : Vector Internal_Column) =
-        setup = context.as_subquery self.table.name [columns, orders]
+        naming = self.inner_names (columns.map .name)
+        hidden_orders = orders.map column-> column.rename (naming.make_unique column.name)
+        setup = context.as_subquery self.table.name [columns, hidden_orders]
         ordered = SQL_IR_Source.for_subquery setup.subquery . set_orders <|
             setup.new_columns.second.map column-> Order_Descriptor.Value column.expression Sort_Direction.Ascending
         DB_Table.new self.table.name self.connection setup.new_columns.first ordered
@@ -379,7 +383,7 @@ private _unpivot source keys others new_names problem_builder =
     dialect = connection.dialect
     mapping = connection.type_mapping
     table_naming = connection.base_connection.table_naming_helper.create_unique_name_strategy
-    table_naming.mark_used source.table.name
+    table_naming.mark_used [source.table.name]
     numbers = DB_Table_Module.make_literal_table connection [0.up_to others.length . to_vector] ["i"] (table_naming.make_unique "columns")
     number = numbers.internal_columns.first
     context = SQL_IR_Source.for_subquery <|

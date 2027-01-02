@@ -160,7 +160,7 @@ type Postgres_Dialect
     prepare_distinct self table key_columns case_sensitivity problem_builder =
         table_connection = Internals_Access.get_connection table
         table_name_deduplicator = table_connection.base_connection.table_naming_helper.create_unique_name_strategy
-        table_name_deduplicator.mark_used table.name
+        table_name_deduplicator.mark_used [table.name]
         inner_table_alias = table_name_deduplicator.make_unique table.name+"_inner"
 
         ## See Note [DISTINCT ON Needs Its Ordering At Its Own Level]: the

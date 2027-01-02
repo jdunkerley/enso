@@ -96,6 +96,17 @@ private add_cross_tab_specs suite_builder setup =
             names 125 . cross_tab [] "N" [..Count, ..Maximum "N"] . column_count . should_equal 250
             names 126 . cross_tab [] "N" [..Count, ..Maximum "N"] . should_fail_with Illegal_Argument
 
+        group_builder.specify "keeps the order of the rows, whatever the columns are called" <|
+            # Names that the query uses itself, as keys and as names from the data.
+            table = setup.table_builder [["row_order", ["c", "a", "b"]], ["cell", ["x", "y", "z"]], ["kind", ["row_order", "value", "cell 1"]], ["value", [1, 2, 3]]]
+            pivot = table.sort [..Name "value" ..Descending] . cross_tab ["row_order"] "kind" (..Sum "value")
+            pivot.column_names . should_equal ["row_order", "cell 1", "value", "row_order 1"]
+            pivot.at "row_order" . to_vector . should_equal ["b", "a", "c"]
+            pivot.at "row_order 1" . to_vector . should_equal [Nothing, Nothing, 1]
+            by_cell = table.sort [..Name "value" ..Descending] . cross_tab ["cell"] "kind" (..Sum "value")
+            by_cell.at "cell" . to_vector . should_equal ["z", "y", "x"]
+            by_cell.at "row_order" . to_vector . should_equal [Nothing, Nothing, 1]
+
         group_builder.specify "takes an aggregate in the user's own SQL" <|
             table = setup.table_builder [["G", ["a", "a", "b"]], ["K", ["x", "y", "x"]], ["V", [1, 2, 3]]] . sort "V"
             pivot = table.cross_tab "G" "K" [..SQL "SUM" ["V"], ..Count]
@@ -120,6 +131,26 @@ private add_transpose_specs suite_builder setup =
             warning.to_display_text . should_contain "converted to text"
             result.at "Value" . value_type . is_text . should_be_true
             result.at "Value" . to_vector . should_equal ["x", "True", "7", Nothing, "False", "8"]
+
+        group_builder.specify "keeps the order of the rows, whatever the new columns are called" <|
+            # Names that the query uses itself.
+            table = setup.table_builder [["id", [1, 2, 3]], ["i", ["c", "a", "b"]], ["j", ["z", "y", "x"]]] . sort [..Name "id" ..Descending]
+            [["row_order", "column_order"], ["column_order", "row_order"], ["i", "ROW_ORDER"]].each names-> Test.with_clue names.to_text+": " <|
+                rows = table.transpose "id" names.first names.second
+                rows.column_names . should_equal ["id"]+names
+                rows.at "id" . to_vector . should_equal [3, 3, 2, 2, 1, 1]
+                rows.at names.first . to_vector . should_equal ["i", "j", "i", "j", "i", "j"]
+                rows.at names.second . to_vector . should_equal ["b", "x", "a", "y", "c", "z"]
+                no_values = table.select_columns ["id"] . transpose "id" names.first names.second
+                no_values.at "id" . to_vector . should_equal [3, 2, 1]
+
+        group_builder.specify "works for a table with any name" <|
+            # The query uses this name itself, for the numbers of the columns.
+            source = Table.new [["id", [1, 2]], ["i", [10, 20]], ["j", [30, 40]]]
+            table = setup.default_connection.get.create_literal_table source "columns"
+            rows = table.sort "id" . transpose "id"
+            rows.at "Name" . to_vector . should_equal ["i", "j", "i", "j"]
+            rows.at "Value" . to_vector . should_equal [10, 30, 20, 40]
 
         if setup.flagged ..Supports_Decimal_Type then group_builder.specify "rounds no decimal without saying so" <|
             number = "0.12345678901234567891"
