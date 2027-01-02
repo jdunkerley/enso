@@ -362,11 +362,11 @@ aggregates =
         cases.table "concatenate, sorted by a value" (t-> t.sort [..Name "f" ..Descending, ..Name "id"] . aggregate ["g"] on_problems=..Report_Error [..Concatenate "t" separator=","])
         cases.table "concatenate beside a median" (t-> t.sort "id" . aggregate ["g"] on_problems=..Report_Error [..Concatenate "t" separator=",", ..Median "i"])
         cases.table "first and last of ties" (t-> t.sort [..Name "id" ..Descending] . aggregate ["g"] on_problems=..Report_Error [..First "id" order_by="h" as="first", ..Last "id" order_by="h" as="last"])
-        cases.table "first, empty values kept" (t-> aggregate ["g"] on_problems=..Report_Error [..First "i" ignore_nothing=False order_by="i"])
+        cases.table "first, empty values kept" (t-> t.aggregate ["g"] on_problems=..Report_Error [..First "i" ignore_nothing=False order_by="i"])
         cases.table "mode of texts in a sorted table" (t-> t.sort [..Name "id" ..Descending] . aggregate ["g"] on_problems=..Report_Error [..Mode "t", ..Mode "i"])
         cases.table "shortest and longest of ties" (t-> t.sort [..Name "id" ..Descending] . aggregate [] on_problems=..Report_Error [..Shortest "t", ..Longest "t"])
-        cases.table "count distinct rows in groups" (t-> aggregate ["h"] on_problems=..Report_Error [..Count_Distinct ["g", "i"], ..Count_Distinct ["g", "i"] ignore_nothing=True as="present"])
-        cases.table "median and percentiles of all rows" (t-> aggregate [] on_problems=..Report_Error [..Median "f", ..Percentile 0.9 "i", ..Percentile 0 "i" as="least", ..Percentile 1 "i" as="most"])
+        cases.table "count distinct rows in groups" (t-> t.aggregate ["h"] on_problems=..Report_Error [..Count_Distinct ["g", "i"], ..Count_Distinct ["g", "i"] ignore_nothing=True as="present"])
+        cases.table "median and percentiles of all rows" (t-> t.aggregate [] on_problems=..Report_Error [..Median "f", ..Percentile 0.9 "i", ..Percentile 0 "i" as="least", ..Percentile 1 "i" as="most"])
         cases.table "values of no rows" (t-> t.filter "i" (..Greater 100) . aggregate [] on_problems=..Report_Error [..Median "i", ..Mode "i" as="mode", ..Count_Distinct ["g", "h"], ..First "i" order_by="id"])
     [counts, statistics, values]
 

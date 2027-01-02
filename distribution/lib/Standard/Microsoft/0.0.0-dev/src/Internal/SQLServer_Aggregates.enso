@@ -178,11 +178,11 @@ private _own_order table =
 
 
 ## The columns that `Mode` of one column orders its rows by.
-private type Mode_Columns
-    private Value count last position
+type Mode_Columns
+    Value count last position
 
-private type Prepared
-    private Value table key_columns aggregates mode_columns row_order
+type Prepared
+    Value table key_columns aggregates mode_columns row_order
 
 ## `Mode` takes the most frequent value, and of several the one that got there
    first. So each row needs how often its value appears in its group, and the
