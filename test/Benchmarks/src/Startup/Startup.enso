@@ -21,7 +21,7 @@ type Data
 
     startup self args =
         exe = self.enso_bin
-        result = Process.run exe.path args
+        result = Process.run exe.path args write_operation=False
         case result.exit_code of
             Exit_Code.Failure code ->
                 IO.println "Exit code: "+code.to_text
