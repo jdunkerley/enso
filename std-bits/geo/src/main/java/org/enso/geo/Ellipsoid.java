@@ -21,15 +21,27 @@ final class Ellipsoid {
   }
 
   /**
-   * Whether two places are opposite points of the earth, but for rounding. There is no single
-   * shortest line between such places. At a pole, every longitude is the same place.
+   * Whether there is more than one shortest line between two places. They are opposite points of
+   * the earth then, or nearly: as the earth is flattened, two places on the equator have two such
+   * lines from 179.4 degrees on, one over the north and one over the south.
+   *
+   * <p>On a flattened ellipsoid this needs opposite latitudes, and GeographicLib's rule is that the
+   * line is single if its directions at both ends are the same.
    */
-  static boolean areOpposite(double lon1, double lat1, double lon2, double lat2) {
+  static boolean haveManyShortestLines(double lon1, double lat1, double lon2, double lat2) {
     if (Math.abs(lat1 + lat2) > Places.TOLERANCE) {
       return false;
     }
-    double turn = Math.IEEEremainder(lon2 - lon1 - 180, 360);
-    return Math.abs(turn) * Math.cos(Math.toRadians(lat1)) <= Places.TOLERANCE;
+    double fromOpposite = Math.abs(Math.IEEEremainder(lon2 - lon1 - 180, 360));
+    // At a pole, every longitude is the same place.
+    if (fromOpposite * Math.cos(Math.toRadians(lat1)) <= Places.TOLERANCE) {
+      return true;
+    }
+    if (fromOpposite > 1) {
+      return false;
+    }
+    var line = EARTH.Inverse(lat1, lon1, -lat1, lon2, GeodesicMask.AZIMUTH);
+    return Math.abs(Math.IEEEremainder(line.azi1 - line.azi2, 360)) > 1e-6;
   }
 
   /** The length of the lines; a polygon has none. */
