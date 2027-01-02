@@ -294,16 +294,14 @@ async function mockUnneededUrls(page: Page) {
 
     return Promise.all([
       page.route('https://cdn.enso.org/**', empty),
+      // The Geo Map's background: no test reaches the real server; `geoMap.spec.ts` fakes it.
+      page.route('https://tiles.openfreemap.org/**', (route) => route.abort()),
       page.route('https://www.google-analytics.com/**', empty),
       page.route('https://www.googletagmanager.com/gtag/js*', async (route) => {
         await route.fulfill({ contentType: 'text/javascript', body: 'export {};' })
       }),
 
       page.route('https://*.ingest.sentry.io/api/*/envelope/*', empty),
-      page.route(
-        'https://api.mapbox.com/mapbox-gl-js/*/mapbox-gl.css',
-        fulfillWith({ contentType: 'text/css', body: '' }),
-      ),
       page.route(
         'https://fonts.googleapis.com/css2*',
         fulfillWith({ contentType: 'text/css', body: '' }),
