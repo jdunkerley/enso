@@ -164,7 +164,7 @@ type JDBC_Connection
         if Context.Output.is_enabled || In_Transaction.is_in_transaction then action else
             self.with_connection related_query=sql java_connection->
                 # Not in the transaction: DuckDB loads an extension here, and a
-                  rollback could undo that.
+                # rollback could undo that.
                 self.before_statement java_connection sql
                 Transaction.runRolledBack java_connection transaction->
                     result = In_Transaction.mark_running_in_transaction action

@@ -329,8 +329,8 @@ public class TransactionTest {
   }
 
   /**
-   * The SQLite connection, with {@code refusedCall} throwing {@code refusal}. Its calls are recorded,
-   * but for those that only ask something and are answered.
+   * The SQLite connection, with {@code refusedCall} throwing {@code refusal}. Its calls are
+   * recorded, but for those that only ask something and are answered.
    */
   private Connection refusing(String refusedCall, Throwable refusal) {
     return proxy(
