@@ -79,6 +79,42 @@ add_specs suite_builder = suite_builder.group "Spatial functions in memory" grou
         [(_.st_area "g"), (_.st_centroid "g"), (_.st_longitude "g" ..Maximum)].each calculate->
             Problems.assume_no_problems (calculate (shapes [box]))
 
+    group_builder.specify "an edge between opposite points of the earth gives Nothing, and a warning" <|
+        shapes texts = Table.new [["w", texts]] . st_from_wkt "w" "g"
+        box = "POLYGON ((0 0, 10 0, 10 10, 0 10, 0 0))"
+        long_box = "POLYGON ((-170 0, 170 0, 170 10, -170 10, -170 0))"
+        world = "POLYGON ((-180 -90, 180 -90, 180 90, -180 90, -180 -90))"
+        half = "POLYGON ((0 0, 180 0, 180 10, 0 10, 0 0))"
+        # A hole counts too.
+        hole = "POLYGON ((-10 -20, 175 -20, 175 20, -10 20, -10 -20), (-5 -10, 170 -10, 175 10, -5 -10))"
+        mixed = shapes [box, world, Nothing, half, hole]
+        [(_.st_area "g" "r"), (_.st_perimeter "g" "r")].each measure->
+            r = measure mixed
+            r.at "r" . to_vector . map .is_nothing . should_equal [False, True, True, True, True]
+            r.at "r" . to_vector . first . should_equal ((measure (shapes [box])).at "r" . to_vector . first)
+            Problems.expect_only_warning (Wide_Geometry.Opposite_Ends "g" 3 1) r
+        # An edge that is only wide keeps its number, and both are told.
+        both = (shapes [long_box, half]).st_area "g" "r"
+        both.at "r" . to_vector . map .is_nothing . should_equal [False, True]
+        Problems.expect_warning (Wide_Geometry.Edge "g" 1 0) both
+        Problems.expect_warning (Wide_Geometry.Opposite_Ends "g" 1 1) both
+
+        length line = (shapes [line]).st_length "g" "r"
+        opposite = ["0 0, 180 0", "-90 0, 90 0", "-0.1276 51.5072, 179.8724 -51.5072", "10 90, 10 -90", "10 90, 47 -90", "0 0, 179.99999999999997 0", "1 1, 2 2, -178 -2, 5 5"]
+        opposite.each points-> Test.with_clue (points+": ") <|
+            r = length "LINESTRING ("+points+")"
+            r.at "r" . to_vector . should_equal [Nothing]
+            Problems.expect_only_warning (Wide_Geometry.Opposite_Ends "g" 1 0) r
+        # Nearly opposite, along a pole, and over one.
+        ["0 0, 179.9999 0", "0 1, 179.9999 -1", "0 90, 179 90", "0 80, 180 80", "0 10, 180 -10.0001"].each points-> Test.with_clue (points+": ") <|
+            length "LINESTRING ("+points+")" . at "r" . to_vector . first . is_nothing . should_be_false
+
+        # The distance is the same over each of the shortest lines.
+        points = Table.new [["x1", [0, 10]], ["y1", [0, 90]], ["x2", [180, 47]], ["y2", [0, -90]]] . st_point "x1" "y1" "a" . st_point "x2" "y2" "b"
+        distances = points.st_distance "a" "b" "d"
+        distances.at "d" . to_vector . each d-> d.should_equal 20003931.4586 epsilon=0.001
+        Problems.assume_no_problems distances
+
     group_builder.specify "a column of another table needs as many rows" <|
         points = cities.st_point "lon" "lat" as="place"
         shorter = points.take 1 . at "place"

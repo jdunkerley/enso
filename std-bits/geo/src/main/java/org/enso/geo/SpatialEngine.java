@@ -7,7 +7,6 @@ import java.util.concurrent.atomic.LongAdder;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.LongFunction;
-import java.util.function.Predicate;
 import java.util.function.ToDoubleFunction;
 import java.util.stream.IntStream;
 import org.enso.base.ProgressReporter;
@@ -45,45 +44,61 @@ public final class SpatialEngine {
 
   /**
    * @param storage the new column
-   * @param wideRows how many rows have a shape that is so wide that the result may surprise
-   * @param firstWideRow the first of them
+   * @param wide the rows with a shape that is so wide that the result may surprise
+   * @param opposite the rows with an edge between opposite points of the earth, which give Nothing
    */
-  public record Result(ColumnStorage<?> storage, long wideRows, long firstWideRow) {}
+  public record Result(ColumnStorage<?> storage, Rows wide, Rows opposite) {}
 
-  private static final class WideRows {
+  /** How many rows something was found in, and the first of them. */
+  public static final class Rows {
     private final LongAdder count = new LongAdder();
     private final LongAccumulator first = new LongAccumulator(Math::min, Long.MAX_VALUE);
 
-    void add(long row) {
+    private void add(long row) {
       count.increment();
       first.accumulate(row);
     }
 
-    Result with(ColumnStorage<?> storage) {
-      return new Result(storage, count.sum(), first.get());
+    public long count() {
+      return count.sum();
     }
+
+    public long first() {
+      return first.get();
+    }
+  }
+
+  /** What a shape in longitude and latitude means for a calculation. */
+  private enum Width {
+    NORMAL,
+    /** The result may surprise. */
+    WIDE,
+    /** There is no result. */
+    OPPOSITE
   }
 
   public static Result distance(Column from, Column to, double unit) {
     var left = geometries(from);
     var right = geometries(to);
-    return new WideRows()
-        .with(
-            doubles(
-                "st_distance",
-                left.getSize(),
-                row -> {
-                  var a = left.getItemBoxed(row);
-                  var b = right.getItemBoxed(row);
-                  if (a == null || b == null) {
-                    return null;
-                  }
-                  checkPoint(row, from, a);
-                  checkPoint(row, to, b);
-                  return a.isEmpty() || b.isEmpty()
-                      ? null
-                      : Ellipsoid.distance(a.getX(), a.getY(), b.getX(), b.getY()) / unit;
-                }));
+    // Between opposite points there are many shortest lines, all of one length.
+    return new Result(
+        doubles(
+            "st_distance",
+            left.getSize(),
+            row -> {
+              var a = left.getItemBoxed(row);
+              var b = right.getItemBoxed(row);
+              if (a == null || b == null) {
+                return null;
+              }
+              checkPoint(row, from, a);
+              checkPoint(row, to, b);
+              return a.isEmpty() || b.isEmpty()
+                  ? null
+                  : Ellipsoid.distance(a.getX(), a.getY(), b.getX(), b.getY()) / unit;
+            }),
+        new Rows(),
+        new Rows());
   }
 
   private static void checkPoint(long row, Column column, Geometry geometry) {
@@ -101,7 +116,7 @@ public final class SpatialEngine {
     return measure(
         "st_length",
         column,
-        SpatialEngine::hasWideEdge,
+        SpatialEngine::widthOfEdges,
         geometry -> Ellipsoid.length(geometry) / unit,
         (row, geometry) -> {
           if (geometry.getKind().endsWith("POINT")) {
@@ -120,24 +135,27 @@ public final class SpatialEngine {
     return measure(
         "st_perimeter",
         column,
-        SpatialEngine::hasWideEdge,
+        SpatialEngine::widthOfEdges,
         geometry -> Ellipsoid.perimeter(geometry) / unit);
   }
 
   public static Result area(Column column, double unit) {
     return measure(
-        "st_area", column, SpatialEngine::hasWideEdge, geometry -> Ellipsoid.area(geometry) / unit);
+        "st_area",
+        column,
+        SpatialEngine::widthOfEdges,
+        geometry -> Ellipsoid.area(geometry) / unit);
   }
 
   /** The longitude of the middle, as in `ST_X(ST_Centroid(…))`. */
   public static Result longitude(Column column) {
     return measure(
-        "st_longitude", column, SpatialEngine::isWide, geometry -> middle(geometry).getX());
+        "st_longitude", column, SpatialEngine::widthOfShape, geometry -> middle(geometry).getX());
   }
 
   public static Result latitude(Column column) {
     return measure(
-        "st_latitude", column, SpatialEngine::isWide, geometry -> middle(geometry).getY());
+        "st_latitude", column, SpatialEngine::widthOfShape, geometry -> middle(geometry).getY());
   }
 
   private static org.locationtech.jts.geom.Coordinate middle(
@@ -168,7 +186,7 @@ public final class SpatialEngine {
     return measure(
         name,
         column,
-        geometry -> false,
+        geometry -> Width.NORMAL,
         geometry -> {
           var box = geometry.getEnvelopeInternal();
           return box.isNull() ? Double.NaN : bound.applyAsDouble(box);
@@ -184,14 +202,24 @@ public final class SpatialEngine {
     return change("st_extent", column, org.locationtech.jts.geom.Geometry::getEnvelope);
   }
 
-  /** Whether an edge spans half the earth or more: it is measured the other way round. */
-  private static boolean hasWideEdge(org.locationtech.jts.geom.Geometry geometry) {
-    return JtsGeometries.maximumEdgeWidth(geometry) >= 180;
+  /** An edge that spans half the earth or more is measured the other way round. */
+  private static Width widthOfEdges(org.locationtech.jts.geom.Geometry geometry) {
+    var widest = new Width[] {Width.NORMAL};
+    JtsGeometries.forEachEdge(
+        geometry,
+        (x1, y1, x2, y2) -> {
+          if (Ellipsoid.areOpposite(x1, y1, x2, y2)) {
+            widest[0] = Width.OPPOSITE;
+          } else if (widest[0] == Width.NORMAL && Math.abs(x2 - x1) >= 180) {
+            widest[0] = Width.WIDE;
+          }
+        });
+    return widest[0];
   }
 
-  /** Whether the flat map, on which middles and boxes are calculated, can mislead. */
-  private static boolean isWide(org.locationtech.jts.geom.Geometry geometry) {
-    return geometry.getEnvelopeInternal().getWidth() > 180;
+  /** The flat map, on which middles and boxes are calculated, can mislead. */
+  private static Width widthOfShape(org.locationtech.jts.geom.Geometry geometry) {
+    return geometry.getEnvelopeInternal().getWidth() > 180 ? Width.WIDE : Width.NORMAL;
   }
 
   public static ColumnStorage<?> fromWkt(Column column, int crs) {
@@ -324,21 +352,22 @@ public final class SpatialEngine {
   private static Result measure(
       String name,
       Column column,
-      Predicate<org.locationtech.jts.geom.Geometry> isWide,
+      Function<org.locationtech.jts.geom.Geometry, Width> width,
       ToDoubleFunction<org.locationtech.jts.geom.Geometry> measure) {
-    return measure(name, column, isWide, measure, (row, geometry) -> {});
+    return measure(name, column, width, measure, (row, geometry) -> {});
   }
 
   private static Result measure(
       String name,
       Column column,
-      Predicate<org.locationtech.jts.geom.Geometry> isWide,
+      Function<org.locationtech.jts.geom.Geometry, Width> width,
       ToDoubleFunction<org.locationtech.jts.geom.Geometry> measure,
       RowCheck check) {
     var storage = geometries(column);
-    var wide = new WideRows();
+    var wide = new Rows();
+    var opposite = new Rows();
     boolean inDegrees = isInDegrees(storage);
-    return wide.with(
+    var numbers =
         doubles(
             name,
             storage.getSize(),
@@ -349,11 +378,17 @@ public final class SpatialEngine {
               }
               check.check(row, geometry);
               var shape = JtsGeometries.toJts(geometry);
-              if (inDegrees && isWide.test(shape)) {
-                wide.add(row);
+              switch (inDegrees ? width.apply(shape) : Width.NORMAL) {
+                case NORMAL -> {}
+                case WIDE -> wide.add(row);
+                case OPPOSITE -> {
+                  opposite.add(row);
+                  return null;
+                }
               }
               return measure.applyAsDouble(shape);
-            }));
+            });
+    return new Result(numbers, wide, opposite);
   }
 
   private static boolean isInDegrees(ColumnStorage<Geometry> storage) {
@@ -367,7 +402,7 @@ public final class SpatialEngine {
       Function<org.locationtech.jts.geom.Geometry, org.locationtech.jts.geom.Geometry> function) {
     var storage = geometries(column);
     var type = (GeometryType) StorageType.ofStorage(storage);
-    var wide = new WideRows();
+    var wide = new Rows();
     boolean inDegrees = isInDegrees(storage);
     var builder = Builder.getForGeometry(type, storage.getSize());
     forEachRow(
@@ -379,13 +414,13 @@ public final class SpatialEngine {
             return null;
           }
           var shape = JtsGeometries.toJts(geometry);
-          if (inDegrees && isWide(shape)) {
+          if (inDegrees && widthOfShape(shape) == Width.WIDE) {
             wide.add(row);
           }
           return JtsGeometries.fromJts(function.apply(shape), type.crs());
         },
         builder::append);
-    return wide.with(builder.seal());
+    return new Result(builder.seal(), wide, new Rows());
   }
 
   /** A column of numbers, in which null and NaN are Nothing. */
