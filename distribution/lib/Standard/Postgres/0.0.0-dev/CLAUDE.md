@@ -26,6 +26,15 @@ t = conn.query "my_table"
 result = t.read
 ```
 
+## Schemas
+
+`query` and `read` take `..Table_Name name schema` (their dropdown offers every
+schema's tables). A bare name is looked up on the connection's `search_path`.
+`create_table`, `select_into_database_table` and `bulk_load` write to the
+connection's schema: use `set_schema` for another. A name is taken for them when
+`search_path` already resolves it
+(`Dialect_Flag.Table_Names_Follow_Search_Path`).
+
 ## Spatial data
 
 With the PostGIS extension in the database (`CREATE EXTENSION postgis;`), a
