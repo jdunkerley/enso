@@ -198,6 +198,8 @@ export interface MockNodeState {
   height?: number
   /** The width given by the user. */
   width?: number
+  /** "Collapse Component": a long text in it is cut. */
+  isCollapsed?: boolean
   openCalls?: string[]
   sizes?: Pick<Ast.CachedAppearance, 'bareSize' | 'openSize'>
 }
@@ -217,7 +219,8 @@ function applyMockNodeStates(mod: Ast.MutableModule) {
     if (state && ast instanceof Ast.Assignment) lines.push([ast.expression.id, state])
   })
   for (const [id, state] of lines) {
-    const { position, visualization, argumentRows, height, width, openCalls, sizes } = state
+    const { position, visualization, argumentRows, height, width, isCollapsed, openCalls, sizes } =
+      state
     const expression = mod.get(id)
     const metadata = expression.mutableNodeMetadata()
     if (visualization) metadata.set('visualization', visualization)
@@ -228,6 +231,7 @@ function applyMockNodeStates(mod: Ast.MutableModule) {
         ...(width ? { w: width } : {}),
       })
     if (argumentRows) metadata.set('argumentRows', true)
+    if (isCollapsed) metadata.set('displayMode', 'collapsed')
     if (sizes) metadata.set('cachedAppearance', sizes)
     Ast.visitRecursive(expression, (ast) => {
       if (openCalls?.includes(ast.code()) && ast instanceof Ast.App)

@@ -10,11 +10,14 @@ import {
 } from '$/providers/openedProjects/widgetRegistry'
 import CodeMirrorWidgetBase from '@/components/GraphEditor/CodeMirrorWidgetBase.vue'
 import NodeWidget from '@/components/GraphEditor/NodeWidget.vue'
+import { useResizeObserver } from '@/composables/events'
+import { injectLineRoom } from '@/providers/lineRoom'
+import { injectListPopup } from '@/providers/listPopup'
 import { injectWidgetTree } from '@/providers/widgetTree'
 import { Ast } from '@/util/ast'
 import { useLanguageSupport } from '@/util/codemirror/language'
 import { Ok } from 'enso-common/src/utilities/data/result'
-import { computed, ref, useTemplateRef } from 'vue'
+import { computed, ref, useTemplateRef, watch, watchEffect } from 'vue'
 
 const baseEditor = useTemplateRef('baseEditor')
 const props = defineProps(widgetProps(widgetDefinition))
@@ -94,6 +97,39 @@ function onTextEdited(text: string) {
   editedTextIsMultiline.value = isTextMultiline(text)
 }
 
+/** How wide a text is drawn at most in a collapsed component, where the user gave it no more room. */
+const WIDTH = 300
+const WIDTH_EDITED = 400
+
+// What a pop-up draws is not on the line of the node.
+const lineRoom = injectListPopup(true) ? undefined : injectLineRoom(true)
+const textElement = useTemplateRef<HTMLElement>('textElement')
+/** How wide it may be drawn, when the user made the node wider. */
+const widthLimit = ref<number>()
+const fullWidth = ref(0)
+const contentSize = useResizeObserver(() => baseEditor.value?.contentElement)
+watch(
+  [contentSize, textElement, () => tree.expanded],
+  () => (fullWidth.value = textElement.value?.scrollWidth ?? 0),
+  { flush: 'post', immediate: true },
+)
+watchEffect((onCleanup) => {
+  if (!lineRoom || tree.expanded) return
+  onCleanup(
+    lineRoom.addText({
+      atLeast: WIDTH,
+      full: fullWidth,
+      limit: widthLimit,
+      measure: () => textElement.value?.offsetWidth ?? 0,
+      element: () => textElement.value,
+    }),
+  )
+})
+const widthStyle = computed(() => ({
+  '--text-width': `${widthLimit.value ?? WIDTH}px`,
+  '--text-width-edited': `${Math.max(widthLimit.value ?? 0, WIDTH_EDITED)}px`,
+}))
+
 function makeLiteralFromUserInput(value: string): Ast.Owned<Ast.MutableTextLiteral> {
   if (props.input.value instanceof Ast.TextLiteral) {
     const literal = Ast.copyIntoNewModule(props.input.value)
@@ -131,7 +167,12 @@ export const widgetDefinition = defineWidget(
     @pointerdown="onPointerDown"
     @click="onClick"
   >
-    <span class="textValue" :class="{ collapsed: !tree.expanded }">
+    <span
+      ref="textElement"
+      class="textValue"
+      :class="{ collapsed: !tree.expanded }"
+      :style="widthStyle"
+    >
       <NodeWidget v-if="openToken" :input="WidgetInput.FromAst(openToken)" class="delimiter open" />
       <CodeMirrorWidgetBase
         ref="baseEditor"
@@ -171,12 +212,12 @@ export const widgetDefinition = defineWidget(
   align-self: start;
   overflow-x: auto;
   &.collapsed {
-    max-width: 300px;
+    max-width: var(--text-width);
     &::-webkit-scrollbar {
       display: none;
     }
     &:focus-within {
-      max-width: 400px;
+      max-width: var(--text-width-edited);
     }
   }
 }

@@ -1,6 +1,7 @@
 /**
- * @file The lists of a node on one line, when the user made the node wider: how many items each draws.
- * The list that is first on the line gets the room first, then the next.
+ * @file What is cut on the line of a node, when the user made the node wider: how many items each list
+ * draws, and how much of a long text shows. What is first on the line gets the room first, then the
+ * next; a text that comes after a list, or is in one, gets what the lists leave.
  */
 import { ITEMS_ON_ONE_LINE, itemsDrawn } from '$/providers/openedProjects/graph/argumentRows'
 import { SELECTION_SETTLE_MS } from '$/providers/openedProjects/graph/sizesWithoutSelection'
@@ -16,6 +17,8 @@ export interface ListWidths {
   count: number | undefined
   /** Of the buttons of all items, as far as they take room on the line. */
   buttons: number
+  /** Count the item that holds this element, if one does, as narrower: a text in it has more room. */
+  withoutText?: (element: Node | null | undefined, width: number) => void
 }
 
 export interface LineList {
@@ -28,6 +31,19 @@ export interface LineList {
   /** `undefined` while it cannot be measured: an item in it is being dragged. */
   measure: () => ListWidths | undefined
   /** Where it is, to find which is first on the line. */
+  element: () => Node | null | undefined
+}
+
+/** A text on the line that is cut where it is long. */
+export interface LineText {
+  /** How wide it is drawn without more room; `full` where that is less. */
+  atLeast: number
+  /** How wide all of it is. */
+  full: Readonly<Ref<number>>
+  /** How wide it may be drawn: `undefined` when there is no more room than `atLeast`. */
+  limit: Ref<number | undefined>
+  /** How wide it is drawn now: while it is edited, more than its limit. */
+  measure: () => number
   element: () => Node | null | undefined
 }
 
@@ -64,6 +80,7 @@ const MAX_ADDED_AT_ONCE = 40
 /** See the file comment. The lists of the node register themselves with `add`. */
 export function useLineRoom(options: LineRoomOptions) {
   const lists = shallowReactive(new Set<LineList>())
+  const texts = shallowReactive(new Set<LineText>())
   /** The widths of items that had no room, to not try them again and again. */
   const known = new WeakMap<LineList, Map<string, number>>()
   const countWidths = new WeakMap<LineList, number>()
@@ -71,25 +88,61 @@ export function useLineRoom(options: LineRoomOptions) {
 
   const drawn = (list: LineList) => itemsDrawn(list.ids().length, list.limit.value)
 
-  function inOrder(): LineList[] {
-    return [...lists].sort((a, b) => {
+  function inOrder<T extends LineList | LineText>(parts: Iterable<T>): T[] {
+    return [...parts].sort((a, b) => {
       const [one, other] = [a.element(), b.element()]
       if (!one || !other) return 0
       return one.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1
     })
   }
+  const shortest = (text: LineText) => Math.min(text.atLeast, text.full.value)
+  /** Whether a text comes before every list, and so gets the room before them. */
+  function isBeforeLists(text: LineText): boolean {
+    const element = text.element()
+    return [...lists].every((list) => {
+      const other = list.element()
+      return (
+        !element ||
+        !other ||
+        (element.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+      )
+    })
+  }
+  /** Divide `room` among the texts, and return what is left of it. */
+  function giveTexts(texts: LineText[], room: number, limits: Map<LineText, number>): number {
+    for (const text of texts) {
+      const more = Math.floor(Math.min(text.full.value - shortest(text), room))
+      if (more <= 0) continue
+      // (All of a text has a fraction of a pixel that must not be cut.)
+      const isAll = text.full.value - shortest(text) - more < 1
+      limits.set(text, isAll ? Math.ceil(text.full.value) : shortest(text) + more)
+      room -= more
+    }
+    return room
+  }
 
   interface Measured {
-    /** What the node needs for what it draws now. */
+    /**
+     * What the node needs for the items it draws now, and for the texts before the lists; the other
+     * texts are counted as they are without more room.
+     */
     needed: number
     line: number
     lists: { list: LineList; widths: ListWidths }[]
+    /** What the texts are given so far. */
+    limits: Map<LineText, number>
   }
 
   /** `isOwn`: what changed since the last time are the limits set here. */
-  function measureAll(isOwn: boolean): Measured | undefined {
+  function measureAll(isOwn: boolean, given?: number): Measured | undefined {
     const width = options.measure()
-    const measured = inOrder().map((list) => ({ list, widths: list.measure() }))
+    const measured = inOrder(lists).map((list) => ({ list, widths: list.measure() }))
+    let addedByTexts = 0
+    for (const text of texts) {
+      const more = text.measure() - shortest(text)
+      addedByTexts += more
+      for (const { widths } of measured) widths?.withoutText?.(text.element(), more)
+    }
     const usable = measured.flatMap(({ list, widths }) =>
       widths && widths.items.length === drawn(list) ? [{ list, widths }] : [],
     )
@@ -104,8 +157,12 @@ export function useLineRoom(options: LineRoomOptions) {
       if (widths.count == null) added -= countWidths.get(list) ?? COUNT_WIDTH
     }
     // (The buttons come with the selection, or are drawn over the line: see `DraggableList`.)
-    const needed = selection.without(width - buttons, isOwn)
-    return { needed, line: needed - added, lists: usable }
+    const without = selection.without(width - buttons - addedByTexts, isOwn)
+    const line = without - added
+    const limits = new Map<LineText, number>()
+    const room = given == null ? 0 : Math.max(0, given - line)
+    const rest = giveTexts(inOrder([...texts].filter(isBeforeLists)), room, limits)
+    return { needed: without + room - rest, line, lists: usable, limits }
   }
 
   /** The most items with which the node is no wider than `width`; no fewer than it always draws. */
@@ -162,14 +219,15 @@ export function useLineRoom(options: LineRoomOptions) {
     lastWidth = width
     if (width == null) {
       for (const list of lists) list.limit.value = ITEMS_ON_ONE_LINE
+      for (const text of texts) text.limit.value = undefined
       await nextTick()
       // Only to know what the selection adds, for when it is given one.
-      if (lists.size > 0) measureAll(isChanged)
+      if (lists.size + texts.size > 0) measureAll(isChanged)
     } else
       for (let step = 0; step < MAX_STEPS; step++) {
         // Drawn and measured before the browser paints any of it.
         await nextTick()
-        last = measureAll(isChanged || step > 0)
+        last = measureAll(isChanged || step > 0, width)
         if (!last) return
         if (last.needed > width + EPS) {
           const list = takeAway(last, width)
@@ -178,6 +236,15 @@ export function useLineRoom(options: LineRoomOptions) {
         } else if (!addMore(last, width, full)) break
       }
     if (options.width() !== width) return
+    if (last && width != null) {
+      const { limits } = last
+      const others = inOrder([...texts].filter((text) => !limits.has(text)))
+      const room = Math.max(0, width - last.needed)
+      last.needed += room - giveTexts(others, room, limits)
+      for (const text of texts) text.limit.value = limits.get(text)
+      // Drawn so before the browser paints, as the items are.
+      await nextTick()
+    }
     // A node that never had a width has nothing to report.
     if (width == null && !isFitted) return
     isFitted = last != null
@@ -213,6 +280,7 @@ export function useLineRoom(options: LineRoomOptions) {
       options.measured(),
       options.isSelected(),
       ...Array.from(lists, (list) => list.ids().join()),
+      ...Array.from(texts, (text) => text.full.value),
     ],
     () => void fit(),
     { flush: 'post', immediate: true },
@@ -226,12 +294,21 @@ export function useLineRoom(options: LineRoomOptions) {
       lists.add(list)
       return () => void lists.delete(list)
     },
+    /** The same for a text that is cut where it is long. */
+    addText(text: LineText) {
+      texts.add(text)
+      return () => {
+        texts.delete(text)
+        text.limit.value = undefined
+      }
+    },
     /** Whether more could be seen on a wider node. */
-    canShowMore: computed(() =>
-      Array.from(lists).some((list) => {
-        const count = list.ids().length
-        return count > itemsDrawn(count, ITEMS_ON_ONE_LINE)
-      }),
+    canShowMore: computed(
+      () =>
+        Array.from(lists).some((list) => {
+          const count = list.ids().length
+          return count > itemsDrawn(count, ITEMS_ON_ONE_LINE)
+        }) || Array.from(texts).some((text) => text.full.value > text.atLeast + EPS),
     ),
     /** The items are drawn that there is room for. */
     settled: async () => void (await running),

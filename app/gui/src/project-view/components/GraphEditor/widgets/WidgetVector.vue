@@ -506,13 +506,16 @@ export const widgetDefinition = defineWidget(
     score: (props) =>
       props.input.dynamicConfig?.kind === 'Vector_Editor' ? Score.Perfect
       : props.input.dynamicConfig?.kind === 'SomeOfFunctionCalls' ? Score.Perfect
-      : props.input.dynamicConfig?.kind === 'Pending' ? Score.Mismatch
+      : props.input.dynamicConfig?.kind === 'Pending' && !isLong(props.input.value) ? Score.Mismatch
       : props.input.value instanceof Ast.Vector ? Score.Good
       : props.input.expectedType?.startsWith('Standard.Base.Data.Vector.Vector') ? Score.Good
       : Score.Mismatch,
   },
   import.meta.hot,
 )
+
+/** What is drawn in the meantime, for a list whose widget is still asked for, draws every item. */
+const isLong = (value: unknown) => value instanceof Ast.Vector && value.length > MAX_ITEM_ROWS
 
 const DEFAULT_ITEM = computed(() => Ast.Wildcard.new())
 </script>
