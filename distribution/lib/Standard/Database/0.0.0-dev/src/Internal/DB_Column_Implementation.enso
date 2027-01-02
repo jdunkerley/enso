@@ -41,6 +41,7 @@ import project.Internal.SQL_Type_Reference.SQL_Type_Reference
 import project.Internal.Type_Refinements.DB_Column_Refinements
 import project.SQL.SQL_Statement
 import project.SQL.SQL_Type
+import project.Internal.Common.Date_Forms
 from project.Errors import Implicit_DB_Table_Read, Integrity_Error, Unsupported_Database_Operation
 
 type DB_Column_Implementation
@@ -541,8 +542,9 @@ type DB_Column_Implementation
                 result.rename new_name
             _ : Array -> this_column.is_in (Vector.from_polyglot_array vector)
             column : Column -> if Helpers.check_connection this_column column . not then (Error.throw (Integrity_Error.Error "Column "+column.name)) else
-                in_subquery = SQL_IR_Statement.Select [Pair.new column.name (column:DB_Column).expression] (column:DB_Column).context
-                new_expr = SQL_IR_Expression.Operation "IS_IN_COLUMN" [this_column.expression, in_subquery]
+                compared = Date_Forms.align this_column.connection [Internal_Column.from this_column, Internal_Column.from (column:DB_Column)]
+                in_subquery = SQL_IR_Statement.Select [Pair.new column.name compared.second] (column:DB_Column).context
+                new_expr = SQL_IR_Expression.Operation "IS_IN_COLUMN" [compared.first, in_subquery]
                 # This mapping should never be imprecise, if there are errors we need to amend the implementation.
                 sql_type = this_column.connection.type_mapping.value_type_to_sql Value_Type.Boolean Problem_Behavior.Report_Error
                 new_type_ref = SQL_Type_Reference.from_constant sql_type . catch Inexact_Type_Coercion _->
@@ -691,7 +693,7 @@ make_op this_column op_kind operands new_name metadata=Nothing =
     dialect = this_column.connection.dialect
     adapted = prepared.if_not_error <|
         if dialect.flagged ..Stores_Date_Times_As_Text . not then [this_column.expression, prepared] else
-            dialect.adapt_date_operands this_column this_column.expression operands prepared
+            dialect.adapt_date_operands this_column this_column.expression op_kind operands prepared
     new_expr = SQL_IR_Expression.Operation op_kind ([adapted.first] + adapted.second) metadata
 
     mapping = this_column.connection.type_mapping

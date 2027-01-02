@@ -11,6 +11,7 @@
 private
 
 from Standard.Base import all
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 import Standard.Base.Errors.Illegal_State.Illegal_State
 
 from Standard.Table import Column, Value_Type
@@ -20,6 +21,7 @@ import Standard.Database.Internal.Base_Generator
 import Standard.Database.Internal.IR.Internal_Column.Internal_Column
 import Standard.Database.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
 import Standard.Database.Internal.SQL_Type_Reference.SQL_Type_Reference
+import Standard.Database.SQL.SQL_Builder
 import Standard.Database.SQL.SQL_Type
 
 import project.Errors.Date_Column_Not_Used
@@ -98,8 +100,10 @@ adapt_columns connection name:Text schema:Text columns:Vector text_type:SQL_Type
         table = quoted (Base_Generator.wrap_table_name dialect name schema)
         identifiers = declared.map column-> quoted (dialect.wrap_identifier column.first)
         kinds = declared.map column-> _declared_kind column.second
+        named = SQL_Builder.code "SELECT count(*) FROM pragma_table_list WHERE type = 'view' AND lower(name) = lower(" ++ SQL_Builder.interpolation name ++ ")"
+        is_view = connection.base_connection.read_statement named.build . at 0 . at 0 > 0
         results = connection.base_connection.jdbc_connection.with_connection java_connection->
-            Vector.from_polyglot_array (SQLiteDates.survey java_connection table identifiers kinds)
+            Vector.from_polyglot_array (SQLiteDates.survey java_connection table identifiers kinds is_view)
         results.if_not_error <|
             found = Dictionary.from_vector (declared.zip results column-> result-> [column.first, [column.second, result]])
             adapted = columns.map column-> case found.get column.first of
@@ -146,7 +150,32 @@ private _in_one_form expression:SQL_IR_Expression kind:Text -> SQL_IR_Expression
    given to the operation are written as local times too.
 
    It returns the expression of `this_column` and those of the operands.
-adapt_operands this_column this_expression operands:Vector expressions:Vector -> Vector =
+adapt_operands this_column this_expression op_kind:Text operands:Vector expressions:Vector -> Vector =
+    _check_no_text this_column op_kind operands . if_not_error <|
+        _adapt_operands this_column this_expression operands expressions
+
+## A date is compared with dates. Compared with a text it would match nothing:
+   a column of dates was one of texts before dates were read as such.
+private _check_no_text this_column op_kind:Text operands:Vector =
+    comparisons = ["==", "!=", "<", "<=", ">", ">=", "BETWEEN", "IS_IN"]
+    value_type = (this_column:Column).value_type
+    is_text operand = case operand of
+        column : Column -> column.value_type.is_text
+        _ : Text -> True
+        _ -> False
+    if comparisons.contains op_kind . not || value_type.is_date_or_time . not then Nothing else
+        if operands.any is_text . not then Nothing else
+            example = case value_type of
+                Value_Type.Date -> "Date.new 2024 1 31"
+                Value_Type.Time -> "Time_Of_Day.new 10 30"
+                _ -> "Date_Time.new 2024 1 31 10 30"
+            kind = case value_type of
+                Value_Type.Date -> "Date"
+                Value_Type.Time -> "Time_Of_Day"
+                _ -> "Date_Time"
+            Error.throw (Illegal_Argument.Error "Column ["+(this_column:Column).name+"] holds "+kind+" values, which cannot be compared with a text. Compare them with a value such as `"+example+"`, or `parse` the text first.")
+
+private _adapt_operands this_column this_expression operands:Vector expressions:Vector -> Vector =
     is_local operand = case operand of
         column : Column -> column.value_type == (Value_Type.Date_Time with_timezone=False)
         _ -> False
@@ -162,9 +191,33 @@ adapt_operands this_column this_expression operands:Vector expressions:Vector ->
             [adapted.first, adapted.drop 1]
         else
             constants = operands.zip expressions operand-> expression-> case operand of
-                moment : Date_Time -> SQL_IR_Expression.Constant (SQLiteDates.localText moment)
+                moment : Date_Time -> SQL_IR_Expression.Constant (SQLiteDates.localText (moment.at_time_zone Time_Zone.system))
                 _ -> expression
             [this_expression, constants]
+
+## ---
+   private: true
+   ---
+   The expressions of columns that are compared with each other, brought into
+   one form: as in `adapt_operands`, where one has a zone, those without are
+   taken in the system zone.
+align_columns mapping columns:Vector -> Vector =
+    types = columns.map column-> mapping.sql_type_to_value_type (column:Internal_Column).sql_type_reference.get
+    local = Value_Type.Date_Time with_timezone=False
+    zoned = Value_Type.Date_Time with_timezone=True
+    mixed = types.contains local && (types.contains zoned)
+    columns.zip types column-> value_type->
+        if mixed && (value_type == local) then _in_one_form (column:Internal_Column).expression SQLiteDates.LOCAL_AS_ZONED else (column:Internal_Column).expression
+
+## ---
+   private: true
+   ---
+   `column` with its values in the form of a column of `target`, where the two
+   are dates or times of different kinds; otherwise as it is.
+convert_column mapping column:Internal_Column target:Value_Type -> Internal_Column =
+    source = mapping.sql_type_to_value_type column.sql_type_reference.get
+    converts = source.is_date_time && target.is_date_time && (source != target)
+    if converts.not then column else cast column source target
 
 ## ---
    private: true

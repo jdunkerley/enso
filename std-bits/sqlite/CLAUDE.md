@@ -58,9 +58,17 @@ that text order is time order.
 
 - `SQLiteDates.survey` reads the date-declared columns of a table when it is
   queried (`SQLite_Dates.adapt_columns`), every row until a value is no date: a
-  column is a date only if all values are. Where some are in another form (`T`,
-  `Z`, an offset, no seconds), the column's expression is
+  column is a date only if all values are. SQLite looks for values in other
+  forms in one pass over the table, and the columns that have one are read in a
+  second; a view is read once. `is_trivial_query` does not look again
+  (`make_table_for_name adapt_columns=False`). Where some are in another form
+  (`T`, `Z`, an offset, no seconds), the column's expression is
   `enso_date_text(column, kind)`, which no index serves.
+- Columns with and without a zone hold different texts for the same moment.
+  `Database/Internal/Common/Date_Forms` brings them into one form wherever two
+  columns are compared (`make_op`, joins, lookup joins, `is_in`) and converts
+  what is written into a column (uploads, `update_rows`, `delete_rows`). A new
+  operation that compares or writes columns has to go through it.
 - `SQLiteJDBCValueSetter` binds dates as that text: the driver would write
   `2024-02-29T10:00`, and a date as milliseconds.
 - `SQLiteColumnFetcherFactory` parses the text: the driver reads `10:11:12.5` as

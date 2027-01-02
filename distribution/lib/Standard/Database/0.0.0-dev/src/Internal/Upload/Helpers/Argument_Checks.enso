@@ -49,7 +49,7 @@ check_keys_can_be_matched target_table key_columns ~action =
                 SQL_IR_Expression.Column _ _ -> False
                 _ -> True
     if changed.is_empty then action else
-        Error.throw (Illegal_Argument.Error "Rows cannot be matched by the column ["+changed.first+"] of the target table: it holds dates or times written in more than one form, or in another form than Enso's.")
+        Error.throw (Illegal_Argument.Error "Rows cannot be matched by the column ["+changed.first+"] of the target table: it holds dates or times written in more than one form, or in another form than Enso's. Only `update_action=..Insert` works on such a key; `key_columns=[]` inserts without matching.")
 
 ## ---
    private: true
@@ -121,7 +121,9 @@ check_update_arguments_structure_match source_table:Table (target_table : Table 
     if (update_action != Update_Action.Insert) && key_columns.is_empty then
         Error.throw (Illegal_Argument.Error "For the `update_action = "+update_action.to_text+"`, the `key_columns` must be specified to define how to match the records.")
 
-    check_keys_can_be_matched target_table key_columns <|
+    # An insert only looks for the keys it brings, by the values as they are read.
+    matched_keys = if update_action == Update_Action.Insert then [] else key_columns
+    check_keys_can_be_matched target_table matched_keys <|
         # Verify type matching
         problems = source_table.columns.flat_map on_problems=No_Wrap.Value check_source_column
         problems.if_not_error <|

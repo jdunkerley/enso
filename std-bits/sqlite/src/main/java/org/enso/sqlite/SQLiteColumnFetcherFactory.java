@@ -37,17 +37,30 @@ public class SQLiteColumnFetcherFactory extends ColumnFetcherFactory.DefaultColu
           new IntegerFetcher(index + 1, columnName, type, problemAggregator);
       case DateType type ->
           new TextDateFetcher<>(
-              index + 1, columnName, type, problemAggregator, SQLiteDates::parseDate);
+              index + 1,
+              columnName,
+              type,
+              problemAggregator,
+              SQLiteDates::parseDate,
+              SQLiteDates.DATE);
       case TimeOfDayType type ->
           new TextDateFetcher<>(
-              index + 1, columnName, type, problemAggregator, SQLiteDates::parseTime);
+              index + 1,
+              columnName,
+              type,
+              problemAggregator,
+              SQLiteDates::parseTime,
+              SQLiteDates.TIME);
       case DateTimeType type ->
+          // The storage type that keeps a time zone is the one of a column without a zone here: see
+          // `result_set_to_table`.
           new TextDateFetcher<>(
               index + 1,
               columnName,
               DateTimeType.INSTANCE,
               problemAggregator,
-              SQLiteColumnFetcherFactory::parseDateTime);
+              SQLiteColumnFetcherFactory::parseDateTime,
+              type.hasTimeZone() ? SQLiteDates.LOCAL : SQLiteDates.ZONED);
       default -> super.forStorageType(storageType, index, columnName, problemAggregator);
     };
   }
@@ -78,14 +91,19 @@ public class SQLiteColumnFetcherFactory extends ColumnFetcherFactory.DefaultColu
     private final List<String> examples = new ArrayList<>();
     private long unreadable = 0;
     private String last = null;
+    private final String kind;
+    private final List<String> otherForms = new ArrayList<>();
+    private long otherFormCount = 0;
 
     TextDateFetcher(
         int index,
         String name,
         StorageType<T> type,
         ProblemAggregator problemAggregator,
-        Function<String, T> parse) {
+        Function<String, T> parse,
+        String kind) {
       super(index, name, type, problemAggregator);
+      this.kind = kind;
       this.parse = parse;
       this.problemAggregator = problemAggregator;
     }
@@ -98,6 +116,13 @@ public class SQLiteColumnFetcherFactory extends ColumnFetcherFactory.DefaultColu
       }
       var parsed = value instanceof String text ? parse.apply(text) : null;
       if (parsed != null) {
+        // The query brings a column that has other forms into Enso's, so such a value is newer.
+        if (!value.equals(SQLiteDates.canonical(value, kind))) {
+          otherFormCount++;
+          if (otherForms.size() < MAX_EXAMPLES) {
+            otherForms.add((String) value);
+          }
+        }
         return parsed;
       }
       last = value instanceof byte[] ? "binary data" : value.toString();
@@ -121,6 +146,9 @@ public class SQLiteColumnFetcherFactory extends ColumnFetcherFactory.DefaultColu
     public Column seal() {
       if (unreadable > 0) {
         problemAggregator.report(new UnreadableDates(name(), unreadable, examples));
+      }
+      if (otherFormCount > 0) {
+        problemAggregator.report(new UnexpectedDateForms(name(), otherFormCount, otherForms));
       }
       return super.seal();
     }

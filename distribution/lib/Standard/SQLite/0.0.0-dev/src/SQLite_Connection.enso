@@ -184,6 +184,14 @@ type SQLite_Connection
 
        ## Remarks
 
+       ### Dates and times
+       SQLite has no type for them. A column of a table that is declared `DATE`,
+       `TIME`, `DATETIME`, `TIMESTAMP` or `TIMESTAMPTZ` is one if all its values
+       are texts such as `2024-01-31`, `10:30:00` or
+       `2024-01-31 10:30:00+00:00`. Results of `Raw_SQL` stay text. A column
+       without a zone holds times of the computer's zone; one in the hour that
+       the clocks skip in spring reads an hour later.
+
        ### Raw SQL while writing is disabled
        `Raw_SQL` is run as it is written. While writing is disabled it runs in
        a transaction that is then rolled back, so what it writes to the

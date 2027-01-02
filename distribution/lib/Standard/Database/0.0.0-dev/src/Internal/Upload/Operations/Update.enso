@@ -13,6 +13,7 @@ import project.Internal.DDL_Transaction
 import project.Internal.In_Transaction.In_Transaction
 import project.Internal.IR.SQL_IR_Statement.SQL_IR_Statement
 import project.Update_Action.Update_Action
+import project.Internal.Common.Date_Forms
 from project.Errors import Rows_Already_Present, SQL_Error, Unmatched_Rows
 from project.Internal.Upload.Helpers.Argument_Checks import all
 from project.Internal.Upload.Helpers.Check_Queries import check_for_null_keys_if_any_keys_set, check_multiple_rows_match
@@ -23,11 +24,12 @@ from project.Internal.Upload.Operations.Upload_Table import create_table_upload_
 ## ---
    private: true
    ---
-common_update_table (source_table : Table) (target_table : Table) update_action key_columns error_on_missing_columns on_problems:Problem_Behavior =
+common_update_table (original_source : Table) (target_table : Table) update_action key_columns error_on_missing_columns on_problems:Problem_Behavior =
     check_target_table_for_update target_table <|
         connection = (target_table:DB_Table).connection
         Panic.recover SQL_Error <| handle_upload_errors <|
             effective_key_columns = if key_columns.is_nothing then [] else key_columns
+            source_table = Date_Forms.with_matching_keys original_source target_table effective_key_columns
             check_update_arguments_structure_match source_table target_table:(Table & DB_Table) effective_key_columns update_action error_on_missing_columns on_problems <|
                 tmp_table_name = connection.base_connection.table_naming_helper.generate_random_table_name "enso-temp-source-table-"
                 dry_run = Context.Output.is_enabled.not

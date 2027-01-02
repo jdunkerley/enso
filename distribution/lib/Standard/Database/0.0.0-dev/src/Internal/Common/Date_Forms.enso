@@ -1,0 +1,55 @@
+## ---
+   private: true
+   ---
+   Where dates and times are text (`Dialect_Flag.Stores_Date_Times_As_Text`),
+   those with and without a time zone are written differently, so that their
+   texts must not be compared, or end up in one column. Every comparison of two
+   columns goes through `align`, and everything written into a column through
+   `converted` or `with_matching_keys`.
+private
+
+from Standard.Base import all
+
+from Standard.Table import Table, Value_Type
+
+import project.DB_Table.DB_Table
+import project.Dialects.Dialect_Flag.Dialect_Flag
+import project.Internal.IR.Internal_Column.Internal_Column
+
+## ---
+   private: true
+   ---
+   The expressions of columns that are compared with each other.
+align connection columns:Vector -> Vector =
+    if connection.dialect.flagged Dialect_Flag.Stores_Date_Times_As_Text . not then columns.map (c-> (c:Internal_Column).expression) else
+        connection.dialect.align_date_columns connection.type_mapping columns
+
+## ---
+   private: true
+   ---
+   `column` in the form of a column of type `target`.
+converted connection column:Internal_Column target:Value_Type -> Internal_Column =
+    if connection.dialect.flagged Dialect_Flag.Stores_Date_Times_As_Text . not then column else
+        connection.dialect.convert_date_column connection.type_mapping column target
+
+## ---
+   private: true
+   ---
+   A table in memory whose rows are about to be matched with those of `target`
+   by `key_columns`: the moments of the keys as the clock of the system zone
+   shows them, where the column of `target` has no zone, so that they match by
+   their moments. Other values are written as their own clock shows them, and a
+   table of the database is converted as it is copied.
+with_matching_keys source target key_columns:Vector -> Any =
+    connection = (target:DB_Table).connection
+    if connection.dialect.flagged Dialect_Flag.Stores_Date_Times_As_Text . not then source else
+        case source of
+            _ : DB_Table -> source
+            _ ->
+                local = Value_Type.Date_Time with_timezone=False
+                key_columns.fold source table-> name->
+                    column = table.at name
+                    wanted = (target:Table).column_names.contains name && ((target:Table).at name . value_type == local)
+                    if wanted.not || column.value_type.is_date_time . not then table else
+                        shifted = column.map (moment-> if Nothing == moment then Nothing else moment.at_time_zone Time_Zone.system)
+                        table.set shifted as=name

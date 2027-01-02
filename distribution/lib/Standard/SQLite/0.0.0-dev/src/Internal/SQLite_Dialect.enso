@@ -433,8 +433,22 @@ type SQLite_Dialect
        private: true
        ---
        See `SQLite_Dates.adapt_operands`.
-    adapt_date_operands self this_column this_expression operands:Vector expressions:Vector -> Vector =
-        SQLite_Dates.adapt_operands this_column this_expression operands expressions
+    adapt_date_operands self this_column this_expression op_kind:Text operands:Vector expressions:Vector -> Vector =
+        SQLite_Dates.adapt_operands this_column this_expression op_kind operands expressions
+
+    ## ---
+       private: true
+       ---
+       See `SQLite_Dates.align_columns`.
+    align_date_columns self mapping columns:Vector -> Vector =
+        SQLite_Dates.align_columns mapping columns
+
+    ## ---
+       private: true
+       ---
+       See `SQLite_Dates.convert_column`.
+    convert_date_column self mapping column:Internal_Column target:Value_Type -> Internal_Column =
+        SQLite_Dates.convert_column mapping column target
 
     ## ---
        private: true

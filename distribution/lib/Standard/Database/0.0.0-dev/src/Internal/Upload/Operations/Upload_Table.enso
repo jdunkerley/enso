@@ -14,6 +14,7 @@ import project.Dialects.Dialect.Temp_Table_Style
 import project.Internal.DDL_Transaction.Transactional_Table_Description
 import project.Internal.In_Transaction.In_Transaction
 import project.Internal.IR.SQL_IR_Statement.SQL_IR_Statement
+import project.Internal.Common.Date_Forms
 from project.Errors import Different_Connections, SQL_Error, Table_Already_Exists
 from project.Internal.Upload.Helpers.Argument_Checks import resolve_primary_key
 from project.Internal.Upload.Helpers.Error_Helpers import internal_translate_known_upload_errors
@@ -121,9 +122,14 @@ private _create_database_table_upload_op (source_table : Table & DB_Table) conne
         aligned_structure = align_structure connection structure
         table_description = Transactional_Table_Description.Value table_name temporary=temporary structure=aligned_structure primary_key=primary_key remove_after_transaction=remove_after_transaction on_problems=on_problems
 
-        effective_source_table = case row_limit of
+        limited_source_table = case row_limit of
             Nothing -> source_table
             _ : Integer -> source_table.updated_context (source_table.context.cap_limit row_limit)
+        # The values are copied as they are stored, so they are converted to the types of the new table.
+        effective_source_table = if structure_hint.is_nothing then limited_source_table else
+            columns = limited_source_table.internal_columns.zip structure_hint column-> description->
+                Date_Forms.converted connection column description.value_type
+            limited_source_table.updated_columns columns
         ## We need to ensure that the columns in this statement are
            matching positionally the columns in the newly created
            table. But we create both from the same source table, so

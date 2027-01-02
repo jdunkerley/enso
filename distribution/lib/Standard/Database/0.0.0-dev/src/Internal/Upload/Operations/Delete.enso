@@ -15,6 +15,9 @@ from project.Internal.Upload.Helpers.Argument_Checks import check_delete_rows_ar
 from project.Internal.Upload.Helpers.Check_Queries import check_duplicate_key_matches_for_delete, check_for_null_keys
 from project.Internal.Upload.Helpers.Constants import dry_run_row_limit
 from project.Internal.Upload.Operations.Upload_Table import create_table_upload_operation, resolve_temp_table_name, Table_Upload_Operation
+import project.Column_Description.Column_Description
+import project.Dialects.Dialect_Flag.Dialect_Flag
+import project.Internal.Common.Date_Forms
 
 ## ---
    private: true
@@ -26,7 +29,7 @@ common_delete_rows (target_table : Table) (key_values_to_delete : Table) (key_co
         Panic.recover SQL_Error <| Context.Output.with_enabled <|
             case dry_run of
                 True ->
-                    source = Delete_Rows_Dry_Run_Source.prepare connection key_values_to_delete key_columns
+                    source = Delete_Rows_Dry_Run_Source.prepare connection target_table key_values_to_delete key_columns
                     source.run_in_transaction connection source_db_table_uploader-> dry_run_message_suffix->
                         ## We check NULL values in source table (key_values_to_delete) and only if that passes we
                            perform the actual upload into the temporary table.
@@ -39,7 +42,7 @@ common_delete_rows (target_table : Table) (key_values_to_delete : Table) (key_co
                                 warning = Dry_Run_Operation.Warning "Only a dry run of `delete_rows` was performed - the target table has not been changed. Press the Write button ▶ to update the actual table."+dry_run_message_suffix
                                 Warning.attach warning affected_row_count
                 False ->
-                    source = Delete_Rows_Source.prepare connection key_values_to_delete key_columns
+                    source = Delete_Rows_Source.prepare connection target_table key_values_to_delete key_columns
                     source.run_in_transaction connection source_table_name-> source_db_table_uploader->
                         check_for_null_keys key_values_to_delete key_columns <|
                             source_db_table = source_db_table_uploader.materialize
@@ -48,6 +51,18 @@ common_delete_rows (target_table : Table) (key_values_to_delete : Table) (key_co
                                     SQL_IR_Statement.Delete_Matching_Rows (target_table:DB_Table).name (target_table:DB_Table).schema_of_trivial_query source_table_name key_columns
                                 affected_row_count = connection.execute_update delete_statement
                                 affected_row_count
+
+## ---
+   private: true
+   ---
+   Where dates and times are text, the keys are stored as those of the target
+   are, so that the same moment is the same text. `Nothing` otherwise.
+private _key_structure connection (target_table : Table) (source : Table) =
+    if connection.dialect.flagged Dialect_Flag.Stores_Date_Times_As_Text . not then Nothing else
+        source.columns.map column->
+            target_type = target_table.at column.name . value_type
+            both_moments = target_type.is_date_time && column.value_type.is_date_time
+            Column_Description.Value column.name (if both_moments then target_type else column.value_type)
 
 ## ---
    private: true
@@ -73,11 +88,12 @@ type Delete_Rows_Source
     ## ---
        private: true
        ---
-    prepare connection (key_values_to_delete : Table) key_columns =
-        prepared_table = common_preprocess_source_table key_values_to_delete key_columns
+    prepare connection (target_table : Table) (key_values_to_delete : Table) key_columns =
+        prepared_table = common_preprocess_source_table (Date_Forms.with_matching_keys key_values_to_delete target_table key_columns) key_columns
+        structure_hint = _key_structure connection target_table prepared_table
         # The name the temporary table gets, which the delete has to use.
         tmp_table_name = resolve_temp_table_name connection temporary=True (connection.base_connection.table_naming_helper.generate_random_table_name "enso-temp-keys-table-")
-        copied_table = create_table_upload_operation prepared_table connection tmp_table_name primary_key=key_columns temporary=True remove_after_transaction=True on_problems=Problem_Behavior.Report_Error row_limit=Nothing
+        copied_table = create_table_upload_operation prepared_table connection tmp_table_name primary_key=key_columns temporary=True remove_after_transaction=True structure_hint=structure_hint on_problems=Problem_Behavior.Report_Error row_limit=Nothing
         Delete_Rows_Source.Temporary_DB_Table copied_table tmp_table_name
 
     ## ---
@@ -115,14 +131,14 @@ type Delete_Rows_Dry_Run_Source
     ## ---
        private: true
        ---
-    prepare connection (key_values_to_delete : Table) key_columns =
-        prepared_table = common_preprocess_source_table key_values_to_delete key_columns
+    prepare connection (target_table : Table) (key_values_to_delete : Table) key_columns =
+        prepared_table = common_preprocess_source_table (Date_Forms.with_matching_keys key_values_to_delete target_table key_columns) key_columns
         case prepared_table of
             _ : DB_Table ->
                 Delete_Rows_Dry_Run_Source.Existing_DB_Query (prepared_table : DB_Table & Table)
             _ : In_Memory_Table ->
                 tmp_table_name = connection.base_connection.table_naming_helper.generate_random_table_name "enso-temp-keys-table-"
-                upload_recipe = create_table_upload_operation prepared_table connection tmp_table_name primary_key=key_columns temporary=True remove_after_transaction=True structure_hint=Nothing on_problems=Problem_Behavior.Report_Error row_limit=dry_run_row_limit
+                upload_recipe = create_table_upload_operation prepared_table connection tmp_table_name primary_key=key_columns temporary=True remove_after_transaction=True structure_hint=(_key_structure connection target_table prepared_table) on_problems=Problem_Behavior.Report_Error row_limit=dry_run_row_limit
                 row_limit_exceeded = prepared_table.row_count > dry_run_row_limit
                 dry_run_message_suffix = case row_limit_exceeded of
                     False -> ""

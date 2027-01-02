@@ -204,7 +204,7 @@ simple_types_map = Dictionary.from_vector <|
    this the date-time columns will be mapped to the numeric type.
    Instead, we want to treat such columns as Text, so we override the mapping.
 name_based_workarounds = Dictionary.from_vector <|
-    ["TIME", "DATE", "DATETIME", "TIMESTAMP"] . map x-> [x, default_text]
+    ["TIME", "DATE", "DATETIME", "TIMESTAMP", "TIMESTAMPTZ"] . map x-> [x, default_text]
 
 ## ---
    private: true

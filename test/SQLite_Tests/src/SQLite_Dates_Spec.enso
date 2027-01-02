@@ -8,6 +8,7 @@ from Standard.Database import all
 from Standard.SQLite import all
 import Standard.Database.Errors.SQL_Error
 import Standard.SQLite.Errors.Date_Column_Not_Used
+import Standard.SQLite.Errors.Unexpected_Date_Forms
 import Standard.SQLite.Errors.Unreadable_Date_Values
 
 from Standard.Test import all
@@ -164,3 +165,115 @@ add_specs suite_builder =
             upload.should_succeed
             table.delete_rows change key_columns=["d"] . should_fail_with Illegal_Argument
             connection.execute_query "SELECT v FROM f" write_operation=False . at "v" . to_vector . should_equal [1]
+
+    suite_builder.group "[SQLite] Columns with and without a zone" group_builder->
+        june = Date_Time.new 2024 6 1 12
+        january = Date_Time.new 2024 1 1 12
+        utc moment = moment.at_time_zone Time_Zone.utc . format "yyyy-MM-dd HH:mm:ss"
+
+        ## `local` has no zone and `zoned` has one; rows 1 and 2 are the same
+           moments.
+        tables =
+            connection = Database.connect SQLite.In_Memory
+            connection.execute_update "CREATE TABLE local (d DATETIME PRIMARY KEY, id INTEGER)"
+            connection.execute_update "CREATE TABLE zoned (z TIMESTAMPTZ PRIMARY KEY, n INTEGER)"
+            connection.execute_update "INSERT INTO local VALUES ('2024-06-01 12:00:00', 1), ('2024-01-01 12:00:00', 2)"
+            connection.execute_update ("INSERT INTO zoned VALUES ('" + utc june + "+00:00', 10), ('" + utc january + "+00:00', 20)")
+            [connection, connection.query "local", connection.query "zoned"]
+        fresh name =
+            connection = Database.connect SQLite.In_Memory
+            connection.execute_update ("CREATE TABLE " + name + " (d DATETIME PRIMARY KEY, id INTEGER)")
+            connection.execute_update ("INSERT INTO " + name + " VALUES ('2024-06-01 12:00:00', 1), ('2024-01-01 12:00:00', 2)")
+            connection
+        stored connection = connection.execute_query "SELECT d FROM t ORDER BY d" write_operation=False . at "d" . to_vector
+
+        group_builder.specify "join by their moments" <|
+            both = tables
+            local = both.at 1
+            zoned = both.at 2
+            local.join zoned on=(..Equals "d" "z") . sort "id" . at "n" . to_vector . should_equal [10, 20]
+            zoned.join local on=(..Equals "z" "d") . sort "n" . at "id" . to_vector . should_equal [1, 2]
+            local.join zoned on=(..Between "d" "z" "z") . sort "id" . at "n" . to_vector . should_equal [10, 20]
+            local.merge zoned key_columns=["d"] . should_fail_with Any
+            local.filter "d" (..Is_In (zoned.at "z")) . sort "id" . at "id" . to_vector . should_equal [1, 2]
+            zoned.filter "z" (..Is_In (local.at "d")) . sort "n" . at "n" . to_vector . should_equal [10, 20]
+
+        group_builder.specify "look up by their moments, and keep the form of the column merged into" <|
+            both = tables
+            local = both.at 1
+            zoned = both.at 2 . rename_columns [["z", "d"]]
+            merged = local.merge (zoned.set (zoned.at "n") "id") key_columns=["d"] . sort "id"
+            merged.at "id" . to_vector . should_equal [10, 20]
+            merged.at "d" . value_type . should_equal (Value_Type.Date_Time with_timezone=False)
+
+        group_builder.specify "delete_rows matches values in memory by their moments" <|
+            connection = fresh "t"
+            keys = Table.new [["d", [june]]]
+            connection.query "t" . delete_rows keys key_columns=["d"] . should_equal 1
+            stored connection . should_equal ["2024-01-01 12:00:00"]
+            other_zone = Table.new [["d", [january.at_time_zone (Time_Zone.parse "Asia/Tokyo")]]]
+            connection.query "t" . delete_rows other_zone key_columns=["d"] . should_equal 1
+
+        group_builder.specify "delete_rows matches keys of a database table that have a zone" <|
+            connection = fresh "t"
+            keys = Table.new [["d", [june]]] . select_into_database_table connection "k" primary_key=["d"]
+            connection.query "t" . delete_rows keys key_columns=["d"] . should_equal 1
+            stored connection . should_equal ["2024-01-01 12:00:00"]
+
+        group_builder.specify "update_rows writes only the form of the column, from memory and from a database" <|
+            local_forms = ["2024-01-01 12:00:00", "2024-06-01 12:00:00", "2025-01-01 12:00:00"]
+            new_moment = Date_Time.new 2025 1 1 12
+            connection = fresh "t"
+            connection.query "t" . update_rows (Table.new [["d", [june, new_moment]], ["id", [11, 3]]]) ..Update_Or_Insert ["d"] . should_succeed
+            stored connection . should_equal local_forms
+            connection.query "t" . read . row_count . should_equal 3
+            other = fresh "t"
+            source = Table.new [["d", [june, new_moment]], ["id", [11, 3]]] . select_into_database_table other "s" primary_key=["d"]
+            source.at "d" . value_type . should_equal (Value_Type.Date_Time with_timezone=True)
+            other.query "t" . update_rows source ..Update_Or_Insert ["d"] . should_succeed
+            stored other . should_equal local_forms
+            other.query "t" . at "d" . value_type . should_equal (Value_Type.Date_Time with_timezone=False)
+            other.query "t" . update_rows source ..Align_Records ["d"] . should_succeed
+            stored other . should_equal ["2024-06-01 12:00:00", "2025-01-01 12:00:00"]
+
+    suite_builder.group "[SQLite] What is no date, and what comes later" group_builder->
+        group_builder.specify "a column with a NULL first is text in raw SQL, whatever it is declared" <|
+            connection = written_elsewhere [["d", "TIMESTAMPTZ"]] "(NULL), ('2024-01-01 00:00:00+00:00')"
+            result = connection.query (..Raw_SQL "SELECT d FROM f") . read
+            result.at "d" . to_vector . should_equal [Nothing, "2024-01-01 00:00:00+00:00"]
+
+        group_builder.specify "comparing a date with a text fails, and says what to write" <|
+            table = written_elsewhere [["id", "INTEGER"], ["d", "DATETIME"]] "(1, '2024-01-01 10:00:00')" . query "f"
+            check result =
+                result.should_fail_with Illegal_Argument
+                result.catch . to_display_text . should_contain "Date_Time"
+            check (table.filter "d" (..Equal "2024-01-01T10:00:00"))
+            check (table.filter "d" (..Not_Equal "2024-01-01 10:00:00"))
+            check (table.filter "d" (..Is_In ["2024-01-01 10:00:00"]))
+            check (table.at "d" == "x")
+
+        group_builder.specify "a value in another form that comes later is read with a warning" <|
+            connection = written_elsewhere [["d", "DATETIME"]] "('2024-01-01 10:00:00')"
+            table = connection.query "f"
+            connection.execute_update "INSERT INTO f VALUES ('2024-01-01T09:00')"
+            result = table.read
+            result.at "d" . to_vector . length . should_equal 2
+            (warnings_of result Unexpected_Date_Forms).length . should_equal 1
+
+        group_builder.specify "an offset that no zone has leaves the column as text" <|
+            table = written_elsewhere [["d", "DATETIME"]] "('2024-01-01 10:00:00+18:30')" . query "f"
+            table.at "d" . value_type . should_equal Value_Type.Char
+
+        group_builder.specify "rows can be inserted beside a key in another form" <|
+            connection = written_elsewhere [["d", "DATETIME PRIMARY KEY"], ["v", "INTEGER"]] "('2024-01-01T10:00', 1)"
+            rows = Table.new [["d", [Date_Time.new 2024 1 2]], ["v", [2]]]
+            connection.query "f" . update_rows rows ..Insert . should_succeed
+            connection.query "f" . row_count . should_equal 2
+            again = connection.query "f" . update_rows (Table.new [["d", [Date_Time.new 2024 1 1 10 0]], ["v", [3]]]) ..Insert
+            again.should_fail_with Any
+            connection.query "f" . update_rows rows ..Update . catch . to_display_text . should_contain "key_columns"
+
+        group_builder.specify "a view is a date as its table is" <|
+            connection = written_elsewhere [["d", "DATE"]] "('2024-01-01')"
+            connection.execute_update "CREATE VIEW v AS SELECT d FROM f"
+            connection.query "v" . at "d" . value_type . should_equal Value_Type.Date

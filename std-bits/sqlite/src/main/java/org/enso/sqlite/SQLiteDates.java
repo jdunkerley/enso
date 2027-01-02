@@ -12,6 +12,8 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeFormatterBuilder;
 import java.time.temporal.ChronoField;
+import java.util.ArrayList;
+import java.util.StringJoiner;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.enso.polyglot.common_utils.Core_Date_Utils;
@@ -113,7 +115,12 @@ public final class SQLiteDates {
       return null;
     }
     LocalDateTime local = dateTime(match);
-    return local == null ? null : local.toInstant(ZoneOffset.of(match.group(8)));
+    try {
+      return local == null ? null : local.toInstant(ZoneOffset.of(match.group(8)));
+    } catch (DateTimeException e) {
+      // No zone is further from UTC than 18 hours.
+      return null;
+    }
   }
 
   private static LocalDate date(Matcher match) {
@@ -205,37 +212,70 @@ public final class SQLiteDates {
    * </ul>
    *
    * <p>SQLite itself looks for a value that is not in Enso's form, and only a column that has one
-   * is read here: a million values take a fraction of a second so, and seconds otherwise.
+   * is read here: a million values take a fraction of a second so, and seconds otherwise. The table
+   * is read once for all its columns that are looked for such a value, and once for all that have
+   * one.
    *
    * @param connection the connection to ask
    * @param table the table, as SQL names it
    * @param columns its columns, as SQL names them
    * @param declared for each column {@link #DATE}, {@link #TIME}, {@link #LOCAL} or {@link
    *     #ZONED}. A column declared {@link #LOCAL} whose values all say an offset is a zoned one.
+   * @param isView whether the table is a view, which is computed: it is read only once
    */
   public static String[] survey(
-      Connection connection, String table, String[] columns, String[] declared)
+      Connection connection, String table, String[] columns, String[] declared, boolean isView)
       throws SQLException {
     var result = new String[columns.length];
-    for (int i = 0; i < columns.length; i++) {
-      String column = columns[i];
-      String present = " FROM " + table + " WHERE " + column + " IS NOT NULL";
-      try (var statement = connection.createStatement()) {
-        try (var other =
-            statement.executeQuery(
-                "SELECT 1" + present + " AND NOT " + inEnsoForm(column, declared[i]) + " LIMIT 1")) {
-          if (!other.next()) {
-            result[i] = declared[i];
-            continue;
+    var toRead = new ArrayList<Integer>();
+    try (var statement = connection.createStatement()) {
+      if (isView) {
+        for (int i = 0; i < columns.length; i++) {
+          toRead.add(i);
+        }
+      } else {
+        var other = new StringBuilder();
+        for (int i = 0; i < columns.length; i++) {
+          other.append(i == 0 ? "SELECT " : ", ").append("max(").append(columns[i]);
+          other.append(" IS NOT NULL AND NOT ").append(inEnsoForm(columns[i], declared[i]));
+          other.append(')');
+        }
+        try (var found = statement.executeQuery(other.append(" FROM ").append(table).toString())) {
+          found.next();
+          for (int i = 0; i < columns.length; i++) {
+            if (found.getInt(i + 1) == 0) {
+              result[i] = declared[i];
+            } else {
+              toRead.add(i);
+            }
           }
         }
-        var survey = new Survey(declared[i]);
-        try (var rows = statement.executeQuery("SELECT " + column + present)) {
-          while (survey.unreadable == null && rows.next()) {
-            survey.add(rows.getObject(1));
+      }
+      if (toRead.isEmpty()) {
+        return result;
+      }
+
+      var surveys = new Survey[toRead.size()];
+      var query = new StringJoiner(", ", "SELECT ", " FROM " + table);
+      for (int j = 0; j < surveys.length; j++) {
+        surveys[j] = new Survey(declared[toRead.get(j)]);
+        query.add(columns[toRead.get(j)]);
+      }
+      try (var rows = statement.executeQuery(query.toString())) {
+        int undecided = surveys.length;
+        while (undecided > 0 && rows.next()) {
+          for (int j = 0; j < surveys.length; j++) {
+            if (surveys[j].unreadable == null) {
+              surveys[j].add(rows.getObject(j + 1));
+              if (surveys[j].unreadable != null) {
+                undecided--;
+              }
+            }
           }
         }
-        result[i] = survey.result();
+      }
+      for (int j = 0; j < surveys.length; j++) {
+        result[toRead.get(j)] = surveys[j].result();
       }
     }
     return result;

@@ -7,6 +7,7 @@ from Standard.Table import Join_Kind, Table
 
 import project.Connection.Connection.Connection
 import project.DB_Table.DB_Table
+import project.Internal.Common.Date_Forms
 import project.Internal.Helpers
 import project.Internal.IR.Internal_Column.Internal_Column
 import project.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
@@ -25,17 +26,19 @@ make_join_helpers left_table right_table left_column_mapping right_column_mappin
     resolve_left = resolve_target_expression left_column_mapping
     resolve_right = resolve_target_expression right_column_mapping
 
+    compared columns = Date_Forms.align (left_table:DB_Table).connection columns
     make_equals problem_builder left right =
         if left.value_type.is_floating_point then
             problem_builder.report_other_warning (Floating_Point_Equality.Error left.name)
         if right.value_type.is_floating_point then
             problem_builder.report_other_warning (Floating_Point_Equality.Error right.name)
-        SQL_IR_Expression.Operation "==" [resolve_left left, resolve_right right]
+        pair = compared [left_column_mapping.at left.name, right_column_mapping.at right.name]
+        SQL_IR_Expression.Operation "==" pair
     make_equals_ignore_case _ left right locale =
         Helpers.check_default_locale locale
         SQL_IR_Expression.Operation "EQUALS_IGNORE_CASE" [resolve_left left, resolve_right right]
     make_between _ left right_lower right_upper =
-        args = [resolve_left left, resolve_right right_lower, resolve_right right_upper]
+        args = compared [left_column_mapping.at left.name, right_column_mapping.at right_lower.name, right_column_mapping.at right_upper.name]
         SQL_IR_Expression.Operation "BETWEEN" args
     make_custom_sql sql left right =
         SQL_IR_Expression.Operation "CUSTOM_SQL" [SQL_IR_Expression.Literal sql, resolve_left left, resolve_right right]

@@ -30,3 +30,20 @@ type Date_Column_Not_Used
     to_display_text : Text
     to_display_text self =
         "Column ["+self.column+"] of table ["+self.table+"] is declared "+self.declared+", but "+self.reason
+
+type Unexpected_Date_Forms
+    ## ---
+       private: true
+       ---
+       Values of a column of dates or times are written in another form than
+       the column's were when it was queried. Comparisons in the database take
+       them as text.
+    Warning (column : Text) (count : Integer) (examples : Vector Text)
+
+    ## ---
+       private: true
+       ---
+    to_display_text : Text
+    to_display_text self =
+        examples = Vector.from_polyglot_array self.examples . map (x-> "`"+x+"`") . join ", "
+        "Column ["+self.column+"] has "+self.count.to_text+" values written in another form than the rest, such as "+examples+". Filters and sorts may treat them wrongly: query the table again."

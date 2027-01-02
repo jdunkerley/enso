@@ -14,6 +14,7 @@ import project.Internal.IR.SQL_IR_From_Part.SQL_IR_From_Part
 import project.Internal.IR.SQL_IR_Source.SQL_IR_Source
 import project.Internal.IR.SQL_Join_Kind.SQL_Join_Kind
 import project.Internal.SQL_Type_Reference.SQL_Type_Reference
+import project.Internal.Common.Date_Forms
 from project.Internal.Upload.Helpers.Check_Queries import check_for_null_keys
 
 ## ---
@@ -33,7 +34,7 @@ build_lookup_query base_table lookup_table key_columns add_new_columns allow_unm
         subquery_setup = prepare_subqueries base_table lookup_table lookup_columns unique_name_strategy
 
         # We need to construct the context _before_ constructing the columns, to be able to use it in column construction (for inferring types).
-        new_ctx = make_context_for_lookup_join lookup_columns subquery_setup
+        new_ctx = make_context_for_lookup_join base_table.connection lookup_columns subquery_setup
         infer_type_in_result expr =
             SQL_Type_Reference.new base_table.connection new_ctx expr
 
@@ -47,7 +48,7 @@ build_lookup_query base_table lookup_table key_columns add_new_columns allow_unm
             Lookup_Column.Replace_Column _ _ expected_type ->
                 dialect = base_table.connection.dialect
                 mapping = base_table.connection.type_mapping
-                subquery_setup.create_merged_column ix expected_type dialect infer_type_in_result allow_unmatched_rows mapping
+                subquery_setup.create_merged_column base_table.connection ix expected_type dialect infer_type_in_result allow_unmatched_rows mapping
             Lookup_Column.Add_Column _ -> subquery_setup.get_lookup_column ix
 
         ## Originally, I wanted to add invariant checks to all columns (or some of them),
@@ -137,9 +138,9 @@ type Lookup_Subquery_Setup
        otherwise.
        This method also ensure that the column has the expected type, unifying
        types of the two sources.
-    create_merged_column self ix expected_type dialect infer_type_in_result allow_unmatched_rows mapping =
-        self_col = self.get_self_column ix
-        lookup_col = self.get_lookup_column ix
+    create_merged_column self connection ix expected_type dialect infer_type_in_result allow_unmatched_rows mapping =
+        self_col = Date_Forms.converted connection (self.get_self_column ix) expected_type
+        lookup_col = Date_Forms.converted connection (self.get_lookup_column ix) expected_type
         is_lookup_found = SQL_IR_Expression.Operation "==" [self.lookup_counter.expression, SQL_IR_Expression.Literal "1"]
         expression = case allow_unmatched_rows of
             True  -> SQL_IR_Expression.Operation "CASE" [is_lookup_found, lookup_col.expression, self_col.expression]
@@ -196,12 +197,12 @@ prepare_subqueries base_table lookup_table lookup_columns unique_name_strategy =
    private: true
    ---
    Creates a context for the lookup join query.
-make_context_for_lookup_join lookup_columns subquery_setup =
+make_context_for_lookup_join connection lookup_columns subquery_setup =
     on_expressions = (_.flatten) <| lookup_columns.map_with_index ix-> c-> case c of
         Lookup_Column.Key_Column _ _ ->
             self_col = subquery_setup.get_self_column ix
             lookup_col = subquery_setup.get_lookup_column ix
-            [SQL_IR_Expression.Operation "==" [self_col.expression, lookup_col.expression]]
+            [SQL_IR_Expression.Operation "==" (Date_Forms.align connection [self_col, lookup_col])]
         _ -> []
 
     new_from = SQL_IR_From_Part.Join SQL_Join_Kind.Left subquery_setup.self_sub.subquery subquery_setup.lookup_sub.subquery on_expressions
