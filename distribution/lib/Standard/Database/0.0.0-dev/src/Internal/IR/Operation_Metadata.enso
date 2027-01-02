@@ -41,3 +41,13 @@ type Column_From_Data_Metadata
        private: true
        ---
     Value
+
+## ---
+   private: true
+   ---
+   What `SAFE_CAST` converts, and into what.
+type Safe_Cast_Metadata
+    ## ---
+       private: true
+       ---
+    Value (source : Value_Type) (target : Value_Type)

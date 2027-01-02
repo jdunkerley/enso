@@ -8,3 +8,5 @@
     - Value groupings_count:Standard.Base.Data.Numbers.Integer
 - type Window_Metadata
     - Value partition_count:Standard.Base.Data.Numbers.Integer running:Standard.Base.Data.Boolean.Boolean
+- type Safe_Cast_Metadata
+    - Value source:Standard.Table.Value_Type.Value_Type target:Standard.Table.Value_Type.Value_Type
