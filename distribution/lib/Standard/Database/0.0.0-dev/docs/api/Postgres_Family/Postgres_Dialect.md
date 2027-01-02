@@ -5,6 +5,7 @@
     - cast_aggregate_columns self op_kind:Standard.Base.Data.Text.Text columns:(Standard.Base.Data.Vector.Vector Standard.Database.Internal.IR.Internal_Column.Internal_Column) -> Standard.Base.Any.Any
     - cast_op_type self op_kind:Standard.Base.Data.Text.Text args:(Standard.Base.Data.Vector.Vector Standard.Database.Internal.IR.Internal_Column.Internal_Column) expression:Standard.Database.Internal.IR.SQL_IR_Expression.SQL_IR_Expression -> Standard.Base.Any.Any
     - check_aggregate_support self aggregate:Standard.Base.Any.Any -> Standard.Base.Any.Any
+    - check_spatial self connection:Standard.Base.Any.Any -> Standard.Base.Any.Any
     - default_table_types self -> Standard.Base.Any.Any
     - ensure_query_has_no_holes self jdbc:Standard.Database.Internal.JDBC_Connection.JDBC_Connection raw_sql:Standard.Base.Data.Text.Text -> Standard.Base.Any.Any
     - flagged self flag:Standard.Database.Dialects.Dialect_Flag.Dialect_Flag -> Standard.Base.Data.Boolean.Boolean
@@ -19,6 +20,7 @@
     - if_replace_params_supports self replace_params:Standard.Base.Any.Any ~action:Standard.Base.Any.Any -> Standard.Base.Any.Any
     - is_feature_supported self feature:Standard.Database.Dialects.Feature.Feature -> Standard.Base.Data.Boolean.Boolean
     - is_operation_supported self operation:Standard.Base.Data.Text.Text -> Standard.Base.Data.Boolean.Boolean
+    - longitude_latitude_hint self column_name:Standard.Base.Data.Text.Text -> Standard.Base.Data.Text.Text
     - make_cast self column:Standard.Database.Internal.IR.Internal_Column.Internal_Column mapping:Standard.Base.Any.Any target_type:Standard.Database.SQL.SQL_Type infer_result_type_from_database_callback:(Standard.Database.Internal.IR.SQL_IR_Expression.SQL_IR_Expression -> Standard.Database.Internal.SQL_Type_Reference.SQL_Type_Reference) -> Standard.Base.Any.Any
     - make_table_literal self vecs:Standard.Base.Any.Any column_names:Standard.Base.Any.Any as_name:Standard.Base.Any.Any -> Standard.Base.Any.Any
     - name self -> Standard.Base.Any.Any
@@ -28,6 +30,9 @@
     - prepare_fetch_types_query self expression:Standard.Base.Any.Any context:Standard.Base.Any.Any -> Standard.Base.Any.Any
     - prepare_metadata_for_period self period:Standard.Base.Any.Any operation_input_type:Standard.Base.Any.Any -> Standard.Base.Any.Any
     - prepare_order_descriptor self internal_column:Standard.Base.Any.Any sort_direction:Standard.Base.Any.Any text_ordering:Standard.Base.Any.Any -> Standard.Base.Any.Any
+    - spatial_expression self function:Standard.Base.Data.Text.Text arguments:Standard.Base.Data.Vector.Vector coordinate_system:Standard.Base.Data.Numbers.Integer -> Standard.Database.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
+    - spatial_result_type self function:Standard.Base.Data.Text.Text coordinate_system:Standard.Base.Data.Numbers.Integer -> (Standard.Database.SQL.SQL_Type|Standard.Base.Nothing.Nothing)
+    - spatial_types self -> Standard.Base.Any.Any
     - temp_table_style self -> Standard.Base.Any.Any
     - to_text self -> Standard.Base.Any.Any
     - value_type_for_upload_of_existing_column self column:Standard.Base.Any.Any -> Standard.Base.Any.Any
