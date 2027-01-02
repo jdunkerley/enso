@@ -1,0 +1,155 @@
+from Standard.Base import all
+
+from Standard.Table import Table, Value_Type
+from Standard.Table.Errors import Column_Type_Mismatch
+
+from Standard.Database import all
+from Standard.Database.Errors import all
+from Standard.Database.Connection.Connection import make_table_name_with_schema_selector
+from Standard.Postgres import all
+
+from Standard.Test import all
+
+import Standard.Database_Test_Suite.Database.Helpers.Name_Generator
+
+from enso_dev.Base_Tests.Network.Local_Secrets_Setup import with_local_secrets
+
+## Querying and writing tables of a schema other than the connection's own. What
+   `update_rows` and `delete_rows` do there is the shared `Other_Schema_Spec`.
+add_specs suite_builder create_connection_fn =
+    suite_builder.group "[PostgreSQL] Tables of other schemas" group_builder->
+        data = Schema_Data.setup create_connection_fn
+
+        group_builder.teardown <|
+            data.teardown
+
+        group_builder.specify "should query a table by its name and schema" <|
+            by_name = data.connection.query (..Table_Name data.only_there data.schema)
+            by_name.at "V" . to_vector . should_equal ["there"]
+            data.connection.read (..Table_Name data.only_there data.schema) . at "V" . to_vector . should_equal ["there"]
+            data.connection.query (SQL_Query_With_Schema.Table_Name data.shared data.schema) . at "V" . to_vector . should_equal ["other"]
+            data.connection.query (..Table_Name data.shared) . at "V" . to_vector . should_equal ["own"]
+            data.connection.query data.shared . at "V" . to_vector . should_equal ["own"]
+            data.connection.query (..Raw_SQL 'SELECT 1 AS "A"') . at "A" . to_vector . should_equal [1]
+
+        group_builder.specify "should not find a table of another schema by its name alone" <|
+            data.connection.query (..Table_Name data.only_there) . should_fail_with Table_Not_Found
+            data.connection.query (..Table_Name data.shared "no such schema") . should_fail_with Table_Not_Found
+
+        group_builder.specify "should offer the tables of every schema, naming the schema of another" <|
+            widget = make_table_name_with_schema_selector data.connection
+            labels = widget.values.map .value
+            labels.should_contain ('(..Table_Name ' + data.only_there.pretty + ' ' + data.schema.pretty + ')')
+            labels.should_contain ('(..Table_Name ' + data.shared.pretty + ' ' + data.schema.pretty + ')')
+            labels.should_contain ('(..Table_Name ' + data.shared.pretty + ')')
+            widget.values.map .label . should_contain (data.schema + "." + data.only_there)
+            searched = make_table_name_with_schema_selector data.connection search=data.only_there
+            searched.values.map .value . should_contain ('(..Table_Name ' + data.only_there.pretty + ' ' + data.schema.pretty + ')')
+
+        group_builder.specify "should list the tables of one schema, and of any" <|
+            data.connection.tables schema=data.schema . at "Name" . to_vector . sort . should_equal [data.only_there, data.shared].sort
+            names = data.connection.tables schema="*" . at "Name" . to_vector
+            names.should_contain data.only_there
+
+        group_builder.specify "should create and upload a table of a name that only another schema has" <|
+            other = data.connection.set_schema data.schema
+            Panic.with_finalizer other.close <|
+                public_only = Name_Generator.random_name "public-only"
+                data.connection.execute_update ('CREATE TABLE "'+public_only+'" ("X" int)') . should_succeed
+                Panic.with_finalizer (data.connection.drop_table public_only if_exists=True) <|
+                    uploaded = (Table.new [["X", [1]]]).select_into_database_table other public_only temporary=False primary_key=Nothing
+                    uploaded.should_succeed
+                    Panic.with_finalizer (other.drop_table public_only) <|
+                        data.connection.query (..Table_Name public_only data.schema) . at "X" . to_vector . should_equal [1]
+                        data.connection.query (..Table_Name public_only) . row_count . should_equal 0
+
+        group_builder.specify "should create_table and bulk_load in the schema of the connection" <|
+            other = data.connection.set_schema data.schema
+            Panic.with_finalizer other.close <|
+                name = Name_Generator.random_name "loaded"
+                data.connection.execute_update ('CREATE TABLE "'+name+'" ("X" int)') . should_succeed
+                Panic.with_finalizer (data.connection.drop_table name if_exists=True) <|
+                    other.bulk_load (Table.new [["X", [1, 2]]]) name . should_succeed
+                    Panic.with_finalizer (other.drop_table name if_exists=True) <|
+                        other.bulk_load (Table.new [["X", [3]]]) name if_exists=..Append_To_Table . should_succeed
+                        data.connection.query (..Table_Name name data.schema) . at "X" . to_vector . sort . should_equal [1, 2, 3]
+                        data.connection.query (..Table_Name name) . row_count . should_equal 0
+                        created = other.create_table name+"-made" [Column_Description.Value "Y" Value_Type.Integer]
+                        created.should_succeed
+                        other.drop_table created.name
+
+        group_builder.specify "should still refuse a name that is taken where the table would go" <|
+            source = Table.new [["X", [1]]]
+            source.select_into_database_table data.connection data.shared temporary=False . should_fail_with Table_Already_Exists
+            data.connection.create_table data.shared [Column_Description.Value "X" Value_Type.Integer] . should_fail_with Table_Already_Exists
+            temporary = Name_Generator.random_name "taken-temporary"
+            source.select_into_database_table data.connection temporary temporary=True . should_succeed
+            Panic.with_finalizer (data.connection.drop_table temporary) <|
+                source.select_into_database_table data.connection temporary temporary=False . should_fail_with Table_Already_Exists
+                data.connection.create_table temporary [Column_Description.Value "X" Value_Type.Integer] temporary=True . should_fail_with Table_Already_Exists
+
+        group_builder.specify "should take whole numbers into a smaller column that holds them" <|
+            name = Name_Generator.random_name "narrow"
+            data.connection.execute_update ('CREATE TABLE "'+data.schema+'"."'+name+'" ("k" int4 PRIMARY KEY, "s" int2, "i" int4)') . should_succeed
+            target = data.connection.query (..Table_Name name data.schema)
+            source = Table.new [["k", [1, 2]], ["s", [-32768, 32767]], ["i", [2147483647, Nothing]]]
+            source.at "s" . value_type . should_equal Value_Type.Integer
+            updated = target.update_rows source key_columns=["k"]
+            updated.should_succeed
+            Problems.assume_no_problems updated
+            rows = target.read . sort "k" . rows . map .to_vector
+            rows.should_equal [[1, -32768, 2147483647], [2, 32767, Nothing]]
+            data.connection.execute_update ('DROP TABLE "'+data.schema+'"."'+name+'"')
+
+        group_builder.specify "should leave the table as it was when the server refuses a number" <|
+            name = Name_Generator.random_name "too-large"
+            data.connection.execute_update ('CREATE TABLE "'+data.schema+'"."'+name+'" ("k" int4 PRIMARY KEY, "s" int2)') . should_succeed
+            data.connection.execute_update ('INSERT INTO "'+data.schema+'"."'+name+'" VALUES (1, 7)') . should_succeed
+            target = data.connection.query (..Table_Name name data.schema)
+            result = target.update_rows (Table.new [["k", [1, 2]], ["s", [1, 40000]]]) key_columns=["k"]
+            result.should_fail_with SQL_Error
+            message = result.catch.to_display_text
+            message.should_contain "out of range"
+            message.should_contain "line 2"
+            target.read . rows . map .to_vector . should_equal [[1, 7]]
+            # A number that is not whole is still not put into a whole column.
+            target.update_rows (Table.new [["k", [1]], ["s", [1.5]]]) key_columns=["k"] . should_fail_with Column_Type_Mismatch
+            data.connection.execute_update ('DROP TABLE "'+data.schema+'"."'+name+'"')
+
+        group_builder.specify "should read a data link to a table of another schema" <|
+            # The link keeps the password as a local secret.
+            with_local_secrets <|
+                file = File.create_temporary_file "pg-schema-link" ".datalink"
+                table = data.connection.query (..Table_Name data.only_there data.schema)
+                table.save_as_data_link file ..Overwrite . should_succeed
+                Panic.with_finalizer file.delete <|
+                    Data.read file . at "V" . to_vector . should_equal ["there"]
+
+## A schema with a table that only it has, and one whose name the connection's
+   own schema has too.
+type Schema_Data
+    private Value ~state
+
+    connection self = self.state.at 0
+    schema self = self.state.at 1
+    shared self = self.state.at 2
+    only_there self = self.state.at 3
+
+    setup create_connection_fn = Schema_Data.Value <|
+        connection = create_connection_fn Nothing
+        schema = Name_Generator.random_name "schema"
+        shared = Name_Generator.random_name "shared"
+        only_there = Name_Generator.random_name "only-there"
+        connection.execute_update ('CREATE SCHEMA "'+schema+'"')
+        connection.execute_update ('CREATE TABLE "'+shared+'" ("V" text)')
+        connection.execute_update ('INSERT INTO "'+shared+'" VALUES (\'own\')')
+        connection.execute_update ('CREATE TABLE "'+schema+'"."'+shared+'" ("V" text)')
+        connection.execute_update ('INSERT INTO "'+schema+'"."'+shared+'" VALUES (\'other\')')
+        connection.execute_update ('CREATE TABLE "'+schema+'"."'+only_there+'" ("V" text)')
+        connection.execute_update ('INSERT INTO "'+schema+'"."'+only_there+'" VALUES (\'there\')')
+        [connection, schema, shared, only_there]
+
+    teardown self =
+        self.connection.execute_update ('DROP SCHEMA "'+self.schema+'" CASCADE')
+        self.connection.execute_update ('DROP TABLE "'+self.shared+'"')
+        self.connection.close

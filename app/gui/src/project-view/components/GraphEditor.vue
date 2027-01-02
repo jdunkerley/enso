@@ -92,6 +92,8 @@ import type { GraphNavigator } from '@/providers/graphNavigator'
 import type { PortId } from '@/providers/portInfo'
 import { provideGraphNavigator } from '@/providers/graphNavigator'
 import { provideNodeColors } from '@/providers/graphNodeColors'
+import { DEFAULT_NODE_SIZE } from '@/components/ComponentBrowser/placement'
+import { splitChains } from '@/components/GraphEditor/chainNodes'
 import { provideNodeCreation } from '@/providers/graphNodeCreation'
 import { usePopOut } from '@/components/GraphEditor/popOut/popOut'
 import { provideGraphSelection } from '@/providers/graphSelection'
@@ -105,6 +107,7 @@ import { Ast } from '@/util/ast'
 import { partition } from '@/util/data/array'
 import { Rect } from '@/util/data/rect'
 import { Vec2 } from '@/util/data/vec2'
+import theme from '@/util/theme.json'
 import { isDef, type VueInstance } from '@vueuse/core'
 import * as iter from 'enso-common/src/utilities/data/iter'
 import * as objects from 'enso-common/src/utilities/data/object'
@@ -290,22 +293,23 @@ const { collapse: collapsedNodePlacement } = usePlacement(
   toRef(graphNavigator, 'viewport'),
 )
 
-const { scheduleCreateNode, createNodes, placeNode, targetFrom, targetAt } = provideNodeCreation(
-  module,
-  graphStore,
-  toRef(graphNavigator, 'viewport'),
-  toRef(graphNavigator, 'sceneMousePos'),
-  (nodes) => {
-    clearFocus()
-    if (nodes.size > 0) {
-      nodeSelection.setSelection(nodes)
-      panToSelected()
-    }
-  },
-  // Called only when a creation is refused, after setup: `toasts` is defined below.
-  (reason) => toasts.userActionFailed.show(`Could not add the component: ${reason}`),
-  (leftOut) => toasts.userActionFailed.show(leftOutMessage(leftOut)),
-)
+const { scheduleCreateNode, createNodes, placeNode, placeGroup, targetFrom, targetAt } =
+  provideNodeCreation(
+    module,
+    graphStore,
+    toRef(graphNavigator, 'viewport'),
+    toRef(graphNavigator, 'sceneMousePos'),
+    (nodes) => {
+      clearFocus()
+      if (nodes.size > 0) {
+        nodeSelection.setSelection(nodes)
+        panToSelected()
+      }
+    },
+    // Called only when a creation is refused, after setup: `toasts` is defined below.
+    (reason) => toasts.userActionFailed.show(`Could not add the component: ${reason}`),
+    (leftOut) => toasts.userActionFailed.show(leftOutMessage(leftOut)),
+  )
 
 // Dragging an argument off a node pops it out into a node of its own, in the node's block.
 const { popOut } = usePopOut({
@@ -959,17 +963,43 @@ function createNodesFromSource(sourceNode: NodeId, options: NodeCreationOptions[
     newName != null ? Ast.parseExpression(newName) : module.value.ast?.get(sourcePort)
   assert(sourcePortAst?.isExpression() === true)
   const [toCommit, toEdit] = partition(options, (opts) => opts.commit)
-  createNodes(
-    toCommit.map((options: NodeCreationOptions) => ({
-      placement:
-        options.position ?
-          { type: 'fixed', position: options.position }
-        : { type: 'source', node: sourceNode },
-      expression: options.content!.instantiateCopied([sourcePortAst]).code(),
-    })),
-    undefined,
-    target,
+  const expressions = toCommit.map((options: NodeCreationOptions) =>
+    options.content!.instantiateCopied([sourcePortAst]).code(),
   )
+  // A chain of calls becomes a component for each, one below another.
+  const split = splitChains(expressions, sourcePortAst.code())
+  if (split) {
+    const step = DEFAULT_NODE_SIZE.add(new Vec2(theme.node.horizontal_gap, theme.node.vertical_gap))
+    const columns = Math.max(...split.map((node) => node.column)) + 1
+    const rows = Math.max(...split.map((node) => node.depth)) + 1
+    const size = new Vec2(columns * step.x, rows * step.y)
+    const origin = toCommit[0]?.position ?? placeGroup(sourceNode, size, target.block)
+    createNodes(
+      split.map(({ expression, placeholder, column, depth, end }) => ({
+        placement: {
+          type: 'fixed',
+          position: origin.add(new Vec2(column * step.x, depth * step.y)),
+        },
+        expression,
+        placeholder,
+        select: end,
+      })),
+      undefined,
+      target,
+    )
+  } else {
+    createNodes(
+      toCommit.map((options: NodeCreationOptions, index) => ({
+        placement:
+          options.position ?
+            { type: 'fixed', position: options.position }
+          : { type: 'source', node: sourceNode },
+        expression: expressions[index]!,
+      })),
+      undefined,
+      target,
+    )
+  }
   if (toEdit.length) {
     const placement: PlacementStrategy =
       toEdit[0]?.position ?
