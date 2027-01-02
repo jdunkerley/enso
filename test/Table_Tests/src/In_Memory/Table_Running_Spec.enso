@@ -350,92 +350,92 @@ add_specs suite_builder =
         data = Data.setup
         group_builder.specify "Can calculate Variance with population" <|
             result = data.table.running (Statistic.Variance True) "Ticket Price"
-            expected_column = Column.from_vector "Running Variance (Population) of Ticket Price" [0.0, 56522.685024999984, 53289.11228888889, 43515.194424999994, 38026.81874399999]
+            expected_column = Column.from_vector "Running Variance (Population) of Ticket Price" [0.0, 56522.685025, 53289.112288888886, 43515.194424999994, 38026.818744000004]
             #   | Flight | Passenger | Ticket Price | Running Variance (Population) of Ticket Price
             #---+--------+-----------+--------------+-------------------------
             # 0 | BA0123 | A         | 100.5        | 0.0
-            # 1 | BA0123 | B         | 575.99       | 56522.685024999984
-            # 2 | SG0456 | A         | 73.23        | 53289.11228888889
+            # 1 | BA0123 | B         | 575.99       | 56522.685025
+            # 2 | SG0456 | A         | 73.23        | 53289.112288888886
             # 3 | BA0123 | C         | 112.34       | 43515.194424999994
-            # 4 | SG0456 | E         | 73.77        | 38026.81874399999
+            # 4 | SG0456 | E         | 73.77        | 38026.818744000004
             expected_table = data.table.zip expected_column
             result.should_equal expected_table
         group_builder.specify "Can calculate Variance without population" <|
             result = data.table.running (Statistic.Variance False) "Ticket Price"
-            expected_column = Column.from_vector "Running Variance (Sample) of Ticket Price" [Number.nan, 113045.37004999997, 79933.66843333334, 58020.25923333332, 47533.52342999999]
+            expected_column = Column.from_vector "Running Variance (Sample) of Ticket Price" [Number.nan, 113045.37005, 79933.66843333333, 58020.25923333332, 47533.52343]
             #   | Flight | Passenger | Ticket Price | Running Variance (Sample) of Ticket Price
             #---+--------+-----------+--------------+-------------------------
             # 0 | BA0123 | A         | 100.5        | NaN
-            # 1 | BA0123 | B         | 575.99       | 113045.37004999997
-            # 2 | SG0456 | A         | 73.23        | 79933.66843333334
+            # 1 | BA0123 | B         | 575.99       | 113045.37005
+            # 2 | SG0456 | A         | 73.23        | 79933.66843333333
             # 3 | BA0123 | C         | 112.34       | 58020.25923333332
-            # 4 | SG0456 | E         | 73.77        | 47533.52342999999
+            # 4 | SG0456 | E         | 73.77        | 47533.52343
             expected_table = data.table.zip expected_column
             result.should_equal expected_table
     suite_builder.group "running standard deviation" group_builder->
         data = Data.setup
         group_builder.specify "Can calculate Standard Deviation with population" <|
             result = data.table.running (Statistic.Standard_Deviation True) "Ticket Price"
-            expected_column = Column.from_vector "Running Standard Deviation (Population) of Ticket Price" [0.0, 237.74499999999998, 230.84434645208208, 208.60295881171004, 195.00466339039176]
+            expected_column = Column.from_vector "Running Standard Deviation (Population) of Ticket Price" [0.0, 237.745, 230.84434645208205, 208.60295881171004, 195.00466339039178]
             #   | Flight | Passenger | Ticket Price | Running Standard_Deviation (Population) of Ticket Price
             #---+--------+-----------+--------------+-------------------------
             # 0 | BA0123 | A         | 100.5        | 0.0
-            # 1 | BA0123 | B         | 575.99       | 237.74499999999998
-            # 2 | SG0456 | A         | 73.23        | 230.84434645208208
+            # 1 | BA0123 | B         | 575.99       | 237.745
+            # 2 | SG0456 | A         | 73.23        | 230.84434645208205
             # 3 | BA0123 | C         | 112.34       | 208.60295881171004
-            # 4 | SG0456 | E         | 73.77        | 195.00466339039176
+            # 4 | SG0456 | E         | 73.77        | 195.00466339039178
             expected_table = data.table.zip expected_column
             result.should_equal expected_table
         group_builder.specify "Can calculate Standard Deviation without population" <|
             result = data.table.running (Statistic.Standard_Deviation False) "Ticket Price"
-            expected_column = Column.from_vector "Running Standard Deviation (Sample) of Ticket Price" [Number.nan, 336.2222033863914, 282.7254294069307, 240.8739488473864, 218.02184163519027]
+            expected_column = Column.from_vector "Running Standard Deviation (Sample) of Ticket Price" [Number.nan, 336.22220338639147, 282.72542940693063, 240.8739488473864, 218.0218416351903]
             #   | Flight | Passenger | Ticket Price | Running Standard_Deviation (Sample) of Ticket Price
             #---+--------+-----------+--------------+-------------------------
             # 0 | BA0123 | A         | 100.5        | NaN
-            # 1 | BA0123 | B         | 575.99       | 336.2222033863914
-            # 2 | SG0456 | A         | 73.23        | 282.7254294069307
+            # 1 | BA0123 | B         | 575.99       | 336.22220338639147
+            # 2 | SG0456 | A         | 73.23        | 282.72542940693063
             # 3 | BA0123 | C         | 112.34       | 240.8739488473864
-            # 4 | SG0456 | E         | 73.77        | 218.02184163519027
+            # 4 | SG0456 | E         | 73.77        | 218.0218416351903
             expected_table = data.table.zip expected_column
             result.should_equal expected_table
     suite_builder.group "running skew" group_builder->
         data = Data.setup
         group_builder.specify "Can calculate skew with population" <|
             result = data.table.running (Statistic.Skew True) "Ticket Price"
-            expected_column = Column.from_vector "Running Skew (Population) of Ticket Price" [Number.nan, Number.nan, 0.6997131676317522, 1.138558183958172, 1.4773820041422983]
+            expected_column = Column.from_vector "Running Skew (Population) of Ticket Price" [Number.nan, Number.nan, 0.6997131676317533, 1.138558183958172, 1.4773820041422978]
             #   | Flight | Passenger | Ticket Price | Running Skew (Population) of Ticket Price
             #---+--------+-----------+--------------+-------------------------
             # 0 | BA0123 | A         | 100.5        | NaN
             # 1 | BA0123 | B         | 575.99       | NaN
-            # 2 | SG0456 | A         | 73.23        | 0.6997131676317522
+            # 2 | SG0456 | A         | 73.23        | 0.6997131676317533
             # 3 | BA0123 | C         | 112.34       | 1.138558183958172
-            # 4 | SG0456 | E         | 73.77        | 1.4773820041422983
+            # 4 | SG0456 | E         | 73.77        | 1.4773820041422978
             expected_table = data.table.zip expected_column
             result.should_equal expected_table
         group_builder.specify "Can calculate skew without population" <|
             result = data.table.running (Statistic.Skew False) "Ticket Price"
-            expected_column = Column.from_vector "Running Skew (Sample) of Ticket Price" [Number.nan, Number.nan, 1.7139402270043034, 1.9720406219889064, 2.202351059998037]
+            expected_column = Column.from_vector "Running Skew (Sample) of Ticket Price" [Number.nan, Number.nan, 1.713940227004307, 1.9720406219889064, 2.202351059998036]
             #   | Flight | Passenger | Ticket Price | Running Skew (Sample) of Ticket Price
             #---+--------+-----------+--------------+-------------------------
             # 0 | BA0123 | A         | 100.5        | NaN
             # 1 | BA0123 | B         | 575.99       | NaN
-            # 2 | SG0456 | A         | 73.23        | 1.7139402270043034
+            # 2 | SG0456 | A         | 73.23        | 1.713940227004307
             # 3 | BA0123 | C         | 112.34       | 1.9720406219889064
-            # 4 | SG0456 | E         | 73.77        | 2.202351059998037
+            # 4 | SG0456 | E         | 73.77        | 2.202351059998036
             expected_table = data.table.zip expected_column
             result.should_equal expected_table
     suite_builder.group "running kurtosis" group_builder->
         data = Data.setup
         group_builder.specify "Can calculate kurtosis" <|
             result = data.table.running Statistic.Kurtosis "Ticket Price"
-            expected_column = Column.from_vector "Running Kurtosis of Ticket Price" [Number.nan, Number.nan, Number.nan, 3.910697052351704, 4.878357490643253]
+            expected_column = Column.from_vector "Running Kurtosis of Ticket Price" [Number.nan, Number.nan, Number.nan, 3.9106970523517077, 4.878357490643252]
             #   | Flight | Passenger | Ticket Price | Running Kurtosis of Ticket Price
             #---+--------+-----------+--------------+-------------------------
             # 0 | BA0123 | A         | 100.5        | NaN
             # 1 | BA0123 | B         | 575.99       | NaN
             # 2 | SG0456 | A         | 73.23        | NaN
-            # 3 | BA0123 | C         | 112.34       | 3.910697052351704
-            # 4 | SG0456 | E         | 73.77        | 4.878357490643253
+            # 3 | BA0123 | C         | 112.34       | 3.9106970523517077
+            # 4 | SG0456 | E         | 73.77        | 4.878357490643252
             expected_table = data.table.zip expected_column
             result.should_equal expected_table
     suite_builder.group "nothing handling" group_builder->
