@@ -161,7 +161,9 @@ type SQL_Generator
             sub.paren ++ alias dialect as_name
         SQL_IR_From_Part.Row_Items source operation arguments as_name ->
             items = dialect.dialect_operations.operations_dict.get operation (Error.throw <| Unsupported_Database_Operation.Error operation)
-            self.generate_from_part dialect source ++ " " ++ items (arguments.map (self.generate_expression dialect)) ++ alias dialect as_name
+            # As the columns of a query are: a condition is no value in SQL Server.
+            generated = arguments.map argument-> dialect.generate_expression self argument for_select=True
+            self.generate_from_part dialect source ++ " " ++ items generated ++ alias dialect as_name
 
     ## ---
        private: true

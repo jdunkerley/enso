@@ -72,7 +72,7 @@ type Generate_Rows_Range
        Fails if the column is not of the type that the ranges are of.
     check_end_type column value_type:Value_Type argument_name:Text -> Column =
         is_correct_type = case value_type of
-            Value_Type.Integer _ -> column.value_type.is_integer
+            Value_Type.Integer _ -> column.value_type.is_integer || column.value_type == Value_Type.Byte
             Value_Type.Date -> column.value_type.is_date
         if is_correct_type then column else
             Error.throw (Illegal_Argument.Error "Expected an "+value_type.to_display_text+" column for argument `"+argument_name+"` but got a "+column.value_type.to_display_text+"")

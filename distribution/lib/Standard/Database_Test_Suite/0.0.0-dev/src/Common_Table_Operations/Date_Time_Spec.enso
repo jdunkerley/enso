@@ -8,6 +8,7 @@ import Standard.Table.Expression.Expression_Error
 
 from Standard.Database.Errors import Time_Precision_Lost, Unsupported_Database_Operation, Unsupported_Database_Type
 import Standard.Database.Column_Description.Column_Description
+from Standard.Database.DB_Column import DB_Column
 from Standard.Database.DB_Table import DB_Table
 import Standard.Database.Internal.Internals_Access
 # Import the `update_rows` extension method.
@@ -277,8 +278,19 @@ add_specs suite_builder setup =
             back.value_type . should_equal Value_Type.Date
             back.to_vector . should_equal [Date.new 1900 1 1, Date.new 1900 2 28, Date.new 1900 3 1, Date.new 2023 3 15, Nothing, Nothing]
 
-        ## What the clock shows, as the database sees it. The instants may differ: SQL Server has no time
-           zone of its own, and uses UTC.
+        group_builder.specify "should not look for values that cannot be converted on the way" <|
+            t = table_builder [["N", [45000.25, 10.0^300, Nothing]], ["S", [0, 1700000000, -1]], ["X", [0, 1, 2]]] . sort "X"
+            from_excel = t.evaluate_expression "from_excel_date([N])"
+            # There is no such date, as there is none of a number below 1.
+            from_excel.is_nothing.to_vector . should_equal [False, True, True]
+            from_unix = t.evaluate_expression "from_unix_epoch_milliseconds([S])"
+            [from_excel, from_unix, t.evaluate_expression "from_unix_epoch_seconds([S])"].each column->
+                Problems.assume_no_problems column
+                # Each use of a value writes it again, unless the database can name it.
+                if setup.is_database && setup.flagged ..Supports_Nested_With_Clause then
+                    ((column:DB_Column).to_sql.prepare.first.length < 12000) . should_be_true
+
+        ## What the clock shows, as the database sees it. The instants may differ.
         by_the_clock column = [column.truncate, column.hour, column.minute, column.second].map .to_vector
         by_the_clock_of times = [times.map .date, times.map .hour, times.map .minute, times.map .second]
 

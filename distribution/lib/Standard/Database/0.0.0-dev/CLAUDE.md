@@ -93,10 +93,21 @@ raw = conn.query (..Raw_SQL "SELECT id, name FROM users WHERE active = true")
   `generate_rows` for every dialect that answers yes to `Feature.Generate_Rows`.
   - The number of values of a range is calculated from its ends, and each value
     from the start and its key. So nothing is counted one after the other, and
-    no query runs first.
+    no query runs first. It divides with `INTEGER_DIV`: a `/` goes through
+    floating point numbers, which skip whole numbers beyond 2^53.
+  - The rows are ordered by the columns of the primary key, where it has no
+    missing values: a row number would number the whole table for the first
+    rows. The names of the order columns are made different from those of the
+    result (`Reshape_Source.result`), which the user chooses.
   - A missing or negative number of items has to give no row. SQL Server's
     `GENERATE_SERIES` counts down instead, unless it is given the step 1. It
     needs a database of compatibility level 160 (SQL Server 2022).
+- `src/Internal/Common/Conversion_Helpers.enso` — `cast` and `parse`. A value
+  that cannot be converted is `Nothing` where the dialect has
+  `Supports_Safe_Conversions` and the operation `SAFE_CAST`, and one query for
+  all columns counts such values for the warning. Which texts are a number or a
+  date is decided there (`text_pattern`), not by the database. `make_cast`, the
+  plain cast, is for where the library itself needs another type.
 - **Reads while writing is disabled** may run SQL that writes: a user's raw SQL,
   which some backends also run to learn its columns, or a function or condition
   given as SQL. The SQL built from them is marked
@@ -133,9 +144,10 @@ raw = conn.query (..Raw_SQL "SELECT id, name FROM users WHERE active = true")
   database promises an order only by the `ORDER BY` of the outermost query (SQL
   Server ignores one in a subquery).
 - `Concatenate` orders its rows inside the function (`CONCAT_IN_ORDER`, for
-  PostgreSQL and DuckDB), by a row number that `Aggregate_Helper` adds to the
-  table. A sorted subquery is not enough: DuckDB puts 400,000 rows together in
-  several threads, and the text then began in the middle.
+  PostgreSQL, DuckDB and SQLite), by a row number that `Aggregate_Helper` adds
+  to the table. A sorted subquery is not enough: DuckDB puts 400,000 rows
+  together in several threads, and the text then began in the middle; SQLite
+  reads the rows in the order of a window next to it, as `First` has one.
 - A column of a subquery, a union or a literal table is called
   `name_in_subquery name` inside of it (`SQL_IR_Source.enso`), not `name`:
   SQLite cannot read one named `True` or `False` there.

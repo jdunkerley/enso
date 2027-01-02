@@ -125,10 +125,13 @@ private _most_digits = 38
    fit fails.
 private _decimal_with_whole_numbers precision scale digits:Integer -> Value_Type =
     places = scale.if_nothing 0
-    if precision.is_nothing || (precision - places >= digits) then Value_Type.Decimal precision scale else
-        needed = digits + places
-        if needed <= _most_digits then Value_Type.Decimal needed places else
-            Value_Type.Decimal (precision.max _most_digits) places
+    if precision.is_nothing || (places >= 0 && precision-places >= digits) then Value_Type.Decimal precision scale else
+        ## PostgreSQL has `numeric(2, -1)`, whose numbers are tens. Whole numbers
+           are not.
+        kept_places = places.max 0
+        needed = (precision-places).max digits + kept_places
+        if needed <= _most_digits then Value_Type.Decimal needed kept_places else
+            Value_Type.Decimal (precision.max _most_digits) kept_places
 
 ## The decimal type with so many digits before and after the point. If that is
    more than databases have in common, the size is left open.
@@ -159,7 +162,12 @@ max_size a b =
       only returned if any of the input types was already `Mixed`.
 find_common_type (types : Vector Value_Type) (strict : Boolean) -> Value_Type | Nothing =
     if types.is_empty then Value_Type.Null else
-        most_generic_type = (types.drop 1).fold types.first reconcile_types
+        ## The whole numbers come last, as the order would count otherwise: two
+           decimals may need all the digits there are, with no more room for a
+           whole number, and a decimal widened before has other digits.
+        parts = types.partition (typ-> typ.is_integer || typ == Value_Type.Byte)
+        ordered = parts.second + parts.first
+        most_generic_type = (ordered.drop 1).fold ordered.first reconcile_types
         if strict.not || most_generic_type != Value_Type.Mixed then most_generic_type else
             ## We return the Mixed type only if the input contained Mixed.
                Otherwise we report failure to find common type.

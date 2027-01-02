@@ -24,6 +24,7 @@ import Standard.Database.Internal.Common.Database_Join_Helper
 import Standard.Database.Internal.Common.Row_Number_Helpers
 import Standard.Database.Internal.Internals_Access
 import Standard.Database.Internal.IR.Internal_Column.Internal_Column
+import Standard.Database.Internal.IR.Operation_Metadata.Safe_Cast_Metadata
 import Standard.Database.Internal.IR.Order_Descriptor.Order_Descriptor
 import Standard.Database.Internal.IR.SQL_IR_Expression.SQL_IR_Expression
 import Standard.Database.Internal.IR.SQL_IR_Source.SQL_IR_Source
@@ -184,7 +185,7 @@ type SQLite_Dialect
         if table_context.orders.not_empty then Database_Distinct_Helper.first_row_of_each_group table key_columns case_sensitivity problem_builder else
             table_connection = Internals_Access.get_connection table
             table_name_deduplicator = table_connection.base_connection.table_naming_helper.create_unique_name_strategy
-            table_name_deduplicator.mark_used table.name
+            table_name_deduplicator.mark_used [table.name]
             inner_table_alias = table_name_deduplicator.make_unique table.name+"_inner"
             setup = table_context.as_subquery inner_table_alias [Internals_Access.internal_columns table]
             new_columns = setup.new_columns.first
@@ -403,6 +404,7 @@ type SQLite_Dialect
             Dialect_Flag.Enforces_Primary_Key_Uniqueness -> True
             Dialect_Flag.Rolls_Back_Reads_In_Design_Mode -> True
             Dialect_Flag.Table_Names_Follow_Search_Path -> False
+            Dialect_Flag.Supports_Safe_Conversions -> True
 
     ## ---
        private: true
@@ -473,7 +475,7 @@ type SQLite_Dialect
        We need custom handling for First and Last, as SQLite does not support
        such aggregation functions out of the box, so instead we create a row
        number column in a subquery and compute the result based on that.
-    custom_build_aggregate self =
+    custom_build_aggregate self base_table key_columns resolved_aggregates problem_builder row_order=Nothing =
         ## With `ignore_nothing`, the missing values come after the others for
            `First`, and before them for `Last`.
         create_row_number_for orderings key_columns (column : Internal_Column) ignore_nothing:Boolean missing_direction:Sort_Direction =
@@ -499,6 +501,10 @@ type SQLite_Dialect
                 Aggregate_Column.Last column _ ignore_nothing order_by ->
                     if self.check_aggregate_support aggregate_column . is_error then [] else
                         [create_row_number_for order_by key_columns column ignore_nothing Sort_Direction.Descending, create_count_for key_columns]
+                ## The rows come in the order of the other helpers, and not in
+                   that of the table.
+                Aggregate_Column.Concatenate _ _ _ _ _ _ ->
+                    if row_order.is_nothing then [] else [Pair.new "row-order" row_order.expression]
                 _ -> []
 
         make_aggregate aggregate_column as helper_expressions base_table infer_return_type problem_builder =
@@ -518,10 +524,12 @@ type SQLite_Dialect
                     # We just inherit the type of the source column, as the FIRST/LAST element of a column should have the same type.
                     sql_type_reference = aggregate_column.column.sql_type_reference
                     Internal_Column.Value as sql_type_reference (SQL_IR_Expression.Operation "LAST" [aggregate_column.column.expression, row_number.expression, count.expression])
+                Aggregate_Column.Concatenate _ _ _ _ _ _ ->
+                    Aggregate_Helper.make_aggregate_column base_table aggregate_column as self infer_return_type problem_builder (helper_expressions.get 0)
                 _ -> Aggregate_Helper.make_aggregate_column base_table aggregate_column as self infer_return_type problem_builder
 
         setup = Aggregate_With_Helper_Expressions.Value create_helper_expressions make_aggregate
-        setup.build self
+        setup.build self base_table key_columns resolved_aggregates problem_builder
 
 
 ## ---
@@ -538,7 +546,7 @@ make_dialect_operations =
     counts = [agg_count_is_null, agg_count_empty, agg_count_not_empty, ["COUNT_DISTINCT", agg_count_distinct], ["COUNT_DISTINCT_INCLUDE_NULL", agg_count_distinct_include_null]]
     stats = [agg_stddev_pop, agg_stddev_samp, ["GROUP_NUMBER_STANDARD_DEVIATION_POPULATION", make_group_number_standard_deviation True], ["GROUP_NUMBER_STANDARD_DEVIATION_SAMPLE", make_group_number_standard_deviation False]]
     arith_extensions = [is_inf, is_finite, floating_point_div, mod_op, ["DECIMAL_DIV", floating_point_div.second], ["DECIMAL_MOD", mod_op.second], ["ROW_MIN", _make_row_extreme "min"], ["ROW_MAX", _make_row_extreme "max"]]
-    other = [["RUNTIME_ERROR", make_runtime_error_op], items_numbers]
+    other = [["RUNTIME_ERROR", make_runtime_error_op], integer_div, items_numbers, ["SAFE_CAST", safe_cast]]
 
     bool = [bool_or]
     my_mappings = text + counts + stats + arith_extensions + bool + other + first_last_aggregators + enso_aggregates
@@ -665,7 +673,12 @@ concat_ops =
     make_raw_concat_expr expr separator =
         SQL_Builder.code "group_concat(" ++ expr ++ ", " ++ separator ++ ")"
     concat = Base_Generator.make_concat make_raw_concat_expr make_contains_expr
-    [["CONCAT", concat (has_quote=False)], ["CONCAT_QUOTE_IF_NEEDED", concat (has_quote=True)]]
+    # The last argument is the order.
+    concat_in_order has_quote arguments =
+        make_ordered_expr expr separator =
+            SQL_Builder.code "group_concat(" ++ expr ++ ", " ++ separator ++ " ORDER BY " ++ arguments.last ++ ")"
+        Base_Generator.make_concat make_ordered_expr make_contains_expr has_quote (arguments.drop (..Last 1))
+    [["CONCAT", concat (has_quote=False)], ["CONCAT_QUOTE_IF_NEEDED", concat (has_quote=True)], ["CONCAT_IN_ORDER", concat_in_order False], ["CONCAT_QUOTE_IF_NEEDED_IN_ORDER", concat_in_order True]]
 
 ## ---
    private: true
@@ -923,6 +936,15 @@ make_runtime_error_op arguments =
 ## ---
    private: true
    ---
+   The whole part of a quotient of whole numbers. A number that did not fit in 64
+   bits has become a floating point number, which is not exact: `abs` of the
+   smallest number fails with "integer overflow", as the other databases do.
+private integer_div = Base_Generator.lift_binary_op "INTEGER_DIV" x-> y->
+    SQL_Builder.code "(CASE typeof(" ++ x ++ ") WHEN 'real' THEN abs(-9223372036854775807 - 1) ELSE " ++ x ++ " / " ++ y ++ " END)"
+
+## ---
+   private: true
+   ---
    The items of a row that are the numbers from 0 on. See `Row_Items`.
 
    SQLite has no join that refers to the table before it, but for a function that
@@ -953,3 +975,17 @@ items_numbers = Base_Generator.lift_unary_op "NUMBERS" count->
    A table with no ordering promises any row of each group, so it keeps the
    `GROUP BY`, which is cheaper. The result's row order is unspecified either
    way: the table that `distinct` returns has no ordering of its own.
+
+## The `CAST` of SQLite never fails: of `abc` it makes 0, and of `3.7` 3. The
+   functions of ours that this calls are the parsers of the in-memory table.
+private safe_cast arguments:Vector metadata:Safe_Cast_Metadata -> SQL_Builder =
+    function_name = case metadata.target of
+        Value_Type.Boolean -> "enso_to_boolean"
+        Value_Type.Integer _ -> "enso_to_integer"
+        _ -> "enso_to_float"
+    value = arguments.first
+    converted = SQL_Builder.code function_name+"(" ++ value ++ ")"
+    ## SQLite may keep any kind of value in any column. These functions read no
+       binary data, and `cast` reads no text.
+    wanted = if metadata.source.is_text then "<> 'blob'" else "IN ('integer', 'real')"
+    SQL_Builder.code "CASE WHEN typeof(" ++ value ++ (") "+wanted+" THEN ") ++ converted ++ " END"

@@ -8,7 +8,7 @@ import Standard.Base.Enso_Cloud.Enso_Secret.Enso_Secret_Error
 import Standard.Test.Test_Environment
 
 from Standard.Table import Table, Value_Type
-from Standard.Table.Errors import Invalid_Column_Names, Duplicate_Output_Column_Names
+from Standard.Table.Errors import Duplicate_Output_Column_Names, Invalid_Column_Names, Invalid_Format
 
 from Standard.Database import all
 from Standard.SQLite import all
@@ -164,6 +164,15 @@ sqlite_specific_spec suite_builder prefix create_connection_func setup =
         group_builder.teardown <|
             data.teardown
 
+        group_builder.specify "should parse a column of texts that has binary data, too" <|
+            data.connection.execute_update 'CREATE TEMPORARY TABLE "blobs" ("o" INTEGER, "t" TEXT)'
+            data.connection.execute_update "INSERT INTO blobs VALUES (1, '1'), (2, x'00ff'), (3, 'x'), (4, 3)"
+            parsed = data.connection.query (SQL_Query.Table_Name "blobs") . sort "o" . at "t" . parse Value_Type.Integer
+            parsed.to_vector . should_equal [1, Nothing, Nothing, 3]
+            problem = Problems.expect_warning Invalid_Format parsed
+            problem.count . should_equal 2
+            problem.to_display_text . should_contain "(x, binary data)"
+
         group_builder.specify "should wrap errors" <|
             data.connection.read (SQL_Query.Raw_SQL "foobar") . should_fail_with SQL_Error
             data.connection.execute_update "foobar" . should_fail_with SQL_Error
@@ -237,6 +246,22 @@ sqlite_specific_spec suite_builder prefix create_connection_func setup =
             data.t.at "strs" . value_type . is_integer . should_be_false
             data.t.at "reals" . value_type . is_boolean . should_be_false
             data.t.at "bools" . value_type . is_floating_point . should_be_false
+
+    suite_builder.group prefix+"Missing values in a primary key, which SQLite allows" group_builder->
+        group_builder.specify "generate_rows keeps the rows of each row together" <|
+            connection = create_connection_func Nothing
+            Panic.with_finalizer connection.close <|
+                check name key = Test.with_clue name+": " <|
+                    connection.execute_update ("CREATE TABLE "+name+" ("+key+", v TEXT)")
+                    connection.execute_update ("INSERT INTO "+name+" VALUES (NULL, 'a'), (NULL, 'b'), (NULL, 'c')")
+                    values = connection.query (..Table_Name name) . generate_rows 3 . at "v" . to_vector
+                    values.take 3 . distinct . length . should_equal 1
+                    values.drop 3 . take 3 . distinct . length . should_equal 1
+                check "text_key" "k TEXT PRIMARY KEY"
+                check "bigint_key" "k BIGINT PRIMARY KEY"
+                check "int_key" "k INT PRIMARY KEY"
+                # It is the number of the row itself, and is given one instead.
+                check "rowid_key" "k INTEGER PRIMARY KEY"
 
     suite_builder.group prefix+"Dialect-specific codegen" group_builder->
         data = Metadata_Data.setup create_connection_func

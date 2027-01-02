@@ -37,6 +37,7 @@
     - Supports_Proper_Casing
     - Supports_Range_Full_Join
     - Supports_Regex_Match
+    - Supports_Safe_Conversions
     - Supports_Separate_NaN
     - Supports_Sort_Digits_As_Numbers
     - Supports_Time_Duration
