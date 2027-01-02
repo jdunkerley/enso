@@ -666,6 +666,13 @@
   `query (..Table_Name "orders" "sales")`. `update_rows` also takes whole
   numbers into smaller integer columns, and the server refuses a number that
   does not fit.][1323]
+- [SQLite tables can do more, with the results of memory][1334]: `aggregate` has
+  `Median`, `Percentile`, `Mode`, `Product`, `Shortest` and `Longest`, and
+  `First` and `Last` can leave out missing values; `upper`, `lower` and `proper`
+  know accents and `ß`; `reverse` and `regex_match` work. A whole number that is
+  too large is `Nothing`, with a warning, and no longer the largest one there
+  is. These operations use functions of Enso: a query with them runs only
+  through Enso, and an index on `upper(name)` is not used.
 - [Uploading to PostgreSQL is much faster: `select_into_database_table`,
   `update_rows` and the new `bulk_load` use `COPY`. Times are now cut to the
   microsecond, with a warning, rather than rounded.][1317]
@@ -857,6 +864,7 @@
 [1323]: https://github.com/jdunkerley/enso/pull/1323
 [1317]: https://github.com/jdunkerley/enso/pull/1317
 [1246]: https://github.com/jdunkerley/enso/pull/1246
+[1334]: https://github.com/jdunkerley/enso/pull/1334
 [1314]: https://github.com/jdunkerley/enso/pull/1314
 [1211]: https://github.com/jdunkerley/enso/pull/1211
 [1201]: https://github.com/jdunkerley/enso/pull/1201

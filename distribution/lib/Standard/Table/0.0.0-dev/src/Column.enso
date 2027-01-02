@@ -3506,7 +3506,8 @@ type Column
 
        - Skew, kurtosis and the statistics that compare with another series are
          not supported. Use `.read` for them.
-       - Only DuckDB has the product, as a floating point number.
+       - Of these only DuckDB and SQLite have the product, and DuckDB gives it as a
+         floating point number.
     compute self statistic:Statistic=..Count -> Any =
         self.implementation.compute self statistic
 
