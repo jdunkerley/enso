@@ -1,16 +1,18 @@
 from Standard.Base import all
 import Standard.Base.Enso_Cloud.Data_Link.Data_Link
 import Standard.Base.Errors.Common.Forbidden_Operation
+import Standard.Base.Errors.Illegal_Argument.Illegal_Argument
 import Standard.Base.Runtime.Context
 
 from Standard.Table import Table, Value_Type, Aggregate_Column, Bits, expr
-from Standard.Table.Errors import Inexact_Type_Coercion, No_Output_Columns
+from Standard.Table.Errors import Column_Type_Mismatch, Inexact_Type_Coercion, No_Output_Columns, Unmatched_Columns
 
 import Standard.Database.Dialects.Feature.Feature
 from Standard.Database import all
 from Standard.Database.Errors import all
 
 from Standard.Microsoft import all
+from Standard.Microsoft.SQLServer_Connection import old_server_message
 
 from Standard.Test import all
 
@@ -256,6 +258,321 @@ add_specs suite_builder =
                         small = Table.new [["d", [Decimal.new "0.001", Decimal.new "0.001", Decimal.new "0.001"]]]
                         product = (small.select_into_database_table connection (Name_Generator.random_name "product") temporary=True primary_key=Nothing) . aggregate columns=[..Product "d" as="p"]
                         product.read . at "p" . at 0 . should_equal (10.0 ^ -9) epsilon=(10.0 ^ -20)
+
+            suite_builder.group "[SQLServer] Bulk uploads" group_builder->
+                connection = Database.connect connection_details
+                group_builder.teardown connection.close
+
+                random prefix = "#" + (Name_Generator.random_name prefix)
+                ## A few rows are written by plain inserts, many by bulk copy.
+                sizes = [3, 600]
+                repeated values n = 0.up_to n . to_vector . map i-> values.at (i % values.length)
+                numbered n = 0.up_to n . to_vector
+                ## A column keeps an offset, not the name of a time zone.
+                instants vector = vector.map (moment-> moment.at_time_zone Time_Zone.utc)
+                upload source =
+                    uploaded = source.select_into_database_table connection (random "bulk-upload") temporary=True primary_key=["i"]
+                    (uploaded.sort "i").read ..All_Rows
+                create columns =
+                    name = random "bulk-made"
+                    connection.execute 'CREATE TABLE "'+name+'" ('+columns+')' . should_succeed
+                    name
+                append name source = connection.bulk_load source name if_exists=..Append_To_Table
+                stored name column = connection.query (..Table_Name name) . read ..All_Rows . at column . to_vector
+
+                group_builder.specify "should keep values of every type, and missing ones, over several batches" <|
+                    ## More rows than one batch holds.
+                    ids = 0.up_to 10005 . to_vector
+                    nullable f = ids.map i-> if i % 7 == 0 then Nothing else f i
+                    source = Table.new <|
+                        columns = [["i", ids], ["n", nullable (i-> i)], ["f", nullable (i-> i * 0.5)], ["b", nullable (i-> i % 2 == 0)]]
+                        texts = [["t", nullable (i-> 'łódź "' + i.to_text + '" 👩')], ["e", nullable (_-> "")]]
+                        times = [["d", nullable (i-> Date.new 2020 1 1 + (Period.new days=i%1000))], ["tod", nullable (i-> Time_Of_Day.new 12 30 (i%60) millisecond=(i%1000) nanosecond=123400)], ["ts", nullable (i-> Date_Time.new 2021 3 4 5 6 (i%60) zone=(Time_Zone.new hours=2))]]
+                        numbers = [["big", nullable (i-> i * 1000000007)], ["dec", nullable (i-> Decimal.new i.to_text+".25")]]
+                        columns + texts + times + numbers
+                    uploaded = source.select_into_database_table connection (random "bulk-types") temporary=True primary_key=["i"]
+                    read = (uploaded.sort "i").read ..All_Rows
+                    read.row_count . should_equal 10005
+                    source.column_names.each name->
+                        Test.with_clue "Column "+name+": " <|
+                            actual = read.at name . to_vector
+                            expected = source.at name . to_vector
+                            actual.length . should_equal expected.length
+                            if name == "ts" then actual.zip expected a-> e-> a.should_equal e else actual . should_equal expected
+
+                group_builder.specify "should upload dates and times on a whole minute" <|
+                    ## Bulk copy reads text, and `java.time` leaves out zero seconds.
+                    values = [Date_Time.new 2021 3 4 12 30 zone=(Time_Zone.new hours=5), Date_Time.new 2024 7 1, Date_Time.new 2021 3 4 zone=Time_Zone.utc]
+                    source = Table.new [["ts", values], ["tod", [Time_Of_Day.new 12 30, Time_Of_Day.new, Nothing]]]
+                    uploaded = source.select_into_database_table connection (random "bulk-minutes") temporary=True primary_key=Nothing
+                    instants (uploaded.read . at "ts" . to_vector) . should_equal (instants values)
+                    uploaded.read . at "tod" . to_vector . should_equal [Time_Of_Day.new 12 30, Time_Of_Day.new, Nothing]
+                    ## A column of the older type, which has no time zone.
+                    name = random "bulk-datetime"
+                    connection.execute 'CREATE TABLE "'+name+'" ("ts" DATETIME, "small" SMALLDATETIME)'
+                    local = [Date_Time.new 2024 7 1 12 0 0, Date_Time.new 2024 7 1 12 30 15]
+                    connection.bulk_load (Table.new [["ts", local], ["small", local]]) name if_exists=..Append_To_Table . should_succeed
+                    connection.query (..Table_Name name) . row_count . should_equal 2
+
+                group_builder.specify "should round times to what a column keeps, as an insert does" <|
+                    name = random "bulk-precision"
+                    connection.execute 'CREATE TABLE "'+name+'" ("t0" TIME(0), "t3" TIME(3), "t7" TIME, "d0" DATETIME2(0), "d7" DATETIME2, "o3" DATETIMEOFFSET(3))'
+                    time = Time_Of_Day.new 12 30 44 millisecond=567 nanosecond=89
+                    moment = Date_Time.new 2024 2 29 12 30 44 millisecond=567 nanosecond=89 zone=Time_Zone.utc
+                    sql = 'SELECT DISTINCT CONCAT_WS(\'|\', "t0", "t3", "t7", "d0", "d7", "o3") AS v FROM "'+name+'"'
+                    sizes.each n->
+                        source = Table.new ([["t0", time], ["t3", time], ["t7", time], ["d0", moment], ["d7", moment], ["o3", moment]] . map pair-> [pair.first, repeated [pair.second] n])
+                        connection.truncate_table name . should_succeed
+                        append name source . should_succeed
+                        texts = connection.read (..Raw_SQL sql) . at "v" . to_vector
+                        texts . should_equal ["12:30:45|12:30:44.567|12:30:44.5670001|2024-02-29 12:30:45|2024-02-29 12:30:44.5670001|2024-02-29 12:30:44.567 +00:00"]
+
+                group_builder.specify "should write NULL, not the default, and apply the checks of a table" <|
+                    name = random "bulk-defaults"
+                    connection.execute 'CREATE TABLE "'+name+'" ("a" INT, "b" INT DEFAULT 7 CHECK ("b" < 100), "c" INT DEFAULT 5)'
+                    t = connection.query (..Table_Name name)
+                    t.update_rows (Table.new [["a", [1, 2]], ["b", [Nothing, 3]]]) update_action=..Insert error_on_missing_columns=False
+                    read = (t.sort "a").read
+                    read.at "b" . to_vector . should_equal [Nothing, 3]
+                    read.at "c" . to_vector . should_equal [5, 5]
+                    sizes.each n->
+                        append name (Table.new [["a", repeated [3] n], ["b", repeated [200] n]]) . should_fail_with SQL_Error
+                    t.row_count . should_equal 2
+                    append name (Table.new [["a", numbered 600], ["b", repeated [Nothing] 600]]) . should_succeed
+                    written = connection.read (..Raw_SQL 'SELECT COUNT(*) AS n FROM "'+name+'" WHERE "b" IS NULL AND "c" = 5')
+                    written.at "n" . at 0 . should_equal 601
+
+                group_builder.specify "should upload columns with any name" <|
+                    names = ['a b', 'x"y', 'c)d', 'e(f', 'g,h', 'i]j', 'k[l', 'm.n', "o'p", 'q?r', 'VALUES', 'łódź']
+                    source = Table.new (names.map n-> [n, [1, 2]])
+                    uploaded = source.select_into_database_table connection (random "bulk names (1) 'x'") temporary=True primary_key=Nothing
+                    uploaded.column_names . should_equal names
+                    uploaded.read.columns.each c-> c.to_vector . should_equal [1, 2]
+
+                group_builder.specify "bulk_load should create, replace, empty and append to a table" <|
+                    name = Name_Generator.random_name "bulk_load"
+                    load values if_exists = connection.bulk_load (Table.new [["x", values]]) name if_exists=if_exists
+                    loaded = load [1, 2] ..Raise_Error
+                    Panic.with_finalizer (connection.drop_table name) <|
+                        values _ = (loaded.sort "x").read . at "x" . to_vector
+                        values Nothing . should_equal [1, 2]
+                        load [3] ..Raise_Error . should_fail_with Table_Already_Exists
+                        load [3] ..Append_To_Table . row_count . should_equal 3
+                        values Nothing . should_equal [1, 2, 3]
+                        load [4] ..Truncate_Table . row_count . should_equal 1
+                        load [5, 6] ..Drop_Table . row_count . should_equal 2
+                        values Nothing . should_equal [5, 6]
+                        ## A load that fails leaves the rows as they were.
+                        connection.bulk_load (Table.new [["y", [1]]]) name if_exists=..Truncate_Table . should_fail_with Unmatched_Columns
+                        values Nothing . should_equal [5, 6]
+
+                group_builder.specify "bulk_load should make a temporary table, and refuse a database table" <|
+                    name = Name_Generator.random_name "bulk_temp"
+                    loaded = connection.bulk_load (Table.new [["x", [1]]]) name temporary=True
+                    loaded.name . should_equal "#"+name
+                    connection.tables.at "Name" . to_vector . should_contain loaded.name
+                    connection.bulk_load loaded name . should_fail_with Illegal_Argument
+                    Context.Output.with_disabled <|
+                        connection.bulk_load (Table.new [["x", [1]]]) name . should_fail_with Forbidden_Operation
+
+                group_builder.specify "should list a temporary table whose name ends in underscores, once" <|
+                    name = (random "listed") + "__"
+                    connection.execute 'CREATE TABLE "'+name+'" ("x" INT)'
+                    listed = connection.tables . at "Name" . to_vector
+                    listed.filter (n-> n.starts_with name) . should_equal [name]
+                    connection.tables name . at "Type" . to_vector . should_equal ["TABLE"]
+                    connection.tables types=["VIEW"] . at "Name" . to_vector . should_not_contain name
+
+                group_builder.specify "should write whole numbers into INT columns while they fit" <|
+                    name = random "bulk-int"
+                    connection.execute 'CREATE TABLE "'+name+'" ("k" INT, "v" INT)'
+                    t = connection.query (..Table_Name name)
+                    t.update_rows (Table.new [["k", [1]], ["v", [2]]]) update_action=..Insert . should_succeed
+                    t.update_rows (Table.new [["k", [1]], ["v", [3]]]) key_columns=["k"] update_action=..Update . should_succeed
+                    t.read . at "v" . to_vector . should_equal [3]
+                    connection.bulk_load (Table.new [["k", [2]], ["v", [4]]]) name if_exists=..Append_To_Table . should_succeed
+                    t.update_rows (Table.new [["k", [3]], ["v", [5000000000]]]) update_action=..Insert . should_fail_with SQL_Error
+                    connection.bulk_load (Table.new [["k", [5000000000]], ["v", [1]]]) name if_exists=..Append_To_Table . should_fail_with SQL_Error
+                    ## A `SMALLINT` is refused before anything is written.
+                    small = random "bulk-smallint"
+                    connection.execute 'CREATE TABLE "'+small+'" ("v" SMALLINT)'
+                    connection.query (..Table_Name small) . update_rows (Table.new [["v", [1]]]) update_action=..Insert . should_fail_with Column_Type_Mismatch
+                    t.row_count . should_equal 2
+
+                group_builder.specify "should keep the spaces that start or end the name of a column" <|
+                    names = [" Sales", "a", " a", "Region "]
+                    sizes.each n->
+                        source = Table.new ([["i", numbered n]] + (names.map name-> [name, repeated [name+"1", name+"2"] n]))
+                        read = upload source
+                        read.column_names . should_equal source.column_names
+                        names.each name->
+                            read.at name . to_vector . should_equal (source.at name . to_vector)
+
+                group_builder.specify "should never wrap a number into a TINYINT" <|
+                    name = create '"v" TINYINT'
+                    append name (Table.new [["v", repeated [300, -1] 600]]) . should_fail_with Column_Type_Mismatch
+                    bytes = (Table.new [["v", repeated [0, 127] 600]]).cast "v" Value_Type.Byte
+                    append name bytes . should_succeed
+                    stored name "v" . should_equal (repeated [0, 127] 600)
+
+                group_builder.specify "should refuse values for columns that the server fills, and fill them" <|
+                    name = create '"id" INT IDENTITY(1,1), "v" INT, "twice" AS ("v" * 2), "version" ROWVERSION'
+                    sizes.each n->
+                        given = append name (Table.new [["id", numbered n], ["v", numbered n]])
+                        given.should_fail_with SQL_Error
+                        given.catch.to_display_text . should_contain "identity"
+                        computed = append name (Table.new [["v", numbered n], ["twice", numbered n]])
+                        computed.should_fail_with SQL_Error
+                        computed.catch.to_display_text . should_contain "computed"
+                        append name (Table.new [["v", numbered n], ["version", numbered n]]) . should_fail_with Column_Type_Mismatch
+                    connection.query (..Table_Name name) . row_count . should_equal 0
+                    append name (Table.new [["v", numbered 600]]) . should_succeed
+                    stored name "twice" . sort . should_equal (numbered 600 . map (* 2))
+
+                group_builder.specify "should write text into VARCHAR columns in the database's code page" <|
+                    ## Characters of code page 1252, which the server's default collation has.
+                    text = "café € Ærø"
+                    long = "ü€" * 4500
+                    sizes.each n->
+                        name = create '"long" VARCHAR(MAX), "short" VARCHAR(20), "wide" NVARCHAR(MAX)'
+                        append name (Table.new [["long", repeated [long] n], ["short", repeated [text] n], ["wide", repeated ["łódź 👩" + long] n]]) . should_succeed
+                        stored name "long" . distinct . should_equal [long]
+                        stored name "short" . distinct . should_equal [text]
+                        stored name "wide" . distinct . should_equal ["łódź 👩" + long]
+
+                group_builder.specify "should keep the moment of a time whose offset has seconds" <|
+                    ## Places had such offsets before they took time zones.
+                    paris = Date_Time.new 1900 1 1 12 zone=(Time_Zone.parse "Europe/Paris")
+                    monrovia = Date_Time.new 1970 6 1 12 zone=(Time_Zone.parse "Africa/Monrovia")
+                    sizes.each n->
+                        source = Table.new [["i", numbered n], ["ts", repeated [paris, monrovia] n]]
+                        instants (upload source . at "ts" . to_vector) . should_equal (instants (source.at "ts" . to_vector))
+
+                group_builder.specify "bulk_load should not cut decimals off into a column of whole numbers" <|
+                    name = create '"v" INT'
+                    append name (Table.new [["v", [1.9]]]) . should_fail_with Column_Type_Mismatch
+                    append name (Table.new [["v", ["12.7"]]]) . should_fail_with Column_Type_Mismatch
+                    append name (Table.new [["v", [1]], ["w", [2]]]) . should_fail_with Unmatched_Columns
+                    connection.query (..Table_Name name) . row_count . should_equal 0
+
+                group_builder.specify "should name the column, row and value that does not fit" <|
+                    name = create '"k" INT, "d" DECIMAL(5,2), "r" REAL, "t" NVARCHAR(5)'
+                    bad row value = 0.up_to 600 . to_vector . map i-> if i == row - 1 then value else 1
+                    check columns message =
+                        result = append name (Table.new columns)
+                        result.should_fail_with SQL_Error
+                        result.catch.to_display_text . should_contain message
+                    check [["k", bad 550 5000000000]] 'Column "k", row 550: 5000000000 does not fit INT.'
+                    check [["d", bad 7 12345.6]] 'Column "d", row 7: 12345.6 does not fit DECIMAL(5,2).'
+                    check [["r", bad 600 (10.0 ^ 300)]] 'Column "r", row 600: 1.0E300 does not fit REAL.'
+                    check [["t", bad 3 "abcdef" . map .to_text]] 'Column "t", row 3: abcdef does not fit NVARCHAR(5).'
+                    ## The server refuses the same of a few rows.
+                    append name (Table.new [["k", [5000000000]]]) . should_fail_with SQL_Error
+                    append name (Table.new [["d", [12345.6]]]) . should_fail_with SQL_Error
+                    append name (Table.new [["r", [(10.0 ^ 300)]]]) . should_fail_with SQL_Error
+                    connection.query (..Table_Name name) . row_count . should_equal 0
+
+                group_builder.specify "should cut the spaces that make a text too long, as the server does" <|
+                    sizes.each n->
+                        name = create '"t" NVARCHAR(5), "c" VARCHAR(5)'
+                        append name (Table.new [["t", repeated ["ab        "] n], ["c", repeated ["abcde "] n]]) . should_succeed
+                        stored name "t" . distinct . should_equal ["ab   "]
+                        stored name "c" . distinct . should_equal ["abcde"]
+                        append name (Table.new [["t", repeated ["abcdef"] n], ["c", repeated ["a"] n]]) . should_fail_with SQL_Error
+                        connection.query (..Table_Name name) . row_count . should_equal n
+
+                group_builder.specify "should warn of a server older than SQL Server 2022" <|
+                    old_server_message 3 15 . should_contain "major version 15"
+                    old_server_message 3 Nothing . should_contain "this server is older:"
+                    old_server_message 3 16 . should_equal Nothing
+                    old_server_message 5 12 . should_equal Nothing
+                    old_server_message 8 12 . should_equal Nothing
+                    old_server_message Nothing 17 . should_equal Nothing
+
+                group_builder.specify "should keep the ends of the range of the money types" <|
+                    name = create '"m" MONEY, "s" SMALLMONEY'
+                    ## A float cannot tell the last places of the ends of `MONEY`.
+                    money = [-922337203685477, 922337203685477]
+                    small = [-214748.3648, 214748.3647]
+                    sql = 'SELECT DISTINCT CONCAT(CONVERT(VARCHAR(30), "m", 2), \'|\', CONVERT(VARCHAR(30), "s", 2)) AS v FROM "'+name+'"'
+                    sizes.each n->
+                        connection.truncate_table name . should_succeed
+                        append name (Table.new [["m", repeated money n], ["s", repeated small n]]) . should_succeed
+                        texts = connection.read (..Raw_SQL sql) . at "v" . to_vector
+                        texts . sort . should_equal ["-922337203685477.0000|-214748.3648", "922337203685477.0000|214748.3647"]
+                    append name (Table.new [["s", repeated [-214748.3649] 600]]) . should_fail_with SQL_Error
+                    append name (Table.new [["s", repeated [214748.3648] 600]]) . should_fail_with SQL_Error
+
+                group_builder.specify "should round a DATETIME as a plain insert does" <|
+                    ## It counts in three hundredths of a second.
+                    moment n = Date_Time.new 2024 7 1 12 30 15 nanosecond=n zone=Time_Zone.utc
+                    last = Date_Time.new 2024 12 31 23 59 59 nanosecond=999000000 zone=Time_Zone.utc
+                    moments = ([1600000, 1700000, 4999900, 5000100, 8333400, 999000000, 999999999] . map moment) + [last]
+                    count = moments.length
+                    stored_after n =
+                        name = create '"i" INT, "v" DATETIME'
+                        append name (Table.new [["i", numbered n], ["v", repeated moments n]]) . should_succeed
+                        sql = 'SELECT "i", CONVERT(VARCHAR(30), "v", 121) AS t FROM "'+name+'" WHERE "i" < '+count.to_text
+                        connection.read (..Raw_SQL sql) . sort "i" . at "t" . to_vector
+                    stored_after 600 . should_equal (stored_after count)
+
+                group_builder.specify "should name a date that a legacy date type cannot hold" <|
+                    name = create '"d" DATETIME, "s" SMALLDATETIME'
+                    moment year month day hour=0 minute=0 second=0 = Date_Time.new year month day hour minute second zone=Time_Zone.utc
+                    ends = [["d", [moment 1753 1 1, moment 9999 12 31 23 59 59]], ["s", [moment 1900 1 1, moment 2079 6 6 23 59 29]]]
+                    sizes.each n->
+                        append name (Table.new (ends.map pair-> [pair.first, repeated pair.second n])) . should_succeed
+                    check column value shown =
+                        values = 0.up_to 600 . to_vector . map i-> if i == 1 then value else (moment 2000 1 1)
+                        result = append name (Table.new [[column, values]])
+                        result.should_fail_with SQL_Error
+                        result.catch.to_display_text . should_contain ('Column "'+column+'", row 2: '+shown)
+                    check "d" (moment 1752 12 31) "1752-12-31"
+                    check "s" (moment 1899 12 31) "1899-12-31"
+                    check "s" (moment 2079 6 6 23 59 30) "2079-06-06"
+
+                group_builder.specify "should end a bulk copy that waits longer than the queryTimeout" <|
+                    table_name = Name_Generator.random_name "bulk_timeout"
+                    connection.execute 'CREATE TABLE "'+table_name+'" ("v" INT)' . should_succeed
+                    Panic.with_finalizer (connection.drop_table table_name) <|
+                        impatient = Database.connect connection_details (..Value [["queryTimeout", "3"]])
+                        Panic.with_finalizer impatient.close <|
+                            sizes.each n->
+                                ## A shared lock on the table: it can be read, but not written.
+                                connection.execute 'BEGIN TRANSACTION' . should_succeed
+                                Panic.with_finalizer (connection.execute 'ROLLBACK') <|
+                                    connection.execute_query 'SELECT * FROM "'+table_name+'" WITH (TABLOCK, HOLDLOCK)' . should_succeed
+                                    started = System.nano_time
+                                    result = impatient.bulk_load (Table.new [["v", numbered n]]) table_name if_exists=..Append_To_Table
+                                    result.is_error . should_be_true
+                                    (System.nano_time - started < 60000000000) . should_be_true
+                                impatient.query (..Table_Name table_name) . row_count . should_equal 0
+
+                group_builder.specify "should keep the index that cannot be replaced" <|
+                    table = (Table.new [["a", [1, 2]], ["b", [3, 4]]]).select_into_database_table connection (random "kept-index") temporary=True primary_key=Nothing
+                    sql = "SELECT COUNT(*) AS c FROM tempdb.sys.index_columns WHERE object_id = OBJECT_ID('tempdb..' + QUOTENAME('"+table.name+"')) AND index_id > 0"
+                    connection.create_index table ["a"] as="kept" . should_succeed
+                    connection.create_index table ["missing"] as="kept" replace_if_present=True . should_fail_with SQL_Error
+                    connection.read (..Raw_SQL sql) . at "c" . at 0 . should_equal 1
+
+                group_builder.specify "should refuse a table of another connection for an index" <|
+                    name = create '"a" INT'
+                    other = Database.connect connection_details
+                    Panic.with_finalizer other.close <|
+                        theirs = (Table.new [["a", [1]]]).select_into_database_table other (random "theirs") temporary=True primary_key=Nothing
+                        connection.create_index theirs ["a"] . should_fail_with Different_Connections
+                    connection.create_index (connection.query (..Table_Name name)) ["a"] . should_succeed
+
+                group_builder.specify "should create and replace an index" <|
+                    name = random "indexed"
+                    table = (Table.new [["a", [1, 2]], ["b", [3, 4]]]).select_into_database_table connection name temporary=True primary_key=Nothing
+                    indexed = table.name
+                    columns _ = connection.read (..Raw_SQL "SELECT COUNT(*) AS c FROM tempdb.sys.index_columns WHERE object_id = OBJECT_ID('tempdb..' + QUOTENAME('"+indexed+"')) AND index_id > 0") . at "c" . at 0
+                    connection.create_index indexed ["a", "b"] . should_succeed
+                    columns Nothing . should_equal 2
+                    connection.create_index indexed ["a"] . should_fail_with SQL_Error
+                    connection.create_index table ["b"] replace_if_present=True . should_succeed
+                    columns Nothing . should_equal 1
 
             suite_builder.group "[SQLServer] Keys, limits and dry runs" group_builder->
                 connection = Database.connect connection_details
@@ -508,9 +825,8 @@ add_specs suite_builder =
 
 add_sqlserver_specs suite_builder create_connection_fn =
     extra_pending = Vector.build builder->
-        listed = "SQL Server lists a temporary table under a longer name, and only in `tempdb`"
-        builder.append (Pending.Value "(Upload_Spec) Creating an empty table" listed spec="should include the temporary table in the tables directory")
-        builder.append (Pending.Value "(Upload_Spec) Uploading an in-memory Table" listed spec="should include the temporary table in the tables directory")
+
+        listed = "The list with hidden tables is the driver's, which has a temporary table under a longer name"
         builder.append (Pending.Value "(Upload_Spec) Output Execution Context for Database operations" listed spec="will not show dry-run tables in the list by default")
         bounded = "A text column of a primary key is limited to 450 characters, so adding unbounded text to it warns"
         builder.append (Pending.Value "(Upload_Spec) Creating an empty table" bounded spec="should re-use the same temporary table name across dry runs but re-create it each time")

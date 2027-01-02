@@ -398,6 +398,7 @@ aggregates =
         cases.table "first and last by a condition" (t-> t.set (expr "[i] > 1") "c" . aggregate ["g"] on_problems=..Report_Error [..First "id" order_by=["c", "id"] as="first", ..Last "id" order_by=["c", "id"] as="last"])
         cases.table "row numbers ordered by a condition" (t-> t.set (expr "[i] > 1") "c" . add_row_number order_by=["c", "id"])
         cases.table "median of an expression" (t-> t.aggregate ["g"] on_problems=..Report_Error [..Median (expr "[h] * 2") as="median"])
+        cases.table "first of the key as an expression" (t-> t.aggregate ["g"] on_problems=..Report_Error [..First (expr "[g]") order_by="id" as="first"])
         cases.table "first of an expression" (t-> t.aggregate ["g"] on_problems=..Report_Error [..First (expr "[i] * 2") order_by="id" as="first"])
         cases.table "aggregates of expressions beside a first" (t-> t.aggregate ["g"] on_problems=..Report_Error [..Sum (expr "[i] * 2") as="sum", ..Median (expr "[h] * 2") as="median", ..First "i" order_by="id" as="first"])
         cases.table "expression named like a column, beside a first" (t-> t.set (expr "[i] * 100") "[h] * 2" . aggregate ["g"] on_problems=..Report_Error [..Maximum (expr "[h] * 2") as="expression", ..Maximum "[h] * 2" as="column", ..First "i" order_by="id" as="first"])
