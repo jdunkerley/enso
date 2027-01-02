@@ -155,6 +155,25 @@ type JDBC_Connection
     ## ---
        private: true
        ---
+       Runs `action`, which reads what the SQL of a user, `sql`, says to: it may
+       write. While writing is disabled, it runs in a transaction that is rolled
+       back, so that what it writes is not kept. It runs as it is where there is
+       no transaction to end, see `Transaction.runRolledBack`.
+    roll_back_while_writing_is_disabled : Text -> Any -> Any
+    roll_back_while_writing_is_disabled self sql:Text ~action =
+        if Context.Output.is_enabled || In_Transaction.is_in_transaction then action else
+            self.with_connection related_query=sql java_connection->
+                # Not in the transaction: DuckDB loads an extension here, and a
+                # rollback could undo that.
+                self.before_statement java_connection sql
+                Transaction.runRolledBack java_connection transaction->
+                    result = In_Transaction.mark_running_in_transaction action
+                    if result.is_error then transaction.fail
+                    result
+
+    ## ---
+       private: true
+       ---
        Insert rows from an in-memory table: using a prepared query template in
        batches for efficiency, or in the way the backend gave to `create`.
        It is the caller's responsibility to call this method from within a
